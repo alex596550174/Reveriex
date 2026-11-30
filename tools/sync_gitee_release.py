@@ -205,7 +205,9 @@ class API:
             raise ValueError("Release uploads require curl")
         if not re.fullmatch(r"[A-Za-z0-9_.-]+", attachment.name):
             raise ValueError("Invalid attachment name")
-        upload_seconds = 900 if len(attachment.content) > 4_000_000 else 300
+        size = len(attachment.content)
+        # 按低速跨境链路的 12 KiB/s 加握手余量估算大包上传。/ Budget large uploads at 12 KiB/s plus connection overhead.
+        upload_seconds = 300 if size <= 4_000_000 else min(5400, max(900, 120 + (size + 12287) // 12288))
         headers = 'header = "Accept: application/json"\n'
         if self.token:
             token = self.token.replace("\\", "\\\\").replace('"', '\\"')
@@ -393,7 +395,8 @@ def sync(bundle, repository, github, api, verify_only=False, replacements=None):
             missing.append(asset)
     if verify_only and missing:
         raise ValueError("Gitee release is missing required attachments")
-    for asset in missing:
+    # 离线网页包最大，先完成 USB、OTA 和校验附件。/ Complete USB, OTA and checksums before the large offline installer.
+    for asset in sorted(missing, key=lambda item: item.name.startswith("PicoNano-web-installer-")):
         print(f"Upload Gitee: {asset.name}", flush=True)
         result = api.request(endpoint, "POST", attachment=asset)
         verify_asset(asset, result)

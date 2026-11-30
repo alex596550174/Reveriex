@@ -157,6 +157,14 @@ class MirrorTests(unittest.TestCase):
         self.assertIn(self.bundle.source_commit, api.writes[0][1]["body"])
         self.assertEqual(api.writes[0][1]["target_commitish"], "master")
 
+    def test_ota_uploads_and_checksums_precede_offline_installer(self):
+        names = ("app.zip", "PicoNano-web-installer-aaaaaaa.zip", "app-ota.bin", "PicoNano-ota-manifest.bin", "SHA256SUMS")
+        bundle = mirror.Bundle(self.bundle.tag, self.bundle.source_commit, tuple(mirror.Asset(name, b"data") for name in names))
+        api = FakeAPI()
+        with patch.object(mirror, "verify_asset", side_effect=self.verify):
+            mirror.sync(bundle, "owner/repo", self.github, api)
+        self.assertEqual([asset.name for _, _, asset in api.writes], [names[i] for i in (0, 2, 3, 4, 1)])
+
     def test_identical_retry_performs_no_writes(self):
         remote = [{"name": a.name} for a in self.bundle.assets]
         api = FakeAPI(remote)
@@ -261,13 +269,13 @@ class MirrorTests(unittest.TestCase):
     def test_streaming_upload_keeps_credentials_off_arguments_and_never_replays(self):
         api = mirror.API("https://gitee.com/api/v5", "private-token")
         asset = mirror.Asset("firmware.zip", b"immutable zip bytes")
+        expected_seconds = 300
         def upload(command, **kwargs):
             self.assertNotIn("private-token", " ".join(command))
             self.assertIn("Authorization: Bearer private-token", kwargs["input"])
             self.assertNotIn("--location", command)
-            seconds = 900 if len(asset.content)>4_000_000 else 300
-            self.assertEqual(command[command.index("--max-time") + 1], str(seconds))
-            self.assertEqual(kwargs["timeout"], seconds+30)
+            self.assertEqual(command[command.index("--max-time") + 1], str(expected_seconds))
+            self.assertEqual(kwargs["timeout"], expected_seconds+30)
             source = pathlib.Path(command[command.index("--form") + 1].split(";", 1)[0][6:])
             self.assertEqual(source.read_bytes(), asset.content)
             pathlib.Path(command[command.index("--output") + 1]).write_text('{"name":"firmware.zip"}')
@@ -275,9 +283,13 @@ class MirrorTests(unittest.TestCase):
         with patch.object(mirror.shutil, "which", return_value="curl"), patch.object(mirror.subprocess, "run", side_effect=upload) as run:
             self.assertEqual(api.request("/upload", "POST", attachment=asset), {"name":"firmware.zip"})
             self.assertEqual(run.call_count, 1)
+            expected_seconds = 900
             asset = mirror.Asset("firmware.zip", b"x"*4_000_001)
             self.assertEqual(api.request("/upload", "POST", attachment=asset), {"name":"firmware.zip"})
             self.assertEqual(run.call_count, 2)
+            asset = mirror.Asset("firmware.zip", bytes(24 * 1024 * 1024))
+            expected_seconds = 2168
+            self.assertEqual(api.request("/upload", "POST", attachment=asset), {"name":"firmware.zip"})
         failure = subprocess.CompletedProcess([], 28, "000", "private-token and server details")
         with patch.object(mirror.shutil, "which", return_value="curl"), patch.object(mirror.subprocess, "run", return_value=failure) as run:
             with self.assertRaisesRegex(ValueError, "check remote attachments") as caught:
