@@ -9,7 +9,7 @@
 - 状态栏字号可按 1 px 在 12–36 px 之间调整，距屏幕边沿可按 2 px 在 0–200 px 之间调整。底栏内容与字号集中在「状态栏设置」。
 - 锁屏壁纸和阅读遮罩可分别开启随机轮播，每次锁屏重新选图，原有固定选择作为备用。
 
-已有 PicoNano 设备可以选择保留数据升级包。首次安装可使用完整包。诊断固件上的 TXT 保存与跨页引号、EPUB 预览和锁屏轮播结果见[真机测试报告](READING_DEVICE_TEST_REPORT.md)。
+已有 PicoNano 设备可以选择保留数据升级包。首次安装可使用完整包。诊断固件上的 TXT 保存与跨页引号、EPUB 预览和锁屏轮播结果见[真机测试报告](https://github.com/windssea/pico_nano/blob/6dd3621dc0c972a0b723a7707ffdcba75fa237e4/docs/READING_DEVICE_TEST_REPORT.md)。
 
 ## 1.1.9（2026-11-27）
 

@@ -1,0 +1,2 @@
+89031010e2d415b4250df3e490cebccdef7fddd469202bc33bb28c8138fd31ff  PicoNano-6dd3621-upgrade.zip
+baedab1ab5c56d00c570248250593879bb850c41e8cfe3610cd43a7d6ddb58c9  PicoNano-web-installer-6dd3621.zip
