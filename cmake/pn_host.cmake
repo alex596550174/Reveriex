@@ -76,6 +76,7 @@ add_library(pn_core STATIC ${ui_font_c} ${reading_font_c} ${harmony_font_c} ${ar
     ${PN_ROOT}/components/pn_library/pn_cover.c
     ${PN_ROOT}/components/pn_library/pn_opening_view.c
     ${PN_ROOT}/components/pn_personalization/pn_paper.c
+    ${PN_ROOT}/components/pn_personalization/pn_style_fonts.c
     ${PN_ROOT}/components/pn_personalization/pn_background_gallery.c
     ${PN_ROOT}/components/pn_personalization/pn_wallpaper.c
     ${PN_ROOT}/components/pn_personalization/pn_bookmark_lock.c
@@ -84,6 +85,7 @@ add_library(pn_core STATIC ${ui_font_c} ${reading_font_c} ${harmony_font_c} ${ar
     ${PN_ROOT}/components/pn_personalization/pn_font_manage.c
     ${PN_ROOT}/components/pn_personalization/pn_status_bar_ui.c
     ${PN_ROOT}/components/pn_personalization/pn_settings_ui.c
+    ${PN_ROOT}/components/pn_personalization/pn_typeset_panel.c
     ${PN_ROOT}/components/pn_library/pn_sudoku.c
     ${PN_ROOT}/components/pn_library/pn_sudoku_ui.c
     ${PN_ROOT}/components/pn_library/pn_sokoban.c

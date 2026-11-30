@@ -18,7 +18,8 @@
 #define PN_SBAR_UI_POS_BOTTOM 19 ///< 布局：底部单栏 / Layout: single bottom bar
 #define PN_SBAR_UI_POS_OFF 20 ///< 布局：关闭状态栏 / Layout: status bar off
 #define PN_SBAR_UI_POS_DUAL 21 ///< 布局：自定义上下双栏 / Layout: custom dual bars
-#define PN_SBAR_UI_FONT_BASE 22 ///< 22..23：字号（小/中）/ 22..23: font size (small/medium)
+#define PN_SBAR_UI_FONT_DEC 22 ///< 字号减 1px / Decrease font size by 1 px
+#define PN_SBAR_UI_FONT_INC 23 ///< 字号加 1px / Increase font size by 1 px
 #define PN_SBAR_UI_PROG_BASE 24 ///< 24..26：进度条（全书/本章/关闭）/ 24..26: progress bar (book/chapter/off)
 #define PN_SBAR_UI_MARGIN_DEC 27 ///< 距离屏幕间距减 2px / Decrease edge margin by 2 px
 #define PN_SBAR_UI_MARGIN_INC 28 ///< 距离屏幕间距加 2px / Increase edge margin by 2 px

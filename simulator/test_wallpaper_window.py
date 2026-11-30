@@ -75,4 +75,26 @@ with tempfile.TemporaryDirectory() as folder:
         assert f'wallpaper_ui command={command} status=0 screen={screen} active=1' in out,out
     latest=max((p.read_bytes() for p in store.glob('lock.*')),key=lambda b:int.from_bytes(b[12:20],'little'))
     assert latest[6]==0 and latest[10]==0 and zlib.crc32(latest[:-4])==int.from_bytes(latest[-4:],'little')
+    # 开关跨进程保留。两类素材分开轮播，坏图可跳过，锁屏不改记录。 / Toggles survive restart, the two categories rotate independently, and a bad source leaves settings untouched.
+    wallpapers=root/'rotation'/'wallpapers';wallpapers.mkdir(parents=True)
+    masks=wallpapers.with_name('masks');masks.mkdir()
+    for directory,values in ((wallpapers,(34,68)),(masks,(136,187))):
+        for i,value in enumerate(values):
+            (directory/f'{i}.png').write_bytes(png(240,400,value))
+        (directory/'bad.png').write_bytes(b'invalid PNG')
+    rotation_opts=('--wallpaper-dir',str(wallpapers),'--wallpaper-store',str(store))
+    out=run('wallpaper,tap:500:320,tap:330:240,tap:500:320,back,quit',*rotation_opts)
+    assert out.count('wallpaper_ui command=24 status=0 screen=0 active=1')==2,out
+    before_rotation={p.name:p.read_bytes() for p in store.iterdir() if p.is_file()}
+    captures=root/'rotation-frames';captures.mkdir()
+    out=run('lock,enter,lock,enter,tap:100:500,lock,enter,lock,enter,back,quit',*rotation_opts,frames=captures)
+    assert out.count('lock_preview status=0 mode=1 cached=0')==2 and out.count('lock_preview status=0 mode=4 cached=0')==2,out
+    pages=[p.read_bytes().split(b'255\n',1)[1] for p in sorted(captures.glob('frame-*.pgm'))]
+    values=[page[120*684+10] for page in pages]
+    assert {34,68,136,187}.issubset(values),(values,out)
+    assert {p.name:p.read_bytes() for p in store.iterdir() if p.is_file()}==before_rotation
+    for directory in (wallpapers,masks):
+        for i in range(2):(directory/f'{i}.png').unlink()
+    out=run('tap:100:500,lock,enter,back,quit',*rotation_opts)
+    assert 'lock_preview status=0 mode=0 cached=0' in out,out
 print('wallpaper window: default/custom choices, preview, mask reading/locking, missing-source fallback, cancel and option validation passed')

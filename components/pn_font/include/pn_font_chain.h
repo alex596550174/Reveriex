@@ -27,6 +27,15 @@ void pn_font_chain_suspend(pn_font_chain_t *);
 void pn_font_chain_clear(pn_font_chain_t *);
 /// 与主字号同步，选择与度量同一字形；错误不改输出。/ Match primary size and select/measure the same glyph, preserving output on error.
 pn_status_t pn_font_chain_choose(pn_font_chain_t *,uint32_t,pn_font_choice_t *);
+enum {
+    PN_FONT_FACE_BODY=0, ///< 优先正文字体 / Prefer the body face
+    PN_FONT_FACE_FALLBACK=1, ///< 优先设置中的备用字体 / Prefer the configured fallback face
+    PN_FONT_FACE_CJK=2 ///< 优先内置中文字体 / Prefer the resident CJK face
+};
+/// 按段落字体优先级选择字形，保持原缺字和错误传播规则。/ Choose a glyph with a per-run face preference, preserving fallback and error propagation.
+pn_status_t pn_font_chain_choose_face(pn_font_chain_t *,unsigned face,uint32_t,pn_font_choice_t *);
+/// 绘制同一优先级选出的字形。/ Paint the glyph selected by the same face preference.
+pn_status_t pn_font_chain_draw_face(pn_font_chain_t *,unsigned face,pn_frame_t *,uint32_t,int32_t,int,bool slant,bool prepared);
 /// 分页器字宽回调，全链缺字才返回EMPTY。/ Layout advance callback; EMPTY only when the entire chain lacks the glyph.
 pn_status_t pn_font_chain_advance(void *,uint32_t,int32_t *);
 /// 各有效字体最大垂直尺寸，供TXT行框使用。/ Maximum vertical metrics across valid fonts for TXT line boxes.

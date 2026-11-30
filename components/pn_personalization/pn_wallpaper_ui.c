@@ -35,6 +35,7 @@ typedef struct {
     pn_wallpaper_transform_t prepared;char prepared_path[PN_WALLPAPER_PATH_MAX];
     uint64_t prepared_size;int64_t prepared_mtime;
     pn_lock_mode_t chosen;
+    uint8_t rotation; ///< 已保存的壁纸及遮罩轮播开关 / Persisted wallpaper and mask rotation flags
     uint8_t thumbs[IMAGE_ROWS][THUMB_BYTES];bool thumb_valid[IMAGE_ROWS];size_t thumb_next;
     pn_image_job_t thumb_job;pn_text_file_t thumb_file;pn_text_source_t thumb_source;pn_pool_t thumb_pool;
     pn_media_lease_t thumb_lease;bool thumb_held;uint64_t thumb_offset;
@@ -42,6 +43,7 @@ typedef struct {
     char message[96];
 } ui_t;
 static const char *mode_name(const pn_lock_selection_t *s){return s->mode==PN_LOCK_BOOKMARK?"书签锁屏":s->mode==PN_LOCK_MASK?"透明遮罩":s->mode==PN_LOCK_CUSTOM?"全屏壁纸":"系统默认";}
+static uint8_t rotation_flag(const ui_t *u){return u->chosen==PN_LOCK_MASK?PN_WALLPAPER_ROTATE_MASK:PN_WALLPAPER_ROTATE_WALL;}
 // 分步任务独占源租约；任何导航先关闭，避免占用后续应用/传输。/ Incremental jobs own their source lease; navigation closes it before apply/transfer.
 static void thumbnail_close(ui_t *u){
     pn_image_job_close(&u->thumb_job);(void)pn_text_file_close(&u->thumb_file);
@@ -106,6 +108,7 @@ static void reload_saved(ui_t *u){
     pn_lock_selection_t s={0},ms={0};
     pn_status_t status=pn_wallpaper_load(&u->store,&lease,&s,NULL);
     pn_status_t mstatus=u->has_mask_store?pn_wallpaper_load(&u->mask_store,&lease,&ms,NULL):PN_EMPTY;
+    (void)pn_wallpaper_rotation_load(&u->store,&lease,&u->rotation);
     (void)pn_media_release(u->store.media,&lease);
     bool legacy_mask=false;
     if(status==PN_OK){
@@ -195,17 +198,22 @@ static pn_status_t draw(ui_t *u,pn_wallpaper_screen_t screen){
     if(screen==PN_WUI_LIST){
         s=pn_w_header(&u->font,&u->canvas,"< 返回","锁屏壁纸",NULL);
         if(s==PN_OK){
-            if(!u->saved_known)snprintf(line,sizeof line,"当前：系统默认（内部记录不可用）");
-            else if(u->saved_mask_known && u->saved_mask.mode==PN_LOCK_MASK)snprintf(line,sizeof line,"壁纸：%s · 阅读遮罩：已开启",mode_name(&u->saved));
-            else snprintf(line,sizeof line,"当前：%s",mode_name(&u->saved));
+            const char *wall=u->rotation&PN_WALLPAPER_ROTATE_WALL?"随机轮播":u->saved_known?mode_name(&u->saved):"系统默认";
+            const char *mask=u->rotation&PN_WALLPAPER_ROTATE_MASK?"随机轮播":u->saved_mask_known && u->saved_mask.mode==PN_LOCK_MASK?"已开启":"已关闭";
+            snprintf(line,sizeof line,"壁纸：%s · 阅读遮罩：%s",wall,mask);
             s=line_text(u,line,28,168,PN_ALIGN_LEFT);
         }
         const char *names[]={"壁纸","遮罩","书签"};
         for(int i=0;i<3 && s==PN_OK;i++)s=sized_button(u,names[i],32+i*212,MODE_BUTTON_Y,196,80,u->chosen==(i==0?PN_LOCK_CUSTOM:i==1?PN_LOCK_MASK:PN_LOCK_BOOKMARK)?PN_W_SELECTED:0u);
-        if(s==PN_OK)s=sized_button(u,u->chosen==PN_LOCK_MASK?"关闭阅读遮罩":"重置为系统默认",32,294,620,56,0u);
         bool images=u->chosen!=PN_LOCK_BOOKMARK;
+        bool rotating=images && (u->rotation&rotation_flag(u));
+        const char *reset=u->chosen==PN_LOCK_MASK?(rotating?"清除备用遮罩":"关闭阅读遮罩"):(rotating?"重置备用壁纸":"重置为系统默认");
+        if(s==PN_OK)s=sized_button(u,reset,32,294,images?300:620,56,0u);
+        if(s==PN_OK && images)s=sized_button(u,rotating?"随机轮播：开":"随机轮播：关",352,294,300,56,rotating?PN_W_SELECTED:0u);
         const char *sec_title=u->chosen==PN_LOCK_MASK?(u->page.count?(u->thumb_next<u->page.count && u->thumb_next<IMAGE_ROWS?"选择阅读遮罩 · 预览准备中":"选择阅读遮罩"):"暂无遮罩图，请传至「阅读遮罩」目录"):(u->page.count?(u->thumb_next<u->page.count && u->thumb_next<IMAGE_ROWS?"选择锁屏壁纸 · 预览准备中":"选择锁屏壁纸"):"暂无壁纸图，请传至「锁屏壁纸」目录");
-        if(s==PN_OK)s=pn_w_section(&u->font,&u->canvas,images?sec_title:"书签自动使用本地阅读数据，无需选择图片",IMAGE_SECTION_Y);
+        if(rotating && u->page.count)sec_title=u->chosen==PN_LOCK_MASK?"每次阅读锁屏换图 · 点图选择备用遮罩":"每次锁屏换图 · 点图选择备用壁纸";
+        const char *bookmark_note=u->rotation&PN_WALLPAPER_ROTATE_WALL?"壁纸轮播开启时，书签作为备用锁屏":"书签自动使用本地阅读数据，无需选择图片";
+        if(s==PN_OK)s=pn_w_section(&u->font,&u->canvas,images?sec_title:bookmark_note,IMAGE_SECTION_Y);
         int saved_px=u->font.pixels;
         for(size_t i=0;images && i<u->page.count && i<IMAGE_ROWS && s==PN_OK;i++){
             int x=32+(int)(i%3)*212,y=IMAGE_ROW_Y+(int)(i/3)*IMAGE_PITCH;
@@ -312,7 +320,9 @@ static pn_status_t apply(pn_wallpaper_ui_t *ui,bool for_mask){
         reload_saved(u);}
     if(source_held)(void)pn_media_release(u->images,&source_lease);
     if(status==PN_OK){ui->screen=PN_WUI_LIST;
-        if(for_mask && record.mode==PN_LOCK_DEFAULT)snprintf(u->message,sizeof u->message,"已关闭阅读遮罩（壁纸保留）");
+        bool rotating=(u->rotation&(for_mask?PN_WALLPAPER_ROTATE_MASK:PN_WALLPAPER_ROTATE_WALL))!=0;
+        if(for_mask && record.mode==PN_LOCK_DEFAULT)snprintf(u->message,sizeof u->message,rotating?"已清除备用遮罩":"已关闭阅读遮罩（壁纸保留）");
+        else if(rotating)snprintf(u->message,sizeof u->message,"已设为备用：%s",mode_name(&record));
         else snprintf(u->message,sizeof u->message,cache_failed?"已应用：%s（缓存稍后重试）":"已应用：%s",mode_name(&record));}
     else snprintf(u->message,sizeof u->message,"应用失败（%d），保留原锁屏",(int)status);
     return status;
@@ -326,6 +336,11 @@ pn_status_t pn_wallpaper_ui_event(pn_wallpaper_ui_t *ui,int command,pn_wallpaper
         u->message[0]=0;
         if(command==PN_WUI_BACK){ui->active=false;return PN_OK;}
         else if(command==PN_WUI_DEFAULT){bool clearing_mask=u->chosen==PN_LOCK_MASK;thumbnail_close(u);begin_preview(u,(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT});status=show_busy(ui,present,ctx,clearing_mask?"正在关闭阅读遮罩":"正在应用锁屏");if(status==PN_OK)status=apply(ui,clearing_mask);ui->last=status;if(status==PN_OK && !clearing_mask)u->chosen=PN_LOCK_CUSTOM;}
+        else if(command==PN_WUI_ROTATION && u->chosen!=PN_LOCK_BOOKMARK){
+            status=u->has_store?pn_wallpaper_rotation_toggle(&u->store,rotation_flag(u),&u->rotation):PN_UNSUPPORTED;
+            if(status!=PN_OK)snprintf(u->message,sizeof u->message,"轮播设置保存失败，请重试");
+            ui->last=status;
+        }
         else if(command==PN_WUI_WALLPAPER || command==PN_WUI_MASK){
             pn_lock_mode_t next_mode=command==PN_WUI_MASK?PN_LOCK_MASK:PN_LOCK_CUSTOM;
             bool switched=u->chosen!=next_mode && *u->mask_dir!=0;
@@ -452,7 +467,10 @@ int pn_wallpaper_ui_hit(const pn_wallpaper_ui_t *ui,int x,int y){
         if(header==1)return PN_WUI_BACK;
         if(x<32 || x>=652)return -1;
         if(y>=MODE_BUTTON_Y && y<MODE_BUTTON_Y+80){int column=(x-32)/212;if((x-32)%212>=196)return -1;return column==0?PN_WUI_WALLPAPER:column==1?PN_WUI_MASK:PN_WUI_BOOKMARK;}
-        if(y>=294 && y<350)return PN_WUI_DEFAULT;
+        if(y>=294 && y<350){
+            if(u->chosen==PN_LOCK_BOOKMARK || x<332)return PN_WUI_DEFAULT;
+            if(x>=352)return PN_WUI_ROTATION;
+        }
         if(u->chosen==PN_LOCK_BOOKMARK)return -1;
         if(y>=IMAGE_ROW_Y && y<IMAGE_ROW_Y+2*IMAGE_PITCH){int column=(x-32)/212,row=(y-IMAGE_ROW_Y)/IMAGE_PITCH,index=row*3+column;
             if((x-32)%212>=196 || (y-IMAGE_ROW_Y)%IMAGE_PITCH>=300)return -1;

@@ -15,6 +15,7 @@ static pn_status_t event(void *ctx,const pn_xhtml_event_t *e){
     const pn_xhtml_length_t *lengths[]={&e->style.width,&e->style.height,&e->style.max_width,&e->style.max_height};
     for(unsigned i=0;i<4;i++){bytes(d,&lengths[i]->value,sizeof lengths[i]->value);bytes(d,&lengths[i]->percent,sizeof lengths[i]->percent);}
     bytes(d,&e->style.align,sizeof e->style.align);bytes(d,&e->style.bold,sizeof e->style.bold);bytes(d,&e->style.italic,sizeof e->style.italic);bytes(d,&e->style.pre,sizeof e->style.pre);bytes(d,&e->style.hidden,sizeof e->style.hidden);bytes(d,&e->style.heading,sizeof e->style.heading);
+    bytes(d,&e->style.quote,sizeof e->style.quote);
     bytes(d,&e->block,sizeof e->block);bytes(d,&e->codepoint,sizeof e->codepoint);
     if(e->value)bytes(d,e->value,strlen(e->value)+1);
     if(e->alt)bytes(d,e->alt,strlen(e->alt)+1);

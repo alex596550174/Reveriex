@@ -39,10 +39,13 @@ static pn_status_t body_xml(sheet_t *sheet,pn_pool_t *pool,const pn_xml_input_t 
     sheet->syntax|=syntax;return status;
 }
 typedef struct {uint32_t rank[11];bool display_hidden,visibility_hidden;} cascade_t;
+#define QUOTED_TEXT_MAX 128u ///< 有界的行内双引号候选 / Bounded inline double-quote candidate
 typedef struct {
     sheet_t *sheet;
     frame_t frames[PN_XML_DEPTH_MAX+1];unsigned depth,bodies;bool root,line_text,pending;
     pn_xhtml_event_t pending_space;pn_xhtml_sink_t sink;void *ctx;const char *base;pn_xhtml_stats_t stats;
+    pn_xhtml_event_t quoted[QUOTED_TEXT_MAX]; ///< 原始事件及定位，只有成对时才标记 / Original events and positions, marked only after pairing
+    unsigned quote_count,quote_depth;bool quote_overflow;
     pn_xhtml_done_t quiet; ///< 仅单调完成的可选消费者省略事件，仍核对全部结构/样式/统计 / Omit events only for monotonic optional completion, retaining all structure/style/stat checks
     struct {char tag[16];size_t rules;pn_xhtml_style_t before,after;bool valid;} style_memo; ///< 无id/class/inline的同基样式精确复用 / Exact same-base style reuse without id/class/inline declarations
 } parser_t;
@@ -53,7 +56,36 @@ static const char *attr(const char *const *attrs,const char *name){
 static pn_xhtml_position_t position(frame_t *f,pn_xhtml_position_kind_t kind){
     return (pn_xhtml_position_t){.element=f->element,.offset=kind==PN_XHTML_ELEMENT?0:f->offset,.run=kind==PN_XHTML_ELEMENT?0:f->run,.kind=kind};
 }
-static pn_status_t send(parser_t *p,pn_xhtml_event_t *event){pn_status_t cancelled=pn_cancel_checkpoint();return cancelled!=PN_OK?cancelled:p->quiet && p->quiet(p->ctx)?PN_OK:p->sink?p->sink(p->ctx,event):PN_OK;}
+static pn_status_t send_direct(parser_t *p,pn_xhtml_event_t *event){pn_status_t cancelled=pn_cancel_checkpoint();return cancelled!=PN_OK?cancelled:p->quiet && p->quiet(p->ctx)?PN_OK:p->sink?p->sink(p->ctx,event):PN_OK;}
+static pn_status_t finish_quote(parser_t *p,bool matched){
+    for(unsigned i=0;i<p->quote_count;i++){
+        if(matched)p->quoted[i].style.quote=true;
+        pn_status_t s=send_direct(p,&p->quoted[i]);if(s!=PN_OK)return s;
+    }
+    p->quote_count=0;return PN_OK;
+}
+static pn_status_t send(parser_t *p,pn_xhtml_event_t *event){
+    // 非文本事件保序；仅跨没有结构事件的行内标记配对。/ Keep structural events in order and pair across event-free inline markup only.
+    if(event->kind!=PN_XHTML_TEXT || event->style.pre){
+        if(p->quote_depth){pn_status_t s=finish_quote(p,false);if(s!=PN_OK)return s;p->quote_depth=0;p->quote_overflow=false;}
+        return send_direct(p,event);
+    }
+    if(!p->quote_depth){
+        if(event->codepoint==0x201c)p->quote_depth=1;
+        return send_direct(p,event);
+    }
+    if(event->codepoint==0x201c)p->quote_depth++;
+    else if(event->codepoint==0x201d && --p->quote_depth==0){
+        pn_status_t s=finish_quote(p,!p->quote_overflow);if(s!=PN_OK)return s;
+        p->quote_overflow=false;return send_direct(p,event);
+    }
+    if(p->quote_count==QUOTED_TEXT_MAX){
+        pn_status_t s=finish_quote(p,false);if(s!=PN_OK)return s;p->quote_overflow=true;
+    }
+    if(p->quote_overflow)return send_direct(p,event);
+    p->quoted[p->quote_count++]=*event;
+    return PN_OK;
+}
 static pn_status_t flush_space(parser_t *p){
     if(!p->pending)return PN_OK;
     p->pending=false;p->stats.text_codepoints++;return send(p,&p->pending_space);
@@ -291,6 +323,7 @@ static pn_status_t start(void *ctx,const char *name,const char *const *attrs){
     if(html_name(name,"script") || html_name(name,"style") || html_name(name,"template") || attr(attrs,"hidden") || (html && is_popup_note_block(local,attrs)))f->style.hidden=true;
     if(!strcmp(local,"b") || !strcmp(local,"strong"))f->style.bold=true;
     if(!strcmp(local,"i") || !strcmp(local,"em"))f->style.italic=true;
+    if(!strcmp(local,"q") || !strcmp(local,"blockquote"))f->style.quote=true;
     if(!strcmp(local,"pre"))f->style.pre=true;
     if(!strcmp(local,"sup"))f->style.sup=true;
     f->block=block(local);
@@ -374,13 +407,14 @@ static pn_status_t text(void *ctx,const char *value,size_t n){
     return PN_OK;
 }
 static pn_status_t end(void *ctx,const char *name){
-    (void)name;parser_t *p=ctx;frame_t *f=&p->frames[p->depth];
+    parser_t *p=ctx;frame_t *f=&p->frames[p->depth];
     if(f->link){
         pn_xhtml_event_t event={.kind=PN_XHTML_LINK_CLOSE,.position=position(f,PN_XHTML_ELEMENT),.style=f->style};
         pn_status_t status=send(p,&event);if(status!=PN_OK)return status;
     }
     if(f->body && !f->style.hidden && !f->foreign && f->block!=PN_XHTML_NO_BLOCK){p->pending=false;p->line_text=false;
         pn_xhtml_event_t event={.kind=PN_XHTML_BLOCK_CLOSE,.position=position(f,PN_XHTML_ELEMENT),.style=f->style,.block=f->block};pn_status_t status=send(p,&event);if(status!=PN_OK)return status;}
+    if(html_name(name,"body") && p->quote_depth){pn_status_t status=finish_quote(p,false);if(status!=PN_OK)return status;}
     if(p->depth){p->depth--;p->frames[p->depth].boundary=true;}
     return PN_OK;
 }

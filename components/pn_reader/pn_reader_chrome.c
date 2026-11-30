@@ -146,8 +146,8 @@ pn_status_t pn_reader_custom_bar_render(pn_font_t *ui,pn_font_t *fallback,pn_fra
         }
         return PN_OK;
     }
-    int fpx=cfg.font_size?22:18;
-    int text_h=cfg.font_size?36:30;
+    int fpx=cfg.font_px;
+    int text_h=pn_status_bar_text_height(fpx);
     int prog_h=(cfg.progress_bar!=PN_SBAR_PROG_OFF)?6:0;
     int original=ui->pixels;
     pn_status_t s=PN_OK;

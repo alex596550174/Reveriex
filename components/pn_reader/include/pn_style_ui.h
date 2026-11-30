@@ -10,6 +10,7 @@
 #include "pn_reader_app.h"
 #include "pn_epub_app.h"
 #include "pn_background_gallery.h"
+#include "pn_style_fonts.h"
 #define PN_SUI_PREVIEW 1
 #define PN_SUI_APPLY 2
 #define PN_SUI_CANCEL 3
@@ -43,12 +44,17 @@
 #define PN_SUI_MARGINS_GLOBAL 55 ///< 边距子页恢复全局边距与上下栏参数 / Restore global margins and bar visibility in margins sub-page
 #define PN_SUI_CHAPTER_GLOBAL 56 ///< 章节子页恢复全局章节标题与页脚参数 / Restore global chapter heading and footer fields in chapter sub-page
 #define PN_SUI_BG_GLOBAL 57 ///< 阅读背景页恢复全局阅读背景 / Restore global reading background in background picker
+#define PN_SUI_GUIDE 59 ///< 从排版草稿进入阅读线 / Open the reading guide from the typesetting draft
+#define PN_SUI_QUOTE 58 ///< 打开引号格式设置 / Open quotation formatting
 #define PN_SUI_MARGIN_ADJ 112 ///< 112..127：8项四周边距减/加（0..3正文上下左右，4..7背景上下左右）/ 112..127: dec/inc for 8 margin controls (0..3 body TBLR, 4..7 paper TBLR)
 #define PN_SUI_CHAPTER_ADJ 128 ///< 128..143：8项阅读线与章节/页脚减加 / 128..143: dec/inc for 8 guide/chapter/footer controls
 #define PN_SUI_GUIDE_STYLE 144 ///< 144..147：半屏阅读线样式（关闭/虚线/点线/实线）/ 144..147: live half-sheet style (off/dash/dot/solid)
 #define PN_SUI_GUIDE_ADJ 150 ///< 150..161：半屏阅读线微调（粗细/深浅/长度/间隔/偏移/跟随）/ 150..161: live half-sheet steppers (thick/shade/dash/gap/offset/follow)
 #define PN_SUI_MARGIN_STEP 162 ///< 162..164：边距步进倍率（×1=4px / ×5=20px / ×10=40px）/ 162..164: margin step multiplier (x1 / x5 / x10)
 #define PN_SUI_SBAR_ACTION 170 ///< 170..200：可视化状态栏设置页动作（170 + PN_SBAR_UI_*）/ 170..200: visual status-bar UI actions (170 + PN_SBAR_UI_*)
+#define PN_SUI_STYLE_FONT 226 ///< 选择标题或引号字体 / Pick a title or quote font
+#define PN_SUI_FONT_PICK 260 ///< 字体选择页命令 / Font picker commands
+#define PN_SUI_TYPE_ADJ 210 ///< 210..225：章节与引号新控件减加 / 210..225: chapter and quote control steppers
 typedef struct {
     pn_epub_app_t *epub; ///< 可选EPUB会话，与reader互斥 / Optional EPUB session, exclusive with reader
     pn_reader_app_t *reader; ///< 借用会话 / Borrowed session
@@ -60,6 +66,10 @@ typedef struct {
     bool margins_from_bg; ///< 从阅读背景页进入边距页，返回时回阅读背景 / Entered margins from the background picker, so Back returns there
     uint8_t margin_step_mult; ///< 边距步进倍率（0/1=×1即4px，5=×5即20px，10=×10即40px）/ Margin step multiplier (1=4px, 5=20px, 10=40px)
     bool chapter_page; ///< 正显示“阅读线与章节”详调页，仅修改草稿 / Reading-guide and chapter sub-page is showing, modifying the draft only
+    bool quote_page; ///< 引号格式页 / Quotation formatting page
+    bool font_picking; ///< 正在选择标题或引号字体 / Choosing a title or quote font
+    pn_style_font_picker_t font_picker; ///< 已安装字体选择器 / Installed font picker
+    bool guide_from_panel; ///< 完成阅读线后返回排版草稿 / Return to the typesetting draft after editing guides
     bool guide_sheet; ///< 正显示半屏实时阅读线微调卡 / Live half-screen reading-line micro-editor is showing
     bool guide_restored_global; ///< 半屏阅读线内刚载入全局参数，保存时若整份草稿与全局一致则清除单书覆盖 / Global reading line loaded in sheet; if full draft matches global on Save, clear per-book override
     bool status_bar_page; ///< 正显示共享可视化状态栏设置页 / Shared visual status-bar settings sub-page is showing
@@ -84,6 +94,8 @@ int pn_style_ui_hit(const pn_style_ui_t *ui,int x,int y);
 /// 离书/锁屏清暂存界面，配置提交仍由reader负责。
 /// Clear temporary UI when leaving/locking; reader still owns configuration commits.
 void pn_style_ui_close(pn_style_ui_t *ui);
+/// 绑定已安装字体目录及其配置根路径。/ Bind the installed font directory and its settings root.
+void pn_style_ui_set_font_catalog(pn_style_ui_t *,pn_pool_t *,pn_media_t *,const char *,pn_media_t *,const char *);
 /// owner无输入空闲时推进缩略图，绘制不读文件。/ Advance thumbnails during owner input idle; rendering never reads files.
 pn_status_t pn_style_ui_tick(pn_style_ui_t *,pn_reader_present_fn,void *);
 

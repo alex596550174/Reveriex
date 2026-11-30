@@ -241,6 +241,19 @@ pn_status_t pn_catalog_font_page(pn_media_t *m,const pn_media_lease_t *l,const c
 pn_status_t pn_catalog_font_page_before(pn_media_t *m,const pn_media_lease_t *l,const char *d,const char *a,pn_catalog_page_t *p){return scan(m,l,d,a,p,true,1,0,NULL,0);}
 pn_status_t pn_catalog_image_page(pn_media_t *m,const pn_media_lease_t *l,const char *d,const char *a,pn_catalog_page_t *p){return scan(m,l,d,a,p,false,2,0,NULL,0);}
 pn_status_t pn_catalog_image_page_before(pn_media_t *m,const pn_media_lease_t *l,const char *d,const char *a,pn_catalog_page_t *p){return scan(m,l,d,a,p,true,2,0,NULL,0);}
+
+typedef struct {pn_catalog_image_visit_fn visit;void *ctx;} image_visit_t;
+static void visit_image(const walked_file_t *file,void *ctx){
+    image_visit_t *visitor=ctx;
+    visitor->visit(visitor->ctx,file->path);
+}
+pn_status_t pn_catalog_visit_images(pn_media_t *media,const pn_media_lease_t *lease,const char *dir,pn_catalog_image_visit_fn visit,void *ctx){
+    if(!media || !lease || lease->access==PN_MEDIA_USB || !dir || !*dir || !visit)return PN_INVALID;
+    pn_status_t status=pn_media_validate(media,lease);
+    if(status!=PN_OK)return status;
+    image_visit_t visitor={.visit=visit,.ctx=ctx};
+    return walk_catalog(media,lease,dir,2,NULL,visit_image,&visitor);
+}
 pn_status_t pn_catalog_page_from(pn_media_t *m,const pn_media_lease_t *l,const char *d,char letter,pn_catalog_page_t *p){
     if(letter=='#')return scan(m,l,d,"",p,false,0,0,NULL,0);
     if(letter<'a' || letter>'z')return PN_INVALID;

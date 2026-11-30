@@ -29,6 +29,13 @@ int main(void){
     const char *mixed="<html xmlns='http://www.w3.org/1999/xhtml'><body><p>A<span><b>B</b></span>C</p></body></html>";
     assert(run(&pool,mixed,NULL,&page,40)==PN_OK && page.count==3 && nodes[2].position.element<nodes[1].position.element);
     begin=nodes[2].position;assert(run(&pool,mixed,&begin,&page,40)==PN_OK && page.count==1 && nodes[0].codepoint=='C');
+    const char *quoted="<html xmlns='http://www.w3.org/1999/xhtml'><body><p>“A<em>B</em>C”D</p><p>“E</p><p><q>F</q></p><blockquote><p>G</p></blockquote></body></html>";
+    assert(run(&pool,quoted,NULL,&page,240)==PN_OK && page.count==10);
+    assert(!nodes[0].style.quote && nodes[1].style.quote && nodes[2].style.quote && nodes[2].style.italic && nodes[3].style.quote);
+    assert(!nodes[4].style.quote && !nodes[5].style.quote && !nodes[6].style.quote && !nodes[7].style.quote);
+    assert(nodes[8].style.quote && nodes[9].style.quote);
+    begin=nodes[2].position;
+    assert(run(&pool,quoted,&begin,&page,40)==PN_OK && nodes[0].codepoint=='B' && nodes[0].style.quote);
     assert(run(&pool,"<html xmlns='http://www.w3.org/1999/xhtml'><body><img src='a.png'/></body></html>",NULL,&page,40)==PN_UNSUPPORTED && !page.valid && !page.count);
     input_t input_data={"<html xmlns='http://www.w3.org/1999/xhtml'><body><p>A<img src='a.png'/>B</p></body></html>",0};pn_xml_input_t input={&input_data,read_input};uint8_t salt[16]={1};pn_layout_t layout={.width=50,.height=40,.line_height=20,.ascent=12};pn_epub_measure_t measures={NULL,glyph,image};pn_epub_page_image_t images[2];page.images=images;page.image_capacity=2;
     assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&layout,&measures,&page)==PN_OK && page.count==3 && page.image_count==1 && nodes[0].baseline==30 && nodes[2].baseline==30);

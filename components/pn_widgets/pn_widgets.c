@@ -60,13 +60,14 @@ static pn_status_t decode(pn_font_t *font,const char *s,uint32_t *cp,int32_t *ad
     }
     *count=n;return status==PN_EMPTY || n==MAX_CHARS?PN_OK:status;
 }
+static bool preview_slant;
 static pn_status_t draw_styled(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32_t x_64,int baseline){
     // 管理界面文字对齐到整像素（delta=0），在墨水屏上笔画更利落且普通/加粗/居中全部命中同一份位图缓存。
     // Snap UI text to integer pixels (delta=0) for crisper e-ink edges and full bitmap-cache reuse across normal/bold/centered strings.
     int32_t snapped=(x_64>=0)?((x_64+32)&~63):(-(((-x_64)+32)&~63));
     uint8_t saved=font->ink;font->ink=text_ink;
-    pn_status_t status=pn_font_draw(font,frame,cp,snapped,baseline,PN_FONT_GRAY);
-    if(status==PN_OK && text_bold)status=pn_font_draw(font,frame,cp,snapped+BOLD_SHIFT,baseline,PN_FONT_GRAY);
+    pn_status_t status=preview_slant?pn_font_draw_slanted(font,frame,cp,snapped,baseline,PN_FONT_GRAY,false):pn_font_draw(font,frame,cp,snapped,baseline,PN_FONT_GRAY);
+    if(status==PN_OK && text_bold)status=preview_slant?pn_font_draw_slanted(font,frame,cp,snapped+BOLD_SHIFT,baseline,PN_FONT_GRAY,false):pn_font_draw(font,frame,cp,snapped+BOLD_SHIFT,baseline,PN_FONT_GRAY);
     font->ink=saved;return status;
 }
 static pn_status_t glyph(pn_font_t *font,pn_frame_t *frame,uint32_t cp,uint8_t source,int32_t x_64,int baseline){
@@ -171,6 +172,11 @@ pn_status_t pn_w_text_ex(pn_font_t *font,pn_frame_t *frame,const char *utf8,int 
     uint8_t ink_saved=text_ink;bool bold_saved=text_bold;text_ink=ink>15?15:ink;text_bold=bold;
     pn_status_t status=pn_w_text(font,frame,utf8,x,baseline,max_width,align);
     text_ink=ink_saved;text_bold=bold_saved;return status;
+}
+pn_status_t pn_w_text_slant_ex(pn_font_t *font,pn_frame_t *frame,const char *utf8,int x,int baseline,int max_width,pn_align_t align,uint8_t ink,bool bold,bool italic){
+    bool saved=preview_slant;preview_slant=italic;
+    pn_status_t status=pn_w_text_ex(font,frame,utf8,x,baseline,max_width,align,ink,bold);
+    preview_slant=saved;return status;
 }
 pn_status_t pn_w_text_lines_ex(pn_font_t *font,pn_frame_t *frame,const char *utf8,int x,int baseline,int width,unsigned max_lines,int pitch,uint8_t ink,bool bold){
     uint8_t ink_saved=text_ink;bool bold_saved=text_bold;text_ink=ink>15?15:ink;text_bold=bold;

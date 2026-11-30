@@ -75,19 +75,25 @@ typedef enum {
 } pn_sbar_prog_t;
 
 #define PN_SBAR_SLOTS 5u ///< 状态栏单行可配置格子数 / Configurable slots per status bar
-#define PN_SBAR_MARGIN_MAX 24u ///< 状态栏距离屏幕边沿最大像素 / Max edge margin in pixels
+#define PN_SBAR_MARGIN_MAX 200u ///< 状态栏距屏幕边沿最大像素 / Maximum status bar edge spacing in pixels
+#define PN_SBAR_FONT_MIN 12u ///< 状态栏最小字号（像素）/ Minimum status bar font size in pixels
+#define PN_SBAR_FONT_MAX 36u ///< 状态栏最大字号（像素）/ Maximum status bar font size in pixels
+#define PN_SBAR_FONT_DEFAULT 22u ///< 状态栏默认字号（像素）/ Default status bar font size in pixels
 #define PN_RETURN_BAR_HEIGHT 56 ///< 无底栏时底部「返回跳转前位置」独立保留高度 / Reserved bottom height for return strip when no bottom bar exists
 /// 全局阅读状态栏配置（所有书共用，独立 A/B 日志 status_bar.{a,b}）。
 /// Global reading status bar configuration (all books, separate A/B journal status_bar.{a,b}).
 typedef struct {
     uint8_t enabled; ///< 0默认经典双栏，1用户自定义配置 / 0 default classic dual bars, 1 user customized
     uint8_t position; ///< pn_sbar_pos_t: 0上方、1下方、2关闭、3双栏 / Top, bottom, off, or dual
-    uint8_t font_size; ///< 0小(20px)、1中(24px) / 0 small (20px), 1 medium (24px)
+    uint8_t font_px; ///< 状态栏字号，单位像素 / Status bar font size in pixels
     uint8_t progress_bar; ///< pn_sbar_prog_t: 0全书、1本章、2关闭 / Book, chapter, or off
-    uint8_t margin_px; ///< 距离屏幕边沿间距 0..24px（偶数，默认8）/ Edge spacing 0..24 even px (default 8)
+    uint8_t margin_px; ///< 距离屏幕边沿间距 0..200px（偶数，默认8）/ Edge spacing 0..200 even px (default 8)
     uint8_t slots[PN_SBAR_SLOTS]; ///< 顶栏（或单栏）5格插槽内容（pn_sbar_slot_t）/ Top (or single) bar 5 slots
     uint8_t bottom_slots[PN_SBAR_SLOTS]; ///< 双栏模式下底栏5格插槽内容（pn_sbar_slot_t）/ Bottom bar 5 slots in dual mode
 } pn_status_bar_prefs_t;
+
+/// 自定义状态栏文字行高，保留原小、中字号的行高。/ Custom status bar text height, preserving the old small and medium heights.
+static inline int pn_status_bar_text_height(int font_px){return font_px+(font_px<22?12:14);}
 
 /// 默认状态栏配置（enabled=0 默认经典双栏，position=DUAL，顶栏 [时间, 空, 空, 空, 电量]，底栏 [章节, 空, 空, 空, 进度]）。
 /// Default status bar config (enabled=0 classic dual bars, position=DUAL, top [Time,,,Battery], bottom [Chapter,,,Progress]).

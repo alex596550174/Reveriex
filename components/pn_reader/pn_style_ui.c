@@ -9,6 +9,8 @@
 #define _POSIX_C_SOURCE 200809L
 #include "pn_brand.h"
 #include "pn_style_ui.h"
+#include "pn_typeset_panel.h"
+#include "pn_settings_ui.h"
 #include "pn_builtin_art.h"
 #include "pn_reader_chrome.h"
 #include "pn_status_bar_ui.h"
@@ -32,58 +34,16 @@ static pn_status_t draw_scope_pill(pn_font_t *font,pn_frame_t *frame,int x,int y
     if(s==PN_OK)s=pn_w_text_ex(font,frame,independent?"本书独立":"跟随全局",x,y+h-8,w,PN_ALIGN_CENTER,independent?PN_UI_PAPER:PN_UI_INK,true);
     pn_status_t r=pn_font_size(font,orig);return s==PN_OK?r:s;
 }
-/* 双列草稿面板：全部十二项（含背景）六行两列保留在一页；点上方段落预览查看整页。
- * Two-column draft panel: all twelve fields including backgrounds stay on one page in six rows; tap the paragraph preview for the full page. */
-#define PREVIEW_Y 136
-#define PREVIEW_H 160
-#define MODE_BASE 330
-#define PRESET_Y 342
-#define PRESET_H 60
-#define FONT_ROW_Y 410
-#define STEP_Y0 498
-#define STEP_PITCH 96
-#define CELL_H 86 ///< 单格高度 / Cell height
 #define CELL_W 300
 #define CELL_PITCH 320
 #define APPLY_Y 1112
 #define APPLY_H 88
-// 按用途分组：间距两行、缩进/字距、字重/清晰度、背景与独立章节标题入口（阅读线已收口至阅读工具栏半屏微调，避免重复）。
-// Grouped by purpose: spacing, indent/tracking, weight/sharpness, paper & dedicated chapter-title entry (reading line lives in toolbar live editor).
-static const unsigned main_fields[10]={0,1,2,5,3,4,9,10,11,6};
-static const char *const names[PN_SUI_FIELDS]={"字号","行距","段距","首行缩进","字间距","边距","章节标题","上下位置","阅读线深浅","字重","清晰度","背景","书内图片"};
+/// 共享面板的八个步进项对应的单书字段。/ Book field IDs for the eight shared steppers.
+static const unsigned panel_fields[]={0,1,2,5,3,4,9,10};
 typedef struct {unsigned pixels,line,gap,indent,margin;} preset_t;
 static const preset_t presets[3]={{PN_STYLE_DEFAULT_PIXELS,145,40,2,32},{36,125,20,2,24},{56,160,40,2,32}};
-static const char *const preset_names[3]={"舒适","紧凑","大字"};
 static unsigned field_value(const pn_style_t *s,unsigned i){switch(i){case 0:return s->pixels;case 1:return s->line_percent;case 2:return s->gap_percent;case 3:return s->indent_em;case 4:return (unsigned)((int)s->tracking_percent+20);case 5:return s->margin;case 6:return s->reading_line;case 8:return s->reading_line_shade;case 9:return (unsigned)(s->weight+1);case 10:return s->clarity;case 11:return s->background;case 12:return s->hide_images;default:return (unsigned)(s->reading_line_offset+8);}}
 static void field_set(pn_style_t *s,unsigned i,unsigned v){switch(i){case 0:s->pixels=(uint16_t)v;break;case 1:s->line_percent=(uint16_t)v;break;case 2:s->gap_percent=(uint16_t)v;break;case 3:s->indent_em=(uint16_t)v;break;case 4:s->tracking_percent=(int16_t)((int)v-20);break;case 5:s->margin=(uint16_t)v;break;case 6:s->reading_line=(uint16_t)v;break;case 8:s->reading_line_shade=(uint16_t)v;break;case 9:s->weight=(int16_t)((int)v-1);break;case 10:s->clarity=(uint16_t)v;break;case 11:s->background=(uint16_t)v;memset(s->background_name,0,sizeof s->background_name);memset(&s->background_identity,0,sizeof s->background_identity);break;case 12:s->hide_images=(uint16_t)v;break;default:s->reading_line_offset=(int16_t)((int)v-8);break;}}
-static void field_text(const pn_style_t *s,unsigned i,char *out,size_t cap){
-    unsigned v=field_value(s,i);
-    if(i==1 || i==2)snprintf(out,cap,"%u.%02u",v/100,v%100);
-    else if(i==3)snprintf(out,cap,"%u 字",v);
-    else if(i==4)snprintf(out,cap,"%d%%",(int)s->tracking_percent);
-    else if(i==5){
-        if(s->margin_top || s->margin_bottom || s->margin_right_delta || s->margin<16 || s->margin>80)snprintf(out,cap,"自定义");
-        else snprintf(out,cap,v<=20?"窄":v<=32?"中":"宽");
-    }
-    else if(i==6){
-        static const char *const caligns[4]={"","左对齐","居中","右对齐"};
-        if(!s->chapter_scale_percent && !s->chapter_align && !s->chapter_bold && !s->chapter_gap)snprintf(out,cap,"默认");
-        else if(s->chapter_scale_percent && s->chapter_align)snprintf(out,cap,"%u%%·%s",(unsigned)s->chapter_scale_percent,caligns[s->chapter_align<4?s->chapter_align:0]);
-        else if(s->chapter_scale_percent)snprintf(out,cap,"%u%%%s",(unsigned)s->chapter_scale_percent,s->chapter_bold?"·加粗":"");
-        else if(s->chapter_align)snprintf(out,cap,"%s%s",caligns[s->chapter_align<4?s->chapter_align:0],s->chapter_bold?"·加粗":"");
-        else snprintf(out,cap,"%s",s->chapter_bold?"加粗":"自定义");
-    }
-    else if(i==7)snprintf(out,cap,"%+d px",s->reading_line_offset);
-    else if(i==8){static const char *const shades[4]={"浅","中","深","黑"};snprintf(out,cap,"%s",shades[v<4?v:0]);}
-    else if(i==9){static const char *const weights[5]={"细","标准","稍粗","粗","特粗"};snprintf(out,cap,"%s",weights[v<5?v:1]);}
-    else if(i==10){static const char *const levels[4]={"标准","清晰","锐利","黑白"};snprintf(out,cap,"%s",levels[v<4?v:0]);}
-    else if(i==11)snprintf(out,cap,"%s",v==PN_READING_BACKGROUND_EXTERNAL?"自定义":pn_reading_background_name(v));
-    else snprintf(out,cap,"%u",v);
-}
-static int selected_preset(const pn_style_t *s){
-    for(int i=0;i<3;i++)if(s->pixels==presets[i].pixels && s->line_percent==presets[i].line && s->gap_percent==presets[i].gap && s->indent_em==presets[i].indent && s->margin==presets[i].margin)return i;
-    return -1;
-}
 static pn_font_t *body_font(const pn_style_ui_t *u){
     pn_font_t *font=u->epub?pn_epub_app_body_font(u->epub):u->reader?pn_reader_app_body_font(u->reader):NULL;
     return font && font->impl?font:NULL;
@@ -110,94 +70,26 @@ static void font_name(pn_style_ui_t *u,char *out,size_t cap){
         memmove(out+lead,out,n);memcpy(out,prefix,lead);out[lead+n]=0;
     }
 }
-/* 每项占半行，标签在上、浅雾左右步进按键与居中数值在下，触控边界清晰不重叠。
- * Each field uses half a row with label on top and fog left/right stepper pads flanking the value for clear touch boundaries. */
-static pn_status_t stepper(pn_font_t *font,pn_frame_t *frame,const pn_style_t *draft,unsigned field,int x,int y,bool selected){
-    char value[40];field_text(draft,field,value,sizeof value);
-    pn_w_round_stroke(frame,x,y,CELL_W,CELL_H,12,selected?2.0f:1.5f,selected?PN_UI_INK:9);
-    pn_status_t s=pn_font_size(font,21);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,names[field],x+12,y+24,CELL_W-24,PN_ALIGN_LEFT,5,false);
-    if(s==PN_OK && field==5)s=pn_w_text_ex(font,frame,"详调 >",x+12,y+24,CELL_W-24,PN_ALIGN_RIGHT,4,true);
-    bool choice=field==5 || field==8 || field==9 || field==10;
-    if(field==11 || field==6){pn_w_icon(frame,PN_ICON_CHEVRON,x+CELL_W-38,y+46,24,6);if(s==PN_OK)s=pn_font_size(font,26);if(s==PN_OK)s=pn_w_text_ex(font,frame,value,x+12,y+69,CELL_W-60,PN_ALIGN_LEFT,PN_UI_INK,true);return s;}
-    pn_w_round_fill(frame,x+8,y+36,64,42,8,PN_UI_SURFACE);pn_w_round_stroke(frame,x+8,y+36,64,42,8,1.0f,11);
-    pn_w_round_fill(frame,x+CELL_W-72,y+36,64,42,8,PN_UI_SURFACE);pn_w_round_stroke(frame,x+CELL_W-72,y+36,64,42,8,1.0f,11);
-    pn_w_icon(frame,choice?PN_ICON_BACK:PN_ICON_MINUS,x+29,y+46,22,PN_UI_INK);
-    pn_w_icon(frame,choice?PN_ICON_CHEVRON:PN_ICON_PLUS,x+CELL_W-51,y+46,22,PN_UI_INK);
-    if(s==PN_OK)s=pn_font_size(font,26);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,value,x+74,y+66,CELL_W-148,PN_ALIGN_CENTER,PN_UI_INK,true);
-    return s;
-}
-/* 用草稿的字号/行距/缩进/字距试排一段，让数值变化立刻可见；正文字体不可用时用UI字体。
- * Typeset a sample paragraph with the draft's size, spacing, indent and tracking so changes are visible at once; the UI font is used when the body font is unavailable. */
-static pn_status_t sample(pn_style_ui_t *u,pn_font_t *ui,pn_frame_t *frame){
-    pn_w_round_stroke(frame,32,PREVIEW_Y,620,PREVIEW_H,PN_UI_RADIUS,2.0f,8);
-    pn_status_t s=pn_font_size(ui,26);
-    if(s==PN_OK)s=pn_w_text(ui,frame,"当前段落预览",52,PREVIEW_Y+40,170,PN_ALIGN_LEFT);
-    if(s==PN_OK)s=draw_scope_pill(ui,frame,226,PREVIEW_Y+14,116,30,!style_is_inherited(u));
-    if(s==PN_OK){s=pn_font_size(ui,24);if(s==PN_OK)s=pn_w_text(ui,frame,"轻点查看整页",356,PREVIEW_Y+39,276,PN_ALIGN_RIGHT);}
-    pn_font_t *body=body_font(u);pn_font_t *face=body?body:ui;int saved=face->pixels,saved_weight=pn_font_weight_level(face),saved_clarity=pn_font_clarity_level(face);
-    int pixels=(int)u->draft.pixels;if(pixels>56)pixels=56;
-    if(s==PN_OK)s=pn_font_size(face,pixels);
-    // 预览按草稿字重画，结束后恢复正文原字重。/ Preview with the draft weight, then restore the body's original weight.
-    if(s==PN_OK && face==body)s=pn_font_weight(face,u->draft.weight);
-    if(s==PN_OK && face==body)s=pn_font_clarity(face,u->draft.clarity);
-    int pitch=pixels*(int)u->draft.line_percent/100;
-    unsigned room=(unsigned)((PREVIEW_H-60)/pitch);if(room<1)room=1;if(room>4)room=4;
-    unsigned lines=0;
-    if(s==PN_OK)s=pn_w_text_flow(face,frame,"字与字之间，留出恰好的距离。让阅读回到舒适，把时间留给文字。",52,PREVIEW_Y+60+pixels,556,room,pitch,pixels*(int)u->draft.indent_em,pixels*64*(int)u->draft.tracking_percent/100,&lines);
-    if(s==PN_OK && u->draft.reading_line){int ascent,descent;s=pn_font_vertical(face,&ascent,&descent);
-        if(s==PN_OK){pn_frame_t preview={frame->pixels+(PREVIEW_Y+60)*frame->stride+26,556,PREVIEW_H-72,frame->stride};int gap=pitch-ascent-descent;if(gap<0)gap=0;
-            bool follow=u->draft.reading_line_follow!=0;int thick=pn_style_guide_thickness(&u->draft);
-            for(unsigned i=0;i<lines;i++){
-                int gx0=(follow && i==0)?(pixels*(int)u->draft.indent_em):0;
-                int gx1=(follow && i+1==lines && lines>1)?350:556;
-                int gy=pixels+(int)i*pitch+descent+(follow?(pixels>=36?pixels/12:3):gap/2)+u->draft.reading_line_offset;
-                pn_reader_guide_row_custom(&preview,u->draft.reading_line,u->draft.reading_line_shade,gx0,gx1,gy,thick,u->draft.reading_line_dash,u->draft.reading_line_gap,pixels,follow);
-            }}}
-    pn_status_t restored=pn_font_size(face,saved);
-    if(restored==PN_OK)restored=pn_font_weight(face,saved_weight);
-    if(restored==PN_OK)restored=pn_font_clarity(face,saved_clarity);
-    return s==PN_OK?restored:s;
-}
 static pn_status_t paint_main(pn_style_ui_t *u,pn_font_t *font,pn_frame_t *frame){
-    pn_status_t s=sample(u,font,frame);int chosen=selected_preset(&u->draft);
-    if(s==PN_OK)s=pn_font_size(font,24);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,"排版模式",32,MODE_BASE,300,PN_ALIGN_LEFT,PN_UI_MUTED,true);
-    if(s==PN_OK && chosen<0)s=pn_w_text_ex(font,frame,"自定义",352,MODE_BASE,300,PN_ALIGN_RIGHT,PN_UI_INK,true);
-    if(s==PN_OK)s=pn_w_segments(font,frame,preset_names,NULL,3,chosen,PRESET_Y,PRESET_H);
     char name[PN_FONT_NAME_MAX+8];font_name(u,name,sizeof name);
-    if(s==PN_OK)s=pn_font_size(font,28);
-    if(s==PN_OK)s=pn_w_text(font,frame,"字体",32,FONT_ROW_Y+44,140,PN_ALIGN_LEFT);
-    pn_w_set_fallback(body_font(u));
-    if(s==PN_OK)s=pn_font_size(font,26);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,pn_brand_label(name),176,FONT_ROW_Y+44,420,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
-    pn_w_set_fallback(NULL);pn_w_icon(frame,PN_ICON_CHEVRON,624,FONT_ROW_Y+21,28,PN_UI_INK);
-    pn_frame_rect(frame,32,FONT_ROW_Y+72,620,1,PN_UI_SELECT);
-    for(unsigned i=0;i<10 && s==PN_OK;i++)s=stepper(font,frame,&u->draft,main_fields[i],32+(int)(i%2)*CELL_PITCH,STEP_Y0+(int)(i/2)*STEP_PITCH,u->selected==main_fields[i]);
-    // 图片与去上下栏开关并排置于底行，均只改草稿；与应用/取消及键盘字段共用同一状态。
-    // Image and bar-hiding toggles share the bottom row, modifying only the draft alongside apply/cancel and keyboard state.
-    pn_w_round_stroke(frame,32,1028,CELL_W,72,10,u->selected==12?2:1,u->selected==12?PN_UI_INK:8);
-    if(s==PN_OK)s=pn_font_size(font,24);
-    if(s==PN_OK)s=pn_w_text(font,frame,"书内图片",44,1057,170,PN_ALIGN_LEFT);
-    if(s==PN_OK)s=pn_w_text(font,frame,u->draft.hide_images?"不显示":"显示",44,1070,CELL_W-24,PN_ALIGN_RIGHT);
-    if(s==PN_OK)s=pn_font_size(font,18);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,"关闭后保留占位",44,1084,180,PN_ALIGN_LEFT,PN_UI_MUTED,false);
-    pn_status_bar_prefs_t sb=pn_status_bar_active();
-    bool sb_inh=status_bar_is_inherited(u);
-    const char *sb_mode=!sb.enabled?"双栏":sb.position==PN_SBAR_POS_TOP?"顶栏":sb.position==PN_SBAR_POS_BOTTOM?"底栏":sb.position==PN_SBAR_POS_OFF?"关闭":"双栏";
-    char sb_val[32];
-    if(u->draft.hide_bars)snprintf(sb_val,sizeof sb_val,"本书隐藏");
-    else snprintf(sb_val,sizeof sb_val,"%s·%s",sb_inh?"全局":"独立",sb_mode);
-    pn_w_round_stroke(frame,352,1028,CELL_W,72,10,sb_inh?1:2,sb_inh?8:PN_UI_INK);
-    pn_w_icon(frame,PN_ICON_CHEVRON,352+CELL_W-34,1052,22,6);
-    if(s==PN_OK)s=pn_font_size(font,24);
-    if(s==PN_OK)s=pn_w_text(font,frame,"状态栏设置",364,1057,140,PN_ALIGN_LEFT);
-    if(s==PN_OK)s=pn_font_size(font,20);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,sb_val,492,1057,124,PN_ALIGN_RIGHT,PN_UI_INK,true);
-    if(s==PN_OK)s=pn_font_size(font,18);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,u->draft.hide_bars?"本书隐藏上下栏 · 点此定制":sb_inh?"跟随全局 · 点此可单独定制":"本书独立 · 点此可恢复全局",364,1084,250,PN_ALIGN_LEFT,PN_UI_MUTED,false);
-    return s;
+    pn_status_bar_prefs_t bars=pn_status_bar_active();
+    const char *position=!bars.enabled || bars.position==PN_SBAR_POS_DUAL?"双栏":
+        bars.position==PN_SBAR_POS_TOP?"顶栏":bars.position==PN_SBAR_POS_BOTTOM?"底栏":"关闭";
+    char bar_summary[32];
+    snprintf(bar_summary,sizeof bar_summary,"%s·%s",status_bar_is_inherited(u)?"全局":"独立",position);
+    int focus=-1;
+    for(unsigned i=0;i<sizeof panel_fields/sizeof panel_fields[0];i++){
+        if(panel_fields[i]==u->selected)focus=PN_SETUI_GSTYLE_ADJ+(int)i*2;
+    }
+    if(u->selected==11)focus=PN_SETUI_GSTYLE_BG;
+    if(u->selected==12)focus=PN_SETUI_GSTYLE_IMAGES;
+    if(u->selected>=6 && u->selected<=8)focus=PN_SETUI_GSTYLE_GUIDE;
+    pn_typeset_panel_t panel={
+        .book_scope=style_is_inherited(u)?"本书预览 · 跟随全局":"本书预览 · 本书独立",
+        .body=body_font(u),.font_label=pn_brand_label(name),.bar_summary=bar_summary,
+        .notice=u->notice,.selected_command=focus
+    };
+    return pn_typeset_panel_draw(font,frame,&u->draft,&panel);
 }
 #define MCELL_H 108
 #define MBTN_W 96
@@ -309,13 +201,40 @@ static pn_status_t chapter_stepper(pn_font_t *font,pn_frame_t *frame,const char 
     if(s==PN_OK)s=pn_w_text_ex(font,frame,value,lx+82,by+41,rx-(lx+82),PN_ALIGN_CENTER,PN_UI_INK,true);
     return s;
 }
+static pn_status_t paint_quote(pn_style_ui_t *u,pn_font_t *font,pn_frame_t *frame){
+    const pn_style_t *s=&u->draft;
+    pn_status_t status=pn_w_header(font,frame,"< 返回","引号格式",NULL);
+    if(status==PN_OK)status=pn_font_size(font,26);
+    if(status==PN_OK)status=pn_w_text_ex(font,frame,"恢复默认",480,100,172,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
+    pn_w_round_stroke(frame,32,134,620,178,14,1.5f,9);
+    if(status==PN_OK)status=pn_font_size(font,26);
+    if(status==PN_OK)status=pn_w_text_ex(font,frame,"窗边传来一句轻声问候。",56,194,568,PN_ALIGN_LEFT,PN_UI_INK,false);
+    bool enabled=(s->quote_flags&PN_STYLE_QUOTE_ENABLED)!=0;
+    int px=enabled && s->quote_scale_percent?(26*s->quote_scale_percent+50)/100:26;
+    if(status==PN_OK)status=pn_font_size(font,px);
+    if(status==PN_OK)status=pn_w_text_slant_ex(font,frame,"“今天也读几页吧。”",56,260,568,PN_ALIGN_LEFT,PN_UI_INK,
+        enabled && (s->quote_flags&PN_STYLE_QUOTE_BOLD),enabled && (s->quote_flags&PN_STYLE_QUOTE_ITALIC));
+    char value[24];
+    if(s->quote_scale_percent)snprintf(value,sizeof value,"%u%%",(unsigned)s->quote_scale_percent);
+    else snprintf(value,sizeof value,"跟随正文");
+    if(status==PN_OK)status=chapter_stepper(font,frame,"引号格式",enabled?"开启":"关闭",true,32,356);
+    if(status==PN_OK)status=chapter_stepper(font,frame,"相对字号",value,false,352,356);
+    if(status==PN_OK)status=chapter_stepper(font,frame,"加粗",s->quote_flags&PN_STYLE_QUOTE_BOLD?"开启":"关闭",true,32,482);
+    if(status==PN_OK)status=chapter_stepper(font,frame,"斜体",s->quote_flags&PN_STYLE_QUOTE_ITALIC?"开启":"关闭",true,352,482);
+    if(status==PN_OK)status=pn_style_font_entry(font,frame,"引号字体",u->font_picker.labels[1],32,608);
+    if(status==PN_OK){status=pn_font_size(font,24);if(status==PN_OK)status=pn_w_text_lines_ex(font,frame,"适用于段内配对的中文双引号及 EPUB 标注的引用。",32,792,620,2,34,5,false);}
+    if(status==PN_OK)status=pn_w_button(font,frame,"恢复全局引号格式",352,968,300,64,0);
+    if(status==PN_OK && u->notice)status=pn_w_text_ex(font,frame,u->notice,32,1086,620,PN_ALIGN_CENTER,PN_UI_INK,false);
+    if(status==PN_OK)status=pn_w_button(font,frame,"整页预览",32,APPLY_Y,300,APPLY_H,0);
+    if(status==PN_OK)status=pn_w_button(font,frame,"应用到本书",352,APPLY_Y,300,APPLY_H,PN_W_SELECTED);
+    return status;
+}
 static pn_status_t paint_chapter(pn_style_ui_t *u,pn_font_t *font,pn_frame_t *frame){
     static const char *const aligns[4]={"跟随原文","左对齐","居中","右对齐"};
     static const char *const gaps[4]={"默认","紧凑","宽松","宽敞"};
-    static const char *const footers[4]={"默认","章节名","书名","隐藏"};
     pn_status_t s=pn_w_header(font,frame,"< 返回","章节标题",NULL);
     if(s==PN_OK){s=pn_font_size(font,26);if(s==PN_OK)s=pn_w_text_ex(font,frame,"恢复默认",480,100,172,PN_ALIGN_RIGHT,PN_UI_MUTED,false);}
-    // 顶部实时效果预览卡（章节标题 + 正文示例 + 迷你页脚）。/ Top live preview card (chapter heading + body sample + mini footer).
+    // 顶部实时效果预览卡（章节标题和正文示例）。/ Live preview card for the chapter title and body sample.
     const int px=32,py=134,pw=620,ph=168;
     pn_w_round_fill(frame,px,py,pw,ph,14,PN_UI_PAPER);
     pn_w_round_stroke(frame,px,py,pw,ph,14,1.5f,9);
@@ -324,19 +243,17 @@ static pn_status_t paint_chapter(pn_style_ui_t *u,pn_font_t *font,pn_frame_t *fr
     int cpx=(bpx*cscale+50)/100;if(cpx<22)cpx=22;if(cpx>40)cpx=40;
     pn_align_t calign=u->draft.chapter_align==2?PN_ALIGN_CENTER:u->draft.chapter_align==3?PN_ALIGN_RIGHT:PN_ALIGN_LEFT;
     if(s==PN_OK)s=pn_font_size(font,cpx);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,"第一章 拾起阅读",px+20,py+18+cpx,pw-40,calign,PN_UI_INK,u->draft.chapter_bold!=0);
+    if(u->draft.chapter_rail){
+        pn_frame_rect(frame,px+20,py+14,3,2*cpx+8,3);
+        if(s==PN_OK)s=pn_w_text_slant_ex(font,frame,"第一章",px+38,py+12+cpx,pw-58,calign,PN_UI_INK,u->draft.chapter_bold,u->draft.chapter_italic);
+    }
+    if(s==PN_OK)s=pn_w_text_slant_ex(font,frame,u->draft.chapter_rail?"拾起阅读":"第一章 拾起阅读",px+(u->draft.chapter_rail?38:20),
+        py+18+cpx*(u->draft.chapter_rail?2:1),pw-(u->draft.chapter_rail?58:40),calign,PN_UI_INK,u->draft.chapter_bold,u->draft.chapter_italic);
     int body_y=py+26+cpx+(u->draft.chapter_gap==1?16:u->draft.chapter_gap==2?30:u->draft.chapter_gap==3?36:24);
     if(body_y>py+114)body_y=py+114;
     if(s==PN_OK)s=pn_font_size(font,bpx);
     const char *sample_line="    字与字之间，留出恰好的距离。";
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,sample_line,px+20,body_y,pw-40,PN_ALIGN_LEFT,PN_UI_INK,false);
-    pn_frame_rect(frame,px+20,py+ph-34,pw-40,1,11);
-    int fpx=pn_style_footer_pixels(&u->draft)*3/4;if(fpx<16)fpx=16;if(fpx>24)fpx=24;
-    if(s==PN_OK)s=pn_font_size(font,fpx);
-    const char *fl=u->draft.footer_title_mode==1?"第一章 拾起阅读":u->draft.footer_title_mode==2?"示例书名":u->draft.footer_title_mode==3?"":"第 1/12 节";
-    if(s==PN_OK && *fl)s=pn_w_text_ex(font,frame,fl,px+20,py+ph-10,pw-120,PN_ALIGN_LEFT,5,false);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,"42%",px+pw-96,py+ph-10,76,PN_ALIGN_RIGHT,5,false);
-
+    if(s==PN_OK && !u->draft.chapter_rail)s=pn_w_text_ex(font,frame,sample_line,px+20,body_y,pw-40,PN_ALIGN_LEFT,PN_UI_INK,false);
     char val[32];
     if(s==PN_OK)s=pn_w_group(font,frame,"章节标题",340);
     if(u->draft.chapter_scale_percent)snprintf(val,sizeof val,"%u%%",(unsigned)u->draft.chapter_scale_percent);
@@ -345,21 +262,18 @@ static pn_status_t paint_chapter(pn_style_ui_t *u,pn_font_t *font,pn_frame_t *fr
     if(s==PN_OK)s=chapter_stepper(font,frame,"章节对齐",aligns[u->draft.chapter_align<4?u->draft.chapter_align:0],true,352,356);
     if(s==PN_OK)s=chapter_stepper(font,frame,"章节加粗",u->draft.chapter_bold?"加粗":"跟随正文",true,32,482);
     if(s==PN_OK)s=chapter_stepper(font,frame,"章节段距",gaps[u->draft.chapter_gap<4?u->draft.chapter_gap:0],true,352,482);
-    if(s==PN_OK)s=pn_w_group(font,frame,"经典页脚样式",622);
-    if(s==PN_OK)s=chapter_stepper(font,frame,"页脚名称",footers[u->draft.footer_title_mode<4?u->draft.footer_title_mode:0],true,32,638);
-    if(u->draft.footer_font_pixels)snprintf(val,sizeof val,"%u px",(unsigned)u->draft.footer_font_pixels);
-    else snprintf(val,sizeof val,"默认 26");
-    if(s==PN_OK)s=chapter_stepper(font,frame,"页脚字号",val,false,352,638);
-    if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_lines_ex(font,frame,"支持 EPUB 标题与 TXT 独立章节行（第X章等）。阅读线请直接从阅读工具栏「阅读线」半屏实时微调。",32,796,620,2,32,PN_UI_MUTED,false);}
+    if(s==PN_OK)s=chapter_stepper(font,frame,"标题样式",u->draft.chapter_rail?"左竖线":"原书样式",true,32,608);
+    if(s==PN_OK)s=pn_style_font_entry(font,frame,"标题字体",u->font_picker.labels[0],352,608);
+    if(s==PN_OK)s=chapter_stepper(font,frame,"标题斜体",u->draft.chapter_italic?"开启":"关闭",true,32,728);
     {
         bool indep=!style_is_inherited(u);
-        pn_w_round_fill(frame,32,864,620,72,12,PN_UI_SURFACE);
-        pn_w_round_stroke(frame,32,864,620,72,12,1.5f,indep?PN_UI_INK:10);
-        if(s==PN_OK)s=draw_scope_pill(font,frame,48,885,116,30,indep);
-        if(s==PN_OK){s=pn_font_size(font,21);if(s==PN_OK)s=pn_w_text_ex(font,frame,indep?"当前为本书独立排版":"当前跟随全局排版",176,907,256,PN_ALIGN_LEFT,PN_UI_INK,false);}
-        pn_w_round_fill(frame,446,876,190,48,10,PN_UI_PAPER);
-        pn_w_round_stroke(frame,446,876,190,48,10,1.5f,PN_UI_INK);
-        if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,"恢复全局章节",446,908,190,PN_ALIGN_CENTER,PN_UI_INK,true);}
+        pn_w_round_fill(frame,32,968,620,72,12,PN_UI_SURFACE);
+        pn_w_round_stroke(frame,32,968,620,72,12,1.5f,indep?PN_UI_INK:10);
+        if(s==PN_OK)s=draw_scope_pill(font,frame,48,989,116,30,indep);
+        if(s==PN_OK){s=pn_font_size(font,21);if(s==PN_OK)s=pn_w_text_ex(font,frame,indep?"当前为本书独立排版":"当前跟随全局排版",176,1011,256,PN_ALIGN_LEFT,PN_UI_INK,false);}
+        pn_w_round_fill(frame,446,980,190,48,10,PN_UI_PAPER);
+        pn_w_round_stroke(frame,446,980,190,48,10,1.5f,PN_UI_INK);
+        if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,"恢复全局章节",446,1012,190,PN_ALIGN_CENTER,PN_UI_INK,true);}
     }
     if(s==PN_OK && u->notice){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_text_ex(font,frame,u->notice,32,APPLY_Y-14,620,PN_ALIGN_CENTER,PN_UI_INK,true);}
     if(s==PN_OK)s=pn_font_size(font,30);
@@ -403,11 +317,11 @@ pn_status_t pn_style_ui_render(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_
         pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;
     }
     if(u->margins){pn_status_t s=paint_margins(u,font,frame);pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;}
-    if(u->chapter_page){pn_status_t s=paint_chapter(u,font,frame);pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;}
+    if(u->font_picking || u->chapter_page || u->quote_page){
+        pn_status_t s=u->font_picking?pn_style_font_picker_render(&u->font_picker,&u->draft,u->quote_page,font,frame,u->notice):
+            u->quote_page?paint_quote(u,font,frame):paint_chapter(u,font,frame);pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;}
     if(u->backgrounds){pn_status_t s=paint_backgrounds(u,font,frame);pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;}
-    pn_status_t s=pn_w_header(font,frame,"< 返回","排版设置",NULL);
-    if(s==PN_OK && !u->more){s=pn_font_size(font,26);if(s==PN_OK)s=pn_w_text_ex(font,frame,"恢复默认",480,100,172,PN_ALIGN_RIGHT,PN_UI_MUTED,false);}
-    if(s==PN_OK)s=paint_main(u,font,frame);
+    pn_status_t s=paint_main(u,font,frame);
     // 底部：左侧“恢复全局排版 / 已跟随全局”（清除本书特配）、右侧深色主按钮“应用到本书”（x=300仍命中应用以兼容既有测试）。
     // Bottom bar: left "Restore Global / Following Global" (clear book override), right primary "Apply to Book" (x=300 stays inside Apply).
     bool st_inh=style_is_inherited(u);
@@ -415,7 +329,6 @@ pn_status_t pn_style_ui_render(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_
     if(s==PN_OK)s=pn_w_button(font,frame,st_inh?"已跟随全局":"恢复全局排版",PN_UI_MARGIN,APPLY_Y,244,APPLY_H,st_inh?PN_W_DISABLED:0u);
     if(s==PN_OK)s=pn_font_size(font,30);
     if(s==PN_OK)s=pn_w_button(font,frame,"应用到本书",292,APPLY_Y,360,APPLY_H,PN_W_SELECTED);
-    if(s==PN_OK && u->notice){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_text_ex(font,frame,u->notice,PN_UI_MARGIN,APPLY_Y-14,620,PN_ALIGN_CENTER,PN_UI_INK,true);}
     pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;
 }
 /* 半屏实时阅读线微调卡（参考图7）：上半屏实时渲染当前书页正文，下半屏 y=616..1216 叠画控制卡。
@@ -451,17 +364,17 @@ static pn_status_t paint_guide_sheet(void *ctx,pn_font_t *font,pn_font_t *metada
     bool indep=!style_is_inherited(u);
     pn_w_icon(frame,PN_ICON_BACK,32,GSHEET_Y+24,28,PN_UI_INK);
     pn_status_t s=pn_font_size(font,24);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,"取消",62,GSHEET_Y+47,82,PN_ALIGN_LEFT,PN_UI_MUTED,false);
+    if(s==PN_OK)s=pn_w_text_ex(font,frame,u->guide_from_panel?"返回":"取消",62,GSHEET_Y+47,82,PN_ALIGN_LEFT,PN_UI_MUTED,false);
     if(s==PN_OK)s=pn_font_size(font,26);
     if(s==PN_OK)s=pn_w_text_ex(font,frame,"阅读线微调",148,GSHEET_Y+36,264,PN_ALIGN_CENTER,PN_UI_INK,true);
     if(s==PN_OK)s=pn_font_size(font,18);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,indep?"当前：本书独立排版":"当前：跟随全局 · 保存转为本书独立",136,GSHEET_Y+64,288,PN_ALIGN_CENTER,indep?PN_UI_INK:PN_UI_MUTED,indep);
+    if(s==PN_OK)s=pn_w_text_ex(font,frame,u->guide_from_panel?"本书排版草稿":indep?"当前：本书独立排版":"当前：跟随全局 · 保存转为本书独立",136,GSHEET_Y+64,288,PN_ALIGN_CENTER,indep?PN_UI_INK:PN_UI_MUTED,indep);
     pn_w_round_stroke(frame,426,GSHEET_Y+16,110,48,12,1.5f,PN_UI_INK);
     if(s==PN_OK)s=pn_font_size(font,23);
     if(s==PN_OK)s=pn_w_text_ex(font,frame,"用全局",426,GSHEET_Y+48,110,PN_ALIGN_CENTER,PN_UI_INK,false);
     pn_w_round_fill(frame,548,GSHEET_Y+16,104,48,12,PN_UI_INK);
     if(s==PN_OK)s=pn_font_size(font,26);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,"保存",548,GSHEET_Y+49,104,PN_ALIGN_CENTER,PN_UI_PAPER,true);
+    if(s==PN_OK)s=pn_w_text_ex(font,frame,u->guide_from_panel?"完成":"保存",548,GSHEET_Y+49,104,PN_ALIGN_CENTER,PN_UI_PAPER,true);
     pn_frame_rect(frame,32,GSHEET_Y+76,620,1,12);
     // 第一行：四档样式卡（关闭/实线/虚线/点线），带实时线条图例。/ Row 1: 4 style pills (Off/Solid/Dashed/Dotted) with inline line previews.
     static const unsigned style_vals[4]={0,3,1,2};
@@ -496,7 +409,7 @@ static pn_status_t paint_guide_sheet(void *ctx,pn_font_t *font,pn_font_t *metada
     if(s==PN_OK)s=guide_stepper(font,frame,"上下偏移",val,false,off,32,GSHEET_ROW0_Y+GSHEET_ROW_PITCH*2);
     if(s==PN_OK)s=guide_stepper(font,frame,"对齐范围",u->draft.reading_line_follow?"跟随字体":"通栏固定",true,off,352,GSHEET_ROW0_Y+GSHEET_ROW_PITCH*2);
     if(s==PN_OK)s=pn_font_size(font,22);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,u->notice?u->notice:"实时预览上方书页 · 点右上「保存」生效",32,1190,620,PN_ALIGN_CENTER,u->notice?PN_UI_INK:PN_UI_MUTED,u->notice!=NULL);
+    if(s==PN_OK)s=pn_w_text_ex(font,frame,u->notice?u->notice:u->guide_from_panel?"完成后回到排版，点「应用到本书」保存":"实时预览上方书页 · 点右上「保存」生效",32,1190,620,PN_ALIGN_CENTER,u->notice?PN_UI_INK:PN_UI_MUTED,u->notice!=NULL);
     pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;
 }
 static pn_status_t present_guide_sheet(pn_style_ui_t *u,uint64_t now,pn_reader_present_fn present,void *ctx){
@@ -527,6 +440,10 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
     if(command==PN_SUI_RETRY || command==PN_SUI_FORM)return u->guide_sheet?present_guide_sheet(u,now,present,ctx):pn_style_ui_present(u,present,ctx);
     pn_status_t status=PN_OK;u->notice=NULL;
     if(u->guide_sheet){
+        if(u->guide_from_panel && (command==PN_SUI_CANCEL || command==PN_SUI_APPLY)){
+            u->guide_sheet=false;u->guide_from_panel=false;u->guide_restored_global=false;
+            return pn_style_ui_present(u,present,ctx);
+        }
         if(command==PN_SUI_APPLY){
             pn_style_t global;
             bool clear_to_global=u->guide_restored_global && load_global_style(u,&global)==PN_OK && !memcmp(&u->draft,&global,sizeof global);
@@ -547,7 +464,7 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
                 u->draft.reading_line_dash=global.reading_line_dash;
                 u->draft.reading_line_gap=global.reading_line_gap;
                 u->guide_restored_global=true;
-                u->notice="已载入全局阅读线 · 点右上「保存」生效";
+                u->notice=u->guide_from_panel?"已载入全局阅读线":"已载入全局阅读线 · 点右上「保存」生效";
             }else u->notice="无法读取全局阅读线";
             return present_guide_sheet(u,now,present,ctx);
         }
@@ -577,7 +494,7 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
         }
         return PN_EMPTY;
     }
-    if(!u->backgrounds && !u->margins && !u->chapter_page && !u->status_bar_page && (command==PN_SUI_PREVIEW || command==PN_SUI_APPLY || command==PN_SUI_USE_GLOBAL || (command==PN_SUI_CANCEL && (u->did_preview || u->status_bar_changed)))){
+    if(!u->backgrounds && !u->margins && !u->chapter_page && !u->quote_page && !u->status_bar_page && (command==PN_SUI_PREVIEW || command==PN_SUI_APPLY || command==PN_SUI_USE_GLOBAL || (command==PN_SUI_CANCEL && (u->did_preview || u->status_bar_changed)))){
         u->presented=false;status=overlay(u,busy_paint,present,ctx);
         if(status!=PN_OK){(void)pn_style_ui_present(u,present,ctx);return status;}
     }
@@ -615,39 +532,77 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
         }
         return PN_EMPTY;
     }
-    if(u->chapter_page){
-        if(command==PN_SUI_CHAPTER_BACK || command==PN_SUI_CANCEL){u->chapter_page=false;return pn_style_ui_present(u,present,ctx);}
+    if(u->font_picking){
+        int pick=command-PN_SUI_FONT_PICK;
+        if(command==PN_SUI_CANCEL || pick==PN_STYLE_FONT_BACK){
+            pn_style_font_picker_close(&u->font_picker);u->font_picking=false;u->notice=NULL;
+        }else if(pick==PN_STYLE_FONT_PREVIOUS || pick==PN_STYLE_FONT_NEXT){
+            status=pn_style_font_picker_page(&u->font_picker,pick);
+        }else if(pick>=PN_STYLE_FONT_BODY && pick<PN_STYLE_FONT_ROW+6){
+            status=pn_style_font_picker_select(&u->font_picker,&u->draft,u->quote_page,pick);
+            if(status==PN_OK){
+                pn_style_font_picker_labels(&u->font_picker,&u->draft);
+                pn_style_font_picker_close(&u->font_picker);u->font_picking=false;u->notice=NULL;
+            }
+        }else return PN_EMPTY;
+        if(status!=PN_OK)u->notice="无法读取字体，请重试";
+        pn_status_t drawn=pn_style_ui_present(u,present,ctx);return drawn!=PN_OK?drawn:status;
+    }
+    if(u->chapter_page || u->quote_page){
+        if(command==PN_SUI_CHAPTER_BACK || command==PN_SUI_CANCEL){
+            u->quote_page=false;u->chapter_page=false;
+            return pn_style_ui_present(u,present,ctx);
+        }
+        if(command==PN_SUI_STYLE_FONT){
+            u->font_picking=true;u->notice=NULL;
+            status=pn_style_font_picker_page(&u->font_picker,0);
+            if(status!=PN_OK)u->notice="无法读取字体列表";
+            pn_status_t drawn=pn_style_ui_present(u,present,ctx);return drawn!=PN_OK?drawn:status;
+        }
         if(command==PN_SUI_CHAPTER_GLOBAL){
             pn_style_t global;
             if(load_global_style(u,&global)==PN_OK){
+                if(u->quote_page){
+                    u->draft.quote_flags=global.quote_flags;u->draft.quote_face=global.quote_face;u->draft.quote_scale_percent=global.quote_scale_percent;
+                    u->draft.quote_font=global.quote_font;pn_style_font_picker_labels(&u->font_picker,&u->draft);
+                    u->notice="已载入全局引号格式";
+                    return pn_style_ui_present(u,present,ctx);
+                }
                 u->draft.chapter_scale_percent=global.chapter_scale_percent;
                 u->draft.chapter_align=global.chapter_align;
                 u->draft.chapter_bold=global.chapter_bold;
                 u->draft.chapter_gap=global.chapter_gap;
-                u->draft.footer_title_mode=global.footer_title_mode;
-                u->draft.footer_font_pixels=global.footer_font_pixels;
+                u->draft.chapter_rail=global.chapter_rail;u->draft.chapter_italic=global.chapter_italic;u->draft.chapter_face=global.chapter_face;
+                u->draft.chapter_font=global.chapter_font;pn_style_font_picker_labels(&u->font_picker,&u->draft);
                 u->notice="已载入全局章节设置 · 点「应用到本书」生效";
             }else u->notice="无法读取全局设置";
             return pn_style_ui_present(u,present,ctx);
         }
         if(command==PN_SUI_CHAPTER_RESET){
-            u->draft.reading_line_thickness_extra=0;u->draft.reading_line_follow=0;
+            if(u->quote_page){
+                u->draft.quote_flags=0;u->draft.quote_scale_percent=0;u->draft.quote_face=0;u->draft.quote_font=(pn_book_id_t){0};
+                pn_style_font_picker_labels(&u->font_picker,&u->draft);
+                return pn_style_ui_present(u,present,ctx);
+            }
             u->draft.chapter_scale_percent=0;u->draft.chapter_align=0;u->draft.chapter_bold=0;u->draft.chapter_gap=0;
-            u->draft.footer_title_mode=0;u->draft.footer_font_pixels=0;
+            u->draft.chapter_rail=0;u->draft.chapter_italic=0;u->draft.chapter_face=0;
+            u->draft.chapter_font=(pn_book_id_t){0};pn_style_font_picker_labels(&u->font_picker,&u->draft);
             return pn_style_ui_present(u,present,ctx);
         }
-        if(command>=PN_SUI_CHAPTER_ADJ && command<PN_SUI_CHAPTER_ADJ+16){
+        if(command>=PN_SUI_TYPE_ADJ && command<PN_SUI_TYPE_ADJ+16){
+            unsigned item=(unsigned)(command-PN_SUI_TYPE_ADJ);
+            status=pn_style_adjust_type(&u->draft,item/2,(item&1u)!=0);
+            pn_status_t drawn=pn_style_ui_present(u,present,ctx);return drawn!=PN_OK?drawn:status;
+        }
+        if(command>=PN_SUI_CHAPTER_ADJ+4 && command<PN_SUI_CHAPTER_ADJ+12){
             unsigned item=(unsigned)(command-PN_SUI_CHAPTER_ADJ)/2;bool up=((command-PN_SUI_CHAPTER_ADJ)&1)!=0;
             pn_style_t next=u->draft;
             switch(item){
-                case 0:next.reading_line_follow=next.reading_line_follow?0u:1u;break;
-                case 1:{int v=(int)next.reading_line_thickness_extra+(up?1:-1);if(v<0 || v>2)status=PN_EMPTY;else next.reading_line_thickness_extra=(uint8_t)v;break;}
                 case 2:{int cur=next.chapter_scale_percent?(int)next.chapter_scale_percent:125;int v=cur+(up?5:-5);if(v<100 || v>180)status=PN_EMPTY;else next.chapter_scale_percent=(uint8_t)v;break;}
                 case 3:next.chapter_align=(uint8_t)((next.chapter_align+(up?1u:3u))%4u);break;
                 case 4:next.chapter_bold=next.chapter_bold?0u:1u;break;
                 case 5:next.chapter_gap=(uint8_t)((next.chapter_gap+(up?1u:3u))%4u);break;
-                case 6:next.footer_title_mode=(uint8_t)((next.footer_title_mode+(up?1u:3u))%4u);break;
-                default:{int cur=next.footer_font_pixels?(int)next.footer_font_pixels:26;int v=cur+(up?2:-2);if(v<20 || v>30)status=PN_EMPTY;else next.footer_font_pixels=(uint8_t)v;break;}
+                default:return PN_EMPTY;
             }
             if(status==PN_OK && pn_style_validate(&next)==PN_OK)u->draft=next;else status=PN_EMPTY;
             pn_status_t drawn=pn_style_ui_present(u,present,ctx);return drawn!=PN_OK?drawn:status;
@@ -768,7 +723,19 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
         return pn_style_ui_present(u,present,ctx);
     }
     if(command==PN_SUI_MARGINS){u->margins=true;u->margins_from_bg=false;return pn_style_ui_present(u,present,ctx);}
-    if(command==PN_SUI_CHAPTER){u->chapter_page=true;return pn_style_ui_present(u,present,ctx);}
+    if(command==PN_SUI_GUIDE){
+        u->guide_sheet=true;u->guide_from_panel=true;
+        status=present_guide_sheet(u,now,present,ctx);
+        if(!u->presented){
+            u->guide_sheet=false;u->guide_from_panel=false;
+            (void)pn_style_ui_present(u,present,ctx);
+        }
+        return status;
+    }
+    if(command==PN_SUI_CHAPTER || command==PN_SUI_QUOTE){
+        u->chapter_page=command==PN_SUI_CHAPTER;u->quote_page=command==PN_SUI_QUOTE;
+        pn_style_font_picker_labels(&u->font_picker,&u->draft);return pn_style_ui_present(u,present,ctx);
+    }
     if(command==PN_SUI_STATUS_BAR){u->status_bar_page=true;u->sbar_pick_slot=-1;return pn_style_ui_present(u,present,ctx);}
     if(command==PN_SUI_TOGGLE_BARS){
         pn_style_t next=u->draft;next.hide_bars=next.hide_bars?0:1;
@@ -875,18 +842,40 @@ int pn_style_ui_hit(const pn_style_ui_t *u,int x,int y){
         }
         return -1;
     }
-    if(u->chapter_page){
+    if(u->font_picking){
+        int pick=pn_style_font_picker_hit(&u->font_picker,x,y);return pick<0?-1:PN_SUI_FONT_PICK+pick;
+    }
+    if(u->chapter_page || u->quote_page){
         if(y<PN_W_HEADER_H){if(pn_w_header_hit(x,y,false)==1)return PN_SUI_CHAPTER_BACK;return x>=480 && y>=44?PN_SUI_CHAPTER_RESET:-1;}
-        if(y>=868 && y<936 && x>=438 && x<652)return PN_SUI_CHAPTER_GLOBAL;
+        if(y>=968 && y<1040 && x>=(u->quote_page?352:438) && x<652)return PN_SUI_CHAPTER_GLOBAL;
         if(y>=APPLY_Y && y<APPLY_Y+APPLY_H){if(x>=32 && x<332)return PN_SUI_PREVIEW;if(x>=352 && x<652)return PN_SUI_APPLY;return -1;}
-        static const int tops[3]={356,482,638};
-        for(unsigned row=0;row<3;row++){
+        if(y>=608 && y<608+MCELL_H && (u->quote_page?x>=32 && x<332:x>=352 && x<652))return PN_SUI_STYLE_FONT;
+        if(u->quote_page){
+            static const int tops[2]={356,482};
+            for(unsigned row=0;row<2;row++)if(y>=tops[row] && y<tops[row]+MCELL_H){
+                for(unsigned col=0;col<2;col++){
+                    int left=32+(int)col*CELL_PITCH;unsigned item=3u+row*2u+col;
+                    if(x>=left && x<left+MHIT_W)return PN_SUI_TYPE_ADJ+(int)item*2;
+                    if(x>=left+CELL_W-MHIT_W && x<left+CELL_W)return PN_SUI_TYPE_ADJ+(int)item*2+1;
+                }
+            }
+            return -1;
+        }
+        static const int tops[]={356,482,608,728};
+        static const int bases[][2]={
+            {PN_SUI_CHAPTER_ADJ+4,PN_SUI_CHAPTER_ADJ+6},
+            {PN_SUI_CHAPTER_ADJ+8,PN_SUI_CHAPTER_ADJ+10},
+            {PN_SUI_TYPE_ADJ,-1},
+            {PN_SUI_TYPE_ADJ+4,-1}
+        };
+        for(unsigned row=0;row<4;row++){
             int top=tops[row];
             if(y>=top && y<top+MCELL_H){
-                for(unsigned col=0;col<2;col++){
-                    int left=32+(int)col*CELL_PITCH;unsigned item=2u+row*2u+col;
-                    if(x>=left && x<left+MHIT_W)return PN_SUI_CHAPTER_ADJ+(int)item*2;
-                    if(x>=left+CELL_W-MHIT_W && x<left+CELL_W)return PN_SUI_CHAPTER_ADJ+(int)item*2+1;
+                for(unsigned col=0;col<(row==3?1u:2u);col++){
+                    int left=32+(int)col*CELL_PITCH;
+                    int base=bases[row][col];if(base<0)continue;
+                    if(x>=left && x<left+MHIT_W)return base;
+                    if(x>=left+CELL_W-MHIT_W && x<left+CELL_W)return base+1;
                 }
             }
         }
@@ -910,19 +899,27 @@ int pn_style_ui_hit(const pn_style_ui_t *u,int x,int y){
     }
     if(y<PN_W_HEADER_H){if(pn_w_header_hit(x,y,false)==1)return PN_SUI_CANCEL;return x>=480 && y>=44?PN_SUI_RESET:-1;}
     if(y>=APPLY_Y && y<APPLY_Y+APPLY_H){if(x>=32 && x<280)return PN_SUI_USE_GLOBAL;if(x>=288 && x<652)return PN_SUI_APPLY;return -1;}
-    if(y>=PREVIEW_Y && y<PREVIEW_Y+PREVIEW_H && x>=32 && x<652)return PN_SUI_PREVIEW;
-    if(y>=FONT_ROW_Y && y<FONT_ROW_Y+74 && x>=32 && x<652)return PN_SUI_FONTS;
-    if(y>=1028 && y<1100){if(x>=32 && x<332)return PN_SUI_FIELD+24;if(x>=352 && x<652)return PN_SUI_STATUS_BAR;return -1;}
-    for(unsigned i=0;i<10;i++){
-        int left=32+(int)(i%2)*CELL_PITCH,top=STEP_Y0+(int)(i/2)*STEP_PITCH;
-        if(main_fields[i]==11 && x>=left && x<left+CELL_W && y>=top && y<top+CELL_H)return PN_SUI_BACKGROUND;
-        if(main_fields[i]==6 && x>=left && x<left+CELL_W && y>=top && y<top+CELL_H)return PN_SUI_CHAPTER;
-        if(y>=top+26 && y<top+CELL_H){if(x>=left && x<left+68)return PN_SUI_FIELD+(int)main_fields[i]*2;if(x>=left+CELL_W-68 && x<left+CELL_W)return PN_SUI_FIELD+(int)main_fields[i]*2+1;}
-        if(main_fields[i]==5 && x>=left && x<left+CELL_W && y>=top && y<top+CELL_H)return PN_SUI_MARGINS;
+    int hit=pn_typeset_panel_hit(x,y);
+    if(hit>=PN_SETUI_GSTYLE_ADJ && hit<PN_SETUI_GSTYLE_ADJ+16){
+        unsigned step=(unsigned)(hit-PN_SETUI_GSTYLE_ADJ);
+        return PN_SUI_FIELD+(int)panel_fields[step/2]*2+(int)(step%2);
     }
-    int preset=pn_w_segments_hit(3,PRESET_Y,PRESET_H,x,y);return preset>=0?PN_SUI_PRESET+preset:-1;
+    if(hit>=PN_SETUI_GSTYLE_PRESET && hit<PN_SETUI_GSTYLE_PRESET+3)return PN_SUI_PRESET+(hit-PN_SETUI_GSTYLE_PRESET);
+    switch(hit){
+        case PN_SETUI_GSTYLE_PREVIEW:return PN_SUI_PREVIEW;
+        case PN_SETUI_GSTYLE_MARGINS:return PN_SUI_MARGINS;
+        case PN_SETUI_GSTYLE_GUIDE:return PN_SUI_GUIDE;
+        case PN_SETUI_GSTYLE_CHAPTER:return PN_SUI_CHAPTER;
+        case PN_SETUI_GSTYLE_QUOTE:return PN_SUI_QUOTE;
+        case PN_SETUI_STATUS_BAR:return PN_SUI_STATUS_BAR;
+        case PN_SETUI_GSTYLE_BG:return PN_SUI_BACKGROUND;
+        case PN_SETUI_GSTYLE_IMAGES:return PN_SUI_FIELD+24;
+        case PN_SETUI_GSTYLE_BARS:return PN_SUI_TOGGLE_BARS;
+        case PN_SETUI_GSTYLE_FONTS:return PN_SUI_FONTS;
+        default:return -1;
+    }
 }
-void pn_style_ui_close(pn_style_ui_t *u){if(u){pn_background_gallery_close(&u->gallery);memset(u,0,sizeof *u);}}
+void pn_style_ui_close(pn_style_ui_t *u){if(u){pn_style_font_picker_close(&u->font_picker);pn_background_gallery_close(&u->gallery);memset(u,0,sizeof *u);}}
 pn_status_t pn_style_ui_tick(pn_style_ui_t *u,pn_reader_present_fn present,void *ctx){if(!u || !u->active || !u->backgrounds || !u->presented)return PN_EMPTY;pn_status_t s=pn_background_gallery_tick(&u->gallery);return s==PN_OK?pn_style_ui_present(u,present,ctx):s;}
 
 pn_status_t pn_style_ui_open_epub(pn_style_ui_t *u,pn_epub_app_t *reader,pn_reader_present_fn present,void *ctx){
@@ -938,4 +935,10 @@ pn_status_t pn_style_ui_open_guide_epub(pn_style_ui_t *u,pn_epub_app_t *reader,u
     if(!u || !reader || !reader->impl)return PN_INVALID;
     memset(u,0,sizeof *u);u->epub=reader;u->sbar_pick_slot=-1;pn_status_t status=pn_epub_app_style_get(reader,&u->draft);if(status!=PN_OK)return status;
     u->active=true;u->guide_sheet=true;return present_guide_sheet(u,now,present,ctx);
+}
+
+void pn_style_ui_set_font_catalog(pn_style_ui_t *u,pn_pool_t *pool,pn_media_t *media,const char *directory,pn_media_t *state,const char *root){
+    if(!u)return;
+    pn_style_font_picker_t *p=&u->font_picker;
+    p->pool=pool;p->images=media;p->directory=directory;p->state=state;p->root=root;
 }

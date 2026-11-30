@@ -234,22 +234,7 @@ static unsigned gestures_active_count(const pn_gesture_prefs_t *g){
 static int visual_settings_hit(const su_t *u,const pn_settings_ui_t *ui,int x,int y){
     if(u->screen==SCREEN_STATUS_BAR){
         int act=pn_status_bar_ui_hit(&ui->status_bar,u->sbar_pick_slot,PN_SBAR_SCOPE_GLOBAL,x,y);
-        if(act<0)return -1;
-        if(act==PN_SBAR_UI_BACK)return PN_SETUI_BACK;
-        if(act==PN_SBAR_UI_MODAL_CLOSE)return PN_SETUI_SBAR_MODAL_CLOSE;
-        if(act>=PN_SBAR_UI_SLOT_BASE && act<PN_SBAR_UI_SLOT_BASE+(int)PN_SBAR_SLOTS)return PN_SETUI_SBAR_SLOT+(act-PN_SBAR_UI_SLOT_BASE);
-        if(act>=PN_SBAR_UI_BSLOT_BASE && act<PN_SBAR_UI_BSLOT_BASE+(int)PN_SBAR_SLOTS)return PN_SETUI_SBAR_BSLOT+(act-PN_SBAR_UI_BSLOT_BASE);
-        if(act>=PN_SBAR_UI_PICK_BASE && act<PN_SBAR_UI_PICK_BASE+(int)PN_SBAR_SLOT_COUNT)return PN_SETUI_SBAR_PICK+(act-PN_SBAR_UI_PICK_BASE);
-        if(act==PN_SBAR_UI_POS_DUAL)return PN_SETUI_SBAR_POS_DUAL;
-        if(act==PN_SBAR_UI_POS_TOP)return PN_SETUI_SBAR_POS+PN_SBAR_POS_TOP;
-        if(act==PN_SBAR_UI_POS_BOTTOM)return PN_SETUI_SBAR_POS+PN_SBAR_POS_BOTTOM;
-        if(act==PN_SBAR_UI_POS_OFF)return PN_SETUI_SBAR_POS+PN_SBAR_POS_OFF;
-        if(act>=PN_SBAR_UI_FONT_BASE && act<PN_SBAR_UI_FONT_BASE+2)return PN_SETUI_SBAR_FONT+(act-PN_SBAR_UI_FONT_BASE);
-        if(act>=PN_SBAR_UI_PROG_BASE && act<PN_SBAR_UI_PROG_BASE+3)return PN_SETUI_SBAR_PROG+(act-PN_SBAR_UI_PROG_BASE);
-        if(act==PN_SBAR_UI_MARGIN_DEC)return PN_SETUI_SBAR_MARGIN_DEC;
-        if(act==PN_SBAR_UI_MARGIN_INC)return PN_SETUI_SBAR_MARGIN_INC;
-        if(act==PN_SBAR_UI_RESET)return PN_SETUI_SBAR_RESET;
-        return -1;
+        return act>=0 && act<=PN_SBAR_UI_MODAL_CLOSE?sbar_commands[act]:-1;
     }
     if(u->screen==SCREEN_GESTURES){
         if(u->gesture_pick_slot>=0)return hit_picker_modal(PN_GACT_COUNT,x,y,PN_SETUI_GACT_PICK,PN_SETUI_GMODAL_CLOSE);

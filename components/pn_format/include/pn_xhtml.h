@@ -24,6 +24,7 @@ typedef struct {
     pn_xhtml_length_t width,height,max_width,max_height; ///< 非继承图片几何约束 / Noninherited image geometry constraints
     pn_xhtml_align_t align; ///< 继承行对齐 / Inherited row alignment
     bool bold,italic,pre,hidden,sup; ///< 基础继承样式；hidden不发正文，sup为上标 / Basic inherited styles; hidden emits no body text, sup marks superscript
+    bool quote; ///< 内容位于书籍标注的引用中 / Text inside a source-marked quotation
     unsigned heading; ///< 0普通，1至6标题 / Zero for normal text, one through six for headings
 } pn_xhtml_style_t;
 typedef struct {

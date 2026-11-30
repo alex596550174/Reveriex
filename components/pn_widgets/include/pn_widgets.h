@@ -69,6 +69,8 @@ pn_status_t pn_w_text_width(pn_font_t *font,const char *utf8,int *width);
 pn_status_t pn_w_text(pn_font_t *font,pn_frame_t *frame,const char *utf8,int x,int baseline,int max_width,pn_align_t align);
 /// 带样式的单行文字：ink为墨色灰阶（0黑，2为次要说明），bold为加粗。/ Styled single line: ink is the gray level (0 black, 2 for secondary notes) and bold thickens strokes.
 pn_status_t pn_w_text_ex(pn_font_t *font,pn_frame_t *frame,const char *utf8,int x,int baseline,int max_width,pn_align_t align,uint8_t ink,bool bold);
+/// 带显式斜体的预览文本。/ Preview text with explicit synthetic italic styling.
+pn_status_t pn_w_text_slant_ex(pn_font_t *,pn_frame_t *,const char *,int,int,int,pn_align_t,uint8_t,bool bold,bool italic);
 /// 带样式的折行文字。/ Styled wrapped text.
 pn_status_t pn_w_text_lines_ex(pn_font_t *font,pn_frame_t *frame,const char *utf8,int x,int baseline,int width,unsigned max_lines,int pitch,uint8_t ink,bool bold);
 /// 带样式的逐行居中折行，used可为NULL；复用同一UTF8断行与省略规则。/ Styled wrapping centered per line, with optional used count; shares UTF-8 wrapping and ellipsis rules.

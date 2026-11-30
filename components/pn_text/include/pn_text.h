@@ -39,6 +39,8 @@ pn_status_t pn_text_next(pn_text_reader_t *reader,pn_text_char_t *character);
 /// 仅接受字符边界和EOF，拒绝UTF8续字节、代理对尾部及CRLF内部。
 /// Accept character boundaries and EOF only; reject UTF8 continuation bytes, low surrogates and CRLF interiors.
 pn_status_t pn_text_seek(pn_text_reader_t *reader,uint64_t offset);
+/// 在预算内查找当前行的源起点，不移动调用方游标。/ Find the current source line's start within a budget without moving the caller's cursor.
+pn_status_t pn_text_line_begin(const pn_text_reader_t *reader,size_t budget,uint64_t *begin);
 
 /// 在预算内完整验证源：BOM优先，否则严格UTF8再GBK；超预算不猜编码。
 /// Validate the complete source within budget: BOM first, otherwise strict UTF8 then GBK; no guess over budget.

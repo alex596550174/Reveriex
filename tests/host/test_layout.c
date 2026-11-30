@@ -85,5 +85,30 @@ int main(void){
      layout=(pn_layout_t){.width=100,.height=60,.line_height=10,.ascent=8,.indent=10,.paragraph_gap=4,.chapter_align=2,.chapter_gap=2,.chapter_style_txt=true};
      assert(pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK && page.count==6);
      assert(glyphs[0].heading==1 && glyphs[0].x_64==(100-30)*64/2 && glyphs[4].heading==0 && glyphs[4].x_64==10*64 && glyphs[4].baseline==8+10+6);}
-    puts("layout: page source continuity, word wrap, justification, negative tracking, chapter lines, compact blank paragraphs, capacity and oversized glyph passed");return 0;
+    // 引号内换页后继续标记，成对边界及未配对引号保持原样。/ A quotation remains styled across page turns; delimiters and unmatched quotes stay plain.
+    const uint8_t quotes[]="甲“乙丙丁戊己庚”辛\n壬“未配对\n";
+    m=(memory_t){quotes,sizeof quotes-1};source.size=m.size;assert(pn_text_open(&reader,&source,PN_TEXT_UTF8)==PN_OK);
+    layout=(pn_layout_t){.width=35,.height=24,.line_height=10,.ascent=8};
+    metrics.quote_advance=advance;metrics.quote_line_height=12;metrics.quote_ascent=9;
+    bool para=true;uint64_t offset=0;size_t quoted=0;unsigned quote_pages=0;
+    while(pn_text_paginate(&reader,&layout,&metrics,para,&page)==PN_OK){
+        bool has_quote=false;
+        for(size_t i=0;i<page.count;i++){
+            assert(glyphs[i].source.begin==offset && glyphs[i].quote==(offset>=6 && offset<24));
+            offset=glyphs[i].source.end;
+            if(glyphs[i].quote){assert(glyphs[i].baseline%12==9);quoted++;has_quote=true;}
+        }
+        if(has_quote)quote_pages++;
+        para=page.next_paragraph_start;
+    }
+    assert(offset==m.size && quoted==6 && quote_pages>=2);
+    assert(pn_text_seek(&reader,0)==PN_OK && pn_text_paginate_ending_at(&reader,&layout,&metrics,true,9,&page)==PN_OK);
+    assert(page.end==9 && page.count==3 && glyphs[2].quote && reader.source.size==m.size);
+    const uint8_t rail[]="第二章 书页\n正文";
+    m=(memory_t){rail,sizeof rail-1};source.size=m.size;assert(pn_text_open(&reader,&source,PN_TEXT_UTF8)==PN_OK);
+    layout=(pn_layout_t){.width=100,.height=60,.line_height=10,.ascent=8,.chapter_style_txt=true,.chapter_rail=true};
+    assert(pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK && page.count==9);
+    assert(glyphs[0].heading && glyphs[0].x_64==PN_CHAPTER_RAIL_PAD*64 && glyphs[0].baseline<glyphs[4].baseline);
+    assert(glyphs[4].heading && glyphs[4].source.begin==10 && !glyphs[7].heading);
+    puts("layout: source continuity, wrapping, tracking, heading rails and paged quotes passed");return 0;
 }

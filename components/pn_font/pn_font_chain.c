@@ -25,13 +25,26 @@ static pn_status_t slot(pn_font_chain_t *c,unsigned i,pn_font_t **font){
     if(status==PN_OK)*font=&c->fonts[i];
     return status;
 }
-pn_status_t pn_font_chain_choose(pn_font_chain_t *c,uint32_t cp,pn_font_choice_t *out){
-    if(!c || !c->primary || !c->primary->impl || !out || !c->count || c->count>2)return PN_INVALID;
-    pn_font_choice_t choice={.font=c->primary};pn_status_t status=pn_font_advance(choice.font,cp,&choice.advance_64);
-    for(unsigned i=0;status==PN_EMPTY && i<c->count;i++){status=slot(c,i,&choice.font);if(status==PN_OK)status=pn_font_advance(choice.font,cp,&choice.advance_64);}
+pn_status_t pn_font_chain_choose_face(pn_font_chain_t *c,unsigned face,uint32_t cp,pn_font_choice_t *out){
+    if(!c || !c->primary || !c->primary->impl || !out || !c->count || c->count>2 || face>PN_FONT_FACE_CJK)return PN_INVALID;
+    unsigned preferred=face==PN_FONT_FACE_CJK?c->count-1:0;
+    pn_font_choice_t choice={0};pn_status_t status=PN_EMPTY;
+    if(face!=PN_FONT_FACE_BODY){status=slot(c,preferred,&choice.font);if(status==PN_OK)status=pn_font_advance(choice.font,cp,&choice.advance_64);}
+    if(status==PN_EMPTY){choice.font=c->primary;status=pn_font_advance(choice.font,cp,&choice.advance_64);}
+    for(unsigned i=0;status==PN_EMPTY && i<c->count;i++){
+        if(face!=PN_FONT_FACE_BODY && i==preferred)continue;
+        status=slot(c,i,&choice.font);if(status==PN_OK)status=pn_font_advance(choice.font,cp,&choice.advance_64);
+    }
     if(status==PN_OK)status=pn_font_vertical(choice.font,&choice.ascent,&choice.descent);
     if(status==PN_OK)*out=choice;
     return status;
+}
+pn_status_t pn_font_chain_choose(pn_font_chain_t *c,uint32_t cp,pn_font_choice_t *out){return pn_font_chain_choose_face(c,PN_FONT_FACE_BODY,cp,out);}
+pn_status_t pn_font_chain_draw_face(pn_font_chain_t *c,unsigned face,pn_frame_t *frame,uint32_t cp,int32_t x,int baseline,bool slant,bool prepared){
+    pn_font_choice_t choice;pn_status_t status=pn_font_chain_choose_face(c,face,cp,&choice);
+    if(status!=PN_OK)return status;
+    if(slant)return pn_font_draw_slanted(choice.font,frame,cp,x,baseline,PN_FONT_GRAY,prepared);
+    return prepared?pn_font_prerender(choice.font,frame,cp,x,baseline,PN_FONT_GRAY):pn_font_draw(choice.font,frame,cp,x,baseline,PN_FONT_GRAY);
 }
 pn_status_t pn_font_chain_advance(void *ctx,uint32_t cp,int32_t *out){if(!out)return PN_INVALID;pn_font_choice_t choice;pn_status_t status=pn_font_chain_choose(ctx,cp,&choice);if(status==PN_OK)*out=choice.advance_64;return status;}
 pn_status_t pn_font_chain_vertical(pn_font_chain_t *c,int *ascent,int *descent){

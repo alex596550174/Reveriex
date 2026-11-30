@@ -57,7 +57,7 @@ static int height(layout_t *l,const pn_epub_metrics_t *m){
 }
 static void recompute(layout_t *l,size_t end,bool reposition){
     l->row_ascent=0;l->row_height=0;l->last_space=SIZE_MAX;
-    if(reposition)l->x=0;
+    if(reposition)l->x=l->row<end && l->layout->chapter_rail && l->page->nodes[l->row].style.heading?PN_CHAPTER_RAIL_PAD*64:0;
     int descent=0;
     for(size_t i=l->row;i<end;i++){
         pn_epub_page_node_t *n=&l->page->nodes[i];if(reposition){n->x_64=l->x;l->x+=(n->image_index==UINT_MAX)?pn_layout_tracked_advance(n->metrics.advance_64,l->layout->letter_spacing_64):n->metrics.advance_64;}
@@ -178,7 +178,7 @@ static pn_status_t item(layout_t *l,const pn_xhtml_event_t *event,bool paragraph
         if(p->image_count>=p->image_capacity && p->owner){size_t cap=p->image_capacity?p->image_capacity*2:2;if(cap>PN_EPUB_PAGE_IMAGES_MAX)cap=PN_EPUB_PAGE_IMAGES_MAX;status=pn_epub_page_reserve(p,p->owner,p->capacity,cap);if(status!=PN_OK)return status;}
         if(!p->images || p->image_count>=p->image_capacity)return PN_LIMIT;
         // 段首图片与文字同样占用缩进，测量前扣除该空间，不能对空行反复wrap。/ Paragraph-leading images consume indent like text; reserve it before measurement instead of wrapping an empty row forever.
-        int available_w=l->layout->width;
+        int available_w=l->layout->width-(l->layout->chapter_rail && node.style.heading?PN_CHAPTER_RAIL_PAD:0);
         if(p->count==l->row && paragraph && !node.style.pre && !node.style.heading)available_w-=l->layout->indent;
         status=l->measure->image(l->measure->ctx,event->value,available_w,l->layout->height,&image.width,&image.height);if(status!=PN_OK)return status;
         if(image.width<1 || image.height<1 || image.width>l->layout->width || image.height>l->layout->height)return PN_LIMIT;
@@ -212,7 +212,10 @@ static pn_status_t item(layout_t *l,const pn_xhtml_event_t *event,bool paragraph
         status=l->measure->glyph(l->measure->ctx,node.codepoint,&node.style,&node.metrics);if(status!=PN_OK)return status;
     }
     status=metric_valid(l,&node.metrics);if(status!=PN_OK)return status;
-    if(p->count==l->row && paragraph && !node.style.pre && !node.style.heading)l->x=l->layout->indent*64;
+    if(p->count==l->row){
+        if(l->layout->chapter_rail && node.style.heading)l->x=PN_CHAPTER_RAIL_PAD*64;
+        else if(paragraph && !node.style.pre && !node.style.heading)l->x=l->layout->indent*64;
+    }
     while(l->x>l->layout->width*64-node.metrics.advance_64){status=wrap(l,&node);if(status!=PN_OK || l->full)return status;}
     int ascent=l->row_ascent>node.metrics.ascent?l->row_ascent:node.metrics.ascent;
     int h=l->row_height>height(l,&node.metrics)?l->row_height:height(l,&node.metrics);

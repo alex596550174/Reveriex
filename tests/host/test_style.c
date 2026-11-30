@@ -100,6 +100,30 @@ int main(void){char root[]="/tmp/pn-style-XXXXXX";assert(mkdtemp(root));char a[3
      bad2=v2;bad2.chapter_scale_percent=95;assert(pn_style_validate(&bad2)==PN_INVALID);
      bad2=v2;bad2.footer_font_pixels=21;assert(pn_style_validate(&bad2)==PN_INVALID);
      pn_style_t plain=pn_style_default(44);assert(pn_style_save(&io,&book,&plain)==PN_OK);}
+    pn_style_t custom=pn_style_default(44);
+    custom.chapter_rail=1;custom.chapter_italic=1;custom.chapter_face=2;
+    custom.quote_flags=PN_STYLE_QUOTE_ENABLED|PN_STYLE_QUOTE_BOLD|PN_STYLE_QUOTE_ITALIC;
+    custom.quote_face=1;custom.quote_scale_percent=135;
+    assert(pn_style_save(&io,&book,&custom)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&custom,&loaded,sizeof custom));
+    pn_record_t style_record;assert(pn_journal_load(&io,&style_record)==PN_OK && style_record.payload[4]==17);
+    custom.background=PN_READING_BACKGROUND_EXTERNAL;
+    memset(custom.background_name,'a',sizeof custom.background_name-5);
+    strcpy(custom.background_name+sizeof custom.background_name-5,".png");custom.background_identity.sha256[0]=91;
+    assert(pn_style_save(&io,&book,&custom)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&custom,&loaded,sizeof custom));
+    assert(pn_journal_load(&io,&style_record)==PN_OK && style_record.payload[4]==18);
+    memset(custom.background_name+137,0,sizeof custom.background_name-137);
+    strcpy(custom.background_name+137,".png");custom.reading_line=1;custom.reading_line_dash=20;custom.chapter_scale_percent=150;
+    assert(pn_style_save(&io,&book,&custom)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&custom,&loaded,sizeof custom));
+    custom.chapter_font.sha256[1]=23;custom.quote_font.sha256[2]=47;
+    assert(pn_style_save(&io,&book,&custom)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&custom,&loaded,sizeof custom));
+    custom.reading_line=0;custom.reading_line_dash=0;custom.chapter_scale_percent=0;
+    memset(custom.background_name,'a',sizeof custom.background_name-5);
+    strcpy(custom.background_name+sizeof custom.background_name-5,".png");
+    assert(pn_style_save(&io,&book,&custom)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&custom,&loaded,sizeof custom));
+    assert(pn_journal_load(&io,&style_record)==PN_OK && style_record.payload[4]==20 && style_record.size==PN_JOURNAL_PAYLOAD_MAX);
+    custom.background=0;memset(custom.background_name,0,sizeof custom.background_name);custom.background_identity=(pn_book_id_t){0};
+    assert(pn_style_save(&io,&book,&custom)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&custom,&loaded,sizeof custom));
+    assert(pn_journal_load(&io,&style_record)==PN_OK && style_record.payload[4]==19 && style_record.size==148);
     pn_book_id_t other=book;other.sha256[1]=1;loaded=pn_style_default(30);assert(pn_style_load(&io,&other,&loaded)==PN_STALE_JOB && loaded.pixels==30);
     assert(pn_media_release(&media,&lease)==PN_OK);assert(unlink(a)==0 && unlink(b)==0 && rmdir(root)==0);puts("style: ranges, true journal reopen and book identity passed");return 0;
 }

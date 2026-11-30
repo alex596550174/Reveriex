@@ -47,12 +47,39 @@ typedef struct {
     uint8_t footer_font_pixels; ///< 页脚字号：0默认26px，或20..30偶数像素 / Footer font size: 0 default (26 px), or even 20..30 px
     uint8_t reading_line_dash; ///< 虚线自定义长度：0自动，或4..40偶数像素 / Custom dash length: 0 auto, or even 4..40 px
     uint8_t reading_line_gap; ///< 虚线/点线自定义间隔：0自动，或4..40偶数像素 / Custom dash/dot gap: 0 auto, or even 4..40 px
+    uint8_t chapter_rail; ///< 章节标题左侧竖线样式 / Chapter heading with a vertical rule on the left
+    uint8_t chapter_italic; ///< 章节标题斜体 / Slanted chapter heading
+    uint8_t chapter_face; ///< 章节字体：0正文、1备用优先、2内置中文优先 / Heading font: 0 body, 1 fallback first, 2 resident CJK first
+    uint8_t quote_flags; ///< 引号与引用的启用、加粗、斜体标志 / Enable, bold and slant flags for quotations
+    uint8_t quote_face; ///< 引号字体，取值同章节字体 / Quote font, using the heading font choices
+    uint8_t quote_scale_percent; ///< 引号相对字号，0跟随正文或80..140步进5 / Quote scale: 0 uses body size, or 80..140 in steps of 5
+    pn_book_id_t chapter_font; ///< 已选标题字体引用，全零使用内置优先级 / Selected heading font reference; all zero uses built-in priority
+    pn_book_id_t quote_font; ///< 已选引号字体引用，全零使用内置优先级 / Selected quote font reference; all zero uses built-in priority
 } pn_style_t;
+/// 判断是否选择了字体文件。/ Whether a font file was selected.
+static inline bool pn_style_font_selected(const pn_book_id_t *id){const pn_book_id_t zero={0};return memcmp(id,&zero,sizeof zero)!=0;}
+enum {
+    PN_STYLE_QUOTE_ENABLED=1, ///< 启用引号格式 / Enable quote formatting
+    PN_STYLE_QUOTE_BOLD=2, ///< 引号文字加粗 / Bold quote text
+    PN_STYLE_QUOTE_ITALIC=4 ///< 引号文字斜体 / Slant quote text
+};
+/// 打包新增排版字段供存储和布局键使用。/ Pack new typography fields for storage and layout identity.
+static inline unsigned pn_style_type_options(const pn_style_t *s){
+    unsigned quote_scale=s->quote_scale_percent?1u+(s->quote_scale_percent-80u)/5u:0;
+    return s->chapter_rail | ((unsigned)s->chapter_italic<<1) | ((unsigned)s->chapter_face<<2) |
+        ((unsigned)s->quote_flags<<4) | ((unsigned)s->quote_face<<7) | (quote_scale<<9);
+}
+/// 引号文字字号，按正文比例取整。/ Quote text size, rounded from the body-size ratio.
+static inline int pn_style_quote_pixels(const pn_style_t *s){return s->quote_scale_percent?(s->pixels*s->quote_scale_percent+50)/100:s->pixels;}
+/// 调整全局或单书标题与引号字段，控件顺序共用。/ Adjust a shared chapter or quote control in a global or per-book draft.
+pn_status_t pn_style_adjust_type(pn_style_t *style,unsigned field,bool increase);
+/// 字体优先级的界面标签。/ Display label for a font preference.
+const char *pn_style_face_label(unsigned face);
 /// 有效阅读线粗细、章节字号与页脚字号辅助。/ Helpers for effective guide thickness, chapter heading scale and footer size.
 static inline int pn_style_guide_thickness(const pn_style_t *s){return 1+(s && s->reading_line_thickness_extra<=2u?(int)s->reading_line_thickness_extra:0);}
 static inline int pn_style_chapter_scale(const pn_style_t *s){return (s && s->chapter_scale_percent)?(int)s->chapter_scale_percent:125;}
 static inline int pn_style_footer_pixels(const pn_style_t *s){return (s && s->footer_font_pixels)?(int)s->footer_font_pixels:26;}
-static inline bool pn_style_has_chapter_body(const pn_style_t *s){return s && (s->chapter_scale_percent || s->chapter_align || s->chapter_bold || s->chapter_gap);}
+static inline bool pn_style_has_chapter_body(const pn_style_t *s){return s && (s->chapter_scale_percent || s->chapter_align || s->chapter_bold || s->chapter_gap || s->chapter_rail || s->chapter_italic || s->chapter_face || pn_style_font_selected(&s->chapter_font));}
 static inline bool pn_style_has_extended_v2(const pn_style_t *s){return s && (s->tracking_percent<0 || s->reading_line_thickness_extra || s->reading_line_follow || s->chapter_scale_percent || s->chapter_align || s->chapter_bold || s->chapter_gap || s->footer_title_mode || s->footer_font_pixels);}
 static inline bool pn_style_has_extended_v3(const pn_style_t *s){return s && (s->reading_line==3u || s->reading_line_dash || s->reading_line_gap);}
 /// 有效四周边距与正文区域几何辅助。/ Helpers for effective four-side margins and body viewport geometry.
@@ -70,7 +97,7 @@ static inline bool pn_style_has_bg_margins(const pn_style_t *s){return s && (s->
 static inline bool pn_style_has_extended_layout(const pn_style_t *s){return s && (s->hide_bars || s->margin_top || s->margin_bottom || s->margin_right_delta || s->margin<16 || s->margin>80 || pn_style_has_bg_margins(s));}
 /// 比较排版字段、去上下栏、四周边距、阅读线扩展、章节标题与图片策略；仅改背景或背景边距不丢语义邻页。
 /// Compare typesetting, bar visibility, body margins, guide/chapter extensions and image policy; changing paper or paper margins preserves semantic neighbors.
-static inline bool pn_style_same_typesetting(const pn_style_t *a,const pn_style_t *b){return a && b && a->hide_images==b->hide_images && a->hide_bars==b->hide_bars && a->margin_top==b->margin_top && a->margin_bottom==b->margin_bottom && a->margin_right_delta==b->margin_right_delta && a->reading_line_thickness_extra==b->reading_line_thickness_extra && a->reading_line_follow==b->reading_line_follow && a->chapter_scale_percent==b->chapter_scale_percent && a->chapter_align==b->chapter_align && a->chapter_bold==b->chapter_bold && a->chapter_gap==b->chapter_gap && a->footer_title_mode==b->footer_title_mode && a->footer_font_pixels==b->footer_font_pixels && a->reading_line_dash==b->reading_line_dash && a->reading_line_gap==b->reading_line_gap && !memcmp(a,b,offsetof(pn_style_t,background));}
+static inline bool pn_style_same_typesetting(const pn_style_t *a,const pn_style_t *b){return a && b && a->hide_images==b->hide_images && a->hide_bars==b->hide_bars && a->margin_top==b->margin_top && a->margin_bottom==b->margin_bottom && a->margin_right_delta==b->margin_right_delta && a->reading_line_thickness_extra==b->reading_line_thickness_extra && a->reading_line_follow==b->reading_line_follow && a->chapter_scale_percent==b->chapter_scale_percent && a->chapter_align==b->chapter_align && a->chapter_bold==b->chapter_bold && a->chapter_gap==b->chapter_gap && a->footer_title_mode==b->footer_title_mode && a->footer_font_pixels==b->footer_font_pixels && a->reading_line_dash==b->reading_line_dash && a->reading_line_gap==b->reading_line_gap && pn_style_type_options(a)==pn_style_type_options(b) && !memcmp(&a->chapter_font,&b->chapter_font,sizeof a->chapter_font) && !memcmp(&a->quote_font,&b->quote_font,sizeof a->quote_font) && !memcmp(a,b,offsetof(pn_style_t,background));}
 /// 产品默认舒适模式字号。/ Product default comfortable-mode body size.
 enum { PN_STYLE_DEFAULT_PIXELS = 44 };
 /// 舒适模式间距：145%行距、40%段距、缩进2字、32px边距；调用方可指定字号。

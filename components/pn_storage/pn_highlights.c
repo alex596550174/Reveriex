@@ -65,7 +65,7 @@ static pn_status_t bind(pn_highlights_t *hl,uint64_t id,pn_journal_files_t *file
 static pn_status_t save_record(pn_highlights_t *hl,const pn_highlight_t *item){
     pn_journal_files_t files;pn_journal_io_t io;
     pn_status_t s=bind(hl,item->id,&files,&io);if(s!=PN_OK)return s;
-    uint8_t bytes[PN_JOURNAL_PAYLOAD_MAX];memset(bytes,0,sizeof bytes);
+    uint8_t bytes[PN_JOURNAL_LEGACY_SIZE];memset(bytes,0,sizeof bytes);
     memcpy(bytes,"PNHL",4);
     // v2 为 EPUB 保留 start_run (bytes[6..7]) 与 end_run (bytes[254..255])，TXT 保持 v1。
     // v2 persists EPUB start_run (bytes[6..7]) and end_run (bytes[254..255]); TXT stays v1.
@@ -98,7 +98,7 @@ static pn_status_t load_record(pn_highlights_t *hl,uint64_t id,pn_highlight_t *o
     pn_journal_files_t files;pn_journal_io_t io;
     pn_status_t s=bind(hl,id,&files,&io);if(s!=PN_OK)return s;
     pn_record_t record;s=pn_journal_load(&io,&record);if(s!=PN_OK)return s;
-    if(record.size!=PN_JOURNAL_PAYLOAD_MAX || memcmp(record.payload,"PNHL",4))return PN_CORRUPT;
+    if(record.size!=PN_JOURNAL_LEGACY_SIZE || memcmp(record.payload,"PNHL",4))return PN_CORRUPT;
     const uint8_t *p=record.payload;
     uint8_t ver=p[4];
     if((ver!=1u && ver!=2u) || (p[5]&~3u))return PN_UNSUPPORTED;

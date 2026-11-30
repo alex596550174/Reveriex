@@ -86,7 +86,8 @@
 #define PN_SETUI_SBAR_SLOT 381 ///< 381..385点击状态栏预览的5个插槽 / 381..385 tap one of 5 preview status-bar slots
 #define PN_SETUI_SBAR_PICK 386 ///< 386..392选择插槽内容（0..6）/ 386..392 pick slot content
 #define PN_SETUI_SBAR_POS 393 ///< 393..395状态栏位置（上方/下方/关闭）/ 393..395 position (top/bottom/off)
-#define PN_SETUI_SBAR_FONT 396 ///< 396..397状态栏字号（小/中）/ 396..397 font size (small/medium)
+#define PN_SETUI_SBAR_FONT_DEC 396 ///< 状态栏字号减1px / Decrease bar font size by 1 px
+#define PN_SETUI_SBAR_FONT_INC 397 ///< 状态栏字号加1px / Increase bar font size by 1 px
 #define PN_SETUI_SBAR_PROG 398 ///< 398..400进度条模式（全书/本章/关闭）/ 398..400 progress bar (book/chapter/off)
 #define PN_SETUI_SBAR_MARGIN_DEC 401 ///< 状态栏距屏间距减2px / Decrease bar edge margin by 2 px
 #define PN_SETUI_SBAR_MARGIN_INC 402 ///< 状态栏距屏间距加2px / Increase bar edge margin by 2 px
@@ -110,6 +111,12 @@
 #define PN_SETUI_GSTYLE_GUIDE_ADJ 510 ///< 510..521全局阅读线6项微调减加（粗细/深浅/长度/间隔/偏移/对齐）/ 510..521 global guide 6-control steppers
 #define PN_SETUI_GSTYLE_GUIDE_RESET 522 ///< 重置全局阅读线全部参数 / Reset all global reading-line parameters
 #define PN_SETUI_GSTYLE_PREVIEW 523 ///< 打开全局排版 1:1 全屏预览（轻点返回）/ Open 1:1 full-screen global typesetting preview (tap to return)
+#define PN_SETUI_GSTYLE_QUOTE 524 ///< 打开全局引号格式 / Open global quotation formatting
+#define PN_SETUI_GSTYLE_QUOTE_RESET 525 ///< 恢复默认引号格式 / Reset quotation formatting
+#define PN_SETUI_GSTYLE_FONTS 527 ///< 从排版页打开全局正文字体管理 / Open global body fonts from typesetting
+#define PN_SETUI_GSTYLE_FONT 526 ///< 选择全局标题或引号字体 / Choose a global title or quote font
+#define PN_SETUI_GSTYLE_FONT_PICK 550 ///< 全局字体选择页命令 / Global font picker commands
+#define PN_SETUI_GSTYLE_TYPE_ADJ 530 ///< 标题与引号调节按钮起点 / First heading and quotation adjustment command
 #define PN_SETUI_AUTO_TURN_DEC 448 ///< 减小自动翻页间隔 / Decrease auto-turn interval
 #define PN_SETUI_AUTO_TURN_INC 449 ///< 增大自动翻页间隔 / Increase auto-turn interval
 #define PN_SETUI_MOTTO_EXCERPTS 450 ///< 打开“从我的摘录中选择左上角文案”子页 / Open excerpt picker for Home top-left motto
@@ -238,6 +245,8 @@ pn_status_t pn_settings_save_status_bar(pn_media_t *state_media,const char *stat
 pn_status_t pn_settings_load_gestures(pn_media_t *state_media,const char *state_dir,pn_gesture_prefs_t *prefs);
 pn_status_t pn_settings_save_gestures(pn_media_t *state_media,const char *state_dir,const pn_gesture_prefs_t *prefs);
 /// 可选注入壁纸介质与目录，用于兼容历史回退路径（不持长期租约）。/ Optionally provide wallpaper media and directory for legacy fallback (no long-lived leases).
+/// 绑定已安装字体目录。/ Bind the installed font directory.
+void pn_settings_ui_set_font_catalog(pn_settings_ui_t *,pn_media_t *,const char *);
 void pn_settings_ui_set_wallpaper_dir(pn_settings_ui_t *ui,pn_media_t *media,const char *directory);
 /// 可选注入独立首页横幅介质与目录，用于“正在阅读上方背景”选图列表（不持长期租约）。/ Optionally provide dedicated Home banner media and directory for the banner picker (no long-lived leases).
 void pn_settings_ui_set_banner_dir(pn_settings_ui_t *ui,pn_media_t *media,const char *directory);

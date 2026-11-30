@@ -16,6 +16,8 @@ typedef struct {
     pn_status_t (*heading_advance)(void *,uint32_t,int32_t *); ///< 可选：TXT章节标题26.6像素度量，NULL同正文 / Optional TXT chapter heading 26.6 advance; NULL uses body advance
     int heading_line_height; ///< 可选：TXT章节标题行高，0同正文 / Optional TXT chapter heading line height, 0 uses body
     int heading_ascent; ///< 可选：TXT章节标题上伸，0同正文 / Optional TXT chapter heading ascent, 0 uses body
+    pn_status_t (*quote_advance)(void *,uint32_t,int32_t *); ///< 可选：引号文字的字宽 / Optional quote-glyph advance
+    int quote_line_height,quote_ascent; ///< 引号段需要的垂直度量 / Vertical metrics required by quote paragraphs
 } pn_font_metrics_t;
 typedef struct {
     int width; ///< 正文区域宽度，不含边距 / Content width excluding margins
@@ -29,6 +31,7 @@ typedef struct {
     uint8_t chapter_align; ///< 章节标题对齐：0默认、1左、2中、3右 / Chapter heading alignment: 0 default, 1 left, 2 center, 3 right
     uint8_t chapter_gap; ///< 章节标题段后间距：0默认、1紧凑、2宽松、3宽敞 / Chapter heading trailing gap: 0 default, 1 compact, 2 loose, 3 wide
     bool chapter_style_txt; ///< 是否启用TXT独立章节行识别与标题排版 / Enable TXT standalone chapter-line detection and heading layout
+    bool chapter_rail; ///< 使用章节竖线及其左侧留白 / Enable the chapter rule and reserve a left gutter
 } pn_layout_t;
 typedef struct {
     pn_text_char_t source; ///< 字符与原文件范围 / Character and original range
@@ -36,7 +39,9 @@ typedef struct {
     int baseline; ///< 区域内基线 / Baseline within content area
     int32_t advance_64; ///< 字形度量 / Glyph advance
     uint8_t heading; ///< 0正文、1TXT章节标题行 / 0 body glyph, 1 TXT chapter heading glyph
+    uint8_t quote; ///< 位于已配对双引号内部 / Inside a matched double-quote span
 } pn_page_glyph_t;
+#define PN_CHAPTER_RAIL_PAD 18 ///< 竖线样式预留的像素宽度 / Left gutter for the chapter rule in pixels
 /// 判断一行独立文本（不含换行）是否为常见中英文章节标题。/ Check whether a standalone line of codepoints (without newline) matches a common CJK/English chapter heading.
 bool pn_text_is_chapter_line(const uint32_t *cps,size_t count);
 /// 安全叠加字间距（负字间距保留正向步进下限，防止窄字重叠或死循环）。/ Safely apply letter spacing (negative tracking preserves a positive advance floor against overlap or loops).
@@ -61,3 +66,6 @@ typedef struct {
 /// Return shared page nodes and advance reader; EMPTY means EOF; errors clear valid/count but may leave partial buffer contents.
 pn_status_t pn_text_paginate(pn_text_reader_t *reader,const pn_layout_t *layout,
     const pn_font_metrics_t *metrics,bool paragraph_start,pn_text_page_t *page);
+/// 在已知字符边界截断本页，标题和引号仍依据完整源段落。/ End the page at a known character boundary while measuring headings and quotes against the full source paragraph.
+pn_status_t pn_text_paginate_ending_at(pn_text_reader_t *reader,const pn_layout_t *layout,
+    const pn_font_metrics_t *metrics,bool paragraph_start,uint64_t end,pn_text_page_t *page);

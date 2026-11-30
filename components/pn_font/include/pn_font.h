@@ -55,6 +55,8 @@ pn_status_t pn_font_vertical(pn_font_t *font,int *ascent,int *descent);
 /// x使用26.6，baseline为像素；裁切写入，灰阶覆盖或DU二值阈值。
 /// x uses 26.6 and baseline uses pixels; clipped coverage drawing or binary DU threshold.
 pn_status_t pn_font_draw(pn_font_t *font,pn_frame_t *frame,uint32_t codepoint,int32_t x_64,int baseline,pn_font_render_t mode);
+/// 用常规字形缓存合成斜体，字宽保持不变；支持前台和预绘。/ Synthesize a slant from the regular glyph cache without changing advances, in foreground or prepared frames.
+pn_status_t pn_font_draw_slanted(pn_font_t *,pn_frame_t *,uint32_t,int32_t,int,pn_font_render_t,bool prepared);
 /// 仅预热相同26.6偏移的可回收字形，不画帧；不触发全局缓存回收或抢前台余量，预算不足EMPTY，可协作取消。 / Warm a reclaimable glyph at the same 26.6 offset without painting, global cache reclamation or consuming foreground headroom; EMPTY on limited budget, cooperatively cancellable.
 pn_status_t pn_font_warm(pn_font_t *,uint32_t codepoint,int32_t x_64);
 /// 可选绘制到独立预备帧，同时复用/补充同一字形缓存；调用方提供speculative范围，不抢占其他缓存。

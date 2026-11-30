@@ -18,6 +18,7 @@
 #include "pn_reader_input.h"
 #include "pn_shake_turn.h"
 #include "pn_settings_ui.h"
+#include "pn_status_bar_ui.h"
 #include "pn_style_ui.h"
 #include <assert.h>
 #include <dirent.h>
@@ -98,6 +99,54 @@ static void rm_tree(const char *path) {
     assert(closedir(dir) == 0 && rmdir(path) == 0);
 }
 
+static void test_status_bar_versions(const char *root, pn_media_t *media) {
+    char state[128];
+    int len = snprintf(state, sizeof state, "%s/legacy", root);
+    assert(len > 0 && (size_t)len < sizeof state && mkdir(state, 0700) == 0);
+    pn_media_lease_t lease;
+    pn_journal_files_t files;
+    pn_journal_io_t io;
+    assert(pn_media_acquire(media, PN_MEDIA_WRITE, &lease) == PN_OK);
+    assert(pn_status_bar_prefs_files(&files, media, &lease, state, &io) == PN_OK);
+
+    // 旧档迁移保留实际字号、边距与插槽。/ Old records retain their rendered font size, edge spacing, and slots.
+    uint8_t payload[21] = {'P','N','S','B',1,0,1,PN_SBAR_POS_TOP,0,PN_SBAR_PROG_BOOK,24,
+        PN_SBAR_SLOT_TIME,0,0,0,PN_SBAR_SLOT_BATTERY,PN_SBAR_SLOT_BOOK,0,0,0,PN_SBAR_SLOT_PROGRESS};
+    pn_status_bar_prefs_t prefs;
+    assert(pn_journal_save(&io, payload, 16) == PN_OK);
+    assert(pn_status_bar_prefs_load(&io, &prefs) == PN_OK && prefs.font_px == 18 && prefs.margin_px == 24);
+    payload[4] = 2;
+    payload[8] = 1;
+    assert(pn_journal_save(&io, payload, sizeof payload) == PN_OK);
+    assert(pn_status_bar_prefs_load(&io, &prefs) == PN_OK && prefs.font_px == 22 && prefs.bottom_slots[0] == PN_SBAR_SLOT_BOOK);
+    prefs.font_px = 27;
+    prefs.margin_px = PN_SBAR_MARGIN_MAX;
+    assert(pn_status_bar_prefs_save(&io, &prefs) == PN_OK);
+    pn_status_bar_prefs_t reloaded;
+    assert(pn_status_bar_prefs_load(&io, &reloaded) == PN_OK && !memcmp(&prefs, &reloaded, sizeof prefs));
+    pn_record_t record;
+    assert(pn_journal_load(&io, &record) == PN_OK && record.payload[4] == 3);
+    prefs = pn_status_bar_prefs_default();
+    assert(pn_status_bar_prefs_save(&io, &prefs) == PN_OK);
+    assert(pn_journal_load(&io, &record) == PN_OK && record.payload[4] == 2);
+    assert(pn_media_release(media, &lease) == PN_OK);
+
+    prefs.enabled = 1;
+    prefs.font_px = PN_SBAR_FONT_MAX;
+    prefs.margin_px = PN_SBAR_MARGIN_MAX;
+    int slot = -1;
+    bool changed = true;
+    assert(pn_status_bar_ui_apply(&prefs, &slot, PN_SBAR_UI_FONT_INC, &changed) && !changed);
+    assert(pn_status_bar_ui_apply(&prefs, &slot, PN_SBAR_UI_MARGIN_INC, &changed) && !changed);
+    pn_status_bar_set_active(&prefs);
+    pn_style_t style = pn_style_default(72);
+    style.margin_top = style.margin_bottom = 200;
+    assert(pn_style_body_height(&style) >= 200 && pn_style_validate(&style) == PN_OK);
+    assert(pn_status_bar_ui_hit(&prefs, -1, PN_SBAR_SCOPE_GLOBAL, 80, 240) == PN_SBAR_UI_SLOT_BASE);
+    assert(pn_status_bar_ui_hit(&prefs, -1, PN_SBAR_SCOPE_GLOBAL, 80, 340) == PN_SBAR_UI_BSLOT_BASE);
+    pn_status_bar_set_active(NULL);
+}
+
 int main(void) {
     char root[] = "/tmp/pn-reading-ux-XXXXXX";
     assert(mkdtemp(root));
@@ -118,6 +167,7 @@ int main(void) {
     pn_media_t state_media;
     pn_media_init(&state_media);
     assert(pn_media_attach(&state_media, 1) == PN_OK);
+    test_status_bar_versions(root, &state_media);
     screen_t *scr = calloc(1, sizeof *scr);
     assert(scr);
 
@@ -154,11 +204,14 @@ int main(void) {
     scr->capture_name = "ux_status_bar";
     assert(pn_settings_ui_event(&set, PN_SETUI_SBAR_POS + PN_SBAR_POS_TOP, present, scr) == PN_OK);
     assert(pn_settings_ui_event(&set, PN_SETUI_SBAR_PROG + PN_SBAR_PROG_BOOK, present, scr) == PN_OK);
-    assert(pn_settings_ui_event(&set, PN_SETUI_SBAR_MARGIN_INC, present, scr) == PN_OK);
-    assert(set.status_bar.enabled == 1 && set.status_bar.position == PN_SBAR_POS_TOP && set.status_bar.margin_px == 10);
+    assert(pn_settings_ui_hit(&set, 610, 604) == PN_SETUI_SBAR_FONT_INC);
+    assert(pn_settings_ui_event(&set, PN_SETUI_SBAR_FONT_INC, present, scr) == PN_OK);
+    assert(pn_settings_ui_hit(&set, 610, 796) == PN_SETUI_SBAR_MARGIN_INC);
+    for (int i = 0; i < 9; i++) assert(pn_settings_ui_event(&set, PN_SETUI_SBAR_MARGIN_INC, present, scr) == PN_OK);
+    assert(set.status_bar.enabled == 1 && set.status_bar.position == PN_SBAR_POS_TOP && set.status_bar.margin_px == 26 && set.status_bar.font_px == 23);
     pn_status_bar_prefs_t sb_reloaded = {0};
     assert(pn_settings_load_status_bar(&state_media, state, &sb_reloaded) == PN_OK);
-    assert(sb_reloaded.enabled == 1 && sb_reloaded.position == PN_SBAR_POS_TOP && sb_reloaded.margin_px == 10);
+    assert(!memcmp(&sb_reloaded, &set.status_bar, sizeof sb_reloaded));
     pn_status_bar_set_active(&sb_reloaded);
     int inset_top = 0, inset_bot = 0;
     pn_status_bar_insets(false, &inset_top, &inset_bot);

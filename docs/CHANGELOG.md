@@ -1,5 +1,12 @@
 # PicoNano 变更记录
 
+## 1.2.0（2026-11-30）
+
+- 全局与本书排版统一了预览、预设和双列控件。「阅读线微调」「章节标题」「引号格式」「状态栏设置」在两个页面的位置相同，「正文字体」位于右下角。本书设置可保存到当前书籍或恢复跟随全局。
+- 章节标题新增左竖线样式，标题和引文可分别选择已安装的 TTF 或 OTF，并独立设置字号、加粗与斜体。TXT 段内成对的中文双引号支持跨页延续，EPUB 支持段内引语及书籍标注的引用。
+- 状态栏字号可按 1 px 在 12–36 px 之间调整，距屏幕边沿可按 2 px 在 0–200 px 之间调整。底栏内容与字号集中在「状态栏设置」。
+- 锁屏壁纸和阅读遮罩可分别开启随机轮播，每次锁屏重新选图，原有固定选择作为备用。
+
 ## 1.1.9（2026-11-27）
 
 - 设备端「在线下载」（[pn_online_ui.h](../components/pn_reader/include/pn_online_ui.h)、[pn_online_ui.c](../components/pn_reader/pn_online_ui.c)、[device_online.h](../main/device_online.h)、[device_online.c](../main/device_online.c)、[pn_transfer_hub.c](../components/pn_reader/pn_transfer_hub.c)、[app_main.c](../main/app_main.c)）：传输页新增第 4 项「在线下载」，连接已保存 Wi-Fi 后自动按需完成 SNTP 校时，经 `jsDelivr → GitHub Pages → GitHub Raw` 三源 HTTPS 回退拉取统一共享素材清单，支持按锁屏壁纸、阅读遮罩、阅读背景、首页横幅、图书封面等 7 类浏览 3×2 缩略图（带 `.readpico/online_thumbs/*.thm` SD 缓存与透明通道白底合成）、详情页即时放大预览、复用共享上传安装事务进行分块 SHA-256 校验原子落盘与「已下载」状态标记，退出时可靠关闭网络并返回传输中心。

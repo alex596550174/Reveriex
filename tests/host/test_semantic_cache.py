@@ -10,7 +10,7 @@ with tempfile.TemporaryDirectory() as folder:
         names = [("a.xhtml", "application/xhtml+xml"), ("b.xhtml", "application/xhtml+xml"), ("bad.xhtml", "application/xhtml+xml"), ("a.css", "text/css"), ("image.png", "image/png"), ("c.xhtml", "application/xhtml+xml")]
         z.writestr("book.opf", '<package xmlns="http://www.idpf.org/2007/opf" xmlns:d="http://purl.org/dc/elements/1.1/" version="2.0" unique-identifier="u"><metadata><d:title>Original semantic test</d:title><d:identifier id="u">original-semantics</d:identifier></metadata><manifest>' + ''.join(f'<item id="i{i}" href="{name}" media-type="{kind}"/>' for i, (name, kind) in enumerate(names)) + '</manifest><spine><itemref idref="i0"/><itemref idref="i1"/><itemref idref="i2"/><itemref idref="i5"/></spine></package>')
         z.writestr("a.xhtml", head + text + '</body></html>')
-        z.writestr("b.xhtml", head + '<p>另一章节</p></body></html>')
+        z.writestr("b.xhtml", head + '<p>另一章节说：“这是一段<em>引文</em>。”</p><blockquote>缩进的引用</blockquote></body></html>')
         z.writestr("bad.xhtml", head + text + '</wrong></html>')
         z.writestr("c.xhtml", head + '<img src="image.png" alt="' + 'x' * 4095 + '"/></body></html>')
         z.writestr("a.css", 'p {font-weight:bold} p.x {text-align:right} img {width:60%;max-height:80px}')

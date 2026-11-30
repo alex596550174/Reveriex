@@ -111,6 +111,33 @@ pn_status_t pn_text_seek(pn_text_reader_t *r,uint64_t offset) {
     }
     *r=probe;return PN_OK;
 }
+pn_status_t pn_text_line_begin(const pn_text_reader_t *reader,size_t budget,uint64_t *begin){
+    if(!reader || !begin || reader->cursor<reader->content_begin || reader->cursor>reader->source.size)return PN_INVALID;
+    pn_text_reader_t probe=*reader;
+    bool utf16=probe.encoding==PN_TEXT_UTF16_LE || probe.encoding==PN_TEXT_UTF16_BE;
+    size_t unit_size=utf16?2u:1u;
+    budget-=budget%unit_size;
+    uint64_t pos=probe.cursor;
+    while(pos>probe.content_begin && budget>=unit_size){
+        pn_status_t status=pn_cancel_checkpoint();if(status!=PN_OK)return status;
+        size_t block=budget<PN_TEXT_CACHE_BYTES?budget:PN_TEXT_CACHE_BYTES;
+        if(pos-probe.content_begin<block)block=(size_t)(pos-probe.content_begin);
+        uint64_t low=pos-block;
+        // UTF-8/GBK 中 CR/LF 不是多字节字符的后续字节；UTF-16 按编码单元对齐回查。/ CR/LF cannot trail UTF-8/GBK characters; inspect UTF-16 on aligned code units.
+        probe.cache_size=0;uint8_t ignored;
+        status=byte_at(&probe,low,&ignored);if(status!=PN_OK)return status;
+        while(pos>low){
+            pos-=unit_size;uint16_t cp;
+            if(utf16)status=unit(&probe,pos,&cp);
+            else{uint8_t c;status=byte_at(&probe,pos,&c);cp=status==PN_OK?c:0;}
+            if(status!=PN_OK)return status;
+            if(cp==10 || cp==13){*begin=pos+unit_size;return PN_OK;}
+        }
+        budget-=block;
+    }
+    if(pos==probe.content_begin){*begin=pos;return PN_OK;}
+    return PN_EMPTY;
+}
 
 // 已在缓存块内的完整UTF-8/GBK字符批量严格校验；结果、错误与检查点位置同逐字符scalar。缓存末尾的跨块字符或CR交回慢路径。
 // Strictly validate complete UTF-8/GBK characters already inside the cache block in bulk; results, errors and checkpoint positions match per-character scalar. Cross-block characters or a CR at the block end go back to the slow path.

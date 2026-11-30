@@ -150,6 +150,7 @@ typedef struct {
     bool stats_display_failed; ///< 失败推屏后成功恢复才计时 / Resume timing only after successful display recovery
     pn_catalog_item_t bookmark_lock_item; ///< 快照所对应的书，不能跟随未确认选择 / Snapshot source, never an unconfirmed selection
     pn_wallpaper_mask_t lock_mask; ///< 锁屏时临时遮罩 / Temporary mask used only while locked
+    uint64_t last_rotated_wallpaper,last_rotated_mask; ///< 两类锁屏上次成功呈现的原图标识 / Last successfully presented source for each lock image category
     const char *wallpaper_dir; ///< 原图目录，NULL禁用 / Source directory, NULL disables the page
     pn_media_t wallpaper_media; ///< 模拟内部壁纸分区 / Simulated internal wallpaper partition
     pn_wallpaper_store_t wallpaper_store; ///< 显式记录目录的两槽 / Two slots in the explicit record directory
@@ -180,7 +181,7 @@ typedef struct {
     bool files_open; ///< 存储卡文件管理页正显示 / TF card file manager is showing
     pn_file_manager_t *file_manager; ///< 按需分配的文件管理状态 / On-demand file manager state
     char storage[64]; ///< 书库所在磁盘容量说明 / Capacity note of the library disk
-    bool back_to_settings; ///< 子页从设置页进入，返回时回设置页 / The sub-page was opened from Settings, so Back returns there
+    int settings_parent; ///< 返回设置首页或全局排版的命令，0 表示书架 / Settings root or global typesetting return command, zero for shelf
     pn_jump_ui_t jumpui; ///< 进度跳转面板 / Progress jump panel
     pn_search_ui_t search; ///< 搜索页输入状态 / Search page input state
     bool search_open; ///< 搜索页正显示 / The search page is showing
@@ -422,6 +423,11 @@ static void system_font_ready(library_t *s){
 }
 static pn_status_t list_motion_present(void *,pn_list_stage_t,const pn_frame_t *,pn_follow_box_t,const pn_follow_job_t *);
 static void feedback_restore(library_t *);
+static pn_status_t open_reading_style(library_t *s){
+    pn_status_t status=s->epub.impl?pn_style_ui_open_epub(&s->styles,&s->epub,present,s):pn_style_ui_open(&s->styles,&s->reader,present,s);
+    pn_style_ui_set_font_catalog(&s->styles,s->pool,&s->media,s->font_dir,&s->state_media,s->state_dir);
+    return status;
+}
 static pn_status_t open_font_management(library_t *s){pn_status_t status=pn_hot_session_drop_for_switch(&s->hot);if(status!=PN_OK)return status;pn_settings_ui_close(&s->settings);pn_font_close(&s->font);(void)pn_font_system_close();status=pn_font_manage_open(&s->font_manage,s->pool,&s->media,s->font_dir,&s->state_media,s->state_dir,present,s);if(status==PN_OK && s->follow_enabled){pn_status_t enabled=pn_font_manage_motion(&s->font_manage,list_motion_present,s);printf("font_scroll enabled=%d status=%d\n",enabled==PN_OK,(int)enabled);}return status;}
 static pn_status_t open_toc(library_t *s){pn_status_t status=s->follow_enabled?pn_toc_ui_open_motion(&s->toc,&s->epub,s->pool,present,s,list_motion_present,s):pn_toc_ui_open(&s->toc,&s->epub,present,s);if(s->follow_enabled)printf("toc_scroll enabled=%d status=%d\n",s->toc.motion_ctx!=NULL,(int)status);return status;}
 typedef struct {library_t *s;pn_list_stage_t stage;const pn_frame_t *frame;pn_follow_box_t area;bool fail,started;} motion_window_t; ///< 原生窗口借用，主线程不读模型 / Native window borrow, main never reads models
@@ -716,6 +722,7 @@ static pn_status_t open_settings(library_t *s){
         snprintf(about.internal,sizeof about.internal,"%s",s->state_dir?"可用（--state-dir）":"未指定 --state-dir");snprintf(about.screen,sizeof about.screen,"684×1216 · 16 级灰阶（模拟）");pn_settings_ui_set_about(&s->settings,&about);
         pn_settings_time_t clock={0};time_t utc=time(NULL);if(utc>=1704067200 && (uint64_t)utc<=4102444799u)(void)pn_settings_time_format(&clock,(uint32_t)utc);snprintf(clock.message,sizeof clock.message,"模拟器显示本机时间，联网校时需在阅读器验证。");pn_settings_ui_set_time(&s->settings,&clock);
         pn_settings_update_t update={0};snprintf(update.message,sizeof update.message,"PC 模拟器只展示同源升级界面，不连接 Gitee 或写入设备 Flash。设备 OTA 需完成签名配置与真机回滚验收。");pn_settings_ui_set_update(&s->settings,&update);
+        pn_settings_ui_set_font_catalog(&s->settings,&s->media,s->font_dir);
         if(s->wallpaper_dir){
             pn_settings_ui_set_wallpaper_dir(&s->settings,&s->media,s->wallpaper_dir);
             char bdir[PN_WALLPAPER_PATH_MAX];
@@ -1441,7 +1448,7 @@ static bool management_event(library_t *s,SDL_Event *event,uint64_t now){
         if((s->settings.impl && pn_settings_ui_screen(&s->settings)==0) || s->hub){
             pn_status_t status=active_close(s,now);
             if(status!=PN_OK){printf("management home status=%d retained=1\n",(int)status);return true;}
-            pn_settings_ui_close(&s->settings);s->hub=false;s->back_to_settings=false;s->home=true;
+            pn_settings_ui_close(&s->settings);s->hub=false;s->settings_parent=0;s->home=true;
             s->management_focus.index=-1;pn_sdl_async_text(&s->async,false);status=page(s,false,true);printf("management home status=%d\n",(int)status);return true;
         }
         if(s->toolbar){pn_status_t status=toolbar_close(s,false);printf("reading settings middle status=%d active=%d\n",(int)status,(int)s->toolbar);return true;}
@@ -1536,11 +1543,13 @@ static pn_status_t lock_preview(library_t *s,uint64_t now){
     if(!s->frame.pixels){uint8_t *pixels=pn_alloc_tagged(s->pool,PN_MEM_FRAME,PN_WALLPAPER_BYTES);if(!pixels)return PN_NO_MEMORY;pn_frame_bind(&s->frame,pixels,PN_WALLPAPER_BYTES,684,1216);}
     if(!s->font.impl){pn_text_source_t font=pn_font_builtin_source();status=pn_font_open(&s->font,s->pool,&font,32);}
     pn_lock_selection_t selection={.mode=PN_LOCK_DEFAULT,.hint=false},mask_sel={.mode=PN_LOCK_DEFAULT,.hint=false};
+    uint8_t rotation=0;uint64_t next_wallpaper=0,next_mask=0;
     if(status==PN_OK && s->wallpaper_store_ok){pn_media_lease_t lease;pn_status_t loaded=pn_media_acquire(&s->wallpaper_media,PN_MEDIA_READ,&lease);
         if(loaded==PN_OK){
             loaded=pn_wallpaper_load(&s->wallpaper_store,&lease,&selection,&s->frame);
             pn_wallpaper_store_t mask_store;
             pn_status_t mask_loaded=pn_wallpaper_mask_store_init(&s->wallpaper_store,&mask_store)==PN_OK?pn_wallpaper_load(&mask_store,&lease,&mask_sel,NULL):PN_EMPTY;
+            (void)pn_wallpaper_rotation_load(&s->wallpaper_store,&lease,&rotation);
             (void)pn_media_release(&s->wallpaper_media,&lease);
             if(loaded!=PN_OK)selection=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT,.hint=false};
             if(mask_loaded!=PN_OK){mask_sel=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT,.hint=false};
@@ -1548,7 +1557,13 @@ static pn_status_t lock_preview(library_t *s,uint64_t now){
             else if(selection.mode==PN_LOCK_MASK)selection=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT,.hint=false};
         }else selection=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT,.hint=false};}
     if(selection.mode==PN_LOCK_SIMPLE || selection.mode==PN_LOCK_BOOK)selection=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT,.hint=false};
-    if(mask_sel.mode==PN_LOCK_MASK && reading(s) && s->page_px){
+    uint32_t seed=(uint32_t)SDL_GetPerformanceCounter();
+    char mask_sources[PN_WALLPAPER_PATH_MAX];
+    if(status==PN_OK && (rotation&PN_WALLPAPER_ROTATE_MASK) && reading(s) && s->page_px &&
+        sibling_image_dir(s->wallpaper_dir,"masks",mask_sources,sizeof mask_sources) &&
+        pn_wallpaper_rotation_prepare(s->pool,&s->media,mask_sources,seed,s->last_rotated_mask,s->page_px,&s->frame,&next_mask)==PN_OK){
+        selection=(pn_lock_selection_t){.mode=PN_LOCK_MASK};
+    }else if(status==PN_OK && mask_sel.mode==PN_LOCK_MASK && reading(s) && s->page_px){
         // 有封面缓存目录时把遮罩平面缓存放在同级masks。/ With a cover cache directory, keep mask planes in the sibling masks directory.
         char mask_dir[540]={0};const char *slash=*s->cover_dir?strrchr(s->cover_dir,'/'):NULL;
         if(slash && slash>s->cover_dir && (size_t)snprintf(mask_dir,sizeof mask_dir,"%.*s/masks",(int)(slash-s->cover_dir),s->cover_dir)>=sizeof mask_dir)mask_dir[0]=0;
@@ -1556,6 +1571,10 @@ static pn_status_t lock_preview(library_t *s,uint64_t now){
         if(mask==PN_OK){memcpy(s->frame.pixels,s->page_px,PN_WALLPAPER_BYTES);mask=pn_wallpaper_mask_paint(&s->lock_mask,&s->frame);}
         printf("lock_mask status=%d\n",(int)mask);pn_wallpaper_mask_close(&s->lock_mask);
         if(mask==PN_OK)selection=mask_sel;
+    }
+    if(status==PN_OK && selection.mode!=PN_LOCK_MASK && (rotation&PN_WALLPAPER_ROTATE_WALL) &&
+        pn_wallpaper_rotation_prepare(s->pool,&s->media,s->wallpaper_dir,seed,s->last_rotated_wallpaper,NULL,&s->frame,&next_wallpaper)==PN_OK){
+        selection=(pn_lock_selection_t){.mode=PN_LOCK_CUSTOM};
     }
     if(!reading(s))pn_wallpaper_mask_close(&s->lock_mask);
     if(status==PN_OK && selection.mode==PN_LOCK_BOOKMARK){
@@ -1569,6 +1588,10 @@ static pn_status_t lock_preview(library_t *s,uint64_t now){
         status=pn_bookmark_lock_render(&snapshot,ready?&cover:NULL,&s->font,"",&s->frame);pn_free(cover_px);
     }else if(status==PN_OK)status=pn_lock_render(&selection,&s->font,"",&s->frame);
     if(status==PN_OK)status=present_raw(s,&s->frame);
+    if(status==PN_OK){
+        if(next_wallpaper)s->last_rotated_wallpaper=next_wallpaper;
+        if(next_mask)s->last_rotated_mask=next_mask;
+    }
     s->locked=status==PN_OK;printf("lock_preview status=%d mode=%d cached=%d\n",(int)status,(int)selection.mode,selection.cached_book);return status;
 }
 static int library_worker(void *ctx){
@@ -2382,9 +2405,10 @@ static int library_worker(void *ctx){
                 if(s->settings.request==PN_SETUI_WIFI_TEST || s->settings.request==PN_SETUI_WIFI_TEST_CANCEL){int test=s->settings.request;s->settings.request=0;status=pn_settings_ui_wifi_result(&s->settings,test==PN_SETUI_WIFI_TEST?PN_UNSUPPORTED:PN_CANCELLED,present,s);printf("settings wifi_test status=%d\n",(int)status);}
                 int request=s->settings.request;
                 if(request || !s->settings.active){pn_settings_ui_close(&s->settings);
-                    s->back_to_settings=(request==PN_SETUI_FONTS && s->font_dir) || (request==PN_SETUI_WALLPAPER && s->wallpaper_dir);
+                    bool fonts=request==PN_SETUI_FONTS || request==PN_SETUI_GSTYLE_FONTS;
+                    s->settings_parent=request==PN_SETUI_GSTYLE_FONTS?PN_SETUI_GLOBAL_STYLE:(fonts || request==PN_SETUI_WALLPAPER)?PN_SETUI_BACK:0;
                     if(request==PN_SETUI_TRANSFER)status=open_hub(s);
-                    else if(request==PN_SETUI_FONTS && s->font_dir)status=open_font_management(s);
+                    else if(fonts && s->font_dir)status=open_font_management(s);
                     else if(request==PN_SETUI_WALLPAPER && s->wallpaper_dir)status=wallpaper_open(s);
                     else{if(request==PN_SETUI_HOME)s->home=true;else if(request==PN_SETUI_SHELF)s->home=false;status=page(s,false,true);}
                     printf("settings closed request=%d columns=%u style=%u\n",request,(unsigned)s->shelf_prefs.columns,(unsigned)s->shelf_prefs.style);}}
@@ -2397,7 +2421,14 @@ static int library_worker(void *ctx){
             if(event.type==SDL_KEYDOWN && !event.key.repeat && event.key.keysym.sym==SDLK_ESCAPE)command=s->font_manage.screen==PN_FMU_CONFIRMING?PN_FMU_CANCEL:PN_FMU_BACK;
             else if(event.type==SDL_MOUSEBUTTONUP && event.button.button==SDL_BUTTON_LEFT)command=pn_font_manage_hit(&s->font_manage,event.button.x,event.button.y);
             if(command>=0){status=pn_font_manage_event(&s->font_manage,command,present,s);printf("font_manage command=%d status=%d screen=%d active=%d\n",command,(int)status,(int)s->font_manage.screen,(int)s->font_manage.active);
-                if(!s->font_manage.active){pn_font_manage_close(&s->font_manage);if(s->back_to_settings){s->back_to_settings=false;status=open_settings(s);}else (void)draw(s);}}
+                if(!s->font_manage.active){
+                    pn_font_manage_close(&s->font_manage);
+                    int parent=s->settings_parent;s->settings_parent=0;
+                    if(parent){
+                        status=open_settings(s);
+                        if(status==PN_OK && parent==PN_SETUI_GLOBAL_STYLE)status=pn_settings_ui_event(&s->settings,parent,present,s);
+                    }else (void)draw(s);
+                }}
             continue;
         }
         if(s->wallpaper.impl){
@@ -2407,7 +2438,7 @@ static int library_worker(void *ctx){
             if(event.type==SDL_KEYDOWN && !event.key.repeat){SDL_Keycode key=event.key.keysym.sym;if(key==SDLK_ESCAPE)command=s->wallpaper.screen==PN_WUI_LIST?PN_WUI_BACK:PN_WUI_CANCEL;else if(key==SDLK_RETURN)command=PN_WUI_APPLY;}
             else if(event.type==SDL_MOUSEBUTTONUP && event.button.button==SDL_BUTTON_LEFT)command=pn_wallpaper_ui_hit(&s->wallpaper,event.button.x,event.button.y);
             if(command>=0){status=pn_wallpaper_ui_event(&s->wallpaper,command,present,s);printf("wallpaper_ui command=%d status=%d screen=%d active=%d\n",command,(int)status,(int)s->wallpaper.screen,(int)s->wallpaper.active);
-                if(!s->wallpaper.active){pn_wallpaper_ui_close(&s->wallpaper);system_font_ready(s);if(!s->font.impl){pn_text_source_t src=pn_font_builtin_source();(void)pn_font_open(&s->font,s->pool,&src,24);}if(s->back_to_settings){s->back_to_settings=false;status=open_settings(s);}else (void)draw(s);}}
+                if(!s->wallpaper.active){pn_wallpaper_ui_close(&s->wallpaper);system_font_ready(s);if(!s->font.impl){pn_text_source_t src=pn_font_builtin_source();(void)pn_font_open(&s->font,s->pool,&src,24);}if(s->settings_parent){s->settings_parent=0;status=open_settings(s);}else (void)draw(s);}}
             continue;
         }
         if(s->toolbar){
@@ -2427,7 +2458,7 @@ static int library_worker(void *ctx){
             else if(tool==PN_TOOL_TOC){s->toolbar=false;status=open_toc(s);toc_report(&s->toc,0,status);}
             else if(tool==PN_TOOL_BOOKMARKS){s->toolbar=false;status=s->epub.impl?pn_bookmark_ui_open_epub(&s->bookmarks,&s->epub,present,s):pn_bookmark_ui_open(&s->bookmarks,&s->reader,present,s);printf("bookmark_ui open status=%d mode=%d count=%zu\n",(int)status,(int)s->bookmarks.mode,s->bookmarks.count);pn_sdl_async_text(&s->async,false);}
             else if(tool==PN_TOOL_JUMP){s->toolbar=false;status=s->epub.impl?pn_jump_ui_open_epub(&s->jumpui,&s->epub,present,s):pn_jump_ui_open(&s->jumpui,&s->reader,present,s);}
-            else if(tool==PN_TOOL_TYPESET){s->toolbar=false;status=s->epub.impl?pn_style_ui_open_epub(&s->styles,&s->epub,present,s):pn_style_ui_open(&s->styles,&s->reader,present,s);printf("style_ui open status=%d pixels=%u\n",(int)status,s->styles.draft.pixels);}
+            else if(tool==PN_TOOL_TYPESET){s->toolbar=false;status=open_reading_style(s);printf("style_ui open status=%d pixels=%u\n",(int)status,s->styles.draft.pixels);}
             else if(tool==PN_TOOL_GUIDE){s->toolbar=false;status=s->epub.impl?pn_style_ui_open_guide_epub(&s->styles,&s->epub,now,present,s):pn_style_ui_open_guide(&s->styles,&s->reader,now,present,s);printf("guide_sheet open status=%d\n",(int)status);}
             else if(tool==PN_TOOL_AUTO_TURN){status=toolbar_close(s,false);pn_auto_turn_start(&s->auto_turn,s->gestures.auto_turn_sec,now);printf("auto_turn started interval=%u\n",(unsigned)s->gestures.auto_turn_sec);}
             else if(tool==PN_TOOL_SHELF){s->toolbar=false;status=return_to_shelf(s,now);}
@@ -2467,7 +2498,7 @@ static int library_worker(void *ctx){
                 if(s->bookmarks.mode!=PN_BUI_CLOSED)continue;
                 if(key==SDLK_t && s->epub.impl){status=open_toc(s);toc_report(&s->toc,0,status);continue;}
                 if(key==SDLK_m){status=s->epub.impl?pn_bookmark_ui_open_epub(&s->bookmarks,&s->epub,present,s):pn_bookmark_ui_open(&s->bookmarks,&s->reader,present,s);printf("bookmark_ui open status=%d mode=%d count=%zu\n",(int)status,(int)s->bookmarks.mode,s->bookmarks.count);pn_sdl_async_text(&s->async,false);continue;}
-                if(key==SDLK_s){status=s->epub.impl?pn_style_ui_open_epub(&s->styles,&s->epub,present,s):pn_style_ui_open(&s->styles,&s->reader,present,s);printf("style_ui open status=%d pixels=%u\n",(int)status,s->styles.draft.pixels);continue;}
+                if(key==SDLK_s){status=open_reading_style(s);printf("style_ui open status=%d pixels=%u\n",(int)status,s->styles.draft.pixels);continue;}
                 if(key==SDLK_k){status=toolbar_show(s);continue;}
                 if(key==SDLK_d){status=dict_open_at(s,0,0,true);continue;}
                 if(key==SDLK_j && s->gestures.shake_turn){action=PN_APP_NEXT;turn=true;printf("shake_turn simulated\n");}
@@ -2578,7 +2609,7 @@ static int library_worker(void *ctx){
         }
         if(commit){
             if(s->styles.active){status=pn_style_ui_event(&s->styles,hit,now,present,s);style_report(&s->styles,hit,status);turn=false;}
-            else if(reading(s) && hit==12 && s->bookmarks.mode==PN_BUI_CLOSED){status=s->epub.impl?pn_style_ui_open_epub(&s->styles,&s->epub,present,s):pn_style_ui_open(&s->styles,&s->reader,present,s);turn=false;}
+            else if(reading(s) && hit==12 && s->bookmarks.mode==PN_BUI_CLOSED){status=open_reading_style(s);turn=false;}
             else if(s->bookmarks.mode!=PN_BUI_CLOSED){status=pn_bookmark_ui_event(&s->bookmarks,hit,NULL,now,present,s);bookmark_report(&s->bookmarks,hit,status);turn=false;}
             else if(reading(s) && hit==10){status=s->epub.impl?pn_bookmark_ui_open_epub(&s->bookmarks,&s->epub,present,s):pn_bookmark_ui_open(&s->bookmarks,&s->reader,present,s);turn=false;pn_reader_input_cancel(&input);}
             else if(reading(s) && hit==11){status=s->epub.impl?pn_epub_app_bookmark_return(&s->epub,now,present,s):pn_reader_app_bookmark_return(&s->reader,now,present,s);printf("bookmark_return status=%d\n",(int)status);turn=false;}

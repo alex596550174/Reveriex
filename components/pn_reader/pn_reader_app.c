@@ -15,6 +15,7 @@
 #include "pn_sd_layout.h"
 #include "pn_widgets.h"
 #include "pn_font_chain.h"
+#include "pn_style_fonts.h"
 #include "pn_font_preferences.h"
 #include "pn_font_set.h"
 #include "pn_font_preview.h"
@@ -41,6 +42,7 @@ typedef struct {
     pn_text_file_t book_file,font_file,fallback_file;
     pn_font_t body,ui,metadata;
     pn_font_chain_t chain;
+    pn_style_fonts_t special_fonts; ///< 标题和引号字体 / Title and quote fonts
     pn_font_set_t font_live,font_draft;pn_font_t *managed_body;pn_font_chain_t *managed_chain;
     bool font_use_draft,font_preview,font_pending,font_render,global_pending;
     char boot_primary[PN_FONT_REFERENCE_PATH_MAX],boot_fallback[PN_FONT_REFERENCE_PATH_MAX];pn_font_preferences_t live_fonts;bool fonts_known,font_inherited;
@@ -110,9 +112,9 @@ static pn_status_t ensure_size(app_t *a,int pixels){
     if(!a->body.impl){pn_text_source_t source=a->external_font?a->font_source:pn_font_reading_source();return pn_font_open(&a->body,a->pool,&source,pixels);}return pn_font_size(&a->body,pixels);
 }
 /// 字号之外同步排版的合成字重；字重不参与分页。/ Besides size, apply the style's synthetic weight, which never affects pagination.
-static pn_status_t ensure_body(app_t *a,int pixels){pn_status_t s=ensure_size(a,pixels);if(s==PN_OK)s=pn_font_weight(body(a),a->style.weight);return s==PN_OK?pn_font_clarity(body(a),a->style.clarity):s;}
+static pn_status_t ensure_body(app_t *a,int pixels){pn_status_t s=ensure_size(a,pixels);if(s==PN_OK)s=pn_font_weight(body(a),a->style.weight);if(s==PN_OK)s=pn_font_clarity(body(a),a->style.clarity);return s==PN_OK?pn_style_fonts_prepare(&a->special_fonts,&a->style,a->pool,a->book_media,&a->book_lease,&a->state_media,&a->state_lease,a->state_directory):s;}
 static pn_status_t body_source(app_t *a,pn_text_source_t *out){pn_font_set_t *set=font_set(a);if(set)return pn_font_set_source(set,out);*out=a->external_font?a->font_source:pn_font_reading_source();return PN_OK;}
-static void suspend_fonts(app_t *a){pn_font_chain_suspend(&a->chain);pn_font_close(&a->body);pn_font_set_suspend(&a->font_live);pn_font_set_suspend(&a->font_draft);}
+static void suspend_fonts(app_t *a){pn_style_fonts_suspend(&a->special_fonts);pn_font_chain_suspend(&a->chain);pn_font_close(&a->body);pn_font_set_suspend(&a->font_live);pn_font_set_suspend(&a->font_draft);}
 static pn_status_t font_write(app_t *,const pn_font_preferences_t *);
 static pn_status_t global_write(app_t *,const pn_font_preferences_t *);
 /// prepared借用同一app内已完整校验的稳定文件，不重新打开或猜身份。/ prepared borrows the same app's fully verified stable file, without reopening or inferring identity.
@@ -125,33 +127,63 @@ static int txt_heading_pixels(const pn_style_t *s){
     return px;
 }
 static pn_status_t advance(void *ctx,uint32_t cp,int32_t *width){app_t *a=ctx;pn_status_t s=pn_font_chain_advance(chain(a),cp,width);if(s==PN_EMPTY){*width=body(a)->pixels*64;return PN_OK;}return s;}
+static pn_status_t special_advance(app_t *a,int pixels,unsigned role,unsigned face,uint32_t cp,int32_t *width){
+    if(pixels==a->style.pixels && !face && !a->special_fonts.assets[role].impl)return advance(a,cp,width);
+    pn_status_t s=pixels==a->style.pixels?PN_OK:ensure_size(a,pixels);
+    pn_font_choice_t choice;
+    if(s==PN_OK)s=pn_style_fonts_choose(&a->special_fonts,role,chain(a),face,cp,&choice);
+    if(s==PN_OK)*width=choice.advance_64;
+    if(s==PN_EMPTY){*width=pixels*64;s=PN_OK;}
+    pn_status_t restored=pixels==a->style.pixels?PN_OK:ensure_size(a,a->style.pixels);
+    return s==PN_OK?restored:s;
+}
 static pn_status_t heading_advance(void *ctx,uint32_t cp,int32_t *width){
-    app_t *a=ctx;int hpx=txt_heading_pixels(&a->style);
-    if(hpx==a->style.pixels)return advance(ctx,cp,width);
-    pn_status_t s=ensure_size(a,hpx);
-    if(s==PN_OK){s=pn_font_chain_advance(chain(a),cp,width);if(s==PN_EMPTY){*width=hpx*64;s=PN_OK;}}
+    app_t *a=ctx;
+    return special_advance(a,txt_heading_pixels(&a->style),0,a->style.chapter_face,cp,width);
+}
+static pn_status_t quote_advance(void *ctx,uint32_t cp,int32_t *width){
+    app_t *a=ctx;
+    return special_advance(a,pn_style_quote_pixels(&a->style),1,a->style.quote_face,cp,width);
+}
+static pn_status_t special_vertical(app_t *a,int pixels,unsigned role,int *ascent,int *descent){
+    pn_status_t s=ensure_size(a,pixels);
+    if(s==PN_OK)s=pn_font_chain_vertical(chain(a),ascent,descent);
+    if(s==PN_OK)s=pn_style_fonts_vertical(&a->special_fonts,role,chain(a),ascent,descent);
     pn_status_t restored=ensure_size(a,a->style.pixels);
     return s==PN_OK?restored:s;
 }
+static bool styled_heading(const app_t *a){
+    pn_style_t effective=a->style;pn_style_fonts_effective(&a->special_fonts,&effective);
+    return pn_style_has_chapter_body(&effective);
+}
 static pn_status_t build_metrics(app_t *a,pn_font_metrics_t *out){
     *out=(pn_font_metrics_t){.ctx=a,.advance=advance};
-    if(!pn_style_has_chapter_body(&a->style))return PN_OK;
-    int hpx=txt_heading_pixels(&a->style);
-    out->heading_advance=heading_advance;
-    if(hpx!=a->style.pixels){
-        pn_status_t s=ensure_size(a,hpx);
-        int hasc=0,hdesc=0;
-        if(s==PN_OK)s=pn_font_chain_vertical(chain(a),&hasc,&hdesc);
-        pn_status_t restored=ensure_size(a,a->style.pixels);
+    if(styled_heading(a)){
+        int hpx=txt_heading_pixels(&a->style);
+        out->heading_advance=heading_advance;
+        if(hpx!=a->style.pixels || a->special_fonts.assets[0].impl){
+            int ascent,descent;
+            pn_status_t s=special_vertical(a,hpx,0,&ascent,&descent);if(s!=PN_OK)return s;
+            int height=(hpx*a->style.line_percent+99)/100;
+            out->heading_line_height=height>ascent+descent?height:ascent+descent;out->heading_ascent=ascent;
+        }
+    }
+    if(a->style.quote_flags&PN_STYLE_QUOTE_ENABLED){
+        int qpx=pn_style_quote_pixels(&a->style),body_ascent,body_descent,ascent,descent;
+        pn_status_t s=pn_font_chain_vertical(chain(a),&body_ascent,&body_descent);
+        if(s==PN_OK)s=special_vertical(a,qpx,1,&ascent,&descent);
         if(s!=PN_OK)return s;
-        if(restored!=PN_OK)return restored;
-        int hline=(hpx*a->style.line_percent+99)/100;
-        if(hline<hasc+hdesc)hline=hasc+hdesc;
-        out->heading_line_height=hline;out->heading_ascent=hasc;
+        ascent=ascent>body_ascent?ascent:body_ascent;
+        descent=descent>body_descent?descent:body_descent;
+        int max_px=qpx>a->style.pixels?qpx:a->style.pixels;
+        int height=(max_px*a->style.line_percent+99)/100;
+        out->quote_advance=quote_advance;
+        out->quote_ascent=ascent;
+        out->quote_line_height=height>ascent+descent?height:ascent+descent;
     }
     return PN_OK;
 }
-static pn_status_t layout(app_t *a,pn_layout_t *out){int ascent,descent;pn_status_t s=pn_font_chain_vertical(chain(a),&ascent,&descent);if(s!=PN_OK)return s;int line=(body(a)->pixels*a->style.line_percent+99)/100;if(line<ascent+descent)line=ascent+descent;*out=(pn_layout_t){pn_style_body_width(&a->style),pn_style_body_height(&a->style),line,ascent,body(a)->pixels*a->style.indent_em,body(a)->pixels*a->style.gap_percent/100,body(a)->pixels*64*a->style.tracking_percent/100,true,a->style.chapter_align,a->style.chapter_gap,pn_style_has_chapter_body(&a->style)};a->chrome_top=pn_style_body_top(&a->style);return PN_OK;}
+static pn_status_t layout(app_t *a,pn_layout_t *out){int ascent,descent;pn_status_t s=pn_font_chain_vertical(chain(a),&ascent,&descent);if(s!=PN_OK)return s;int line=(body(a)->pixels*a->style.line_percent+99)/100;if(line<ascent+descent)line=ascent+descent;*out=(pn_layout_t){pn_style_body_width(&a->style),pn_style_body_height(&a->style),line,ascent,body(a)->pixels*a->style.indent_em,body(a)->pixels*a->style.gap_percent/100,body(a)->pixels*64*a->style.tracking_percent/100,true,a->style.chapter_align,a->style.chapter_gap,styled_heading(a),a->style.chapter_rail};a->chrome_top=pn_style_body_top(&a->style);return PN_OK;}
 /// 展示进度与持久锚点分开：末页显示100%，其余按页首字节估算。/ Display progress is separate from the durable anchor: 100% on the final page, otherwise estimated from its first byte.
 static unsigned progress_basis(const app_t *a,pn_reader_anchor_t anchor){
     uint64_t size=a->reader.decoder.source.size;
@@ -223,6 +255,7 @@ static pn_status_t paint_text(app_t *a,pn_frame_t *frame,const pn_page_glyph_t *
     if(a->style.reading_line){int ascent,descent;pn_status_t s=pn_font_chain_vertical(chain(a),&ascent,&descent);if(s!=PN_OK)return s;
         body_descent=descent;int gap=a->reader.layout.line_height-ascent-descent;if(gap<0)gap=0;guide_below=descent+gap/2+a->style.reading_line_offset;}
     int hpx=txt_heading_pixels(&a->style);
+    int qpx=pn_style_quote_pixels(&a->style);
     int cur_px=a->style.pixels,cur_w=a->style.weight;
     pn_status_t s=PN_OK;
     // 合并同行连续高亮字块再统一上色，避免字间重叠加深接缝；支持有背景图时的纹理压暗底色。
@@ -235,7 +268,7 @@ static pn_status_t paint_text(app_t *a,pn_frame_t *frame,const pn_page_glyph_t *
             bool is_sp=(g->source.codepoint==' ' || g->source.codepoint==0x3000);
             bool hl=!is_sp && txt_offset_highlighted(a,g->source.begin);
             if(hl){
-                int want_px=g->heading?hpx:a->style.pixels;
+                int want_px=g->heading?hpx:g->quote?qpx:a->style.pixels;
                 int hx0=g->x_64/64,hw=(g->advance_64+63)/64+2;if(hw<want_px/2)hw=want_px/2;
                 int hx1=hx0+hw;
                 if(in_span && g->baseline==sp_bl && hx0<=sp_x1+want_px){
@@ -257,7 +290,7 @@ static pn_status_t paint_text(app_t *a,pn_frame_t *frame,const pn_page_glyph_t *
         // 阅读线跟随实际行基线，支持粗细及随文字横幅/字底自适应，不改变源位置。/ Guides follow actual baselines with thickness and optional font-span/baseline tracking without changing source positions.
         if(a->style.reading_line && g->baseline!=*guide_baseline && g->source.codepoint!=' ' && g->source.codepoint!=0x3000){
             *guide_baseline=g->baseline;
-            int gx0=0,gx1=viewport.width,gy=g->baseline+guide_below,row_px=g->heading?hpx:a->style.pixels;
+            int gx0=0,gx1=viewport.width,gy=g->baseline+guide_below,row_px=g->heading?hpx:g->quote?qpx:a->style.pixels;
             if(follow){
                 int min_x=INT_MAX,max_x=0;
                 size_t l=i;while(l>0 && glyphs[l-1].baseline==g->baseline)l--;
@@ -270,16 +303,24 @@ static pn_status_t paint_text(app_t *a,pn_frame_t *frame,const pn_page_glyph_t *
                     if(x1>max_x)max_x=x1;
                 }
                 if(min_x<max_x){gx0=min_x;gx1=max_x;}
-                int desc=g->heading?(body_descent*row_px/a->style.pixels):body_descent;
+                int desc=body_descent*row_px/a->style.pixels;
                 gy=g->baseline+desc+(row_px>=36?row_px/12:3)+a->style.reading_line_offset;
             }
             pn_reader_guide_row_custom(&viewport,a->style.reading_line,a->style.reading_line_shade,gx0,gx1,gy,thickness,a->style.reading_line_dash,a->style.reading_line_gap,row_px,follow);
         }
-        int want_px=g->heading?hpx:a->style.pixels;
-        int want_w=(g->heading && a->style.chapter_bold)?(a->style.weight<0?1:(a->style.weight<3?a->style.weight+1:3)):a->style.weight;
+        if(g->heading && a->style.chapter_rail && (i==first || glyphs[i-1].baseline!=g->baseline)){
+            int ascent=a->reader.metrics.heading_ascent?a->reader.metrics.heading_ascent:a->reader.layout.ascent;
+            int height=a->reader.metrics.heading_line_height?a->reader.metrics.heading_line_height:a->reader.layout.line_height;
+            pn_frame_rect(&viewport,1,g->baseline-ascent,3,height,3);
+        }
+        int want_px=g->heading?hpx:g->quote?qpx:a->style.pixels;
+        bool bold=g->heading?a->style.chapter_bold:g->quote && (a->style.quote_flags&PN_STYLE_QUOTE_BOLD);
+        bool italic=g->heading?a->style.chapter_italic:g->quote && (a->style.quote_flags&PN_STYLE_QUOTE_ITALIC);
+        unsigned face=g->heading?a->style.chapter_face:g->quote?a->style.quote_face:PN_FONT_FACE_BODY;
+        int want_w=bold?(a->style.weight<0?1:(a->style.weight<3?a->style.weight+1:3)):a->style.weight;
         if(want_px!=cur_px){s=ensure_size(a,want_px);if(s!=PN_OK)break;cur_px=want_px;}
         if(want_w!=cur_w){s=pn_font_weight(body(a),want_w);if(s!=PN_OK)break;cur_w=want_w;}
-        s=prepared?pn_font_chain_prerender(chain(a),&viewport,g->source.codepoint,g->x_64,g->baseline,PN_FONT_GRAY):pn_font_chain_draw(chain(a),&viewport,g->source.codepoint,g->x_64,g->baseline,PN_FONT_GRAY);
+        s=pn_style_fonts_draw(&a->special_fonts,g->heading?0:g->quote?1:2,chain(a),face,&viewport,g->source.codepoint,g->x_64,g->baseline,italic,prepared);
         if(s==PN_EMPTY){int x=g->x_64/64,y=g->baseline-want_px,size=want_px-4;pn_frame_rect(&viewport,x,y,size,1,0);pn_frame_rect(&viewport,x,y+size,size,1,0);pn_frame_rect(&viewport,x,y,1,size,0);pn_frame_rect(&viewport,x+size,y,1,size,0);(*missing)++;s=PN_OK;}
         else if(s!=PN_OK)break;
     }
@@ -332,7 +373,7 @@ static bool bitmap_key(app_t *a,pn_job_token_t token,pn_reader_anchor_t anchor){
 static bool bitmap_allowed(const app_t *a){return !a->suspended && !a->media_lost && !a->style_preview && !a->style_pending && !a->font_preview && !a->font_pending && !a->font_view && !a->draft_render;}
 static pn_status_t bitmap_copy(app_t *a,pn_frame_t *frame,const pn_reader_receipt_t *receipt,unsigned *missing){
     if(!bitmap_allowed(a) || receipt->intent!=PN_READ_NEXT || !a->bitmap.ready || !bitmap_key(a,receipt->token,receipt->anchor))return PN_EMPTY;
-    pn_cache_pin(&a->bitmap.owner);pn_status_t s=ensure_body(a,a->style.pixels);if(s==PN_OK)s=pn_font_chain_validate(chain(a));if(s==PN_OK)s=pn_page_bitmap_copy(&a->bitmap,frame,missing);pn_cache_unpin(&a->bitmap.owner);
+    pn_cache_pin(&a->bitmap.owner);pn_status_t s=ensure_body(a,a->style.pixels);if(s==PN_OK)s=pn_font_chain_validate(chain(a));if(s==PN_OK)s=pn_style_fonts_validate(&a->special_fonts);if(s==PN_OK)s=pn_page_bitmap_copy(&a->bitmap,frame,missing);pn_cache_unpin(&a->bitmap.owner);
     if(s==PN_NO_MEMORY){pn_page_bitmap_enable(&a->bitmap,false);pn_page_bitmap_enable(&a->bitmap,true);return PN_EMPTY;}return s;
 }
 static pn_status_t render_impl(app_t *a,pn_frame_t *frame,const pn_reader_receipt_t *receipt,bool show_return){
@@ -344,7 +385,7 @@ static pn_status_t render_impl(app_t *a,pn_frame_t *frame,const pn_reader_receip
         if(s==PN_OK && bot_in>0)s=pn_paper_region_style(&a->paper,&a->style,frame,1216-bot_in,bot_in);
     }else if(a->first_paint.ready && frame->pixels==a->frame.pixels && pn_first_paint_matches(&a->first_paint,receipt->token,receipt->ticket)){
         pn_profile_span_t span;pn_profile_begin(&span,a->pool,"txt.first.use");
-        s=pn_font_chain_validate(chain(a));missing=a->first_paint.missing;a->first_paint.ready=false;pn_profile_end(&span,s);
+        s=pn_font_chain_validate(chain(a));if(s==PN_OK)s=pn_style_fonts_validate(&a->special_fonts);missing=a->first_paint.missing;a->first_paint.ready=false;pn_profile_end(&span,s);
     }else s=bitmap_copy(a,frame,receipt,&missing);
     if(s==PN_EMPTY){s=pn_paper_draw_style(&a->paper,&a->style,frame);if(s!=PN_OK)return s;int guide=INT_MIN;s=paint_text(a,frame,a->reader.page.glyphs,0,a->reader.page.count,a->reader.page.count,&guide,&missing,false);}
     a->resume_missing=missing;a->resume_pixels=a->style.pixels;a->resume_good=s==PN_OK;
@@ -366,7 +407,7 @@ static pn_status_t release_app(app_t *a){
     if(!pn_page_index_is_tf(&a->page_index))(void)pn_page_index_flush(&a->page_index,true);
     pn_page_index_close(&a->page_index);
     pn_reader_neighbors(&a->reader,NULL);
-    pn_font_close(&a->metadata);pn_font_set_close(&a->font_draft);pn_font_set_close(&a->font_live);pn_font_chain_clear(&a->chain);pn_font_close(&a->body);pn_font_close(&a->ui);pn_status_t status=pn_text_file_close(&a->book_file);
+    pn_style_fonts_close(&a->special_fonts);pn_font_close(&a->metadata);pn_font_set_close(&a->font_draft);pn_font_set_close(&a->font_live);pn_font_chain_clear(&a->chain);pn_font_close(&a->body);pn_font_close(&a->ui);pn_status_t status=pn_text_file_close(&a->book_file);
     pn_status_t s=pn_text_file_close(&a->font_file);if(status==PN_OK)status=s;s=pn_text_file_close(&a->fallback_file);if(status==PN_OK)status=s;
     if(a->book_lease.ticket)(void)pn_media_release(a->book_media,&a->book_lease);
     if(a->font_lease.ticket)(void)pn_media_release(a->book_media,&a->font_lease);
@@ -548,11 +589,11 @@ pn_status_t pn_reader_app_recent_item(const pn_reader_app_t *app,pn_recent_item_
 /// 复用前台选择和精确亚像素偏移，只生成可回收字形，不画正文或页脚。 / Reuse foreground face selection and exact subpixel offsets, generating only reclaimable glyphs without painting body/footer.
 static pn_status_t warm_glyph(void *ctx,const pn_page_glyph_t *g){
     app_t *a=ctx;if(g->source.codepoint==9 || g->source.codepoint==10)return PN_EMPTY;
-    int want_px=g->heading?txt_heading_pixels(&a->style):a->style.pixels;
+    int want_px=g->heading?txt_heading_pixels(&a->style):g->quote?pn_style_quote_pixels(&a->style):a->style.pixels;
     bool changed=want_px!=a->style.pixels;
     pn_status_t s=changed?ensure_size(a,want_px):PN_OK;
     pn_font_choice_t choice;
-    if(s==PN_OK)s=pn_font_chain_choose(chain(a),g->source.codepoint,&choice);
+    if(s==PN_OK)s=pn_style_fonts_choose(&a->special_fonts,g->heading?0:g->quote?1:2,chain(a),g->heading?a->style.chapter_face:g->quote?a->style.quote_face:PN_FONT_FACE_BODY,g->source.codepoint,&choice);
     if(s==PN_OK)s=pn_font_warm(choice.font,g->source.codepoint,g->x_64);
     if(changed){pn_status_t r=ensure_size(a,a->style.pixels);if(s==PN_OK)s=r;}
     return s;
@@ -621,7 +662,8 @@ static pn_status_t index_layout(app_t *a){
     a->reader.index=NULL;pn_page_index_close(&a->page_index);a->build_flushed=0;a->build_flushing=a->build_failed=a->build_complete=a->build_metrics=false;
     pn_text_source_t source;pn_book_id_t key;pn_status_t s=body_source(a,&source);
     // TXT冷回翻修正独立换键，旧解码检查点产生的短页不能导入新表；EPUB键不变。/ Version the TXT cold-reverse correction so old decoder-checkpoint fragments cannot enter new tables; EPUB keys stay unchanged.
-    if(s==PN_OK)s=pn_page_index_key(&a->book,&a->style,&source,chain(a),(unsigned)a->reader.decoder.encoding|0x200u,&key);
+    pn_style_t effective=a->style;pn_style_fonts_effective(&a->special_fonts,&effective);
+    if(s==PN_OK)s=pn_page_index_key(&a->book,&effective,&source,chain(a),(unsigned)a->reader.decoder.encoding|0x200u,&key);
     if(s==PN_OK){a->resume_key=key;a->resume_key_valid=true;}
     if(s==PN_OK)s=pn_page_index_open(&a->page_index,a->pool,&a->state_media,&a->state_lease,a->state_directory,&a->book,&key);
     if(s==PN_OK && pn_page_index_tf_directory())s=pn_page_index_use_tf(&a->page_index,a->book_media,&a->book_lease,pn_page_index_tf_directory());
@@ -851,6 +893,7 @@ pn_status_t pn_reader_app_prepare_unshown_sources(pn_reader_app_t *app){
     app_t *a=app->impl;if(!unshown(a))return PN_BUSY;
     pn_book_id_t id;pn_status_t s=a->external_font?pn_font_source_identity(&a->font_source,&id):pn_font_verify_retained(&a->body);
     if(s==PN_OK)s=pn_font_chain_validate(&a->chain);
+    if(s==PN_OK)s=pn_style_fonts_validate(&a->special_fonts);
     if(s==PN_OK)s=pn_media_validate(a->book_media,&a->book_lease);
     return s;
 }
@@ -1362,7 +1405,7 @@ pn_status_t pn_reader_app_word_at(pn_reader_app_t *app,int x,int y,char out[][PN
     int best_bl=INT_MIN,best_dy=INT_MAX,best_px=a->style.pixels;
     for(size_t i=0;i<total;i++){
         uint32_t cp=glyphs[i].source.codepoint;if(cp==10 || cp==9 || cp==' ' || cp==0x3000)continue;
-        int px=glyphs[i].heading?hpx:a->style.pixels;
+        int px=glyphs[i].heading?hpx:glyphs[i].quote?pn_style_quote_pixels(&a->style):a->style.pixels;
         int cy=glyphs[i].baseline-px*3/8;
         int dy=vy-cy;if(dy<0)dy=-dy;
         if(dy<best_dy){best_dy=dy;best_bl=glyphs[i].baseline;best_px=px;}
@@ -1415,7 +1458,7 @@ static pn_status_t txt_sentence_at(app_t *a,int x,int y,pn_highlight_t *cand){
     size_t best=SIZE_MAX;int best_dist=INT_MAX;
     for(size_t i=0;i<total;i++){
         uint32_t cp=glyphs[i].source.codepoint;if(cp==10 || cp==9 || cp==' ' || cp==0x3000)continue;
-        int px=glyphs[i].heading?hpx:a->style.pixels;
+        int px=glyphs[i].heading?hpx:glyphs[i].quote?pn_style_quote_pixels(&a->style):a->style.pixels;
         int x0=glyphs[i].x_64/64,x1=(glyphs[i].x_64+glyphs[i].advance_64+63)/64;
         int cy=glyphs[i].baseline-px*3/8;
         int dx=(vx<x0)?(x0-vx):(vx>x1)?(vx-x1):0;

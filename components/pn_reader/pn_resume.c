@@ -196,7 +196,7 @@ pn_status_t pn_resume_bind(pn_resume_t *h, pn_pool_t *pool, pn_media_t *media, c
     key[315] = style->reading_line_gap;
     pn_status_bar_prefs_t sb = pn_status_bar_active();
     if (!style->hide_bars && sb.enabled) {
-        uint8_t sb_bytes[5 + 2 * PN_SBAR_SLOTS] = {sb.enabled, sb.position, sb.font_size, sb.progress_bar, sb.margin_px};
+        uint8_t sb_bytes[5 + 2 * PN_SBAR_SLOTS] = {sb.enabled, sb.position, sb.font_px, sb.progress_bar, sb.margin_px};
         memcpy(sb_bytes + 5, sb.slots, PN_SBAR_SLOTS);
         memcpy(sb_bytes + 5 + PN_SBAR_SLOTS, sb.bottom_slots, PN_SBAR_SLOTS);
         uint32_t sbh = pn_crc32_update(0u, sb_bytes, sizeof sb_bytes);

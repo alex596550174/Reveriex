@@ -94,29 +94,28 @@ pn_status_t pn_auto_lock_prefs_save(const pn_journal_io_t *io,uint16_t minutes){
     return pn_journal_save(io,payload,sizeof payload);
 }
 
+enum { LEGACY_SBAR_FONT_SMALL=18, LEGACY_SBAR_MARGIN_MAX=24 };
+
 static pn_status_bar_prefs_t global_sbar={
-    .enabled=0,.position=PN_SBAR_POS_DUAL,.font_size=1,.progress_bar=PN_SBAR_PROG_BOOK,.margin_px=8,
+    .enabled=0,.position=PN_SBAR_POS_DUAL,.font_px=PN_SBAR_FONT_DEFAULT,.progress_bar=PN_SBAR_PROG_BOOK,.margin_px=8,
     .slots={PN_SBAR_SLOT_TIME,PN_SBAR_SLOT_NONE,PN_SBAR_SLOT_NONE,PN_SBAR_SLOT_NONE,PN_SBAR_SLOT_BATTERY},
     .bottom_slots={PN_SBAR_SLOT_CHAPTER,PN_SBAR_SLOT_NONE,PN_SBAR_SLOT_NONE,PN_SBAR_SLOT_NONE,PN_SBAR_SLOT_PROGRESS}
 };
-static pn_status_bar_prefs_t book_sbar={
-    .enabled=0,.position=PN_SBAR_POS_DUAL,.font_size=1,.progress_bar=PN_SBAR_PROG_BOOK,.margin_px=8,
-    .slots={PN_SBAR_SLOT_TIME,PN_SBAR_SLOT_NONE,PN_SBAR_SLOT_NONE,PN_SBAR_SLOT_NONE,PN_SBAR_SLOT_BATTERY},
-    .bottom_slots={PN_SBAR_SLOT_CHAPTER,PN_SBAR_SLOT_NONE,PN_SBAR_SLOT_NONE,PN_SBAR_SLOT_NONE,PN_SBAR_SLOT_PROGRESS}
-};
+static pn_status_bar_prefs_t book_sbar;
 static bool has_book_sbar=false;
 static bool active_return_bar=false;
 static const pn_status_bar_prefs_t *effective_sbar(void){return has_book_sbar?&book_sbar:&global_sbar;}
 pn_status_bar_prefs_t pn_status_bar_prefs_default(void){
     return (pn_status_bar_prefs_t){
-        .enabled=0,.position=PN_SBAR_POS_DUAL,.font_size=1,.progress_bar=PN_SBAR_PROG_BOOK,.margin_px=8,
+        .enabled=0,.position=PN_SBAR_POS_DUAL,.font_px=PN_SBAR_FONT_DEFAULT,.progress_bar=PN_SBAR_PROG_BOOK,.margin_px=8,
         .slots={PN_SBAR_SLOT_TIME,PN_SBAR_SLOT_NONE,PN_SBAR_SLOT_NONE,PN_SBAR_SLOT_NONE,PN_SBAR_SLOT_BATTERY},
         .bottom_slots={PN_SBAR_SLOT_CHAPTER,PN_SBAR_SLOT_NONE,PN_SBAR_SLOT_NONE,PN_SBAR_SLOT_NONE,PN_SBAR_SLOT_PROGRESS}
     };
 }
 pn_status_t pn_status_bar_prefs_validate(const pn_status_bar_prefs_t *p){
     if(!p)return PN_INVALID;
-    if(p->enabled>1u || p->position>PN_SBAR_POS_DUAL || p->font_size>1u || p->progress_bar>PN_SBAR_PROG_OFF || p->margin_px>PN_SBAR_MARGIN_MAX || (p->margin_px&1u))return PN_INVALID;
+    if(p->enabled>1u || p->position>PN_SBAR_POS_DUAL || p->font_px<PN_SBAR_FONT_MIN || p->font_px>PN_SBAR_FONT_MAX ||
+        p->progress_bar>PN_SBAR_PROG_OFF || p->margin_px>PN_SBAR_MARGIN_MAX || (p->margin_px&1u))return PN_INVALID;
     for(unsigned i=0;i<PN_SBAR_SLOTS;i++)if(p->slots[i]>=PN_SBAR_SLOT_COUNT || p->bottom_slots[i]>=PN_SBAR_SLOT_COUNT)return PN_INVALID;
     return PN_OK;
 }
@@ -149,16 +148,22 @@ pn_status_t pn_status_bar_prefs_load(const pn_journal_io_t *io,pn_status_bar_pre
     pn_record_t r;pn_status_t s=pn_journal_load(io,&r);if(s!=PN_OK)return s;
     if(r.size<16 || memcmp(r.payload,"PNSB",4))return PN_CORRUPT;
     uint8_t ver=r.payload[4];
-    if(r.payload[5]!=0 || (ver!=1 && ver!=2))return PN_UNSUPPORTED;
-    if((ver==1 && r.size!=16) || (ver==2 && r.size!=21))return PN_CORRUPT;
+    if(r.payload[5]!=0 || ver<1 || ver>3)return PN_UNSUPPORTED;
+    if(r.size!=(ver==1?16u:21u))return PN_CORRUPT;
+    uint8_t font_px=r.payload[8];
+    // 旧档按实际绘制字号迁移。/ Migrate old choices using their actual rendered sizes.
+    if(ver<3){
+        if(font_px>1 || r.payload[10]>LEGACY_SBAR_MARGIN_MAX)return PN_CORRUPT;
+        font_px=font_px?PN_SBAR_FONT_DEFAULT:LEGACY_SBAR_FONT_SMALL;
+    }
     pn_status_bar_prefs_t def=pn_status_bar_prefs_default();
     pn_status_bar_prefs_t v={
-        .enabled=r.payload[6],.position=r.payload[7],.font_size=r.payload[8],
+        .enabled=r.payload[6],.position=r.payload[7],.font_px=font_px,
         .progress_bar=r.payload[9],.margin_px=r.payload[10],
         .slots={r.payload[11],r.payload[12],r.payload[13],r.payload[14],r.payload[15]},
         .bottom_slots={def.bottom_slots[0],def.bottom_slots[1],def.bottom_slots[2],def.bottom_slots[3],def.bottom_slots[4]}
     };
-    if(ver==2){for(unsigned i=0;i<PN_SBAR_SLOTS;i++)v.bottom_slots[i]=r.payload[16+i];}
+    if(ver>=2)memcpy(v.bottom_slots,r.payload+16,PN_SBAR_SLOTS);
     else if(!v.enabled){v.position=PN_SBAR_POS_DUAL;}
     if(pn_status_bar_prefs_validate(&v)!=PN_OK)return PN_CORRUPT;
     *prefs=v;return PN_OK;
@@ -167,7 +172,10 @@ pn_status_t pn_status_bar_prefs_save(const pn_journal_io_t *io,const pn_status_b
     if(!io || pn_status_bar_prefs_validate(prefs)!=PN_OK)return PN_INVALID;
     pn_status_bar_prefs_t prev;pn_status_t s=pn_status_bar_prefs_load(io,&prev);
     if(s!=PN_OK && s!=PN_EMPTY)return s;
-    const uint8_t payload[21]={'P','N','S','B',2,0,prefs->enabled,prefs->position,prefs->font_size,prefs->progress_bar,prefs->margin_px,
+    // 旧固件能表达的配置继续写 v2，其余写实际像素。/ Keep v2 for settings older firmware can represent, and store pixels otherwise.
+    bool legacy=prefs->margin_px<=LEGACY_SBAR_MARGIN_MAX && (prefs->font_px==LEGACY_SBAR_FONT_SMALL || prefs->font_px==PN_SBAR_FONT_DEFAULT);
+    uint8_t font=legacy?(prefs->font_px==PN_SBAR_FONT_DEFAULT):prefs->font_px;
+    const uint8_t payload[21]={'P','N','S','B',legacy?2:3,0,prefs->enabled,prefs->position,font,prefs->progress_bar,prefs->margin_px,
         prefs->slots[0],prefs->slots[1],prefs->slots[2],prefs->slots[3],prefs->slots[4],
         prefs->bottom_slots[0],prefs->bottom_slots[1],prefs->bottom_slots[2],prefs->bottom_slots[3],prefs->bottom_slots[4]};
     return pn_journal_save(io,payload,sizeof payload);
@@ -189,7 +197,7 @@ void pn_status_bar_insets(bool hide_bars,int *top_px,int *bottom_px){
     const pn_status_bar_prefs_t *eff=effective_sbar();
     int top=0,bot=0;
     if(!hide_bars){
-        int text_h=eff->font_size?40:34;
+        int text_h=pn_status_bar_text_height(eff->font_px)+4;
         int prog_h=eff->progress_bar!=PN_SBAR_PROG_OFF?6:0;
         if(!eff->enabled){top=32;bot=72;}
         else if(eff->position==PN_SBAR_POS_DUAL){

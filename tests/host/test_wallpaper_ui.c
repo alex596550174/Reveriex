@@ -31,7 +31,7 @@ int main(int argc,char **argv){
     assert(pn_wallpaper_ui_open(&ui,&pool,&sd,images,&store,present,NULL)==PN_OK && ui.active && ui.presented && ui.screen==PN_WUI_LIST);
     pn_lock_selection_t cur;assert(pn_wallpaper_ui_current(&ui,&cur) && cur.mode==PN_LOCK_DEFAULT);
     assert(pn_wallpaper_ui_hit(&ui,100,440)==PN_WUI_ROW && pn_wallpaper_ui_hit(&ui,400,440)==PN_WUI_ROW+1 && pn_wallpaper_ui_hit(&ui,500,440)==PN_WUI_ROW+2 && pn_wallpaper_ui_hit(&ui,100,750)==-1 && pn_wallpaper_ui_hit(&ui,235,500)==-1);
-    assert(pn_wallpaper_ui_hit(&ui,100,240)==PN_WUI_WALLPAPER && pn_wallpaper_ui_hit(&ui,330,240)==PN_WUI_MASK && pn_wallpaper_ui_hit(&ui,100,320)==PN_WUI_DEFAULT && pn_wallpaper_ui_hit(&ui,600,240)==PN_WUI_BOOKMARK && pn_wallpaper_ui_hit(&ui,100,60)==PN_WUI_BACK && pn_wallpaper_ui_hit(&ui,100,1120)==PN_WUI_PREVIOUS && pn_wallpaper_ui_hit(&ui,600,1120)==PN_WUI_NEXT);
+    assert(pn_wallpaper_ui_hit(&ui,100,240)==PN_WUI_WALLPAPER && pn_wallpaper_ui_hit(&ui,330,240)==PN_WUI_MASK && pn_wallpaper_ui_hit(&ui,100,320)==PN_WUI_DEFAULT && pn_wallpaper_ui_hit(&ui,500,320)==PN_WUI_ROTATION && pn_wallpaper_ui_hit(&ui,600,240)==PN_WUI_BOOKMARK && pn_wallpaper_ui_hit(&ui,100,60)==PN_WUI_BACK && pn_wallpaper_ui_hit(&ui,100,1120)==PN_WUI_PREVIOUS && pn_wallpaper_ui_hit(&ui,600,1120)==PN_WUI_NEXT);
     // 缩略图完整验证后统一呈现；空闲重画不再解码，关闭中途任务释放租约。/ Present thumbnails only after full validation; idle redraw never decodes again and closing a job releases its lease.
     char list_capture[600];snprintf(list_capture,sizeof list_capture,"%s-list.pgm",argv[3]);capture=list_capture;
     int was=presents;pn_status_t tick=PN_BUSY;unsigned ticks=0;

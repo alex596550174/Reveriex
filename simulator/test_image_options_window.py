@@ -9,9 +9,9 @@ with tempfile.TemporaryDirectory() as folder:
  def latest():
   packets=[p.read_bytes() for p in state.glob('*.style.*')];assert packets
   packet=max(packets,key=lambda p:int.from_bytes(p[8:16],'little'));at=packet.index(b'PNTS');return struct.unpack_from('<HH',packet,at+4)
- run('styles,tap:300:1060,style-cancel,');assert not list(state.glob('*.style.*'))
- run('styles,tap:300:1060,style-apply,');assert latest()==(9,0x100)
+ run('styles,tap:500:970,style-cancel,');assert not list(state.glob('*.style.*'))
+ run('styles,tap:500:970,style-apply,');assert latest()==(9,0x100)
  run('');assert latest()==(9,0x100)
- run('styles,tap:300:1060,style-cancel,');assert latest()==(9,0x100)
- run('styles,tap:300:1060,style-apply,');assert latest()==(4,0)
+ run('styles,tap:500:970,style-cancel,');assert latest()==(9,0x100)
+ run('styles,tap:500:970,style-apply,');assert latest()==(4,0)
 print('image option window: actual touch, draft cancellation, apply, cross-process persistence and restored legacy schema passed')

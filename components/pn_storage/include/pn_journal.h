@@ -8,7 +8,8 @@
  */
 #pragma once
 #include "pn_storage.h"
-#define PN_JOURNAL_PAYLOAD_MAX 256
+#define PN_JOURNAL_LEGACY_SIZE 256
+#define PN_JOURNAL_PAYLOAD_MAX 320
 #define PN_JOURNAL_RECORD_MAX (20 + PN_JOURNAL_PAYLOAD_MAX)
 #define PN_JOURNAL_PATH_MAX 384
 

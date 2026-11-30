@@ -130,24 +130,27 @@ pn_status_t pn_reader_prepare_impl(pn_reader_t *r,pn_read_intent_t intent,uint64
         if(r->visible.begin==work.content_begin)return PN_EMPTY;
         if(r->history_count){pn_reader_anchor_t a=r->history[r->history_count-1];begin=a.begin;paragraph=a.paragraph;}
         else {
-            work.cursor=work.content_begin;work.source.size=r->visible.begin;
+            work.cursor=work.content_begin;
+            // 引号/标题必须看到真实段尾，冷回翻不以临时文件尾截断语义。/ The quote and heading scanners need the real paragraph end during cold reverse.
+            if(!r->metrics.quote_advance && !r->layout.chapter_rail)work.source.size=r->visible.begin;
             pn_page_index_entry_t entry;bool indexed=pn_page_index_near(r->index,0,r->visible.begin,true,&entry) && entry.begin>=work.content_begin && entry.end<=r->decoder.source.size;
             // 解码检查点只证明字符对齐，不能作为同布局页首；缺页表时从可信正文起点重排。/ Decoder checkpoints prove character alignment, never a page start for this layout; reflow from the known content start when page boundaries are absent.
             if(indexed)work.cursor=entry.begin;
             pn_reader_anchor_t previous={0};bool first=true;
             if(indexed)first=(entry.flags&1)!=0;
-            while(work.cursor<work.source.size){previous.begin=work.cursor;previous.paragraph=first;status=pn_text_paginate(&work,&r->layout,&r->metrics,first,&r->page);if(status!=PN_OK)return status;previous.end=r->page.end;previous.next_paragraph=r->page.next_paragraph_start;first=previous.next_paragraph;
+            while(work.cursor<r->visible.begin){previous.begin=work.cursor;previous.paragraph=first;status=pn_text_paginate(&work,&r->layout,&r->metrics,first,&r->page);if(status!=PN_OK)return status;previous.end=r->page.end;previous.next_paragraph=r->page.next_paragraph_start;first=previous.next_paragraph;
                 pn_page_index_entry_t recorded={.begin=previous.begin,.end=previous.end,.flags=(previous.paragraph?1u:0u)|(previous.next_paragraph?2u:0u)};pn_page_index_add(r->index,&recorded);}
             // 冷回翻末行若非段落结尾，按完整文件重排最后一页，保证与正翻两端对齐逐像素一致。
             // When cold reverse ends mid-paragraph, re-paginate that final page against the full file so right justification matches forward turns pixel-for-pixel.
-            if(r->visible.begin<r->decoder.source.size && !previous.next_paragraph){
+            if(r->visible.begin<r->decoder.source.size && (!previous.next_paragraph || previous.end!=r->visible.begin)){
                 work=r->decoder;work.cursor=previous.begin;
                 status=pn_text_paginate(&work,&r->layout,&r->metrics,previous.paragraph,&r->page);
                 if(status!=PN_OK)return status;
                 if(r->page.end!=r->visible.begin){
-                    work=r->decoder;work.cursor=previous.begin;work.source.size=r->visible.begin;
-                    status=pn_text_paginate(&work,&r->layout,&r->metrics,previous.paragraph,&r->page);
+                    work=r->decoder;work.cursor=previous.begin;
+                    status=pn_text_paginate_ending_at(&work,&r->layout,&r->metrics,previous.paragraph,r->visible.begin,&r->page);
                     if(status!=PN_OK)return status;
+                    previous.end=r->page.end;previous.next_paragraph=r->page.next_paragraph_start;
                 }
             }
             r->pending=(pn_reader_receipt_t){r,r->token,r->next_ticket++,intent,previous};r->preparing=true;*receipt=r->pending;return PN_OK;

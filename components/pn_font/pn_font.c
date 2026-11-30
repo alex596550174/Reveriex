@@ -333,10 +333,14 @@ pn_status_t pn_font_vertical(pn_font_t *font,int *ascent,int *descent) {
     *ascent=up;*descent=down;return PN_OK;
 }
 /* 把灰度位图（顶行在前，行距pitch）按覆盖率叠到帧上。/ Composite a gray bitmap (top row first, row stride pitch) onto the frame by coverage. */
-static void composite(pn_frame_t *frame,int64_t left,int64_t top,unsigned width,unsigned rows,const uint8_t *data,size_t pitch,pn_font_render_t mode,unsigned ink) {
-    pn_font_composite(frame,left,top,width,rows,data,pitch,mode==PN_FONT_BINARY,ink);
+static void composite(pn_frame_t *frame,int64_t left,int64_t top,unsigned width,unsigned rows,const uint8_t *data,size_t pitch,pn_font_render_t mode,unsigned ink,bool slant,int baseline) {
+    if(!slant){pn_font_composite(frame,left,top,width,rows,data,pitch,mode==PN_FONT_BINARY,ink);return;}
+    for(unsigned y=0;y<rows;y++){
+        int64_t row=top+y;
+        pn_font_composite(frame,left+(baseline-row)/5,row,width,1,data+(size_t)y*pitch,pitch,mode==PN_FONT_BINARY,ink);
+    }
 }
-static pn_status_t draw_impl(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32_t x_64,int baseline,pn_font_render_t mode,bool warm) {
+static pn_status_t draw_impl(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32_t x_64,int baseline,pn_font_render_t mode,bool warm,bool slant) {
     pn_status_t cancel=pn_cancel_checkpoint();if(cancel!=PN_OK)return cancel;
     if(!font || !font->impl || (!warm && (!frame || !frame->pixels)) || (mode!=PN_FONT_GRAY && mode!=PN_FONT_BINARY))return PN_INVALID;
     engine_t *e=font->impl;int offset=(int)(x_64%64);
@@ -355,7 +359,7 @@ static pn_status_t draw_impl(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32
         pn_status_t checked=ready(e);if(checked!=PN_OK)return checked;
         pn_cache_observe(e->pool,PN_CACHE_GLYPH,true);
         bmp_t *hit=*slot;hit->age=bitmap_stamp(e);
-        if(!warm)composite(frame,(int64_t)x_64/64+hit->left,(int64_t)baseline-hit->top,hit->width,hit->rows,hit->data,hit->width,mode,font->ink>15?15u:font->ink);
+        if(!warm)composite(frame,(int64_t)x_64/64+hit->left,(int64_t)baseline-hit->top,hit->width,hit->rows,hit->data,hit->width,mode,font->ink>15?15u:font->ink,slant,baseline);
         return PN_OK;
     }
     pn_cache_observe(e->pool,PN_CACHE_GLYPH,false);
@@ -363,7 +367,7 @@ static pn_status_t draw_impl(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32
     if(warm && (!slot || !cache_allowed(e,sizeof(bmp_t))))return PN_EMPTY;
     FT_Vector delta={offset,0};FT_Set_Transform(e->face,NULL,&delta);
     pn_status_t s=load(font,cp,true);FT_Set_Transform(e->face,NULL,NULL);
-    if(s==PN_EMPTY){pn_font_t *fallback;s=ui_fallback(font,&fallback);if(s!=PN_OK)return s;fallback->ink=font->ink;return warm?pn_font_warm(fallback,cp,x_64):pn_font_draw(fallback,frame,cp,x_64,baseline,mode);}
+    if(s==PN_EMPTY){pn_font_t *fallback;s=ui_fallback(font,&fallback);if(s!=PN_OK)return s;fallback->ink=font->ink;return warm?pn_font_warm(fallback,cp,x_64):slant?pn_font_draw_slanted(fallback,frame,cp,x_64,baseline,mode,e->warming):pn_font_draw(fallback,frame,cp,x_64,baseline,mode);}
     if(s!=PN_OK)return s;
     FT_GlyphSlot glyph=e->face->glyph;FT_Bitmap *b=&glyph->bitmap;
     if(!b->width || !b->rows){
@@ -389,11 +393,11 @@ static pn_status_t draw_impl(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32
         for(unsigned y=0;y<b->rows;y++){size_t row=b->pitch>=0?y:b->rows-1-y;memcpy(entry->data+(size_t)y*b->width,b->buffer+row*(size_t)pitch,b->width);}
         if(*slot){e->bmp_bytes-=(size_t)(*slot)->width*(*slot)->rows;e->cache_bytes-=pn_alloc_size(*slot);pn_free(*slot);}
         *slot=entry;e->bmp_bytes+=bytes;
-        if(!warm)composite(frame,left,top,entry->width,entry->rows,entry->data,entry->width,mode,font->ink>15?15u:font->ink);
+        if(!warm)composite(frame,left,top,entry->width,entry->rows,entry->data,entry->width,mode,font->ink>15?15u:font->ink,slant,baseline);
     }else{
         if(warm)return PN_EMPTY;
         // 不入缓存：按FreeType位图直接叠加（行序按pitch符号处理）。/ Not cached: composite straight from the FreeType bitmap, honoring the sign of the pitch.
-        for(unsigned y=0;y<b->rows;y++){size_t row=b->pitch>=0?y:b->rows-1-y;composite(frame,left,top+y,b->width,1,b->buffer+row*(size_t)pitch,(size_t)pitch,mode,font->ink>15?15u:font->ink);}
+        for(unsigned y=0;y<b->rows;y++){size_t row=b->pitch>=0?y:b->rows-1-y;composite(frame,left,top+y,b->width,1,b->buffer+row*(size_t)pitch,(size_t)pitch,mode,font->ink>15?15u:font->ink,slant,baseline);}
     }
     return PN_OK;
 }
@@ -415,19 +419,27 @@ pn_status_t pn_font_advance(void *ctx,uint32_t cp,int32_t *advance){
 }
 pn_status_t pn_font_draw(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32_t x_64,int baseline,pn_font_render_t mode){
     engine_t *e=font?font->impl:NULL;if(e)pn_cache_pin(&e->cache);
-    pn_status_t status=draw_impl(font,frame,cp,x_64,baseline,mode,false);if(e)pn_cache_unpin(&e->cache);return status;
+    pn_status_t status=draw_impl(font,frame,cp,x_64,baseline,mode,false,false);if(e)pn_cache_unpin(&e->cache);return status;
+}
+pn_status_t pn_font_draw_slanted(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32_t x_64,int baseline,pn_font_render_t mode,bool prepared){
+    if(!font || !font->impl)return PN_INVALID;
+    engine_t *e=font->impl;bool warming=e->warming;
+    if(prepared)e->warming=true;
+    pn_cache_pin(&e->cache);
+    pn_status_t status=draw_impl(font,frame,cp,x_64,baseline,mode,false,true);
+    e->warming=warming;pn_cache_unpin(&e->cache);return status;
 }
 pn_status_t pn_font_prerender(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32_t x_64,int baseline,pn_font_render_t mode){
     if(!font || !font->impl)return PN_INVALID;
     engine_t *e=font->impl;if(!e->pool->speculative)return PN_INVALID;pn_cache_pin(&e->cache);bool warming=e->warming;e->warming=true;
-    pn_status_t s=draw_impl(font,frame,cp,x_64,baseline,mode,false);e->warming=warming;pn_cache_unpin(&e->cache);return s;
+    pn_status_t s=draw_impl(font,frame,cp,x_64,baseline,mode,false,false);e->warming=warming;pn_cache_unpin(&e->cache);return s;
 }
 pn_status_t pn_font_warm(pn_font_t *font,uint32_t cp,int32_t x_64){
     if(!font || !font->impl || cp>0x10ffff || (cp>=0xd800 && cp<=0xdfff))return PN_INVALID;
     engine_t *e=font->impl;pn_status_t checked=ready(e);if(checked!=PN_OK)return checked;
     pn_cache_pin(&e->cache);pn_cache_class_t kind=e->pool->speculative_kind;
     pn_cache_speculate(e->pool,true);e->pool->speculative_kind=PN_CACHE_GLYPH;e->warming=true;
-    pn_status_t status=draw_impl(font,NULL,cp,x_64,0,PN_FONT_GRAY,true);
+    pn_status_t status=draw_impl(font,NULL,cp,x_64,0,PN_FONT_GRAY,true,false);
     e->warming=false;e->pool->speculative_kind=kind;pn_cache_speculate(e->pool,false);pn_cache_unpin(&e->cache);return status;
 }
 static pn_status_t builtin_read(void *ctx,uint64_t offset,uint8_t *out,size_t cap,size_t *n) {

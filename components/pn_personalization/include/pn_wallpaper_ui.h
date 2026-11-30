@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  * 中文：同源锁屏壁纸设置页：模式与原图列表、预览调整、应用/取消。
  * English: shared lock-wallpaper settings page: mode and source list, preview adjustment, apply/cancel.
- * 冻结：只有“应用”写内部记录；预览不改当前锁屏；原图只读；存储失败保留旧选择。
- * Frozen: only Apply writes the internal record; previews never change the current lock screen; sources are read-only; storage failures keep the old selection.
+ * 冻结：应用和轮播开关写内部记录；预览不改当前锁屏；原图只读。
+ * Frozen: Apply and rotation toggles write internal records; previews never change the current lock screen; sources are read-only.
  */
 #pragma once
 #include "pn_catalog.h"
@@ -28,6 +28,7 @@
 #define PN_WUI_BOOKMARK 15
 #define PN_WUI_ROW 16
 #define PN_WUI_MOVE_OTHER 23 ///< 预览页把图片在「锁屏壁纸」与「阅读遮罩」目录间移动 / Move previewed image between wallpapers and masks directories
+#define PN_WUI_ROTATION 24 ///< 切换当前类别的随机轮播 / Toggle random rotation for the current category
 typedef pn_status_t (*pn_wallpaper_present_fn)(void *,const pn_frame_t *,pn_refresh_t); ///< 与阅读呈现回调同签名 / Same signature as reader presentation callbacks
 /// 页面：列表或预览。/ Screen: list or preview.
 typedef enum {PN_WUI_LIST=0,PN_WUI_PREVIEW=1} pn_wallpaper_screen_t;

@@ -430,7 +430,7 @@ foreach(case font_io source_cache reader_toolbar font_composite font_cache cache
 endforeach()
 target_link_options(test_font_cache PRIVATE -Wl,--wrap=FT_Load_Glyph)
 # 字体身份夹具从固定测试目录解析，不依赖构建目录深度。/ Resolve font-identity fixtures from a fixed test directory, independent of build-directory depth.
-set_tests_properties(font_identity font_identity_immutable PROPERTIES WORKING_DIRECTORY "${PN_ROOT}/tests")
+set_tests_properties(font_identity font_identity_immutable style_ui PROPERTIES WORKING_DIRECTORY "${PN_ROOT}/tests")
 target_link_options(test_page_index_tf PRIVATE -Wl,--wrap=fread)
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_definitions(test_catalog_index PRIVATE PN_TEST_FAT_RENAME)
