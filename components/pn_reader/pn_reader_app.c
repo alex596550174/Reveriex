@@ -290,7 +290,7 @@ static pn_status_t paint_text(app_t *a,pn_frame_t *frame,const pn_page_glyph_t *
     }
     for(size_t i=first;i<first+count;i++){
         const pn_page_glyph_t *g=&glyphs[i];
-        if(g->heading && a->style.chapter_style && (!i || glyphs[i-1].baseline!=g->baseline)){
+        if(g->heading && a->style.chapter_style && (!i || !glyphs[i-1].heading || glyphs[i-1].source.codepoint==10 || glyphs[i-1].baseline!=g->baseline)){
             int ascent=a->reader.metrics.heading_ascent?a->reader.metrics.heading_ascent:a->reader.layout.ascent;
             int height=a->reader.metrics.heading_line_height?a->reader.metrics.heading_line_height:a->reader.layout.line_height;
             bool head=a->style.chapter_style>PN_CHAPTER_RAIL?g->chapter_mark>=2:
@@ -329,8 +329,9 @@ static pn_status_t paint_text(app_t *a,pn_frame_t *frame,const pn_page_glyph_t *
             if(s!=PN_OK)break;
         }
         if(g->source.codepoint==10 || g->source.codepoint==9 || pn_chapter_hidden(g->chapter_mark))continue;
-        // 阅读线跟随实际行基线，支持粗细及随文字横幅/字底自适应，不改变源位置。/ Guides follow actual baselines with thickness and optional font-span/baseline tracking without changing source positions.
-        if(a->style.reading_line && g->baseline!=*guide_baseline && g->source.codepoint!=' ' && g->source.codepoint!=0x3000){
+        // 阅读线跟随实际行基线，已启用章节标题样式的标题行不画阅读线；支持粗细及随文字横幅/字底自适应，不改变源位置。
+        // Guides follow actual baselines and skip styled chapter headings, with thickness and optional font-span/baseline tracking without changing source positions.
+        if(a->style.reading_line && !(g->heading && a->style.chapter_style) && g->baseline!=*guide_baseline && g->source.codepoint!=' ' && g->source.codepoint!=0x3000){
             *guide_baseline=g->baseline;
             int gx0=0,gx1=viewport.width,gy=g->baseline+guide_below,row_px=g->heading?hpx:g->quote?qpx:a->style.pixels;
             if(follow){

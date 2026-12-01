@@ -10,8 +10,13 @@ static pn_status_t glyph(void *ctx,uint32_t cp,const pn_xhtml_style_t *style,pn_
 static pn_status_t image(void *ctx,const char *path,int maxw,int maxh,int *w,int *h){(void)ctx;(void)path;(void)maxw;(void)maxh;*w=20;*h=30;return PN_OK;}
 static pn_status_t wide_image(void *ctx,const char *path,int maxw,int maxh,int *w,int *h){(void)ctx;(void)path;(void)maxh;*w=maxw;*h=30;return PN_OK;}
 static pn_status_t mixed_height(void *ctx,uint32_t cp,const pn_xhtml_style_t *style,pn_epub_metrics_t *m){(void)ctx;(void)style;*m=(pn_epub_metrics_t){.advance_64=10*64,.ascent=cp=='A'?16:3,.descent=cp=='A'?3:16,.line_height=19,.pixels=16};return PN_OK;}
-static pn_status_t run(pn_pool_t *p,const char *xml,const pn_xhtml_position_t *start,pn_epub_page_t *page,int height){input_t i={xml,0};pn_xml_input_t input={&i,read_input};uint8_t salt[16]={1};pn_layout_t layout={.width=50,.height=height,.line_height=20,.ascent=12};pn_epub_measure_t measure={NULL,glyph,NULL};return pn_epub_page_input(p,&input,"OPS/a.xhtml",salt,start,&layout,&measure,page);}
+static pn_status_t run(pn_pool_t *p,const char *xml,const pn_xhtml_position_t *start,pn_epub_page_t *page,int height){input_t i={xml,0};pn_xml_input_t input={&i,read_input};uint8_t salt[16]={1};pn_layout_t layout={.width=50,.height=height,.line_height=20,.ascent=12};pn_epub_measure_t measure={NULL,glyph,NULL,NULL};return pn_epub_page_input(p,&input,"OPS/a.xhtml",salt,start,&layout,&measure,page);}
 typedef struct {unsigned text,quoted;} quote_counts_t;
+static bool match_toc_title(void *ctx,const char *path,const uint32_t *cps,size_t n){
+    (void)ctx;
+    if(strcmp(path,"OPS/p.xhtml")!=0 || n!=3)return false;
+    return cps[0]==0x98ce && cps[1]==0x9732 && cps[2]==0x523a; // 风露刺
+}
 static pn_status_t count_quote(void *ctx,const pn_xhtml_event_t *event){
     quote_counts_t *counts=ctx;
     if(event->kind==PN_XHTML_TEXT){counts->text++;if(event->style.quote)counts->quoted++;}
@@ -63,7 +68,7 @@ int main(void){
     begin=nodes[2].position;
     assert(run(&pool,quoted,&begin,&page,40)==PN_OK && nodes[0].codepoint=='B' && nodes[0].style.quote);
     assert(run(&pool,"<html xmlns='http://www.w3.org/1999/xhtml'><body><img src='a.png'/></body></html>",NULL,&page,40)==PN_UNSUPPORTED && !page.valid && !page.count);
-    input_t input_data={"<html xmlns='http://www.w3.org/1999/xhtml'><body><p>A<img src='a.png'/>B</p></body></html>",0};pn_xml_input_t input={&input_data,read_input};uint8_t salt[16]={1};pn_layout_t layout={.width=50,.height=40,.line_height=20,.ascent=12};pn_epub_measure_t measures={NULL,glyph,image};pn_epub_page_image_t images[2];page.images=images;page.image_capacity=2;
+    input_t input_data={"<html xmlns='http://www.w3.org/1999/xhtml'><body><p>A<img src='a.png'/>B</p></body></html>",0};pn_xml_input_t input={&input_data,read_input};uint8_t salt[16]={1};pn_layout_t layout={.width=50,.height=40,.line_height=20,.ascent=12};pn_epub_measure_t measures={NULL,glyph,image,NULL};pn_epub_page_image_t images[2];page.images=images;page.image_capacity=2;
     assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&layout,&measures,&page)==PN_OK && page.count==3 && page.image_count==1 && nodes[0].baseline==30 && nodes[2].baseline==30);
     assert(!strcmp(images[0].path,"OPS/a.png") && nodes[1].image_index==0);
     for(unsigned design=PN_CHAPTER_DIAGONAL;design<PN_CHAPTER_STYLE_COUNT;design++){
@@ -143,5 +148,31 @@ int main(void){
      input_data=(input_t){cxml,0};
      assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&layout,&measures,&page)==PN_OK && page.count==6);
      assert(nodes[0].x_64==2*64 && nodes[4].x_64==42*64);}
+    // 启用章节标题样式时，无<h1>标签的<p>章名与目录匹配标题均自动提升为标题；默认样式与目录链接保持正文不变。
+    // With chapter styling enabled, non-<h1> chapter paragraphs and TOC-matched titles promote to headings; default style and TOC links stay plain body.
+    {
+        const char *pxml="<html xmlns='http://www.w3.org/1999/xhtml'><body><p>第一章 初遇</p><p>正文内容</p><p>风露刺</p><p><a href='b.xhtml#c2'>第二章 链接</a></p><ul><li>第三章 列表项</li></ul><p>第二章 归途</p></body></html>";
+        pn_layout_t plain={.width=120,.height=400,.line_height=20,.ascent=12};
+        pn_epub_measure_t tm={NULL,glyph,image,match_toc_title};
+        input_data=(input_t){pxml,0};
+        assert(pn_epub_page_input(&pool,&input,"OPS/p.xhtml",salt,NULL,&plain,&tm,&page)==PN_OK && page.count>10);
+        for(size_t i=0;i<page.count;i++)assert(!nodes[i].style.heading);
+        pn_layout_t styled=plain;styled.chapter_style=PN_CHAPTER_RAIL;styled.chapter_style_txt=true;
+        input_data=(input_t){pxml,0};
+        assert(pn_epub_page_input(&pool,&input,"OPS/p.xhtml",salt,NULL,&styled,&tm,&page)==PN_OK);
+        unsigned heading_starts=0;bool saw_body=false,saw_link_body=false,saw_toc_heading=false;
+        for(size_t i=0;i<page.count;i++){
+            if(nodes[i].style.heading && nodes[i].heading_start)heading_starts++;
+            if(nodes[i].codepoint==0x6b63)saw_body=!nodes[i].style.heading; // 正
+            if(nodes[i].codepoint==0x94fe)saw_link_body=!nodes[i].style.heading; // 链
+            if(nodes[i].codepoint==0x98ce && nodes[i].style.heading && nodes[i].heading_start)saw_toc_heading=true; // 风
+        }
+        assert(heading_starts==3 && saw_body && saw_link_body && saw_toc_heading);
+        // 标题内含前导装饰图标时，紧随其后的首字仍保留 heading_start。/ Leading inline image inside <h1> must not steal heading_start from the title text.
+        const char *ixml="<html xmlns='http://www.w3.org/1999/xhtml'><body><h1><img src='a.png'/>第一章</h1></body></html>";
+        input_data=(input_t){ixml,0};
+        assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&styled,&tm,&page)==PN_OK && page.count==4);
+        assert(nodes[0].image_index==0 && !nodes[0].heading_start && nodes[1].style.heading && nodes[1].heading_start);
+    }
     assert(!pool.used && !pool.live);puts("epub_page: page continuity, justification, exact semantic resume and image capability errors passed");return 0;
 }

@@ -92,6 +92,9 @@ static pn_status_t pn_page_index_key_impl(const pn_book_id_t *book,const pn_styl
             default:break;
         }
     }
+    // 全书无<h1>段落标题识别与TXT章名扩展仅影响启用章节排版的配置，旧样式缓存按需换代。
+    // Book-wide non-<h1> EPUB heading promotion and expanded TXT heading rules affect styled chapter layouts only; refresh those caches.
+    if(pn_style_has_chapter_body(style))bytes[37]=(uint8_t)(bytes[37]+8u);
     put(bytes+204,(style->hide_images?2u:1u)|(style->hide_bars?4u:0u)|chapter_key,4); // 正文几何、去上下栏、图片与章节排版键；默认键不变 / Body geometry, bar/image policy and chapter heading keys; default keys stay unchanged
     pn_book_id_t digest;pn_status_t s=PN_OK;if(known_primary)digest=*known_primary;else s=pn_font_source_identity(primary,&digest);if(s!=PN_OK)return s;memcpy(bytes+96,digest.sha256,32);
     for(unsigned j=0;j<chain->count;j++){const pn_text_source_t *source=&chain->sources[j];s=pn_font_source_identity(source,&digest);if(s!=PN_OK)return s;memcpy(bytes+128+32*j,digest.sha256,32);}

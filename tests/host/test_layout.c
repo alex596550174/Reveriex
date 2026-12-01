@@ -87,7 +87,17 @@ int main(void){
      assert(glyphs[1].x_64>glyphs[0].x_64 && glyphs[1].x_64==160);
      const uint32_t zh_ch[]={0x7b2c,0x4e00,0x7ae0,0x20,0x5f00,0x7bc7}; // 第一章 开篇
      const uint32_t zh_prose[]={0x7b2c,0x4e00,0x7ae0,0x5f88,0x597d,0x770b,0x3002}; // 第一章很好看。
+     const uint32_t zh_quote_title[]={0x7b2c,0x4e8c,0x7ae0,0x20,0x201c,0x591c,0x96e8,0x201d}; // 第二章 “夜雨”
+     const uint32_t zh_quote_prose[]={0x201c,0x7b2c,0x4e00,0x7ae0,0x5f88,0x597d,0x770b,0x201d}; // “第一章很好看”
+     const uint32_t zh_body_prefix[]={0x6b63,0x6587,0x20,0x7b2c,0x4e00,0x7ae0,0x20,0x521d,0x9047}; // 正文 第一章 初遇
+     const uint32_t zh_extra[]={0x756a,0x5916,0x4e00,0x20,0x5f52,0x9014}; // 番外一 归途
+     const uint32_t zh_vol[]={0x5377,0x4e0a}; // 卷上
+     const uint32_t en_part[]={'P','a','r','t',' ','1',':',' ','D','a','w','n'};
+     const uint32_t en_prose[]={'P','a','r','t',' ','o','f',' ','i','t'};
      assert(pn_text_is_chapter_line(zh_ch,6) && !pn_text_is_chapter_line(zh_prose,7));
+     assert(pn_text_is_chapter_line(zh_quote_title,8) && !pn_text_is_chapter_line(zh_quote_prose,8));
+     assert(pn_text_is_chapter_line(zh_body_prefix,9) && pn_text_is_chapter_line(zh_extra,6) && pn_text_is_chapter_line(zh_vol,2));
+     assert(pn_text_is_chapter_line(en_part,12) && !pn_text_is_chapter_line(en_prose,10));
      const uint8_t txt_ch[]="\xe7\xac\xac\xe4\xb8\x80\xe7\xab\xa0\n" "AB";
      m=(memory_t){txt_ch,sizeof txt_ch-1};source.size=m.size;assert(pn_text_open(&reader,&source,PN_TEXT_UTF8)==PN_OK);
      layout=(pn_layout_t){.width=100,.height=60,.line_height=10,.ascent=8,.indent=10,.paragraph_gap=4,.chapter_align=2,.chapter_gap=2,.chapter_style_txt=true};

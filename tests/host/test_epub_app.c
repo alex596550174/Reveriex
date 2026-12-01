@@ -12,9 +12,17 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-typedef struct {bool fail;pn_pool_t *save_fault;unsigned calls,tag;pn_refresh_t profile;uint64_t hash,body_hash;} screen_t;
+typedef struct {bool fail;pn_pool_t *save_fault;unsigned calls,tag;pn_refresh_t profile;uint64_t hash,body_hash;bool heading_guide,body_guide,heading_rail;} screen_t;
 static pn_status_t present(void *ctx,const pn_frame_t *frame,pn_refresh_t profile){
-    screen_t *s=ctx;s->profile=profile;s->calls++;s->tag=pn_frame_get(frame,17,17);if(s->fail)return PN_IO;uint64_t hash=1469598103934665603ULL;for(int y=0;y<frame->height;y++)for(int x=0;x<frame->width;x++){hash^=pn_frame_get(frame,x,y);hash*=1099511628211ULL;}s->hash=hash;s->body_hash=1469598103934665603ULL;for(int y=32;y<frame->height;y++)for(int x=0;x<frame->width;x++){s->body_hash^=pn_frame_get(frame,x,y);s->body_hash*=1099511628211ULL;}if(s->save_fault){s->save_fault->fail_at=s->save_fault->attempts+1;s->save_fault=NULL;}return PN_OK;
+    screen_t *s=ctx;s->profile=profile;s->calls++;s->tag=pn_frame_get(frame,17,17);if(s->fail)return PN_IO;
+    uint64_t hash=1469598103934665603ULL;for(int y=0;y<frame->height;y++)for(int x=0;x<frame->width;x++){hash^=pn_frame_get(frame,x,y);hash*=1099511628211ULL;}s->hash=hash;
+    s->body_hash=1469598103934665603ULL;for(int y=32;y<frame->height;y++)for(int x=0;x<frame->width;x++){s->body_hash^=pn_frame_get(frame,x,y);s->body_hash*=1099511628211ULL;}
+    // 记录首行标题阅读线、正文阅读线与左竖线像素特征。/ Record heading guide, body guide and chapter-rail pixel probes.
+    s->heading_guide=false;s->body_guide=false;s->heading_rail=false;
+    for(int y=48;y<150;y++){int dark=0;for(int x=500;x<620;x++)if(pn_frame_get(frame,x,y)<8)dark++;if(dark>=100){s->heading_guide=true;break;}}
+    for(int y=200;y<900;y++){int dark=0;for(int x=500;x<620;x++)if(pn_frame_get(frame,x,y)<8)dark++;if(dark>=100){s->body_guide=true;break;}}
+    {int run=0;for(int y=48;y<150;y++){if(pn_frame_get(frame,34,y)<=4 && pn_frame_get(frame,36,y)<=4){if(++run>=30){s->heading_rail=true;break;}}else run=0;}}
+    if(s->save_fault){s->save_fault->fail_at=s->save_fault->attempts+1;s->save_fault=NULL;}return PN_OK;
 }
 static bool same(const pn_epub_progress_t *a,const pn_epub_progress_t *b){return !memcmp(a->book.sha256,b->book.sha256,32) && !strcmp(a->location.path,b->location.path) && a->location.position.element==b->location.position.element && a->location.position.offset==b->location.position.offset && a->location.position.run==b->location.position.run && a->location.position.kind==b->location.position.kind;}
 static pn_status_t no_index_space(void *ctx,uint64_t *bytes){(void)ctx;*bytes=0;return PN_OK;}
@@ -207,6 +215,20 @@ int main(int argc,char **argv){
     pn_font_preferences_t per_book={0};assert(pn_font_preferences_save(&book_io,&pool,&current.book,&per_book)==PN_OK);
     assert(pn_epub_app_open(&app,&pool,argv[1],"/missing-boot-font.ttf",argv[2],44,now++)==PN_OK && pn_epub_app_step(&app,PN_APP_OPEN,now++,present,&screen)==PN_OK && pn_epub_app_close(&app,now++)==PN_OK);
     assert(pn_media_release(&font_media,&font_lease)==PN_OK && pn_media_detach(&font_media)==PN_OK);
+    // 验证 EPUB 阅读线只在未启用标题样式时作用于标题行；启用标题样式后仅作用于正文行。
+    // Verify EPUB reading guides appear on headings only when no chapter style is active, and stay on body rows when styled.
+    {
+        pn_epub_app_t gapp={0};screen_t gscr={0};
+        assert(pn_epub_app_open(&gapp,&pool,argv[1],argv[3],NULL,44,0)==PN_OK);
+        assert(pn_epub_app_step(&gapp,PN_APP_OPEN,1,present,&gscr)==PN_OK);
+        pn_style_t gst=pn_style_default(44);gst.reading_line=3;gst.reading_line_shade=3;gst.chapter_style=PN_CHAPTER_ORIGINAL;
+        assert(pn_epub_app_style_apply(&gapp,&gst,2,present,&gscr)==PN_OK);
+        assert(gscr.heading_guide && gscr.body_guide && !gscr.heading_rail);
+        gst.chapter_style=PN_CHAPTER_RAIL;
+        assert(pn_epub_app_style_apply(&gapp,&gst,3,present,&gscr)==PN_OK);
+        assert(!gscr.heading_guide && gscr.body_guide && gscr.heading_rail);
+        assert(pn_epub_app_close(&gapp,4)==PN_OK);
+    }
     pn_pool_t baseline;assert(!pn_pool_init(&baseline,2*1024*1024,NULL,NULL,NULL));assert(pn_epub_app_open(&app,&baseline,argv[1],argv[3],NULL,44,0)==PN_OK);size_t attempts=baseline.attempts;assert(pn_epub_app_close(&app,1)==PN_OK && !baseline.used && !baseline.live);
     for(size_t i=1;i<=attempts;i++){pn_pool_t fault;assert(!pn_pool_init(&fault,2*1024*1024,NULL,NULL,NULL));fault.fail_at=i;pn_status_t status=pn_epub_app_open(&app,&fault,argv[1],argv[3],NULL,44,0);if(status==PN_OK)assert(pn_epub_app_close(&app,1)==PN_OK);assert(!app.impl && !fault.used && !fault.live);}
 

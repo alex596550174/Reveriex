@@ -757,6 +757,75 @@ int main(void) {
         assert(pn_shake_turn_feed(&sh, -760, 1000, 0, PN_SHAKE_SENS_HIGH, 5980));
     }
 
+    // 8. 章节标题样式全书生效与阅读线避让：有标题样式时标题行不画阅读线、无标题样式时仍画，且空行后的第二章同样绘制左竖线。
+    // 8. Book-wide chapter styling & heading guide suppression: styled headings omit reading lines while unstyled headings keep them, and Chapter 2 after a blank line draws its chapter rail too.
+    {
+        char ch_book[384], ch_state[384];
+        snprintf(ch_book, sizeof ch_book, "%s/chapters.txt", root);
+        snprintf(ch_state, sizeof ch_state, "%s/ch_state", root);
+        assert(mkdir(ch_state, 0700) == 0);
+        FILE *cf = fopen(ch_book, "wb");
+        assert(cf);
+        assert(fputs("第一章 开端\n正文第一段内容。\n\n第二章 “夜雨”\n正文第二段内容。\n", cf) >= 0);
+        assert(fclose(cf) == 0);
+        pn_status_bar_prefs_t sb_reset = pn_status_bar_prefs_default();
+        pn_status_bar_set_active(&sb_reset);
+        pn_reader_app_t ch_app = {0};
+        assert(pn_reader_app_open(&ch_app, &pool, ch_book, NULL, ch_state, 44, 0) == PN_OK);
+        assert(pn_reader_app_step(&ch_app, PN_APP_OPEN, 1, present, scr) == PN_OK);
+        pn_style_t st = pn_style_default(44);
+        st.reading_line = 3; // 实线阅读线，便于像素级核对 / Solid guide for exact pixel verification
+        st.reading_line_shade = 3; // 最黑 / Darkest shade
+        st.chapter_style = PN_CHAPTER_ORIGINAL;
+        assert(pn_reader_app_style_apply(&ch_app, &st, 2, present, scr) == PN_OK);
+        int top = pn_style_body_top(&st), left = pn_style_margin_left(&st), bw = pn_style_body_width(&st);
+        // 无标题样式时，首行标题下方存在通栏阅读线（右侧空白区域也有连续深色横线）。
+        // Without a chapter style, the first heading row still has a full-width reading line (visible in the right margin area).
+        int right_x0 = left + bw - 120, right_x1 = left + bw - 20;
+        bool found_unstyled_guide = false;
+        for (int y = top + 20; y < top + 80; y++) {
+            int dark = 0;
+            for (int x = right_x0; x < right_x1; x++) if (pn_frame_get(&scr->last_frame, x, y) < 8) dark++;
+            if (dark >= 90) { found_unstyled_guide = true; break; }
+        }
+        assert(found_unstyled_guide);
+        // 启用左竖线标题样式后：标题行不画阅读线，正文行仍画阅读线，且第一、二章均在左缘绘出竖线。
+        // With PN_CHAPTER_RAIL enabled: heading rows omit reading lines, body rows keep them, and BOTH Ch.1 and Ch.2 draw the left rail.
+        st.chapter_style = PN_CHAPTER_RAIL;
+        assert(pn_reader_app_style_apply(&ch_app, &st, 3, present, scr) == PN_OK);
+        bool found_styled_heading_guide = false;
+        for (int y = top; y < top + 120; y++) {
+            int dark = 0;
+            for (int x = right_x0; x < right_x1; x++) if (pn_frame_get(&scr->last_frame, x, y) < 8) dark++;
+            if (dark >= 90) { found_styled_heading_guide = true; break; }
+        }
+        assert(!found_styled_heading_guide);
+        int body_guides = 0;
+        for (int y = top + 120; y < top + 560; y++) {
+            int dark = 0;
+            for (int x = right_x0; x < right_x1; x++) if (pn_frame_get(&scr->last_frame, x, y) < 8) dark++;
+            if (dark >= 90) { body_guides++; y += 20; }
+        }
+        assert(body_guides >= 2);
+        // 统计左侧竖线像素段（连续竖线高度 >= 30px 计为一个章首竖线），确认第一章与空行后的第二章均有竖线。
+        // Count vertical rail segments (>=30 px tall at left+2) to verify BOTH Chapter 1 and Chapter 2 (after a blank line) draw rails.
+        int rail_segments = 0, run = 0;
+        for (int y = top; y < top + 560; y++) {
+            if (pn_frame_get(&scr->last_frame, left + 2, y) <= 4 && pn_frame_get(&scr->last_frame, left + 4, y) <= 4) {
+                run++;
+            } else {
+                if (run >= 30) rail_segments++;
+                run = 0;
+            }
+        }
+        if (run >= 30) rail_segments++;
+        assert(rail_segments >= 2);
+        assert(pn_reader_app_close(&ch_app, 4) == PN_OK);
+        pn_test_remove_indexes(ch_state);
+        rm_tree(ch_state);
+        assert(unlink(ch_book) == 0);
+    }
+
     pn_font_close(&nl_font);
 
     pn_status_bar_prefs_t def_sb = pn_status_bar_prefs_default();

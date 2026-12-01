@@ -25,5 +25,8 @@ pn_status_t pn_toc_open(pn_toc_t *toc,pn_pool_t *pool,pn_epub_t *epub,const uint
 pn_status_t pn_toc_count(pn_toc_t *toc,size_t *count);
 /// 按文件先序遍历顺序复制条目，越界EMPTY，错误输出不变。/ Copy entries in document preorder, EMPTY beyond the end, preserving output on errors.
 pn_status_t pn_toc_get(pn_toc_t *toc,size_t index,pn_toc_entry_t *entry);
+/// 纯内存核对指定章节路径内的短段落是否与已解析目录标题一致（忽略两端及内部空白差异），不触发IO或分配。
+/// Pure in-memory check whether a short paragraph in the given chapter path matches a parsed TOC label (ignoring whitespace differences), with no I/O or allocation.
+bool pn_toc_matches_heading(const pn_toc_t *toc,const char *path,const uint32_t *cps,size_t count);
 /// 幂等释放，不关闭借用的对象。/ Idempotently free without closing borrowed objects.
 void pn_toc_close(pn_toc_t *toc);

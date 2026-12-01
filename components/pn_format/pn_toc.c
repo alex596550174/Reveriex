@@ -154,3 +154,38 @@ pn_status_t pn_toc_get(pn_toc_t *toc,size_t index,pn_toc_entry_t *entry){
     entry_t *e=&t->entries[index];pn_toc_entry_t result={.spine_index=e->spine_index,.level=e->level,.target=e->target};
     strcpy(result.label,e->label);if(e->target){strcpy(result.path,e->path);strcpy(result.fragment,e->fragment);}*entry=result;return PN_OK;
 }
+static bool heading_space(uint32_t cp){
+    return cp==' ' || cp=='\t' || cp=='\r' || cp=='\n' || cp==0x00a0u || cp==0x3000u || cp==0xfeffu;
+}
+static uint32_t next_utf8_scalar(const char **cursor){
+    const unsigned char *p=(const unsigned char *)*cursor;
+    if(!*p)return 0;
+    unsigned char a=p[0];
+    if(a<0x80u){*cursor=(const char *)(p+1);return a;}
+    if((a&0xe0u)==0xc0u && (p[1]&0xc0u)==0x80u){*cursor=(const char *)(p+2);return ((uint32_t)(a&0x1fu)<<6)|(p[1]&0x3fu);}
+    if((a&0xf0u)==0xe0u && (p[1]&0xc0u)==0x80u && (p[2]&0xc0u)==0x80u){*cursor=(const char *)(p+3);return ((uint32_t)(a&0x0fu)<<12)|((uint32_t)(p[1]&0x3fu)<<6)|(p[2]&0x3fu);}
+    if((a&0xf8u)==0xf0u && (p[1]&0xc0u)==0x80u && (p[2]&0xc0u)==0x80u && (p[3]&0xc0u)==0x80u){*cursor=(const char *)(p+4);return ((uint32_t)(a&0x07u)<<18)|((uint32_t)(p[1]&0x3fu)<<12)|((uint32_t)(p[2]&0x3fu)<<6)|(p[3]&0x3fu);}
+    *cursor=(const char *)(p+1);return a;
+}
+bool pn_toc_matches_heading(const pn_toc_t *toc,const char *path,const uint32_t *cps,size_t count){
+    if(!toc || !toc->impl || !path || !*path || !cps || !count)return false;
+    const toc_t *t=toc->impl;
+    for(size_t i=0;i<t->count;i++){
+        const entry_t *e=&t->entries[i];
+        if(!e->target || !e->path || !e->label || strcmp(e->path,path)!=0)continue;
+        const char *p=e->label;
+        size_t j=0;
+        bool matched_any=false,mismatch=false;
+        for(;;){
+            uint32_t a=0;
+            while(*p){a=next_utf8_scalar(&p);if(!heading_space(a))break;a=0;}
+            while(j<count && heading_space(cps[j]))j++;
+            uint32_t b=j<count?cps[j++]:0;
+            if(!a && !b)break;
+            if(a!=b){mismatch=true;break;}
+            matched_any=true;
+        }
+        if(matched_any && !mismatch)return true;
+    }
+    return false;
+}

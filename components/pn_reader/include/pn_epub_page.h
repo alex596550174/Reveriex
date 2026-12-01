@@ -30,6 +30,7 @@ typedef struct {
     void *ctx; ///< 字体/图片适配owner / Font/image adapter owner
     pn_status_t (*glyph)(void *,uint32_t,const pn_xhtml_style_t *,pn_epub_metrics_t *); ///< 样式相关实际字体度量 / Actual style-dependent font metrics
     pn_status_t (*image)(void *,const char *,int,int,int *,int *); ///< 可选图片尺寸，输入可用宽高；无适配时图片明确UNSUPPORTED / Optional image sizing with viewport bounds; absent adapter returns UNSUPPORTED
+    bool (*heading_match)(void *,const char *,const uint32_t *,size_t); ///< 可选：按已解析目录核对无标题标签段落是否为章节标题 / Optional: match a non-<h*> paragraph against parsed TOC headings
 } pn_epub_measure_t;
 typedef struct {
     char path[PN_ZIP_PATH_MAX],alt[PN_EPUB_META_MAX]; ///< 图片资源及替代文字 / Image resource and alternative text

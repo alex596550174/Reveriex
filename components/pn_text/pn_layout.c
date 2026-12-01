@@ -29,6 +29,19 @@ static bool match_ascii_word(const uint32_t *cps,size_t n,const char *word){
     size_t i=0;for(;word[i];i++)if(i>=n || ascii_low(cps[i])!=(uint32_t)(unsigned char)word[i])return false;
     return i==n || is_ws(cps[i]) || cps[i]==':' || cps[i]==0xff1a || cps[i]=='.';
 }
+static bool is_volume_suffix(uint32_t c){
+    // 上 中 下 前 后 终 外 / Volume/part Chinese ordinal qualifiers
+    return is_zh_num(c) || c==0x4e0a || c==0x4e2d || c==0x4e0b || c==0x524d || c==0x540e || c==0x7ec8 || c==0x5916;
+}
+static bool is_roman_or_digit(uint32_t c){
+    return (c>='0' && c<='9') || (c>=0xff10 && c<=0xff19) || c=='I' || c=='V' || c=='X' || c=='L' || c=='i' || c=='v' || c=='x';
+}
+static bool match_ascii_numbered(const uint32_t *cps,size_t n,const char *word){
+    size_t i=0;for(;word[i];i++)if(i>=n || ascii_low(cps[i])!=(uint32_t)(unsigned char)word[i])return false;
+    if(i>=n || (!is_ws(cps[i]) && cps[i]!='.' && cps[i]!=':'))return false;
+    while(i<n && (is_ws(cps[i]) || cps[i]=='.' || cps[i]==':'))i++;
+    return i<n && is_roman_or_digit(cps[i]);
+}
 static bool separator(uint32_t cp);
 bool pn_text_is_chapter_line(const uint32_t *cps,size_t count){
     if(!cps || !count)return false;
@@ -45,20 +58,50 @@ bool pn_text_is_chapter_line(const uint32_t *cps,size_t count){
     }
     const uint32_t *s=cps+start;
     uint32_t last=s[n-1];
-    // 排除以正文对话或长句标点结尾的行，降低误判。/ Reject lines ending with dialogue/sentence punctuation to avoid prose false positives.
-    if(last==0x3002 || last==0xff0c || last==',' || last==0xff1b || last==';' || last==0x201d || last==0x2019 || last=='"')return false;
+    // 排除以正文句末/分句标点结尾的行，降低误判；显式章号题名允许以右引号结尾（如“第二章 “夜雨””）。
+    // Reject lines ending with prose sentence punctuation; explicit numbered titles may still end with closing quotes.
+    if(last==0x3002 || last==0xff0c || last==',' || last==0xff1b || last==';')return false;
+    bool ends_quote=(last==0x201d || last==0x2019 || last=='"');
+    // 跳过网文常见“正文 ”前导前缀。/ Skip optional leading "正文 " prefix common in Chinese TXT novels.
+    if(n>=5 && s[0]==0x6b63 && s[1]==0x6587 && (is_ws(s[2]) || s[2]==':' || s[2]==0xff1a || s[2]=='-')){
+        s+=3;n-=3;while(n && is_ws(*s)){s++;n--;}
+    }
     // 跳过可选前导括号【[
     if((s[0]==0x3010 || s[0]=='[') && n>=4){s++;n--;}
     if(s[0]==0x7b2c){ // 第
         size_t i=1;while(i<n && i<=8 && is_zh_num(s[i]))i++;
-        if(i>1 && i<n && is_zh_unit(s[i]))return true;
+        if(i>1 && i<n && is_zh_unit(s[i])){
+            if(!ends_quote)return true;
+            return i+1<n && separator(s[i+1]);
+        }
     }
-    // 常见中文无序号章节名：序章/序言/前言/引言/楔子/尾声/后记/番外/终章/引子
-    static const uint32_t kw[][2]={{0x5e8f,0x7ae0},{0x5e8f,0x8a00},{0x524d,0x8a00},{0x5f15,0x8a00},{0x5f15,0x5b50},{0x6954,0x5b50},{0x5c3e,0x58f0},{0x540e,0x8bb0},{0x756a,0x5916},{0x7ec8,0x7ae0}};
+    if(s[0]==0x5377 && n>=2 && is_volume_suffix(s[1])){ // 卷一 / 卷上 / 卷下
+        size_t i=1;while(i<n && i<=6 && is_volume_suffix(s[i]))i++;
+        if(i==n || separator(s[i]) || s[i]==0x3011 || s[i]==']')return !ends_quote || (i<n && separator(s[i]));
+    }
+    if(ends_quote)return false;
+    // 常见中文无序号章节名（支持紧跟数字，如“番外一”“后记二”）。/ Common unnumbered CJK chapter headings (including optional trailing numerals).
+    static const uint32_t kw[][2]={
+        {0x5e8f,0x7ae0},{0x5e8f,0x8a00},{0x524d,0x8a00},{0x5f15,0x8a00},{0x5f15,0x5b50},
+        {0x6954,0x5b50},{0x5c3e,0x58f0},{0x540e,0x8bb0},{0x756a,0x5916},{0x7ec8,0x7ae0},
+        {0x9644,0x5f55},{0x81ea,0x5e8f},{0x4ee3,0x5e8f},{0x5bfc,0x8a00},{0x5bfc,0x8bfb},
+        {0x5f00,0x7bc7},{0x540e,0x5e8f}
+    };
     for(size_t k=0;k<sizeof kw/sizeof *kw;k++){
-        if(n>=2 && s[0]==kw[k][0] && s[1]==kw[k][1] && (n==2 || is_ws(s[2]) || s[2]==':' || s[2]==0xff1a || s[2]==0x3011 || s[2]==']'))return true;
+        if(n>=2 && s[0]==kw[k][0] && s[1]==kw[k][1]){
+            if(n==2 || is_ws(s[2]) || s[2]==':' || s[2]==0xff1a || s[2]==0x3011 || s[2]==']' || s[2]==0x3001 || s[2]=='-')return true;
+            if(is_zh_num(s[2])){
+                size_t i=2;while(i<n && i<=6 && is_zh_num(s[i]))i++;
+                if(i==n || separator(s[i]) || s[i]==0x3011 || s[i]==']')return true;
+            }
+        }
     }
-    if(match_ascii_word(s,n,"chapter") || match_ascii_word(s,n,"prologue") || match_ascii_word(s,n,"epilogue"))return true;
+    if(s[0]==0x5e8f && n>=2 && is_zh_num(s[1])){ // 序一 / 序二
+        size_t i=1;while(i<n && i<=4 && is_zh_num(s[i]))i++;
+        if(i==n || separator(s[i]))return true;
+    }
+    if(match_ascii_word(s,n,"chapter") || match_ascii_word(s,n,"prologue") || match_ascii_word(s,n,"epilogue") ||
+       match_ascii_word(s,n,"appendix") || match_ascii_numbered(s,n,"part") || match_ascii_numbered(s,n,"section") || match_ascii_numbered(s,n,"book"))return true;
     return false;
 }
 static int numeral_digit(uint32_t cp){
@@ -387,7 +430,7 @@ pn_status_t pn_text_paginate_ending_at(pn_text_reader_t *reader,const pn_layout_
             if(plate && in_heading){
                 status=title_width_mode(&work,layout,metrics,title,&wide);if(status!=PN_OK)return failure(page,status);
                 opener=pn_press_opening(wide?&broad:plate,layout->width,h_asc,h_lh);
-            }
+            }else if(!in_heading)wide=false;
             ornament=opener;tail=in_heading && plate?opener.bottom:0;
             lead=in_heading && decorated?ornament.top:0;cur_lh+=lead+tail;cur_asc+=lead;
             band_y=y;
