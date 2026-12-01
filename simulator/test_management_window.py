@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory() as folder:
     # 设置页KEY2先入首个非返回焦点（字体管理）再KEY2确认进入，长按KEY2逐级返回；移至“阅读”首项（全局排版）确认并逐级返回 / Settings KEY2 focuses Font Management first and unwinds; moving to Global Typesetting confirms and unwinds
     out=run('settings,key-home,key-home,key-middle-long,key-middle-long,quit')
     assert 'settings closed request=3' in out and 'font_manage command=1 status=0' in out and 'management home status=0' in out,out
-    out=run('settings,key-home,key-confirm,key-confirm,key-confirm,key-home,key-middle-long,key-middle-long,quit')
+    out=run('settings,key-home,key-confirm,key-confirm,key-confirm,key-confirm,key-home,key-middle-long,key-middle-long,quit')
     assert 'settings command=51 status=0' in out and 'settings command=1 status=0' in out and 'management home status=0' in out,out
     # 删除确认：未聚焦按KEY2只安全落到取消不删书，长按KEY2取消留面板 / Delete dialog: unfocused KEY2 focuses Cancel safely, KEY2 long cancels
     out=run('rtap:100:520,tap:300:1060,key-home,key-middle-long,key-middle-long,quit')

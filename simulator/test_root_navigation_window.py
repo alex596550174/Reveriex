@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as folder:
         assert 'navigation press hit=' not in out and 'settings command=' not in out,out
         out,_=run('settings,release:80:1150,close-window','orphan'+str(feedback),feedback)
         assert 'navigation press hit=' not in out and 'settings command=' not in out,out
-        out,_=run('settings,tap:100:700,press:80:1150,release:80:1150,back,close-window','subpage'+str(feedback),feedback)
+        out,_=run('settings,tap:100:746,press:80:1150,release:80:1150,back,close-window','subpage'+str(feedback),feedback)
         assert 'navigation press hit=' not in out and 'settings command=6 status=0' in out,out
         out,_=run('press:600:1150,focus-lost,release:80:1150,tap:250:1150,close-window','focus'+str(feedback),feedback)
         assert out.count('navigation press hit=')==2,out
