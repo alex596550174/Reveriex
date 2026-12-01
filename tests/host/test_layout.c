@@ -106,9 +106,65 @@ int main(void){
     assert(page.end==9 && page.count==3 && glyphs[2].quote && reader.source.size==m.size);
     const uint8_t rail[]="第二章 书页\n正文";
     m=(memory_t){rail,sizeof rail-1};source.size=m.size;assert(pn_text_open(&reader,&source,PN_TEXT_UTF8)==PN_OK);
-    layout=(pn_layout_t){.width=100,.height=60,.line_height=10,.ascent=8,.chapter_style_txt=true,.chapter_rail=true};
+    layout=(pn_layout_t){.width=100,.height=60,.line_height=10,.ascent=8,.chapter_style_txt=true,.chapter_style=true};
     assert(pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK && page.count==9);
     assert(glyphs[0].heading && glyphs[0].x_64==PN_CHAPTER_RAIL_PAD*64 && glyphs[0].baseline<glyphs[4].baseline);
     assert(glyphs[4].heading && glyphs[4].source.begin==10 && !glyphs[7].heading);
+    for(unsigned design=PN_CHAPTER_DIAGONAL;design<PN_CHAPTER_STYLE_COUNT;design++){
+        assert(pn_text_seek(&reader,0)==PN_OK);
+        layout.width=64;layout.chapter_style=(uint8_t)design;layout.chapter_align=3;
+        assert(pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK && page.count==9);
+        pn_chapter_insets_t inset=pn_chapter_insets(design,layout.width);
+        for(size_t i=0;i<page.count;i++){
+            if(!glyphs[i].heading || glyphs[i].source.codepoint==10 || glyphs[i].source.codepoint==' ')continue;
+            assert(glyphs[i].x_64>=inset.left*64 && glyphs[i].x_64+glyphs[i].advance_64<=(layout.width-inset.right)*64);
+        }
+        assert(glyphs[0].chapter_mark==4 && glyphs[1].chapter_mark==PN_CHAPTER_PREFIX);
+        assert(glyphs[0].advance_64==0 && glyphs[3].advance_64==0 && glyphs[4].advance_64>0);
+        assert(!glyphs[7].heading && glyphs[7].x_64==0);
+    }
+    // 短题排在题名栏，长题排在章号下并占满整行。/ Keep a short title in its column and a long title at full measure below the number.
+    layout.width=450;layout.height=500;layout.chapter_style=PN_CHAPTER_TYPEBLOCK;layout.chapter_align=1;
+    assert(pn_text_seek(&reader,0)==PN_OK && pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK);
+    assert(glyphs[0].heading==1 && glyphs[4].x_64==pn_chapter_row_insets(PN_CHAPTER_TYPEBLOCK,450,true).left*64);
+    const uint8_t long_title[]="第三章 春风经过旧桥与河岸时我在渡口等一封远方的来信直到晚霞漫过江面\n正文";
+    m=(memory_t){long_title,sizeof long_title-1};source.size=m.size;
+    assert(pn_text_open(&reader,&source,PN_TEXT_UTF8)==PN_OK && pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK);
+    assert(glyphs[0].heading==PN_TXT_PLATE_BELOW && glyphs[4].x_64==0);
+    assert(glyphs[4].baseline>pn_press_header_height(450));
+    // 无编号题名仍在艺术留白中，保留原文字形。/ An unnumbered short title retains its live glyphs in the art plate.
+    const uint8_t foreword[]="序言\n正文";
+    m=(memory_t){foreword,sizeof foreword-1};source.size=m.size;layout.chapter_style=PN_CHAPTER_OFFSET_DISC;
+    assert(pn_text_open(&reader,&source,PN_TEXT_UTF8)==PN_OK && pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK);
+    assert(glyphs[0].chapter_mark==PN_CHAPTER_PLAIN_START && glyphs[0].heading==1 && glyphs[0].advance_64>0);
+    assert(glyphs[0].x_64==pn_chapter_row_insets(layout.chapter_style,layout.width,true).left*64);
+    uint16_t serial=0;
+    const uint32_t numbered[]={0x7b2c,0x4e8c,0x767e,0x96f6,0x4e09,0x7ae0,0xff1a,0x5c71};
+    assert(pn_chapter_prefix(numbered,8,&serial)==7 && serial==205);
+    assert(pn_chapter_prefix(numbered,6,&serial)==0 && serial==(205|PN_CHAPTER_KEEP_NUMBER));
+    const uint32_t english[]={'C','h','a','p','t','e','r',' ', '1','2',':',' ','S'};
+    assert(pn_chapter_prefix(english,13,&serial)==12 && serial==14);
+    const uint32_t untitled[]={0x5e8f,0x8a00};
+    assert(pn_chapter_prefix(untitled,2,&serial)==0 && serial==PN_CHAPTER_PLAIN_START);
+    // 一对引号跨原文段落、翻页和冷启动，直引号使用同一配对规则。/ One pair spans source paragraphs, page turns, and cold starts, using the same rules for straight quotes.
+    const char *dialogue[]={"“AA\nBB” CC","\"AA\nBB\" CC","“AA\nBB\nCC” DD"};
+    for(unsigned i=0;i<sizeof dialogue/sizeof *dialogue;i++){
+        memory_t sample={(const uint8_t *)dialogue[i],strlen(dialogue[i])};
+        pn_text_source_t src={&sample,sample.size,read_at,NULL};
+        pn_text_reader_t forward,cold;
+        assert(pn_text_open(&forward,&src,PN_TEXT_UTF8)==PN_OK);
+        pn_layout_t dialog_layout={.width=160,.height=14,.line_height=10,.ascent=8};
+        pn_font_metrics_t dialog_metrics={.advance=advance,.quote_advance=advance,.quote_line_height=12,.quote_ascent=9};
+        pn_page_glyph_t dialog_glyphs[32],cold_glyphs[32];
+        pn_text_page_t dialog_page={.glyphs=dialog_glyphs,.capacity=32},cold_page={.glyphs=cold_glyphs,.capacity=32};
+        assert(pn_text_paginate(&forward,&dialog_layout,&dialog_metrics,true,&dialog_page)==PN_OK);
+        assert(!dialog_glyphs[0].quote && dialog_glyphs[1].quote && dialog_glyphs[2].quote);
+        assert(pn_text_open(&cold,&src,PN_TEXT_UTF8)==PN_OK && pn_text_seek(&cold,dialog_page.end)==PN_OK);
+        assert(pn_text_paginate(&forward,&dialog_layout,&dialog_metrics,true,&dialog_page)==PN_OK);
+        assert(pn_text_paginate(&cold,&dialog_layout,&dialog_metrics,true,&cold_page)==PN_OK);
+        assert(cold_page.end==dialog_page.end && cold_page.count==dialog_page.count && cold_glyphs[0].quote && cold_glyphs[1].quote && !cold_glyphs[2].quote);
+        for(size_t j=0;j<cold_page.count;j++)
+            assert(cold_glyphs[j].quote==dialog_glyphs[j].quote && cold_glyphs[j].baseline==dialog_glyphs[j].baseline);
+    }
     puts("layout: source continuity, wrapping, tracking, heading rails and paged quotes passed");return 0;
 }

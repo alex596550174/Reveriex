@@ -75,7 +75,10 @@
 #define PN_SETUI_GSTYLE_MARGINS_RESET 100 ///< 重置全局四周边距 / Reset global 4-side margins
 #define PN_SETUI_GSTYLE_BG 101 ///< 打开全局阅读背景选择子页 / Open global reading background sub-page
 #define PN_SETUI_GSTYLE_EXT 102 ///< 102..107对应阅读线/阅读线深浅/上下位置减加 / 102..107 for reading line/shade/offset dec/inc
-#define PN_SETUI_GSTYLE_BG_ITEM 108 ///< 108..119对应内置阅读背景项 / 108..119 for built-in reading background slots
+#define PN_SETUI_GSTYLE_BG_ITEM 108 ///< 内置阅读背景项 / Built-in reading background slots
+#define PN_SETUI_GSTYLE_BG_EXTERNAL 600 ///< 当前页的六个存储卡背景项 / Six card background slots on the current page
+#define PN_SETUI_GSTYLE_BG_PREV 606 ///< 上一页存储卡背景 / Previous card background page
+#define PN_SETUI_GSTYLE_BG_NEXT 607 ///< 下一页存储卡背景 / Next card background page
 #define PN_SETUI_GSTYLE_CHAPTER 120 ///< 打开全局“阅读线与章节”详调子页 / Open global reading-guide and chapter sub-page
 #define PN_SETUI_GSTYLE_CHAPTER_RESET 121 ///< 重置全局阅读线扩展与章节/页脚设置 / Reset global extended guide and chapter/footer options
 #define PN_SETUI_GSTYLE_MADJ 260 ///< 260..275对应8项全局四周边距减加（0..3正文上下左右，4..7背景上下左右）/ 260..275 for 8 global margin dec/inc controls
@@ -115,6 +118,8 @@
 #define PN_SETUI_GSTYLE_QUOTE_RESET 525 ///< 恢复默认引号格式 / Reset quotation formatting
 #define PN_SETUI_GSTYLE_FONTS 527 ///< 从排版页打开全局正文字体管理 / Open global body fonts from typesetting
 #define PN_SETUI_GSTYLE_FONT 526 ///< 选择全局标题或引号字体 / Choose a global title or quote font
+#define PN_SETUI_GSTYLE_DESIGNS 569 ///< 打开章节样式图览 / Open chapter design gallery
+#define PN_SETUI_GSTYLE_DESIGN_PICK 570 ///< 图览中选择样式 / Select gallery design by ID
 #define PN_SETUI_GSTYLE_FONT_PICK 550 ///< 全局字体选择页命令 / Global font picker commands
 #define PN_SETUI_GSTYLE_TYPE_ADJ 530 ///< 标题与引号调节按钮起点 / First heading and quotation adjustment command
 #define PN_SETUI_AUTO_TURN_DEC 448 ///< 减小自动翻页间隔 / Decrease auto-turn interval
@@ -195,6 +200,8 @@ bool pn_settings_ui_global_style(const pn_settings_ui_t *ui,pn_style_t *out);
 pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_present_fn present,void *ctx);
 /// 重画。/ Repaint.
 pn_status_t pn_settings_ui_present(pn_settings_ui_t *ui,pn_settings_present_fn present,void *ctx);
+/// 空闲时推进可见阅读背景缩略图，结果就绪后重绘。/ Prepare visible background thumbnails when idle and repaint when ready.
+pn_status_t pn_settings_ui_tick(pn_settings_ui_t *ui,pn_settings_present_fn present,void *ctx);
 /// 命中，空白-1。/ Hit test, -1 for blank.
 int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y);
 /// 释放，幂等。/ Release idempotently.

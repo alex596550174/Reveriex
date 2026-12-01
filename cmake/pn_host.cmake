@@ -86,6 +86,9 @@ add_library(pn_core STATIC ${ui_font_c} ${reading_font_c} ${harmony_font_c} ${ar
     ${PN_ROOT}/components/pn_personalization/pn_status_bar_ui.c
     ${PN_ROOT}/components/pn_personalization/pn_settings_ui.c
     ${PN_ROOT}/components/pn_personalization/pn_typeset_panel.c
+    ${PN_ROOT}/components/pn_personalization/pn_chapter_graphic.c
+    ${PN_ROOT}/components/pn_personalization/pn_chapter_press.c
+    ${PN_ROOT}/components/pn_personalization/pn_chapter_art.c
     ${PN_ROOT}/components/pn_library/pn_sudoku.c
     ${PN_ROOT}/components/pn_library/pn_sudoku_ui.c
     ${PN_ROOT}/components/pn_library/pn_sokoban.c

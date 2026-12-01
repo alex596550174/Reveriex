@@ -7,6 +7,7 @@
  * Frozen: no rasterization, allocation or permanent page numbers; failures do not consume the reader.
  */
 #pragma once
+#include "pn_chapter_style.h"
 #include "pn_text.h"
 #define PN_PAGE_GLYPHS_MAX 4096
 
@@ -31,19 +32,22 @@ typedef struct {
     uint8_t chapter_align; ///< 章节标题对齐：0默认、1左、2中、3右 / Chapter heading alignment: 0 default, 1 left, 2 center, 3 right
     uint8_t chapter_gap; ///< 章节标题段后间距：0默认、1紧凑、2宽松、3宽敞 / Chapter heading trailing gap: 0 default, 1 compact, 2 loose, 3 wide
     bool chapter_style_txt; ///< 是否启用TXT独立章节行识别与标题排版 / Enable TXT standalone chapter-line detection and heading layout
-    bool chapter_rail; ///< 使用章节竖线及其左侧留白 / Enable the chapter rule and reserve a left gutter
+    uint8_t chapter_style; ///< 章节装饰及留白 / Chapter design and insets
 } pn_layout_t;
 typedef struct {
     pn_text_char_t source; ///< 字符与原文件范围 / Character and original range
     int32_t x_64; ///< 行内26.6位置 / Horizontal 26.6 position
     int baseline; ///< 区域内基线 / Baseline within content area
     int32_t advance_64; ///< 字形度量 / Glyph advance
-    uint8_t heading; ///< 0正文、1TXT章节标题行 / 0 body glyph, 1 TXT chapter heading glyph
+    uint8_t heading; ///< 正文为零；长题名可移到章号行下 / Zero for body; long titles can move below the number line
     uint8_t quote; ///< 位于已配对双引号内部 / Inside a matched double-quote span
+    uint16_t chapter_mark; ///< 保留源锚点的章号标记 / Ordinal presentation attached to the source anchor
 } pn_page_glyph_t;
-#define PN_CHAPTER_RAIL_PAD 18 ///< 竖线样式预留的像素宽度 / Left gutter for the chapter rule in pixels
+enum { PN_TXT_PLATE_BELOW=2 }; ///< 题名超出预留栏宽，在章号下通栏排字 / Title exceeds its column and moves below the number
 /// 判断一行独立文本（不含换行）是否为常见中英文章节标题。/ Check whether a standalone line of codepoints (without newline) matches a common CJK/English chapter heading.
 bool pn_text_is_chapter_line(const uint32_t *cps,size_t count);
+/// 识别有题名的中英文章号，返回题名起点。/ Parse a numbered heading with a subtitle and return the subtitle offset.
+size_t pn_chapter_prefix(const uint32_t *chars,size_t count,uint16_t *mark);
 /// 安全叠加字间距（负字间距保留正向步进下限，防止窄字重叠或死循环）。/ Safely apply letter spacing (negative tracking preserves a positive advance floor against overlap or loops).
 static inline int32_t pn_layout_tracked_advance(int32_t advance_64,int32_t letter_spacing_64){
     if(advance_64<=0)return advance_64;

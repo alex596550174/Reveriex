@@ -76,13 +76,13 @@ with tempfile.TemporaryDirectory() as directory:
     for kind in ('txt','epub'):
         books=root/kind;books.mkdir();state=root/(kind+'-state')
         if kind=='txt':
-            (books/'book.txt').write_text('阅读线跟随真实文字行。关闭后恢复纯正文。\n'*50,encoding='utf-8')
+            (books/'book.txt').write_text('第三章 山中来信\n'+'阅读线跟随真实文字行。关闭后恢复纯正文。\n'*50,encoding='utf-8')
         else:
             with zipfile.ZipFile(books/'book.epub','w',compression=zipfile.ZIP_DEFLATED) as z:
                 z.writestr('mimetype','application/epub+zip',compress_type=zipfile.ZIP_STORED)
                 z.writestr('META-INF/container.xml','<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
                 z.writestr('book.opf','<package xmlns="http://www.idpf.org/2007/opf" xmlns:d="http://purl.org/dc/elements/1.1/" version="2.0" unique-identifier="uid"><metadata><d:title>阅读线测试</d:title><d:identifier id="uid">guide</d:identifier></metadata><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>')
-                z.writestr('a.xhtml','<html xmlns="http://www.w3.org/1999/xhtml"><body>'+'<p>阅读线跟随真实文字行。关闭后恢复纯正文。</p>'*50+'</body></html>')
+                z.writestr('a.xhtml','<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>第三章 山中来信</h1>'+'<p>阅读线跟随真实文字行。关闭后恢复纯正文。</p>'*50+'</body></html>')
         def capture(label,script):
             frames=root/(kind+'-'+label);frames.mkdir()
             # 整帧对照固定HUD时钟，避免跨分钟把时间变化误判为取消后的正文差异。
@@ -105,4 +105,24 @@ with tempfile.TemporaryDirectory() as directory:
         assert struct.unpack_from('<H',payload,at+4)[0]==4 and any(struct.unpack_from('<HhH',b,b.index(b'PNTS')+54)==(2,2,1) for b in records)
         off=capture('off','styles,tap:160:780,tap:100:740,tap:590:655,style-apply,')
         assert off==plain
+        # 跨进程冷开也须绘出章号，含尚未初始化栏位字体的 EPUB 首屏。/ Cold reopen must render the ordinal even before EPUB chrome has initialized its font.
+        art=capture('chapter','styles,tap:500:780,tap:180:665,tap:540:1120,tap:510:690,style-apply,')
+        assert art[38*684:300*684]!=plain[38*684:300*684]
+        assert capture('chapter-reopen','')[38*684:1080*684]==art[38*684:1080*684]
+        # 选择反白跨栏，以冷开实际页校验正负字形。/ Select the knockout composition and compare its live lettering after a cold open.
+        columns=capture('columns','styles,tap:500:780,tap:180:665,tap:510:480,style-apply,')
+        assert columns[38*684:300*684]!=art[38*684:300*684]
+        # 同一标题左半为白字、右半为墨字，两个取样窗只含题名。/ Sample the live title on both sides of its knockout boundary.
+        white_on_ink=b''.join(columns[y*684+120:y*684+260] for y in range(87,155))
+        ink_on_paper=b''.join(columns[y*684+290:y*684+417] for y in range(87,155))
+        assert white_on_ink.count(255)>200 and white_on_ink.count(0)>len(white_on_ink)//2
+        assert ink_on_paper.count(0)>200 and ink_on_paper.count(255)>len(ink_on_paper)//2
+        assert capture('columns-reopen','')[38*684:1080*684]==columns[38*684:1080*684]
+        # 第三页直接选择反白箭带，验证字形和箭头均落在黑底内。/ Pick the banner directly on page three; both title and arrows must knock out of the band.
+        banner=capture('graphic-band','styles,tap:500:780,tap:180:665,tap:540:1120,tap:510:480,style-apply,')
+        title_ink=b''.join(banner[y*684+85:y*684+305] for y in range(92,143))
+        arrow_ink=b''.join(banner[y*684+468:y*684+538] for y in range(99,137))
+        assert title_ink.count(255)>150 and title_ink.count(17)>len(title_ink)//2
+        assert arrow_ink.count(255)>75 and arrow_ink.count(17)>len(arrow_ink)//2
+        assert capture('graphic-band-reopen','')[38*684:1080*684]==banner[38*684:1080*684]
 print('reading guides: TXT/EPUB dashed/dotted/off pixels, unchanged footer, cancel, durable mode and offset passed')

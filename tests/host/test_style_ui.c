@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "test_remove_indexes.h"
 #include "pn_style_ui.h"
+#include "pn_chapter_art.h"
 #include "pn_status_bar_ui.h"
 #include "pn_settings_ui.h"
 #include <assert.h>
@@ -109,7 +110,25 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
     /* 第 4 行右格直达「章节标题」子页，子页不再重复阅读线两行。/ Row 4 right opens the Chapter Title sub-page directly, without duplicate reading-line rows. */
     assert(pn_style_ui_hit(&ui,500,780)==PN_SUI_CHAPTER && pn_style_ui_event(&ui,PN_SUI_CHAPTER,2,present,&screen)==PN_OK && ui.chapter_page);
     assert(pn_style_ui_hit(&ui,280,410)==PN_SUI_CHAPTER_ADJ+5 && pn_style_ui_event(&ui,PN_SUI_CHAPTER_ADJ+5,2,present,&screen)==PN_OK && ui.draft.chapter_scale_percent==130);
-    assert(pn_style_ui_hit(&ui,275,650)==PN_SUI_TYPE_ADJ+1 && pn_style_ui_event(&ui,PN_SUI_TYPE_ADJ+1,2,present,&screen)==PN_OK && ui.draft.chapter_rail);
+    assert(pn_style_ui_hit(&ui,275,650)==PN_SUI_TYPE_ADJ+1 && pn_style_ui_event(&ui,PN_SUI_TYPE_ADJ+1,2,present,&screen)==PN_OK && ui.draft.chapter_style);
+    assert(pn_style_ui_hit(&ui,182,670)==PN_SUI_DESIGNS && pn_style_ui_event(&ui,PN_SUI_DESIGNS,2,present,&screen)==PN_OK);
+    assert(pn_style_ui_hit(&ui,340,460)==-1 && pn_style_ui_hit(&ui,70,90)==PN_SUI_CHAPTER_BACK);
+    assert(pn_style_ui_event(&ui,PN_SUI_CANCEL,2,present,&screen)==PN_OK && ui.chapter_page && !ui.chapter_gallery);
+    assert(pn_style_ui_event(&ui,PN_SUI_DESIGNS,2,present,&screen)==PN_OK);
+    assert(pn_style_ui_hit(&ui,100,250)==PN_SUI_DESIGN_PICK+PN_CHAPTER_ORIGINAL);
+    assert(pn_style_ui_event(&ui,pn_style_ui_hit(&ui,550,1120),2,present,&screen)==PN_OK);
+    int stepped=pn_style_ui_hit(&ui,510,690);
+    assert(stepped==PN_SUI_DESIGN_PICK+PN_CHAPTER_TYPEBLOCK && pn_style_ui_event(&ui,stepped,2,present,&screen)==PN_OK);
+    assert(ui.draft.chapter_style==PN_CHAPTER_TYPEBLOCK && !ui.chapter_gallery);
+    assert(pn_style_ui_event(&ui,PN_SUI_DESIGNS,2,present,&screen)==PN_OK && ui.chapter_gallery_page==1);
+    assert(pn_style_ui_event(&ui,pn_style_ui_hit(&ui,550,1120),2,present,&screen)==PN_OK);
+    assert(pn_style_ui_event(&ui,pn_style_ui_hit(&ui,510,918),2,present,&screen)==PN_OK && ui.draft.chapter_style==PN_CHAPTER_DIAMOND_TAB);
+    assert(pn_style_ui_event(&ui,PN_SUI_DESIGNS,2,present,&screen)==PN_OK && ui.chapter_gallery_page==2);
+    assert(pn_style_ui_event(&ui,pn_style_ui_hit(&ui,100,1120),2,present,&screen)==PN_OK && ui.chapter_gallery_page==1);
+    int design=pn_style_ui_hit(&ui,510,480);
+    assert(design==PN_SUI_DESIGN_PICK+PN_CHAPTER_RIBBON && pn_style_ui_event(&ui,design,2,present,&screen)==PN_OK);
+    pn_style_t before_apply;assert(pn_reader_app_style_get(&app,&before_apply)==PN_OK);
+    assert(ui.draft.chapter_style==PN_CHAPTER_RIBBON && before_apply.chapter_style==PN_CHAPTER_ORIGINAL && !ui.chapter_gallery);
     assert(pn_style_ui_hit(&ui,620,650)==PN_SUI_STYLE_FONT && pn_style_ui_event(&ui,PN_SUI_STYLE_FONT,2,present,&screen)==PN_OK);
     assert(pn_style_ui_hit(&ui,300,185)==PN_SUI_FONT_PICK+PN_STYLE_FONT_FALLBACK);
     assert(pn_style_ui_event(&ui,PN_SUI_FONT_PICK+PN_STYLE_FONT_FALLBACK,2,present,&screen)==PN_OK && ui.draft.chapter_face==1);
@@ -119,7 +138,7 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
     assert(pn_style_ui_hit(&ui,160,870)==PN_SUI_QUOTE && pn_style_ui_event(&ui,PN_SUI_QUOTE,2,present,&screen)==PN_OK && ui.quote_page);
     assert(pn_style_ui_hit(&ui,275,410)==PN_SUI_TYPE_ADJ+7 && pn_style_ui_event(&ui,PN_SUI_TYPE_ADJ+7,2,present,&screen)==PN_OK && ui.draft.quote_flags==PN_STYLE_QUOTE_ENABLED);
     assert(pn_style_ui_hit(&ui,620,410)==PN_SUI_TYPE_ADJ+9 && pn_style_ui_event(&ui,PN_SUI_TYPE_ADJ+9,2,present,&screen)==PN_OK && ui.draft.quote_scale_percent==105);
-    assert(pn_style_ui_event(&ui,PN_SUI_CHAPTER_RESET,2,present,&screen)==PN_OK && !ui.draft.quote_flags && !ui.draft.quote_scale_percent && ui.draft.chapter_rail);
+    assert(pn_style_ui_event(&ui,PN_SUI_CHAPTER_RESET,2,present,&screen)==PN_OK && !ui.draft.quote_flags && !ui.draft.quote_scale_percent && ui.draft.chapter_style);
     assert(pn_style_ui_event(&ui,PN_SUI_CHAPTER_BACK,2,present,&screen)==PN_OK && !ui.quote_page && !ui.chapter_page);
     assert(pn_style_ui_event(&ui,PN_SUI_CHAPTER,2,present,&screen)==PN_OK);
     assert(pn_style_ui_event(&ui,PN_SUI_CHAPTER_RESET,2,present,&screen)==PN_OK && ui.draft.chapter_scale_percent==0);

@@ -8,6 +8,7 @@
  */
 #include "pn_profile.h"
 #include "pn_xhtml.h"
+#include "pn_quote.h"
 #include "pn_resource.h"
 #include "pn_cancel.h"
 #include <string.h>
@@ -39,13 +40,18 @@ static pn_status_t body_xml(sheet_t *sheet,pn_pool_t *pool,const pn_xml_input_t 
     sheet->syntax|=syntax;return status;
 }
 typedef struct {uint32_t rank[11];bool display_hidden,visibility_hidden;} cascade_t;
-#define QUOTED_TEXT_MAX 128u ///< 有界的行内双引号候选 / Bounded inline double-quote candidate
+#define QUOTE_INLINE_EVENTS 128u
+#define QUOTE_MAX_EVENTS 2048u
 typedef struct {
     sheet_t *sheet;
+    pn_pool_t *pool; ///< 有界引文暂存使用的内存池 / Pool for bounded quotation staging
     frame_t frames[PN_XML_DEPTH_MAX+1];unsigned depth,bodies;bool root,line_text,pending;
     pn_xhtml_event_t pending_space;pn_xhtml_sink_t sink;void *ctx;const char *base;pn_xhtml_stats_t stats;
-    pn_xhtml_event_t quoted[QUOTED_TEXT_MAX]; ///< 原始事件及定位，只有成对时才标记 / Original events and positions, marked only after pairing
-    unsigned quote_count,quote_depth;bool quote_overflow;
+    pn_xhtml_event_t inline_quote[QUOTE_INLINE_EVENTS]; ///< 短引文沿用栈外内联空间 / Inline space for short quotations
+    pn_xhtml_event_t *quoted; ///< 长引文暂存区，按需增长 / On-demand staging for long quotations
+    unsigned quote_count,quote_capacity; ///< 已暂存事件数及容量 / Staged event count and capacity
+    pn_quote_pair_t pair; ///< 尚待确认的开引号 / Opening delimiter awaiting confirmation
+    uint32_t quote_previous; ///< 上一可见字符，结构换行时清零 / Previous visible scalar, reset at structural line boundaries
     pn_xhtml_done_t quiet; ///< 仅单调完成的可选消费者省略事件，仍核对全部结构/样式/统计 / Omit events only for monotonic optional completion, retaining all structure/style/stat checks
     struct {char tag[16];size_t rules;pn_xhtml_style_t before,after;bool valid;} style_memo; ///< 无id/class/inline的同基样式精确复用 / Exact same-base style reuse without id/class/inline declarations
 } parser_t;
@@ -57,34 +63,72 @@ static pn_xhtml_position_t position(frame_t *f,pn_xhtml_position_kind_t kind){
     return (pn_xhtml_position_t){.element=f->element,.offset=kind==PN_XHTML_ELEMENT?0:f->offset,.run=kind==PN_XHTML_ELEMENT?0:f->run,.kind=kind};
 }
 static pn_status_t send_direct(parser_t *p,pn_xhtml_event_t *event){pn_status_t cancelled=pn_cancel_checkpoint();return cancelled!=PN_OK?cancelled:p->quiet && p->quiet(p->ctx)?PN_OK:p->sink?p->sink(p->ctx,event):PN_OK;}
-static pn_status_t finish_quote(parser_t *p,bool matched){
+static void discard_quote(parser_t *p){
     for(unsigned i=0;i<p->quote_count;i++){
-        if(matched)p->quoted[i].style.quote=true;
-        pn_status_t s=send_direct(p,&p->quoted[i]);if(s!=PN_OK)return s;
+        const pn_xhtml_event_t *event=&p->quoted[i];
+        pn_free((void *)(event->value?event->value:event->alt));
     }
-    p->quote_count=0;return PN_OK;
+    if(p->quoted!=p->inline_quote)pn_free(p->quoted);
+    p->quoted=p->inline_quote;
+    p->quote_count=0;p->quote_capacity=QUOTE_INLINE_EVENTS;p->pair.depth=0;
+}
+static pn_status_t finish_quote(parser_t *p,bool matched){
+    pn_status_t status=PN_OK;
+    for(unsigned i=0;i<p->quote_count && status==PN_OK;i++){
+        pn_xhtml_event_t *event=&p->quoted[i];
+        if(matched && event->kind==PN_XHTML_TEXT)event->style.quote=true;
+        status=send_direct(p,event);
+    }
+    discard_quote(p);
+    return status;
+}
+static pn_status_t stage_quote(parser_t *p,const pn_xhtml_event_t *event){
+    if(p->quote_count==p->quote_capacity){
+        unsigned capacity=p->quote_capacity*2u;
+        pn_xhtml_event_t *next=pn_alloc_tagged(p->pool,PN_MEM_DOCUMENT,capacity*sizeof *next);
+        if(!next)return PN_NO_MEMORY;
+        memcpy(next,p->quoted,p->quote_count*sizeof *next);
+        if(p->quoted!=p->inline_quote)pn_free(p->quoted);
+        p->quoted=next;p->quote_capacity=capacity;
+    }
+    pn_xhtml_event_t owned=*event;
+    // 锚点与链接字符串只在回调内有效，暂存时取得副本。/ Anchor and link strings live only for the callback; stage owned copies.
+    if(event->value || event->alt){
+        size_t value=event->value?strlen(event->value)+1u:0;
+        size_t alt=event->alt?strlen(event->alt)+1u:0;
+        char *strings=pn_alloc_tagged(p->pool,PN_MEM_DOCUMENT,value+alt);
+        if(!strings)return PN_NO_MEMORY;
+        if(value){memcpy(strings,event->value,value);owned.value=strings;}
+        if(alt){memcpy(strings+value,event->alt,alt);owned.alt=strings+value;}
+    }
+    p->quoted[p->quote_count++]=owned;
+    return PN_OK;
 }
 static pn_status_t send(parser_t *p,pn_xhtml_event_t *event){
-    // 非文本事件保序；仅跨没有结构事件的行内标记配对。/ Keep structural events in order and pair across event-free inline markup only.
-    if(event->kind!=PN_XHTML_TEXT || event->style.pre){
-        if(p->quote_depth){pn_status_t s=finish_quote(p,false);if(s!=PN_OK)return s;p->quote_depth=0;p->quote_overflow=false;}
+    bool text=event->kind==PN_XHTML_TEXT;
+    if(event->style.pre || event->style.heading){
+        if(p->pair.depth){pn_status_t s=finish_quote(p,false);if(s!=PN_OK)return s;}
+        p->quote_previous=0;
         return send_direct(p,event);
     }
-    if(!p->quote_depth){
-        if(event->codepoint==0x201c)p->quote_depth=1;
+    uint32_t previous=p->quote_previous;
+    if(text)p->quote_previous=event->codepoint;
+    else if(event->kind==PN_XHTML_BLOCK_OPEN || event->kind==PN_XHTML_BLOCK_CLOSE || event->kind==PN_XHTML_BREAK)p->quote_previous=0;
+    if(!p->pair.depth){
+        if(text && pn_quote_pair_open(&p->pair,event->codepoint,previous)){
+            p->quoted=p->inline_quote;p->quote_capacity=QUOTE_INLINE_EVENTS;
+        }
         return send_direct(p,event);
     }
-    if(event->codepoint==0x201c)p->quote_depth++;
-    else if(event->codepoint==0x201d && --p->quote_depth==0){
-        pn_status_t s=finish_quote(p,!p->quote_overflow);if(s!=PN_OK)return s;
-        p->quote_overflow=false;return send_direct(p,event);
+    if(text && pn_quote_pair_close(&p->pair,event->codepoint)){
+        pn_status_t status=finish_quote(p,true);
+        return status==PN_OK?send_direct(p,event):status;
     }
-    if(p->quote_count==QUOTED_TEXT_MAX){
-        pn_status_t s=finish_quote(p,false);if(s!=PN_OK)return s;p->quote_overflow=true;
+    if(p->quote_count==QUOTE_MAX_EVENTS){
+        pn_status_t status=finish_quote(p,false);
+        return status==PN_OK?send_direct(p,event):status;
     }
-    if(p->quote_overflow)return send_direct(p,event);
-    p->quoted[p->quote_count++]=*event;
-    return PN_OK;
+    return stage_quote(p,event);
 }
 static pn_status_t flush_space(parser_t *p){
     if(!p->pending)return PN_OK;
@@ -414,17 +458,17 @@ static pn_status_t end(void *ctx,const char *name){
     }
     if(f->body && !f->style.hidden && !f->foreign && f->block!=PN_XHTML_NO_BLOCK){p->pending=false;p->line_text=false;
         pn_xhtml_event_t event={.kind=PN_XHTML_BLOCK_CLOSE,.position=position(f,PN_XHTML_ELEMENT),.style=f->style,.block=f->block};pn_status_t status=send(p,&event);if(status!=PN_OK)return status;}
-    if(html_name(name,"body") && p->quote_depth){pn_status_t status=finish_quote(p,false);if(status!=PN_OK)return status;}
+    if(html_name(name,"body") && p->pair.depth){pn_status_t status=finish_quote(p,false);if(status!=PN_OK)return status;}
     if(p->depth){p->depth--;p->frames[p->depth].boundary=true;}
     return PN_OK;
 }
 static pn_status_t parse_input(pn_pool_t *pool,const pn_xml_input_t *input,const char *base,const uint8_t salt[16],pn_xhtml_sink_t sink,void *ctx,pn_xhtml_stats_t *stats,sheet_t *sheet){
     if(!pool || !input || !base || !*base || strlen(base)>=PN_ZIP_PATH_MAX || !salt || !stats)return PN_INVALID;
-    parser_t *p=pn_alloc_tagged(pool,PN_MEM_DOCUMENT,sizeof *p);if(!p)return PN_NO_MEMORY;*p=(parser_t){.sink=sink,.ctx=ctx,.base=base,.sheet=sheet};
+    parser_t *p=pn_alloc_tagged(pool,PN_MEM_DOCUMENT,sizeof *p);if(!p)return PN_NO_MEMORY;*p=(parser_t){.sink=sink,.ctx=ctx,.base=base,.sheet=sheet,.pool=pool};
     pn_xml_hooks_t hooks={start,end,text};pn_status_t status=body_xml(sheet,pool,input,&hooks,p,salt);
     if(status==PN_OK && (!p->root || p->bodies!=1))status=PN_CORRUPT;
     if(status==PN_OK)*stats=p->stats;
-    pn_free(p);return status;
+    discard_quote(p);pn_free(p);return status;
 }
 pn_status_t pn_xhtml_parse_input(pn_pool_t *pool,const pn_xml_input_t *input,const char *base,const uint8_t salt[16],pn_xhtml_sink_t sink,void *ctx,pn_xhtml_stats_t *stats){
     return parse_input(pool,input,base,salt,sink,ctx,stats,NULL);
@@ -540,7 +584,7 @@ static pn_status_t combined_end(void *ctx,const char *name){
 }
 static pn_status_t parse_combined(sheet_t *sheet,const char *path,const uint8_t salt[16],pn_xhtml_sink_t sink,void *ctx,pn_xhtml_stats_t *stats,bool *replay,bool *oom_retry){
     *replay=*oom_retry=false;parser_t *p=pn_alloc_tagged(sheet->pool,PN_MEM_DOCUMENT,sizeof *p);if(!p)return PN_NO_MEMORY;
-    *p=(parser_t){.sink=sink,.ctx=ctx,.base=path,.sheet=sheet};collect_t collect={.sheet=sheet,.base=path};combined_t combined={.body=p,.collect=&collect,.body_status=PN_OK};
+    *p=(parser_t){.sink=sink,.ctx=ctx,.base=path,.sheet=sheet,.pool=sheet->pool};collect_t collect={.sheet=sheet,.base=path};combined_t combined={.body=p,.collect=&collect,.body_status=PN_OK};
     pn_epub_chapter_input_t stream={0};pn_status_t status=pn_epub_chapter_open(sheet->epub,path,&stream);
     if(status==PN_OK){pn_xml_input_t input={&stream,pn_epub_chapter_read};pn_xml_hooks_t hooks={combined_start,combined_end,combined_text};status=body_xml(sheet,sheet->pool,&input,&hooks,&combined,salt);}
     pn_epub_chapter_close(&stream);pn_free(collect.buffer);
@@ -549,7 +593,7 @@ static pn_status_t parse_combined(sheet_t *sheet,const char *path,const uint8_t 
         else{status=combined.body_status;if(status==PN_OK && (!p->root || p->bodies!=1))status=PN_CORRUPT;if(status==PN_OK)*stats=p->stats;}
     }
     *oom_retry=status==PN_NO_MEMORY;
-    pn_free(p);return status;
+    discard_quote(p);pn_free(p);return status;
 }
 static pn_status_t parse_source_pass(pn_pool_t *pool,pn_epub_t *epub,const char *path,const uint8_t salt[16],pn_xhtml_sink_t sink,void *ctx,pn_xhtml_stats_t *stats,pn_xhtml_restart_t reset,bool compat,bool *syntax,bool *delivered,bool *repaired){
     if(!pool || !epub || !path || !*path || strlen(path)>=PN_ZIP_PATH_MAX || !salt || !stats)return PN_INVALID;

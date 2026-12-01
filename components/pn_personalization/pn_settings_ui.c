@@ -5,6 +5,7 @@
  * English: Settings (a root tab) with the "keys and gestures", "refresh and screen" and "storage and about" sub-pages; switches and the refresh policy save at once through a WRITE lease on the internal state media.
  */
 #define _POSIX_C_SOURCE 200809L
+#include "pn_chapter_art.h"
 #include "pn_brand.h"
 #include "pn_settings_ui.h"
 #include "pn_style_fonts.h"
@@ -17,6 +18,8 @@
 #include "pn_profile.h"
 #include "pn_builtin_art.h"
 #include "pn_wallpaper.h"
+#include "pn_background_gallery.h"
+#include "pn_paper.h"
 #include "pn_highlights.h"
 #include "pn_layout.h"
 #include <stdio.h>
@@ -47,7 +50,11 @@ typedef struct {pn_pool_t *pool;pn_media_t *state;char dir[PN_JOURNAL_PATH_MAX];
     bool testing,test_failed; ///< 连接测试中/上次测试失败可仍然保存 / Connection test running; last test failed and saving anyway is offered
     pn_style_font_picker_t style_font_picker; ///< 已安装字体选择器 / Installed font picker
     pn_style_fonts_t sample_faces; ///< 全屏样页临时借用的标题和引号字体 / Temporary title and quote faces for the full-page sample
+    uint8_t chapter_gallery_page; ///< 标题图选的当前页 / Current page of chapter designs
+    bool chapter_gallery; ///< 章节样式图览 / Chapter design gallery
     bool style_font_picking; ///< 显示全局排版字体选择页 / Showing the global typesetting font picker
+    pn_background_gallery_t paper_gallery; ///< 设置页可见的阅读背景图库 / Reading background gallery visible in Settings
+    pn_paper_t sample_paper; ///< 全屏预览期间借用的已解码底图 / Decoded underlay borrowed by the full-page preview
     pn_style_t global_style; ///< 全局默认排版配置 / Global default typesetting configuration
     bool global_style_known; ///< 全局排版存储可读 / Global style storage readable
     uint8_t margin_step_mult; ///< 全局边距步进倍率（0/1=×1即4px，5=×5即20px，10=×10即40px）/ Global margin step multiplier (1/5/10)
@@ -517,7 +524,7 @@ static pn_status_t draw_global_quote(su_t *u){
     if(s==PN_OK)s=draw_global_chapter_cell(font,f,"加粗",st->quote_flags&PN_STYLE_QUOTE_BOLD?"开启":"关闭",true,32,482);
     if(s==PN_OK)s=draw_global_chapter_cell(font,f,"斜体",st->quote_flags&PN_STYLE_QUOTE_ITALIC?"开启":"关闭",true,352,482);
     if(s==PN_OK)s=pn_style_font_entry(font,f,"引号字体",u->style_font_picker.labels[1],32,608);
-    if(s==PN_OK)s=note(u,"适用于段内配对的中文双引号及 EPUB 标注的引用。",792);
+    if(s==PN_OK)s=note(u,"支持跨段的中英文双引号，以及 EPUB 标注的引用。",792);
     if(s==PN_OK && *u->message)s=note(u,u->message,1040);
     if(s==PN_OK){s=pn_font_size(font,28);if(s==PN_OK)s=pn_w_button(font,f,"整页预览",32,1086,620,80,PN_W_SELECTED);}
     return s;
@@ -526,25 +533,23 @@ static pn_status_t draw_global_chapter(su_t *u){
     static const char *const aligns[4]={"跟随原文","左对齐","居中","右对齐"};
     static const char *const gaps[4]={"默认","紧凑","宽松","宽敞"};
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;const pn_style_t *st=&u->global_style;
+    if(u->chapter_gallery){
+        pn_status_t shown=pn_chapter_gallery(font,f,st,u->chapter_gallery_page);
+        if(shown==PN_OK && *u->message)shown=note(u,u->message,1068);
+        return shown;
+    }
     pn_status_t s=pn_w_header(font,f,"< 返回","全局章节标题",NULL);
     if(s==PN_OK){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_text_ex(font,f,"恢复默认",480,100,172,PN_ALIGN_RIGHT,5,false);}
     const int px=32,py=138,pw=620,ph=168;
     pn_w_round_fill(f,px,py,pw,ph,14,PN_UI_PAPER);pn_w_round_stroke(f,px,py,pw,ph,14,1.5f,9);
     int bpx=24,cscale=pn_style_chapter_scale(st);
     int cpx=(bpx*cscale+50)/100;if(cpx<22)cpx=22;if(cpx>40)cpx=40;
-    pn_align_t calign=st->chapter_align==2?PN_ALIGN_CENTER:st->chapter_align==3?PN_ALIGN_RIGHT:PN_ALIGN_LEFT;
-    if(s==PN_OK)s=pn_font_size(font,cpx);
-    if(st->chapter_rail){
-        pn_frame_rect(f,px+20,py+14,3,2*cpx+8,3);
-        if(s==PN_OK)s=pn_w_text_slant_ex(font,f,"第一章",px+38,py+12+cpx,pw-58,calign,PN_UI_INK,st->chapter_bold,st->chapter_italic);
-    }
-    if(s==PN_OK)s=pn_w_text_slant_ex(font,f,st->chapter_rail?"拾起阅读":"第一章 拾起阅读",px+(st->chapter_rail?38:20),
-        py+18+cpx*(st->chapter_rail?2:1),pw-(st->chapter_rail?58:40),calign,PN_UI_INK,st->chapter_bold,st->chapter_italic);
-    int body_y=py+26+cpx+(st->chapter_gap==1?16:st->chapter_gap==2?30:st->chapter_gap==3?36:24);
-    if(body_y>py+114)body_y=py+114;
+    int sample_height=0;
+    if(s==PN_OK)s=pn_chapter_sample(font,f,st,px+20,py+14,pw-40,cpx,ph-20,false,&sample_height);
+    int body_y=py+14+sample_height+bpx+(st->chapter_gap==1?4:st->chapter_gap==2?16:st->chapter_gap==3?24:10);
     if(s==PN_OK)s=pn_font_size(font,bpx);
-    if(s==PN_OK && !st->chapter_rail)s=pn_w_text_ex(font,f,"    字与字之间，留出恰好的距离。",px+20,body_y,pw-40,PN_ALIGN_LEFT,PN_UI_INK,false);
-    if(s==PN_OK && !st->chapter_rail && st->reading_line){
+    if(s==PN_OK && body_y<=py+ph-12)s=pn_w_text_ex(font,f,"    字与字之间，留出恰好的距离。",px+20,body_y,pw-40,PN_ALIGN_LEFT,PN_UI_INK,false);
+    if(s==PN_OK && body_y<=py+ph-12 && st->reading_line){
         bool follow=st->reading_line_follow!=0;int thick=pn_style_guide_thickness(st);
         int text_w=0,ind_w=0;(void)pn_w_text_width(font,"字与字之间，留出恰好的距离。",&text_w);(void)pn_w_text_width(font,"    ",&ind_w);
         int gx0=px+20+(follow?ind_w:0),gw=follow?text_w:(pw-40);
@@ -559,7 +564,7 @@ static pn_status_t draw_global_chapter(su_t *u){
     if(s==PN_OK)s=draw_global_chapter_cell(font,f,"章节对齐",aligns[st->chapter_align<4?st->chapter_align:0],true,352,356);
     if(s==PN_OK)s=draw_global_chapter_cell(font,f,"章节加粗",st->chapter_bold?"加粗":"跟随正文",true,32,482);
     if(s==PN_OK)s=draw_global_chapter_cell(font,f,"章节段距",gaps[st->chapter_gap<4?st->chapter_gap:0],true,352,482);
-    if(s==PN_OK)s=draw_global_chapter_cell(font,f,"标题样式",st->chapter_rail?"左竖线":"原书样式",true,32,608);
+    if(s==PN_OK)s=draw_global_chapter_cell(font,f,"标题样式 · 图选",pn_chapter_name(st->chapter_style),true,32,608);
     if(s==PN_OK)s=pn_style_font_entry(font,f,"标题字体",u->style_font_picker.labels[0],352,608);
     if(s==PN_OK)s=draw_global_chapter_cell(font,f,"标题斜体",st->chapter_italic?"开启":"关闭",true,32,728);
     if(s==PN_OK){s=pn_font_size(font,28);if(s==PN_OK)s=pn_w_button(font,f,"整页预览",32,1086,620,80,PN_W_SELECTED);}
@@ -612,11 +617,26 @@ static pn_status_t prepare_global_sample_faces(su_t *u){
     if(s!=PN_OK)pn_style_fonts_close(&u->sample_faces);
     return s;
 }
+/// 在控制路径完整校验并准备底图，绘制仅使用内存。/ Validate and prepare paper on the control path, keeping rendering memory-only.
+static pn_status_t prepare_global_paper(su_t *u,const pn_style_t *style,pn_paper_t *paper){
+    if(style->background!=PN_READING_BACKGROUND_EXTERNAL)return PN_OK;
+    if(!u->wallpaper_media || !u->wallpaper_media->available)return PN_STALE_MEDIA;
+    pn_media_lease_t lease;
+    pn_status_t status=pn_media_acquire(u->wallpaper_media,PN_MEDIA_READ,&lease);
+    if(status==PN_OK){
+        status=pn_paper_open(paper,u->pool,u->wallpaper_media,&lease,style);
+        (void)pn_media_release(u->wallpaper_media,&lease);
+    }
+    return status;
+}
 static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip_y_max,bool full_preview){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;const pn_style_t *st=&u->global_style;
     int orig_px=font->pixels,orig_w=pn_font_weight_level(font),orig_c=pn_font_clarity_level(font);
     pn_status_t s=PN_OK;
-    if(st->background && st->background!=PN_READING_BACKGROUND_EXTERNAL){
+    if(full_preview && st->background==PN_READING_BACKGROUND_EXTERNAL){
+        int height=clip_y_max<H?clip_y_max:H;
+        if(height>0)s=pn_paper_region_style(&u->sample_paper,st,f,0,height);
+    }else if(st->background && st->background!=PN_READING_BACKGROUND_EXTERNAL){
         int bx=(int)st->bg_margin_left,by=(int)st->bg_margin_top;
         int bw=W-(int)st->bg_margin_left-(int)st->bg_margin_right;
         int bh=H-(int)st->bg_margin_top-(int)st->bg_margin_bottom;
@@ -643,9 +663,8 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
     // 1:1 章节标题 / 1:1 chapter heading.
     int bpx=(int)st->pixels;if(bpx<28)bpx=28;if(bpx>72)bpx=72;
     int cpx=(bpx*pn_style_chapter_scale(st)+50)/100;if(cpx<24)cpx=24;if(cpx>84)cpx=84;
-    int title_rows=st->chapter_rail?2:1;
-    if(s==PN_OK && y+cpx*title_rows<bottom){
-        pn_align_t calign=st->chapter_align==2?PN_ALIGN_CENTER:st->chapter_align==3?PN_ALIGN_RIGHT:PN_ALIGN_LEFT;
+    int title_height=0;
+    if(s==PN_OK && y+cpx<bottom){
         int cw=(st->chapter_bold)?(st->weight<0?1:(st->weight<3?st->weight+1:3)):st->weight;
         pn_font_t *heading=pn_font_asset_font(&u->sample_faces.assets[0]);
         pn_w_font_scope_t scope={0};
@@ -654,16 +673,10 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
         if(s==PN_OK)s=pn_font_size(heading,cpx);
         if(s==PN_OK)s=pn_font_weight(heading,cw);
         if(s==PN_OK)s=pn_font_clarity(heading,st->clarity);
-        int pad=st->chapter_rail?PN_CHAPTER_RAIL_PAD:0;
-        if(st->chapter_rail){
-            pn_frame_rect(f,left+3,y+4,3,cpx*2,3);
-            if(s==PN_OK)s=pn_w_text_slant_ex(heading,f,"第一章",left+pad,y+cpx,bw-pad,calign,PN_UI_INK,st->chapter_bold,st->chapter_italic);
-        }
-        if(s==PN_OK)s=pn_w_text_slant_ex(heading,f,st->chapter_rail?"拾起阅读":"第一章 拾起阅读",left+pad,y+cpx*title_rows,bw-pad,
-            calign,PN_UI_INK,st->chapter_bold,st->chapter_italic);
+        if(s==PN_OK)s=pn_chapter_sample(heading,f,st,left,y,bw,cpx,bottom-y,false,&title_height);
         pn_w_font_scope_end(&scope);
         int cgap=st->chapter_gap==1?(cpx/4):st->chapter_gap==2?(cpx*3/4):st->chapter_gap==3?cpx:(cpx/2);
-        y+=cpx*title_rows+cgap+bpx/4;
+        if(title_height)y+=title_height+cgap+bpx/4;
     }
     if(s==PN_OK && full_preview && (st->quote_flags&PN_STYLE_QUOTE_ENABLED)){
         int qpx=pn_style_quote_pixels(st);
@@ -832,24 +845,24 @@ static pn_status_t draw_global_preview(pn_settings_ui_t *ui,su_t *u){
 static pn_status_t draw_global_bg(su_t *u){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;const pn_style_t *st=&u->global_style;
     pn_status_t s=pn_w_header(font,f,"< 返回","全局阅读背景",NULL);
-    if(s==PN_OK)s=pn_w_group(font,f,"选择内置阅读底纹（新书自动生效）",174);
+    if(s==PN_OK)s=pn_w_group(font,f,"选图后应用到跟随全局排版的书籍",174);
     for(unsigned i=0;i<=PN_READING_BACKGROUND_COUNT && s==PN_OK;i++){
         unsigned id=pn_reading_background_id(i);
         bool chosen=st->background==id;
         int x=32+(int)(i%3)*212,y=194+(int)(i/3)*284;
         pn_w_round_fill(f,x,y,196,264,14,PN_UI_SURFACE);
         pn_w_round_stroke(f,x,y,196,264,14,chosen?3.0f:1.5f,chosen?PN_UI_INK:9);
-        pn_frame_rect(f,x+18,y+16,160,196,PN_UI_PAPER);
-        pn_w_outline(f,x+18,y+16,160,196,1,10);
-        if(id){
-            // 迷你预览内置纸纹。/ Miniature preview of built-in reading paper.
-            pn_frame_t sub={f->pixels+(size_t)(y+18)*f->stride+(size_t)(x+20)/2u,156,192,f->stride};
-            (void)pn_reading_background_draw(id,&sub);
-        }
-        s=pn_font_size(font,22);
+        s=pn_reading_background_rect(id,f,x+36,y+12,124,220);
+        if(s==PN_OK)s=pn_font_size(font,22);
         if(s==PN_OK)s=pn_w_text_ex(font,f,pn_reading_background_name(id),x+8,y+244,180,PN_ALIGN_CENTER,PN_UI_INK,chosen);
     }
-    if(s==PN_OK)s=note(u,"外部自定义背景图片可在单书阅读排版中选用；此处全局底纹适用于所有未特配书籍。",1086);
+    pn_background_gallery_paint_labeled(&u->paper_gallery,font,st,f);
+    if(s==PN_OK && !pn_background_gallery_count(&u->paper_gallery))
+        s=note(u,"TF 卡中的阅读背景会显示在这里",556);
+    if(s==PN_OK && *u->message)s=note(u,u->message,1060);
+    if(s==PN_OK)s=pn_font_size(font,24);
+    if(s==PN_OK)s=pn_w_button(font,f,"上一页",32,1104,196,80,pn_background_gallery_can_page(&u->paper_gallery,true)?0:PN_W_DISABLED);
+    if(s==PN_OK)s=pn_w_button(font,f,"下一页",456,1104,196,80,pn_background_gallery_can_page(&u->paper_gallery,false)?0:PN_W_DISABLED);
     return s;
 }
 static pn_status_t draw_home_motto(pn_settings_ui_t *ui,su_t *u){
@@ -1509,6 +1522,20 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         if(status==PN_OK){ui->index_wait=next;u->message[0]=0;}else{bool saved;if(u->state && pn_settings_load_index(u->state,u->dir,&saved)==PN_OK)ui->index_wait=saved;snprintf(u->message,sizeof u->message,"设置未保存，请重试");}
         pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
     }
+    if(u->chapter_gallery){
+        int page=command-PN_SETUI_GSTYLE_DESIGN_PICK-PN_CHAPTER_STYLE_COUNT;
+        if(page>=0 && page<PN_CHAPTER_PAGES)u->chapter_gallery_page=(uint8_t)page;
+        else if(command==PN_SETUI_BACK)u->chapter_gallery=false;
+        else if(command>=PN_SETUI_GSTYLE_DESIGN_PICK && command<PN_SETUI_GSTYLE_DESIGN_PICK+PN_CHAPTER_STYLE_COUNT){
+            pn_style_t next=u->global_style;
+            next.chapter_style=(uint8_t)(command-PN_SETUI_GSTYLE_DESIGN_PICK);
+            status=commit_global_style(u,&next);
+            if(status==PN_OK)u->chapter_gallery=false;
+            else snprintf(u->message,sizeof u->message,"样式未保存，请重试");
+        }else return PN_EMPTY;
+        pn_status_t shown=show(ui,present,ctx);
+        return status==PN_OK?shown:status;
+    }
     if(u->style_font_picking){
         int pick=command-PN_SETUI_GSTYLE_FONT_PICK;
         if(command==PN_SETUI_BACK || pick==PN_STYLE_FONT_BACK){
@@ -1528,7 +1555,8 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
     }
     if(command==PN_SETUI_BACK){
-        if(u->screen==SCREEN_GLOBAL_PREVIEW)pn_style_fonts_close(&u->sample_faces);
+        if(u->screen==SCREEN_GLOBAL_PREVIEW){pn_style_fonts_close(&u->sample_faces);pn_paper_close(&u->sample_paper);}
+        if(u->screen==SCREEN_GLOBAL_BG)pn_background_gallery_close(&u->paper_gallery);
         if(u->screen==SCREEN_STATUS_BAR && u->sbar_pick_slot>=0){u->sbar_pick_slot=-1;return show(ui,present,ctx);}
         if(u->screen==SCREEN_GESTURES && u->gesture_pick_slot>=0){u->gesture_pick_slot=-1;return show(ui,present,ctx);}
         if(u->screen!=SCREEN_MAIN){
@@ -1628,11 +1656,19 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
     if(command==PN_SETUI_GLOBAL_STYLE){u->screen=SCREEN_GLOBAL_STYLE;return show(ui,present,ctx);}
     if(command==PN_SETUI_GSTYLE_PREVIEW && (u->screen==SCREEN_GLOBAL_STYLE || u->screen==SCREEN_GLOBAL_MARGINS || u->screen==SCREEN_GLOBAL_CHAPTER || u->screen==SCREEN_GLOBAL_QUOTE || u->screen==SCREEN_GLOBAL_GUIDE)){
         status=prepare_global_sample_faces(u);if(status!=PN_OK)return status;
+        status=prepare_global_paper(u,&u->global_style,&u->sample_paper);
+        if(status==PN_CANCELLED){pn_style_fonts_close(&u->sample_faces);return status;}
         u->global_preview_return_screen=u->screen;u->screen=SCREEN_GLOBAL_PREVIEW;return show(ui,present,ctx);
     }
     if(u->screen==SCREEN_GLOBAL_STYLE){
         if(command==PN_SETUI_GSTYLE_MARGINS){u->screen=SCREEN_GLOBAL_MARGINS;return show(ui,present,ctx);}
-        if(command==PN_SETUI_GSTYLE_BG){u->screen=SCREEN_GLOBAL_BG;return show(ui,present,ctx);}
+        if(command==PN_SETUI_GSTYLE_BG){
+            if(u->wallpaper_media && u->wallpaper_media->available)
+                status=pn_background_gallery_open(&u->paper_gallery,u->pool,u->wallpaper_media);
+            if(status==PN_CANCELLED)return status;
+            if(status!=PN_OK)snprintf(u->message,sizeof u->message,"读取背景图库失败，请重试");
+            u->screen=SCREEN_GLOBAL_BG;return show(ui,present,ctx);
+        }
         if(command==PN_SETUI_GSTYLE_FONTS){
             if(!u->style_font_picker.directory || !u->style_font_picker.images || !u->style_font_picker.images->available){
                 snprintf(u->message,sizeof u->message,"字体目录暂不可用");
@@ -1678,10 +1714,11 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
     }
     if(u->screen==SCREEN_GLOBAL_CHAPTER){
+        if(command==PN_SETUI_GSTYLE_DESIGNS){u->chapter_gallery_page=pn_chapter_gallery_page(u->global_style.chapter_style);u->chapter_gallery=true;return show(ui,present,ctx);}
         pn_style_t next=u->global_style;bool handled=true;
         if(command==PN_SETUI_GSTYLE_CHAPTER_RESET){
             next.chapter_scale_percent=0;next.chapter_align=0;next.chapter_bold=0;next.chapter_gap=0;
-            next.chapter_rail=0;next.chapter_face=0;next.chapter_italic=0;
+            next.chapter_style=0;next.chapter_face=0;next.chapter_italic=0;
             next.chapter_font=(pn_book_id_t){0};
         }else if(command>=PN_SETUI_GSTYLE_TYPE_ADJ && command<PN_SETUI_GSTYLE_TYPE_ADJ+6){
             unsigned item=(unsigned)(command-PN_SETUI_GSTYLE_TYPE_ADJ);
@@ -1779,13 +1816,31 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         if(handled){if(pn_style_validate(&next)==PN_OK)status=commit_global_style(u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;}
     }
     if(u->screen==SCREEN_GLOBAL_BG){
+        if(command==PN_SETUI_GSTYLE_BG_PREV || command==PN_SETUI_GSTYLE_BG_NEXT){
+            bool previous=command==PN_SETUI_GSTYLE_BG_PREV;
+            if(!pn_background_gallery_can_page(&u->paper_gallery,previous))return PN_EMPTY;
+            status=pn_background_gallery_page(&u->paper_gallery,previous);
+            return status==PN_OK?show(ui,present,ctx):status;
+        }
+        pn_style_t next=u->global_style;
         if(command>=PN_SETUI_GSTYLE_BG_ITEM && command<=PN_SETUI_GSTYLE_BG_ITEM+(int)PN_READING_BACKGROUND_COUNT){
-            pn_style_t next=u->global_style;
             next.background=(uint16_t)pn_reading_background_id((unsigned)(command-PN_SETUI_GSTYLE_BG_ITEM));
             memset(next.background_name,0,sizeof next.background_name);memset(&next.background_identity,0,sizeof next.background_identity);
-            status=commit_global_style(u,&next);u->screen=SCREEN_GLOBAL_STYLE;
-            pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
-        }
+        }else if(command>=PN_SETUI_GSTYLE_BG_EXTERNAL && command<PN_SETUI_GSTYLE_BG_EXTERNAL+6){
+            status=pn_background_gallery_choose(&u->paper_gallery,(unsigned)(command-PN_SETUI_GSTYLE_BG_EXTERNAL),&next);
+            pn_paper_t candidate={0};
+            if(status==PN_OK)status=prepare_global_paper(u,&next,&candidate);
+            pn_paper_close(&candidate);
+            if(status==PN_CANCELLED)return status;
+            if(status!=PN_OK){
+                snprintf(u->message,sizeof u->message,"这张背景无法应用，请重新选择");
+                (void)show(ui,present,ctx);
+                return status;
+            }
+        }else return PN_EMPTY;
+        status=commit_global_style(u,&next);
+        if(status==PN_OK){pn_background_gallery_close(&u->paper_gallery);u->screen=SCREEN_GLOBAL_STYLE;}
+        pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
     }
     if(command==PN_SETUI_HOME_MOTTO){u->screen=SCREEN_HOME_MOTTO;return show(ui,present,ctx);}
     if(u->screen==SCREEN_HOME_MOTTO){
@@ -1936,6 +1991,11 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
         return -1;
     }
     if((u->screen==SCREEN_STATUS_BAR && u->sbar_pick_slot>=0) || (u->screen==SCREEN_GESTURES && u->gesture_pick_slot>=0))return visual_settings_hit(u,ui,x,y);
+    if(u->chapter_gallery){
+        if(pn_w_header_hit(x,y,false)==1)return PN_SETUI_BACK;
+        int item=pn_chapter_gallery_hit(x,y,u->chapter_gallery_page);
+        return item<0?-1:PN_SETUI_GSTYLE_DESIGN_PICK+item;
+    }
     if(u->style_font_picking){
         int pick=pn_style_font_picker_hit(&u->style_font_picker,x,y);
         return pick<0?-1:PN_SETUI_GSTYLE_FONT_PICK+pick;
@@ -1970,6 +2030,7 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
     if(u->screen==SCREEN_GLOBAL_CHAPTER || u->screen==SCREEN_GLOBAL_QUOTE){
         if(y>=1086 && y<1166)return PN_SETUI_GSTYLE_PREVIEW;
         bool quote=u->screen==SCREEN_GLOBAL_QUOTE;
+        if(!quote && x>=32 && x<332 && y>=608 && y<716 && (y<644 || (x>=140 && x<224)))return PN_SETUI_GSTYLE_DESIGNS;
         if(y>=608 && y<716 && (quote?x<332:x>=352))return PN_SETUI_GSTYLE_FONT;
         static const int tops[]={356,482,608,728};
         static const int chapter[][2]={
@@ -2005,12 +2066,16 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
         return -1;
     }
     if(u->screen==SCREEN_GLOBAL_BG){
-        if(y>=194 && y<194+3*284){
-            int col=(x-32)/212,row=(y-194)/284;
-            if(col>=0 && col<3 && row>=0 && row<3 && (x-32)%212<196 && (y-194)%284<264){
-                unsigned slot=(unsigned)(row*3+col);
-                if(slot<=PN_READING_BACKGROUND_COUNT)return PN_SETUI_GSTYLE_BG_ITEM+(int)slot;
-            }
+        if(x<32 || x>=652 || (x-32)%212>=196)return -1;
+        int col=(x-32)/212;
+        if(y>=194 && y<458 && col<=(int)PN_READING_BACKGROUND_COUNT)return PN_SETUI_GSTYLE_BG_ITEM+col;
+        if(y>=476 && y<476+2*286 && (y-476)%286<266){
+            unsigned slot=(unsigned)(((y-476)/286)*3+col);
+            if(slot<pn_background_gallery_count(&u->paper_gallery))return PN_SETUI_GSTYLE_BG_EXTERNAL+(int)slot;
+        }
+        if(y>=1104 && y<1184){
+            if(col==0 && pn_background_gallery_can_page(&u->paper_gallery,true))return PN_SETUI_GSTYLE_BG_PREV;
+            if(col==2 && pn_background_gallery_can_page(&u->paper_gallery,false))return PN_SETUI_GSTYLE_BG_NEXT;
         }
         return -1;
     }
@@ -2080,6 +2145,7 @@ void pn_settings_ui_close(pn_settings_ui_t *ui){
     // 引擎保持地址与缓存owner，归还不读文件、不分配，也不受取消状态阻挡。
     // Keep the engine address and cache owner; returning it neither reads nor allocates and is not blocked by cancellation.
     if(!u->return_font || pn_font_move(u->return_font,&u->font,u->pool)!=PN_OK)pn_font_close(&u->font);
+    pn_background_gallery_close(&u->paper_gallery);pn_paper_close(&u->sample_paper);
     pn_style_fonts_close(&u->sample_faces);pn_style_font_picker_close(&u->style_font_picker);banner_preview_release(u);motto_excerpts_release(u);wipe_edit(u);pn_free(u->pixels);pn_free(u);*ui=(pn_settings_ui_t){0};
 }
 pn_status_t pn_settings_ui_set_lan(pn_settings_ui_t *ui,const char *ssid,pn_settings_present_fn present,void *ctx){
@@ -2124,6 +2190,13 @@ pn_status_t pn_settings_time_format(pn_settings_time_t *view,uint32_t utc){
     time_t local=(time_t)((uint64_t)utc+8u*3600u);struct tm date;char text[32];
     if(!gmtime_r(&local,&date) || !strftime(text,sizeof text,"%Y-%m-%d %H:%M",&date))return PN_IO;
     memset(view->datetime,0,sizeof view->datetime);memcpy(view->datetime,text,strlen(text)+1);return PN_OK;
+}
+pn_status_t pn_settings_ui_tick(pn_settings_ui_t *ui,pn_settings_present_fn present,void *ctx){
+    if(!ui || !ui->impl || !ui->active || !ui->presented)return PN_EMPTY;
+    su_t *u=ui->impl;
+    if(u->screen!=SCREEN_GLOBAL_BG || !u->paper_gallery.impl)return PN_EMPTY;
+    pn_status_t status=pn_background_gallery_tick(&u->paper_gallery);
+    return status==PN_OK?show(ui,present,ctx):status;
 }
 void pn_settings_ui_set_wallpaper_dir(pn_settings_ui_t *ui,pn_media_t *media,const char *directory){
     if(!ui || !ui->impl)return;

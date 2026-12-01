@@ -132,7 +132,7 @@ pn_status_t pn_reader_prepare_impl(pn_reader_t *r,pn_read_intent_t intent,uint64
         else {
             work.cursor=work.content_begin;
             // 引号/标题必须看到真实段尾，冷回翻不以临时文件尾截断语义。/ The quote and heading scanners need the real paragraph end during cold reverse.
-            if(!r->metrics.quote_advance && !r->layout.chapter_rail)work.source.size=r->visible.begin;
+            if(!r->metrics.quote_advance && !r->layout.chapter_style)work.source.size=r->visible.begin;
             pn_page_index_entry_t entry;bool indexed=pn_page_index_near(r->index,0,r->visible.begin,true,&entry) && entry.begin>=work.content_begin && entry.end<=r->decoder.source.size;
             // 解码检查点只证明字符对齐，不能作为同布局页首；缺页表时从可信正文起点重排。/ Decoder checkpoints prove character alignment, never a page start for this layout; reflow from the known content start when page boundaries are absent.
             if(indexed)work.cursor=entry.begin;

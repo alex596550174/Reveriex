@@ -12,8 +12,8 @@ static uint32_t snap_crc(const uint8_t *p,size_t n){return pn_crc32_update(0,p,n
 bool pn_xhtml_snapshot_header_matches(const uint8_t *data,size_t header_size,size_t packet_size,const pn_book_id_t *book,const char *path){
     if(!data || header_size<SNAP_HEADER || packet_size<SNAP_HEADER || packet_size>PN_XHTML_SNAPSHOT_MAX || !book || !path || !*path || strlen(path)>=PN_ZIP_PATH_MAX)return false;
     unsigned version=(unsigned)snap_get(data+4,4);pn_book_id_t key;
-    // v5/v6 加入引用语义，旧包需重新解析才能识别引用。/ v5/v6 include quote semantics; older packets are rebuilt to recognize quotations.
-    return !memcmp(data,"PNSM",4) && (version==5 || version==6) && !memcmp(data+8,book->sha256,32) &&
+    // 旧包没有跨段和直双引号标记，必须从 XHTML 重建。/ Old packets lack cross-paragraph and straight-quote marks and must be rebuilt from XHTML.
+    return !memcmp(data,"PNSM",4) && (version==PN_XHTML_SNAPSHOT_STRICT_VERSION || version==PN_XHTML_SNAPSHOT_COMPAT_VERSION) && !memcmp(data+8,book->sha256,32) &&
         pn_identity_bytes((const uint8_t *)path,strlen(path),&key)==PN_OK && !memcmp(data+40,key.sha256,32) &&
         snap_get(data+140,4)==packet_size-SNAP_HEADER && snap_get(data+148,4)==snap_crc(data,148);
 }
@@ -53,7 +53,7 @@ static pn_status_t snapshot_decode_step(model_t *m,const pn_xhtml_store_t *store
     if(w->phase==2){
     unsigned version=(unsigned)snap_get(data+4,4);unsigned styles=(unsigned)snap_get(data+118,2),flags=(unsigned)snap_get(data+112,4);size_t count=(size_t)snap_get(data+136,4);if(styles>32 || flags>7 || ((flags&6u) && !(flags&1u)) || count>(n-SNAP_HEADER)/SNAP_RECORD || (size_t)styles*SNAP_STYLE>n-SNAP_HEADER)return PN_EMPTY;
     if((flags&4u) && !((data[116]==PN_XHTML_TEXT || data[116]==PN_XHTML_IMAGE || data[116]==PN_XHTML_BLOCK_OPEN) && data[117]<=PN_XHTML_PREFORMATTED))return PN_EMPTY;
-    model_drop(m);m->compatible=version==6;strcpy(m->path,path);memcpy(m->salt,salt,16);m->style_count=styles;m->windowed=(flags&1)!=0;m->truncated=(flags&2)!=0;m->has_context=(flags&4)!=0;m->base=snap_get(data+120,8);m->max_dropped=snap_get(data+128,8);m->context=(pn_xhtml_event_t){.kind=(pn_xhtml_event_kind_t)data[116],.block=(pn_xhtml_block_t)data[117]};
+    model_drop(m);m->compatible=version==PN_XHTML_SNAPSHOT_COMPAT_VERSION;strcpy(m->path,path);memcpy(m->salt,salt,16);m->style_count=styles;m->windowed=(flags&1)!=0;m->truncated=(flags&2)!=0;m->has_context=(flags&4)!=0;m->base=snap_get(data+120,8);m->max_dropped=snap_get(data+128,8);m->context=(pn_xhtml_event_t){.kind=(pn_xhtml_event_kind_t)data[116],.block=(pn_xhtml_block_t)data[117]};
     m->stats=(pn_xhtml_stats_t){snap_get(data+72,8),snap_get(data+80,8),snap_get(data+88,8),snap_get(data+96,8),snap_get(data+104,8)};if((!m->windowed && (m->base || m->max_dropped)) || m->max_dropped>m->stats.elements || m->stats.elements>UINT64_MAX/8 || m->stats.text_codepoints>UINT64_MAX/8 || m->stats.blocks>m->stats.elements || m->stats.images>m->stats.elements || m->stats.anchors>m->stats.elements || m->base>4*m->stats.elements+m->stats.text_codepoints)return PN_EMPTY;
     size_t at=SNAP_HEADER;for(unsigned i=0;i<styles;i++,at+=SNAP_STYLE)if(!snap_style_get(data+at,&m->styles[i]))return PN_EMPTY;
         w->at=at;w->count=count;w->phase=3;return PN_BUSY;
@@ -110,7 +110,7 @@ void pn_xhtml_cache_retry(pn_epub_t *epub){
 }
 static bool snapshot_same_port(const snapshot_write_t *w,const pn_xhtml_store_t *s){return s && s->ctx==w->store.ctx && s->load==w->store.load && s->load_for==w->store.load_for && s->save==w->store.save && s->take==w->store.take && s->open_for==w->store.open_for && s->read_step==w->store.read_step && s->close_read==w->store.close_read && !memcmp(&s->book,&w->store.book,sizeof s->book);}
 static pn_status_t snapshot_header(model_t *m,snapshot_write_t *w){
-    uint8_t *data=w->data;memcpy(data,"PNSM",4);snap_put(data+4,m->compatible?6u:5u,4);memcpy(data+8,w->store.book.sha256,32);
+    uint8_t *data=w->data;memcpy(data,"PNSM",4);snap_put(data+4,m->compatible?PN_XHTML_SNAPSHOT_COMPAT_VERSION:PN_XHTML_SNAPSHOT_STRICT_VERSION,4);memcpy(data+8,w->store.book.sha256,32);
     pn_book_id_t key;pn_status_t s=pn_identity_bytes((const uint8_t *)m->path,strlen(m->path),&key);if(s!=PN_OK)return s;memcpy(data+40,key.sha256,32);
     const uint64_t stats[]={m->stats.elements,m->stats.text_codepoints,m->stats.blocks,m->stats.images,m->stats.anchors};for(unsigned i=0;i<5;i++)snap_put(data+72+8*i,stats[i],8);
     snap_put(data+112,(m->windowed?1u:0u)|(m->truncated?2u:0u)|(m->has_context?4u:0u),4);data[116]=(uint8_t)m->context.kind;data[117]=(uint8_t)m->context.block;snap_put(data+118,m->style_count,2);snap_put(data+120,m->base,8);snap_put(data+128,m->max_dropped,8);snap_put(data+136,w->count,4);snap_put(data+140,w->size-SNAP_HEADER,4);

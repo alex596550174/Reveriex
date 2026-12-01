@@ -7,6 +7,7 @@
  * Frozen: changes enter drafts first; write failures never dismiss the UI.
  */
 #define _POSIX_C_SOURCE 200809L
+#include "pn_chapter_art.h"
 #include "pn_brand.h"
 #include "pn_style_ui.h"
 #include "pn_typeset_panel.h"
@@ -222,7 +223,7 @@ static pn_status_t paint_quote(pn_style_ui_t *u,pn_font_t *font,pn_frame_t *fram
     if(status==PN_OK)status=chapter_stepper(font,frame,"加粗",s->quote_flags&PN_STYLE_QUOTE_BOLD?"开启":"关闭",true,32,482);
     if(status==PN_OK)status=chapter_stepper(font,frame,"斜体",s->quote_flags&PN_STYLE_QUOTE_ITALIC?"开启":"关闭",true,352,482);
     if(status==PN_OK)status=pn_style_font_entry(font,frame,"引号字体",u->font_picker.labels[1],32,608);
-    if(status==PN_OK){status=pn_font_size(font,24);if(status==PN_OK)status=pn_w_text_lines_ex(font,frame,"适用于段内配对的中文双引号及 EPUB 标注的引用。",32,792,620,2,34,5,false);}
+    if(status==PN_OK){status=pn_font_size(font,24);if(status==PN_OK)status=pn_w_text_lines_ex(font,frame,"支持跨段的中英文双引号，以及 EPUB 标注的引用。",32,792,620,2,34,5,false);}
     if(status==PN_OK)status=pn_w_button(font,frame,"恢复全局引号格式",352,968,300,64,0);
     if(status==PN_OK && u->notice)status=pn_w_text_ex(font,frame,u->notice,32,1086,620,PN_ALIGN_CENTER,PN_UI_INK,false);
     if(status==PN_OK)status=pn_w_button(font,frame,"整页预览",32,APPLY_Y,300,APPLY_H,0);
@@ -232,6 +233,7 @@ static pn_status_t paint_quote(pn_style_ui_t *u,pn_font_t *font,pn_frame_t *fram
 static pn_status_t paint_chapter(pn_style_ui_t *u,pn_font_t *font,pn_frame_t *frame){
     static const char *const aligns[4]={"跟随原文","左对齐","居中","右对齐"};
     static const char *const gaps[4]={"默认","紧凑","宽松","宽敞"};
+    if(u->chapter_gallery)return pn_chapter_gallery(font,frame,&u->draft,u->chapter_gallery_page);
     pn_status_t s=pn_w_header(font,frame,"< 返回","章节标题",NULL);
     if(s==PN_OK){s=pn_font_size(font,26);if(s==PN_OK)s=pn_w_text_ex(font,frame,"恢复默认",480,100,172,PN_ALIGN_RIGHT,PN_UI_MUTED,false);}
     // 顶部实时效果预览卡（章节标题和正文示例）。/ Live preview card for the chapter title and body sample.
@@ -241,19 +243,11 @@ static pn_status_t paint_chapter(pn_style_ui_t *u,pn_font_t *font,pn_frame_t *fr
     int bpx=24;
     int cscale=pn_style_chapter_scale(&u->draft);
     int cpx=(bpx*cscale+50)/100;if(cpx<22)cpx=22;if(cpx>40)cpx=40;
-    pn_align_t calign=u->draft.chapter_align==2?PN_ALIGN_CENTER:u->draft.chapter_align==3?PN_ALIGN_RIGHT:PN_ALIGN_LEFT;
-    if(s==PN_OK)s=pn_font_size(font,cpx);
-    if(u->draft.chapter_rail){
-        pn_frame_rect(frame,px+20,py+14,3,2*cpx+8,3);
-        if(s==PN_OK)s=pn_w_text_slant_ex(font,frame,"第一章",px+38,py+12+cpx,pw-58,calign,PN_UI_INK,u->draft.chapter_bold,u->draft.chapter_italic);
-    }
-    if(s==PN_OK)s=pn_w_text_slant_ex(font,frame,u->draft.chapter_rail?"拾起阅读":"第一章 拾起阅读",px+(u->draft.chapter_rail?38:20),
-        py+18+cpx*(u->draft.chapter_rail?2:1),pw-(u->draft.chapter_rail?58:40),calign,PN_UI_INK,u->draft.chapter_bold,u->draft.chapter_italic);
-    int body_y=py+26+cpx+(u->draft.chapter_gap==1?16:u->draft.chapter_gap==2?30:u->draft.chapter_gap==3?36:24);
-    if(body_y>py+114)body_y=py+114;
+    int sample_height=0;
+    if(s==PN_OK)s=pn_chapter_sample(font,frame,&u->draft,px+20,py+14,pw-40,cpx,ph-20,false,&sample_height);
+    int body_y=py+14+sample_height+bpx+(u->draft.chapter_gap==1?4:u->draft.chapter_gap==2?16:u->draft.chapter_gap==3?24:10);
     if(s==PN_OK)s=pn_font_size(font,bpx);
-    const char *sample_line="    字与字之间，留出恰好的距离。";
-    if(s==PN_OK && !u->draft.chapter_rail)s=pn_w_text_ex(font,frame,sample_line,px+20,body_y,pw-40,PN_ALIGN_LEFT,PN_UI_INK,false);
+    if(s==PN_OK && body_y<=py+ph-12)s=pn_w_text_ex(font,frame,"    字与字之间，留出恰好的距离。",px+20,body_y,pw-40,PN_ALIGN_LEFT,PN_UI_INK,false);
     char val[32];
     if(s==PN_OK)s=pn_w_group(font,frame,"章节标题",340);
     if(u->draft.chapter_scale_percent)snprintf(val,sizeof val,"%u%%",(unsigned)u->draft.chapter_scale_percent);
@@ -262,7 +256,7 @@ static pn_status_t paint_chapter(pn_style_ui_t *u,pn_font_t *font,pn_frame_t *fr
     if(s==PN_OK)s=chapter_stepper(font,frame,"章节对齐",aligns[u->draft.chapter_align<4?u->draft.chapter_align:0],true,352,356);
     if(s==PN_OK)s=chapter_stepper(font,frame,"章节加粗",u->draft.chapter_bold?"加粗":"跟随正文",true,32,482);
     if(s==PN_OK)s=chapter_stepper(font,frame,"章节段距",gaps[u->draft.chapter_gap<4?u->draft.chapter_gap:0],true,352,482);
-    if(s==PN_OK)s=chapter_stepper(font,frame,"标题样式",u->draft.chapter_rail?"左竖线":"原书样式",true,32,608);
+    if(s==PN_OK)s=chapter_stepper(font,frame,"标题样式 · 图选",pn_chapter_name(u->draft.chapter_style),true,32,608);
     if(s==PN_OK)s=pn_style_font_entry(font,frame,"标题字体",u->font_picker.labels[0],352,608);
     if(s==PN_OK)s=chapter_stepper(font,frame,"标题斜体",u->draft.chapter_italic?"开启":"关闭",true,32,728);
     {
@@ -548,7 +542,22 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
         if(status!=PN_OK)u->notice="无法读取字体，请重试";
         pn_status_t drawn=pn_style_ui_present(u,present,ctx);return drawn!=PN_OK?drawn:status;
     }
+    if(u->chapter_gallery){
+        int page=command-PN_SUI_DESIGN_PICK-PN_CHAPTER_STYLE_COUNT;
+        if(page>=0 && page<PN_CHAPTER_PAGES){
+            u->chapter_gallery_page=(uint8_t)page;
+            return pn_style_ui_present(u,present,ctx);
+        }
+        if(command>=PN_SUI_DESIGN_PICK && command<PN_SUI_DESIGN_PICK+PN_CHAPTER_STYLE_COUNT)
+            u->draft.chapter_style=(uint8_t)(command-PN_SUI_DESIGN_PICK);
+        else if(command!=PN_SUI_CHAPTER_BACK && command!=PN_SUI_CANCEL)return PN_EMPTY;
+        u->chapter_gallery=false;
+        return pn_style_ui_present(u,present,ctx);
+    }
     if(u->chapter_page || u->quote_page){
+        if(u->chapter_page && command==PN_SUI_DESIGNS){
+            u->chapter_gallery_page=pn_chapter_gallery_page(u->draft.chapter_style);u->chapter_gallery=true;return pn_style_ui_present(u,present,ctx);
+        }
         if(command==PN_SUI_CHAPTER_BACK || command==PN_SUI_CANCEL){
             u->quote_page=false;u->chapter_page=false;
             return pn_style_ui_present(u,present,ctx);
@@ -572,7 +581,7 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
                 u->draft.chapter_align=global.chapter_align;
                 u->draft.chapter_bold=global.chapter_bold;
                 u->draft.chapter_gap=global.chapter_gap;
-                u->draft.chapter_rail=global.chapter_rail;u->draft.chapter_italic=global.chapter_italic;u->draft.chapter_face=global.chapter_face;
+                u->draft.chapter_style=global.chapter_style;u->draft.chapter_italic=global.chapter_italic;u->draft.chapter_face=global.chapter_face;
                 u->draft.chapter_font=global.chapter_font;pn_style_font_picker_labels(&u->font_picker,&u->draft);
                 u->notice="已载入全局章节设置 · 点「应用到本书」生效";
             }else u->notice="无法读取全局设置";
@@ -585,7 +594,7 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
                 return pn_style_ui_present(u,present,ctx);
             }
             u->draft.chapter_scale_percent=0;u->draft.chapter_align=0;u->draft.chapter_bold=0;u->draft.chapter_gap=0;
-            u->draft.chapter_rail=0;u->draft.chapter_italic=0;u->draft.chapter_face=0;
+            u->draft.chapter_style=0;u->draft.chapter_italic=0;u->draft.chapter_face=0;
             u->draft.chapter_font=(pn_book_id_t){0};pn_style_font_picker_labels(&u->font_picker,&u->draft);
             return pn_style_ui_present(u,present,ctx);
         }
@@ -845,7 +854,13 @@ int pn_style_ui_hit(const pn_style_ui_t *u,int x,int y){
     if(u->font_picking){
         int pick=pn_style_font_picker_hit(&u->font_picker,x,y);return pick<0?-1:PN_SUI_FONT_PICK+pick;
     }
+    if(u->chapter_gallery){
+        if(pn_w_header_hit(x,y,false)==1)return PN_SUI_CHAPTER_BACK;
+        int item=pn_chapter_gallery_hit(x,y,u->chapter_gallery_page);
+        return item<0?-1:PN_SUI_DESIGN_PICK+item;
+    }
     if(u->chapter_page || u->quote_page){
+        if(u->chapter_page && x>=32 && x<332 && y>=608 && y<608+MCELL_H && (y<644 || (x>=32+MHIT_W && x<332-MHIT_W)))return PN_SUI_DESIGNS;
         if(y<PN_W_HEADER_H){if(pn_w_header_hit(x,y,false)==1)return PN_SUI_CHAPTER_BACK;return x>=480 && y>=44?PN_SUI_CHAPTER_RESET:-1;}
         if(y>=968 && y<1040 && x>=(u->quote_page?352:438) && x<652)return PN_SUI_CHAPTER_GLOBAL;
         if(y>=APPLY_Y && y<APPLY_Y+APPLY_H){if(x>=32 && x<332)return PN_SUI_PREVIEW;if(x>=352 && x<652)return PN_SUI_APPLY;return -1;}

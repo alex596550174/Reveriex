@@ -53,6 +53,8 @@
 #define PN_SUI_MARGIN_STEP 162 ///< 162..164：边距步进倍率（×1=4px / ×5=20px / ×10=40px）/ 162..164: margin step multiplier (x1 / x5 / x10)
 #define PN_SUI_SBAR_ACTION 170 ///< 170..200：可视化状态栏设置页动作（170 + PN_SBAR_UI_*）/ 170..200: visual status-bar UI actions (170 + PN_SBAR_UI_*)
 #define PN_SUI_STYLE_FONT 226 ///< 选择标题或引号字体 / Pick a title or quote font
+#define PN_SUI_DESIGNS 289 ///< 打开章节样式图览 / Open chapter design gallery
+#define PN_SUI_DESIGN_PICK 290 ///< 图览中选择样式 / Select gallery design by ID
 #define PN_SUI_FONT_PICK 260 ///< 字体选择页命令 / Font picker commands
 #define PN_SUI_TYPE_ADJ 210 ///< 210..225：章节与引号新控件减加 / 210..225: chapter and quote control steppers
 typedef struct {
@@ -65,6 +67,8 @@ typedef struct {
     bool margins; ///< 正显示正文与背景四周边距页，仅修改草稿 / Body and background margins page is showing, modifying the draft only
     bool margins_from_bg; ///< 从阅读背景页进入边距页，返回时回阅读背景 / Entered margins from the background picker, so Back returns there
     uint8_t margin_step_mult; ///< 边距步进倍率（0/1=×1即4px，5=×5即20px，10=×10即40px）/ Margin step multiplier (1=4px, 5=20px, 10=40px)
+    uint8_t chapter_gallery_page; ///< 标题图选的当前页 / Current page of chapter designs
+    bool chapter_gallery; ///< 章节样式图览 / Chapter design gallery
     bool chapter_page; ///< 正显示“阅读线与章节”详调页，仅修改草稿 / Reading-guide and chapter sub-page is showing, modifying the draft only
     bool quote_page; ///< 引号格式页 / Quotation formatting page
     bool font_picking; ///< 正在选择标题或引号字体 / Choosing a title or quote font

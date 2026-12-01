@@ -39,6 +39,9 @@ typedef struct {
     uint64_t source_order; ///< 本次完整解析的临时事件顺序，不持久化 / Transient event order for this complete parse, never persisted
     pn_xhtml_position_t position; ///< 对应源语义位置 / Corresponding source semantic position
     pn_xhtml_style_t style; ///< 源基础样式 / Basic source style
+    bool heading_start; ///< 独立标题元素的首节点 / First node of a distinct heading block
+    bool press_stacked; ///< 整个题名位于章号行下方 / The entire title sits below the number line
+    uint16_t chapter_mark; ///< 保留源节点的章号标记 / Ordinal presentation on the original source node
     pn_epub_metrics_t metrics; ///< 用于本次排版的实际度量 / Actual metrics used for this layout
     int32_t x_64; ///< 页内26.6横坐标 / In-page x coordinate in 26.6 units
     int baseline; ///< 页内基线 / In-page baseline

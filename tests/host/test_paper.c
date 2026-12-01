@@ -3,6 +3,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "pn_background_gallery.h"
 #include "pn_reader_app.h"
+#include "pn_settings_ui.h"
 #include "pn_epub_app.h"
 #include <assert.h>
 #include <stdio.h>
@@ -20,6 +21,7 @@ static void reading(pn_pool_t *pool,const char *book,const char *state,const pn_
     assert((epub?pn_epub_app_open(&zip,pool,book,font_path,state,44,1):pn_reader_app_open(&txt,pool,book,font_path,state,44,1))==PN_OK);
     assert((epub?pn_epub_app_step(&zip,PN_APP_OPEN,2,present,&screen):pn_reader_app_step(&txt,PN_APP_OPEN,2,present,&screen))==PN_OK);
     pn_style_t original,draft,got;assert((epub?pn_epub_app_style_get(&zip,&original):pn_reader_app_style_get(&txt,&original))==PN_OK);draft=original;
+    assert(original.background==PN_READING_BACKGROUND_EXTERNAL && !strcmp(original.background_name,"06-paper.png"));
     draft.background=paper->background;strcpy(draft.background_name,paper->background_name);draft.background_identity=paper->background_identity;
     // 失败的面板回执不能保存选择，也不能留下新底图。/ Failed panel receipts must neither save a selection nor retain the candidate underlay.
     screen.fail=true;assert((epub?pn_epub_app_style_apply(&zip,&draft,3,present,&screen):pn_reader_app_style_apply(&txt,&draft,3,present,&screen))==PN_IO);screen.fail=false;
@@ -72,6 +74,25 @@ int main(int argc,char **argv){
     FILE *cache=fopen(argv[2],"r+b");assert(cache && !fseek(cache,-1,SEEK_END));int c=fgetc(cache);assert(c!=EOF && !fseek(cache,-1,SEEK_END) && fputc(c^1,cache)!=EOF && !fclose(cache));
     assert(pn_paper_open(&paper,&pool,&media,&lease,&style)==PN_OK);pn_paper_close(&paper);assert(!pool.used);
     assert(pn_media_release(&media,&lease)==PN_OK);
+    // 全局与单书使用同一目录及分页，选中应保存原图身份并在全屏预览绘制。/ Global and per-book pickers share the directory and paging, including persistent source identity and full-page preview.
+    pn_media_t state;pn_media_init(&state);assert(pn_media_attach(&state,1)==PN_OK);
+    screen_t global_screen={0};pn_settings_ui_t settings={0};pn_style_t global;
+    assert(pn_settings_ui_open(&settings,&pool,&state,argv[5],present,&global_screen)==PN_OK);
+    pn_settings_ui_set_wallpaper_dir(&settings,&media,NULL);
+    assert(pn_settings_ui_event(&settings,PN_SETUI_GLOBAL_STYLE,present,&global_screen)==PN_OK);
+    assert(pn_settings_ui_event(&settings,PN_SETUI_GSTYLE_BG,present,&global_screen)==PN_OK);
+    bool paper_pixels=false;
+    for(int y=210;y<418;y++)for(int x=498;x<610;x++)paper_pixels|=pn_frame_get(&frame,x,y)<15;
+    assert(paper_pixels);
+    assert(pn_settings_ui_hit(&settings,100,540)==PN_SETUI_GSTYLE_BG_EXTERNAL &&
+           pn_settings_ui_hit(&settings,550,1140)==PN_SETUI_GSTYLE_BG_NEXT);
+    assert(pn_settings_ui_event(&settings,PN_SETUI_GSTYLE_BG_NEXT,present,&global_screen)==PN_OK);
+    assert(pn_settings_ui_hit(&settings,300,540)==-1 && pn_settings_ui_hit(&settings,100,1140)==PN_SETUI_GSTYLE_BG_PREV);
+    assert(pn_settings_ui_event(&settings,PN_SETUI_GSTYLE_BG_EXTERNAL,present,&global_screen)==PN_OK);
+    assert(pn_style_global_load(&state,argv[5],&global)==PN_OK && global.background==PN_READING_BACKGROUND_EXTERNAL &&
+           !strcmp(global.background_name,"06-paper.png") && !memcmp(&global.background_identity,&style.background_identity,sizeof style.background_identity));
+    assert(pn_settings_ui_event(&settings,PN_SETUI_GSTYLE_PREVIEW,present,&global_screen)==PN_OK && pn_frame_get(&frame,20,500)==0);
+    pn_settings_ui_close(&settings);assert(!pool.used && !pn_media_active(&media) && !pn_media_active(&state));
     reading(&pool,argv[3],argv[5],&style,false);assert(!pool.used);
     reading(&pool,argv[4],argv[5],&style,true);assert(!pool.used && !pool.live);
     // 恢复缺图仍可预览/取消，不重写原排版引用。/ Restoring a missing source still allows preview/cancel without rewriting its typesetting reference.

@@ -1,6 +1,12 @@
 # PicoNano 安装、异机升级与发布
 
-更新于 2026-11-30。当前正式版本为 **1.2.0**，下载见[GitHub 发布页](https://github.com/windssea/pico_nano/releases/tag/v1.2.0)。提供保留数据升级、完整安装、离线网页安装器及签名 OTA。可在[网页安装器](https://windssea.github.io/pico_nano/)或设备端「传输 → 在线下载」浏览并获取 165 张开源共享墨水屏素材与开源 StarDict 离线词典包，或直接从 Gitee 下载/本地导入官方 ZIP 固件包刷入。精确固件源码以包内 `source_commit` 为准。
+更新于 2026-12-01。当前正式版本为 **1.2.1**，下载见[GitHub 发布页](https://github.com/windssea/pico_nano/releases/tag/v1.2.1)。提供保留数据升级、完整安装、离线网页安装器及签名 OTA。可在[网页安装器](https://windssea.github.io/pico_nano/)或设备端「传输 → 在线下载」浏览并获取 165 张开源共享墨水屏素材与开源 StarDict 离线词典包，或直接从 Gitee 下载/本地导入官方 ZIP 固件包刷入。精确固件源码以包内 `source_commit` 为准。
+
+## 1.2.1（2026-12-01）
+
+- 文件管理解锁后恢复锁屏前的目录，第一次点击即可继续操作。
+- 全局和单书共用 TF 卡阅读背景图库，跟随全局的 TXT 和 EPUB 均可使用所选图片。
+- TXT 和 EPUB 支持跨段的中英文双引号。章节标题可从 26 款样式中选择，含调整后的左竖线、折角开框、断字叠排、潮生和檐下听雨。
 
 ## 1.2.0（2026-11-30）
 

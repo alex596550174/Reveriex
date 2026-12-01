@@ -2818,6 +2818,8 @@ static void paint_online(bool full){
     pn_font_close(&font);pn_free(pixels);
 }
 static void file_manager_close(void);
+static pn_status_t file_manager_paint(void);
+static pn_status_t file_manager_refresh(void);
 static void begin_online(void){
     resource_previews_close();
     if(time_sync.impl || ota.impl || wifi_probe.impl || transfer.impl || usb.open || online_assets.impl){message("无线操作尚未结束","请先结束当前传输或更新");return;}
@@ -2993,8 +2995,28 @@ static void resume_reader(void){
     if(minesweeper.active){locked=false;if(minesweeper_draw(false)!=PN_OK)locked=true;return;}
     if(sokoban.active){locked=false;if(sokoban_draw(false)!=PN_OK)locked=true;return;}
     if(sudoku.active){locked=false;if(sudoku_draw()!=PN_OK)locked=true;return;}
-    if(!reader_suspended && *selected_path)ESP_LOGW(TAG,"Reader wake cold fallback: reason=no-suspended-page");
     clock_tick(now_ms());pn_w_set_battery(battery_percent());
+    if(files_mode && file_manager){
+        // 唤醒先重绘原文件管理页，让屏幕和输入一起恢复。/ Restore the original file manager frame before resuming its input.
+        pn_status_t card=pn_device_card_presence();
+        if(card==PN_STALE_MEDIA || !sd_media.available){
+            if(sd_media.available){
+                system_font_release();
+                (void)pn_media_detach(&sd_media);
+            }
+            locked=false;show_hub();
+            return;
+        }
+        if(card!=PN_OK)return;
+        if(lock_slept && !lock_media_unchanged()){
+            // 介质连续性未知时废弃旧列表和待确认操作。/ Discard stale listings and pending actions when card continuity is unknown.
+            pn_file_manager_init(file_manager,PN_SD_MOUNT,hub_storage);
+            file_manager->scan_dirs=scan_dirs;
+            locked=file_manager_refresh()!=PN_OK;
+        }else locked=file_manager_paint()!=PN_OK;
+        return;
+    }
+    if(!reader_suspended && *selected_path)ESP_LOGW(TAG,"Reader wake cold fallback: reason=no-suspended-page");
     if(reader_suspended){
         read_pico_sd_info_t card={0};esp_err_t checked=read_pico_sd_get_info(&card);
 #if defined(CONFIG_PN_WAKE_TRACE) && CONFIG_PN_WAKE_TRACE
@@ -3208,8 +3230,8 @@ static pn_status_t file_manager_paint(void){
     management_font_end(&font);pn_free(pixels);
     return status;
 }
-static void file_manager_refresh(void){
-    if(!file_manager)return;
+static pn_status_t file_manager_refresh(void){
+    if(!file_manager)return PN_INVALID;
     pn_media_lease_t lease={0};pn_status_t st=pn_media_acquire(&sd_media,PN_MEDIA_READ,&lease);
     if(st==PN_OK){
         if(file_manager->view==PN_FM_VIEW_ROOT)st=pn_file_manager_scan_roots(file_manager,&sd_media,&lease);
@@ -3229,7 +3251,7 @@ static void file_manager_refresh(void){
         (void)pn_media_release(&sd_media,&lease);
     }
     if(st!=PN_OK && !*file_manager->notice)snprintf(file_manager->notice,sizeof file_manager->notice,"读取存储卡失败，请重试");
-    (void)file_manager_paint();
+    return file_manager_paint();
 }
 /// 删除文件后的兼容清理：若目标正是当前阅读书籍、字体、锁屏壁纸/遮罩、主页横幅或阅读背景，则安全回退系统默认。
 /// Compatibility cleanup after deletion: safely revert to system defaults if the deleted file was an active book, font, wallpaper/mask, home banner, or reading background.
@@ -4796,6 +4818,11 @@ static void device_task(void *arg){
             if(!sudoku.presented && now_ms()-sudoku_retry>=1000)(void)sudoku_draw();
         }
         if(available==PN_EMPTY && !locked && styles.active && !touch_held && !tap.down){pn_status_t sampled=pn_style_ui_tick(&styles,present,NULL);background=sampled==PN_BUSY;}
+        if(available==PN_EMPTY && !locked && settings_ui.impl && !touch_held && !tap.down){
+            pn_status_t sampled=pn_settings_ui_tick(&settings_ui,present,NULL);
+            background|=sampled==PN_BUSY;
+            if(sampled==PN_OK || sampled==PN_BUSY){power_idle=0;pn_device_power_busy(PN_POWER_PRODUCT,true);}
+        }
         if(available==PN_EMPTY && !locked && wallpaper_ui.impl && !touch_held && !tap.down){
             pn_status_t sampled=pn_wallpaper_ui_tick(&wallpaper_ui,present,NULL);background=sampled==PN_BUSY;
             if(sampled==PN_OK || sampled==PN_BUSY){power_idle=0;pn_device_power_busy(PN_POWER_PRODUCT,true);}}

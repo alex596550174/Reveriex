@@ -85,11 +85,21 @@ pn_status_t pn_style_fonts_choose(pn_style_fonts_t *fonts,unsigned role,pn_font_
     if(s==PN_OK)*out=choice;
     return s;
 }
-pn_status_t pn_style_fonts_draw(pn_style_fonts_t *fonts,unsigned role,pn_font_chain_t *chain,unsigned face,pn_frame_t *frame,uint32_t cp,int32_t x,int y,bool slant,bool prepared){
+pn_status_t pn_style_fonts_draw(pn_style_fonts_t *fonts,unsigned role,pn_font_chain_t *chain,unsigned face,pn_frame_t *frame,uint32_t cp,int32_t x,int y,bool slant,bool prepared,uint8_t ink,int reverse_width){
     pn_font_choice_t choice;pn_status_t s=pn_style_fonts_choose(fonts,role,chain,face,cp,&choice);
     if(s!=PN_OK)return s;
-    if(slant)return pn_font_draw_slanted(choice.font,frame,cp,x,y,PN_FONT_GRAY,prepared);
-    return prepared?pn_font_prerender(choice.font,frame,cp,x,y,PN_FONT_GRAY):pn_font_draw(choice.font,frame,cp,x,y,PN_FONT_GRAY);
+    uint8_t saved=choice.font->ink;choice.font->ink=ink;
+    if(slant)s=pn_font_draw_slanted(choice.font,frame,cp,x,y,PN_FONT_GRAY,prepared);
+    else s=prepared?pn_font_prerender(choice.font,frame,cp,x,y,PN_FONT_GRAY):pn_font_draw(choice.font,frame,cp,x,y,PN_FONT_GRAY);
+    if(s==PN_OK && reverse_width>0){
+        // 同一字形跨过墨块边界时仅反白左半区，保留原字距及斜体外伸。/ Clip the knockout at the ink boundary without changing glyph advances or italic overhang.
+        pn_frame_t clipped=*frame;
+        if(clipped.width>reverse_width)clipped.width=reverse_width;
+        choice.font->ink=15;
+        if(slant)s=pn_font_draw_slanted(choice.font,&clipped,cp,x,y,PN_FONT_GRAY,prepared);
+        else s=prepared?pn_font_prerender(choice.font,&clipped,cp,x,y,PN_FONT_GRAY):pn_font_draw(choice.font,&clipped,cp,x,y,PN_FONT_GRAY);
+    }
+    choice.font->ink=saved;return s;
 }
 pn_status_t pn_style_fonts_vertical(pn_style_fonts_t *fonts,unsigned role,pn_font_chain_t *chain,int *ascent,int *descent){
     pn_font_t *font;pn_status_t s=font_for(fonts,role,chain,&font);

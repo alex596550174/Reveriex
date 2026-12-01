@@ -18,7 +18,7 @@
 | `/piconano/banners/` | 首页顶部横幅JPEG/PNG资源（网页上传为684×146、16灰阶4位PNG，最多147B UTF8文件名） | 在设置→书架与主页选择，兼容只读回退旧wallpapers已选项 |
 | `/piconano/wallpapers/` | 锁屏壁纸JPEG/PNG资源（网页上传均为原生边界内16灰阶PNG） | 用户预览/裁切/旋转并应用 |
 | `/piconano/masks/` | 阅读遮罩JPEG/PNG资源（网页上传保留16级透明度，8位索引PNG） | 在锁屏壁纸→遮罩独立选择与预览 |
-| `/piconano/backgrounds/` | 阅读背景JPEG/PNG资源（网页上传为684×1216、16灰阶4位PNG，最多159B UTF8文件名） | 等比居中裁切铺满，在排版设置选择，上传不自动应用 |
+| `/piconano/backgrounds/` | 阅读背景JPEG/PNG资源（网页上传为684×1216、16灰阶4位PNG，最多159B UTF8文件名） | 等比居中裁切铺满，可在全局或本书排版中选用，上传不自动应用 |
 | `/piconano/dicts/` | StarDict 离线词典（`.ifo`、`.idx` 与 `.dict` 或 `.dict.dz`；支持根目录平放或一级子目录） | 阅读器长按查词与工具栏手动查词，按需流式二分索引，不整表载入内存 |
 | `/piconano/.readpico/backgrounds/` | 可重建阅读背景缩略图和原生缓存 | 缩略图144×256，完整底图核对源SHA及缓存CRC，翻页只读内存 |
 | `/piconano/.readpico/banners/` | 可重建横幅缩略图缓存 | 可整目录删除 |

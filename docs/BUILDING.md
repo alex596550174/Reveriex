@@ -516,6 +516,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/run_sim.ps1
 
 `tools/test_local_root_navigation.py --sim build-sim-sdl-idf/pn_sim`已接`local-samples`，重新复制全部用户书籍/四款字体，逐字体比较密集点击和失焦持有的最终整帧、关闭池归零及释放后空闲索引。可选`--baseline`只接受含同样竞争脚本入口的独立冻结程序；原件SHA保持，记录旧/新导航尝试次数，不能把次数直接换算为面板扫描减少或真实速度。开发工具中的700ms等待只制造积压窗口，不是产品延迟或面板实测。
 
+### 章节版式对照
+
+章首的栏位和线段以 1024 单位栏宽记录。全局图选、单书图选、TXT 和 EPUB 共用同一套几何与动态章号。用安装 Pillow 的 Python 运行 `python tools/build_chapter_ornaments.py` 可从[山水线描原稿](../assets/chapter-press/ornaments.png)、[角楼檐角原稿](../assets/chapter-press/corner-eave.png)和[艺术章首确认稿](../assets/chapter-press/art-openers.png)重建图选和书页使用的两档透明墨量。常规构建直接编译制备好的花饰。模拟器回归入口为 `simulator/test_style_window.py`。另见[字排探索稿](../assets/chapter-press/type-cuts.png)与[设计提示词](../assets/chapter-press/prompt.txt)。
+
 ## 真机串口自动测试（诊断镜像）
 
 `python tools/dev.py firmware-diag`构建`build-diag`，在板级默认上开启`CONFIG_PN_TEST_CONSOLE`与`CONFIG_PN_PROFILE`，应用版本为`<版本>-diag`，设置页可见；产品/发布构建关闭性能计时且不编译该控制台，钩子为空。指令语法与合成时间线在`components/pn_ui/pn_test_console.c`，设备与模拟器共用；设备在输入任务的触摸采样层用合成采样替代一次读数，因此三键、阅读手势和底栏导航仍走产品原代码，但不覆盖触控芯片I2C/固件本身。截屏在显示任务两job之间读取epdiy已显示参考（后缓冲），回传board布局4bpp并逐行CRC，`known=0`表示参考未知。每个显示job完成后上报`PNT 0 display kind start end ms status`，时间为设备esp_timer毫秒。

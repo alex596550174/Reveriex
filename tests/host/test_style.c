@@ -101,7 +101,7 @@ int main(void){char root[]="/tmp/pn-style-XXXXXX";assert(mkdtemp(root));char a[3
      bad2=v2;bad2.footer_font_pixels=21;assert(pn_style_validate(&bad2)==PN_INVALID);
      pn_style_t plain=pn_style_default(44);assert(pn_style_save(&io,&book,&plain)==PN_OK);}
     pn_style_t custom=pn_style_default(44);
-    custom.chapter_rail=1;custom.chapter_italic=1;custom.chapter_face=2;
+    custom.chapter_style=1;custom.chapter_italic=1;custom.chapter_face=2;
     custom.quote_flags=PN_STYLE_QUOTE_ENABLED|PN_STYLE_QUOTE_BOLD|PN_STYLE_QUOTE_ITALIC;
     custom.quote_face=1;custom.quote_scale_percent=135;
     assert(pn_style_save(&io,&book,&custom)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&custom,&loaded,sizeof custom));
@@ -124,6 +124,20 @@ int main(void){char root[]="/tmp/pn-style-XXXXXX";assert(mkdtemp(root));char a[3
     custom.background=0;memset(custom.background_name,0,sizeof custom.background_name);custom.background_identity=(pn_book_id_t){0};
     assert(pn_style_save(&io,&book,&custom)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&custom,&loaded,sizeof custom));
     assert(pn_journal_load(&io,&style_record)==PN_OK && style_record.payload[4]==19 && style_record.size==148);
+    for(unsigned id=PN_CHAPTER_DIAGONAL;id<PN_CHAPTER_STYLE_COUNT;id++){
+        for(unsigned variant=0;variant<4;variant++){
+            pn_style_t design=custom;design.chapter_style=(uint8_t)id;design.reading_line_shade=3;
+            if(variant&1){design.background=PN_READING_BACKGROUND_EXTERNAL;strcpy(design.background_name,"纹理.png");design.background_identity.sha256[0]=1;}
+            if(!(variant&2)){design.chapter_font=(pn_book_id_t){0};design.quote_font=(pn_book_id_t){0};}
+            assert(pn_style_save(&io,&book,&design)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK);
+            assert(!memcmp(&loaded,&design,sizeof design) && pn_journal_load(&io,&style_record)==PN_OK);
+            assert(style_record.payload[4]==21+variant && !pn_style_same_typesetting(&design,&custom));
+            pn_style_t next=design;
+            assert(pn_style_adjust_type(&next,0,true)==PN_OK && next.chapter_style==(id+1)%PN_CHAPTER_STYLE_COUNT);
+            assert(pn_style_adjust_type(&next,0,false)==PN_OK && pn_style_same_typesetting(&next,&design));
+        }
+    }
+    custom.chapter_style=PN_CHAPTER_STYLE_COUNT;assert(pn_style_validate(&custom)==PN_INVALID);
     pn_book_id_t other=book;other.sha256[1]=1;loaded=pn_style_default(30);assert(pn_style_load(&io,&other,&loaded)==PN_STALE_JOB && loaded.pixels==30);
     assert(pn_media_release(&media,&lease)==PN_OK);assert(unlink(a)==0 && unlink(b)==0 && rmdir(root)==0);puts("style: ranges, true journal reopen and book identity passed");return 0;
 }

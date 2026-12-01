@@ -11,6 +11,12 @@ static pn_status_t image(void *ctx,const char *path,int maxw,int maxh,int *w,int
 static pn_status_t wide_image(void *ctx,const char *path,int maxw,int maxh,int *w,int *h){(void)ctx;(void)path;(void)maxh;*w=maxw;*h=30;return PN_OK;}
 static pn_status_t mixed_height(void *ctx,uint32_t cp,const pn_xhtml_style_t *style,pn_epub_metrics_t *m){(void)ctx;(void)style;*m=(pn_epub_metrics_t){.advance_64=10*64,.ascent=cp=='A'?16:3,.descent=cp=='A'?3:16,.line_height=19,.pixels=16};return PN_OK;}
 static pn_status_t run(pn_pool_t *p,const char *xml,const pn_xhtml_position_t *start,pn_epub_page_t *page,int height){input_t i={xml,0};pn_xml_input_t input={&i,read_input};uint8_t salt[16]={1};pn_layout_t layout={.width=50,.height=height,.line_height=20,.ascent=12};pn_epub_measure_t measure={NULL,glyph,NULL};return pn_epub_page_input(p,&input,"OPS/a.xhtml",salt,start,&layout,&measure,page);}
+typedef struct {unsigned text,quoted;} quote_counts_t;
+static pn_status_t count_quote(void *ctx,const pn_xhtml_event_t *event){
+    quote_counts_t *counts=ctx;
+    if(event->kind==PN_XHTML_TEXT){counts->text++;if(event->style.quote)counts->quoted++;}
+    return PN_OK;
+}
 int main(void){
     // 自有缓冲增长/复用/失败保留，固定调用方数组不得被接管。/ Owned growth/reuse/failure retention; never adopt fixed caller arrays.
     pn_pool_t owned_pool;assert(!pn_pool_init(&owned_pool,1024*1024,NULL,NULL,NULL));pn_epub_page_t owned={0};
@@ -29,6 +35,26 @@ int main(void){
     const char *mixed="<html xmlns='http://www.w3.org/1999/xhtml'><body><p>A<span><b>B</b></span>C</p></body></html>";
     assert(run(&pool,mixed,NULL,&page,40)==PN_OK && page.count==3 && nodes[2].position.element<nodes[1].position.element);
     begin=nodes[2].position;assert(run(&pool,mixed,&begin,&page,40)==PN_OK && page.count==1 && nodes[0].codepoint=='C');
+    // 段落和锚点保序，直引号实体与弯引号走相同的配对路径。/ Preserve paragraph/anchor order and pair straight entities and curly marks alike.
+    const char *dialogue[]={
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>“A</p><p id='next'>B”C</p></body></html>",
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>&quot;A</p><p id='next'>B&quot;C</p></body></html>"
+    };
+    for(unsigned i=0;i<sizeof dialogue/sizeof *dialogue;i++){
+        assert(run(&pool,dialogue[i],NULL,&page,100)==PN_OK && page.count==5);
+        assert(!nodes[0].style.quote && nodes[1].style.quote && nodes[2].style.quote && !nodes[3].style.quote && !nodes[4].style.quote);
+        pn_xhtml_position_t middle=nodes[2].position;
+        assert(run(&pool,dialogue[i],&middle,&page,80)==PN_OK && nodes[0].codepoint=='B' && nodes[0].style.quote);
+    }
+    // 长引文超过内联容量后，完整重放带 ID 的后续段落。/ Long quotations grow past inline capacity and replay later paragraphs with IDs.
+    char long_quote[512];
+    int long_size=snprintf(long_quote,sizeof long_quote,
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>“%0150d</p><p id='next'>%0150d”</p><p>END</p></body></html>",0,0);
+    assert(long_size>0 && (size_t)long_size<sizeof long_quote);
+    input_t quote_source={long_quote,0};pn_xml_input_t quote_input={&quote_source,read_input};
+    uint8_t quote_salt[16]={1};pn_xhtml_stats_t quote_stats;quote_counts_t counts={0};
+    assert(pn_xhtml_parse_input(&pool,&quote_input,"OPS/a.xhtml",quote_salt,count_quote,&counts,&quote_stats)==PN_OK);
+    assert(counts.text==305 && counts.quoted==300 && quote_stats.anchors==1 && !pool.used);
     const char *quoted="<html xmlns='http://www.w3.org/1999/xhtml'><body><p>“A<em>B</em>C”D</p><p>“E</p><p><q>F</q></p><blockquote><p>G</p></blockquote></body></html>";
     assert(run(&pool,quoted,NULL,&page,240)==PN_OK && page.count==10);
     assert(!nodes[0].style.quote && nodes[1].style.quote && nodes[2].style.quote && nodes[2].style.italic && nodes[3].style.quote);
@@ -40,6 +66,37 @@ int main(void){
     input_t input_data={"<html xmlns='http://www.w3.org/1999/xhtml'><body><p>A<img src='a.png'/>B</p></body></html>",0};pn_xml_input_t input={&input_data,read_input};uint8_t salt[16]={1};pn_layout_t layout={.width=50,.height=40,.line_height=20,.ascent=12};pn_epub_measure_t measures={NULL,glyph,image};pn_epub_page_image_t images[2];page.images=images;page.image_capacity=2;
     assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&layout,&measures,&page)==PN_OK && page.count==3 && page.image_count==1 && nodes[0].baseline==30 && nodes[2].baseline==30);
     assert(!strcmp(images[0].path,"OPS/a.png") && nodes[1].image_index==0);
+    for(unsigned design=PN_CHAPTER_DIAGONAL;design<PN_CHAPTER_STYLE_COUNT;design++){
+        input_data=(input_t){"<html xmlns='http://www.w3.org/1999/xhtml'><body><h2>山中来信山中来信</h2><h3>续</h3><p>A</p></body></html>",0};
+        pn_layout_t decorated=layout;decorated.height=240;decorated.chapter_style=(uint8_t)design;decorated.chapter_align=3;
+        assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&decorated,&measures,&page)==PN_OK && page.count==10);
+        pn_chapter_insets_t inset=pn_chapter_insets(design,decorated.width);
+        for(size_t i=0;i<8;i++)assert(nodes[i].style.heading && nodes[i].x_64>=inset.left*64 && nodes[i].x_64+nodes[i].metrics.advance_64<=(50-inset.right)*64);
+        assert(nodes[0].heading_start && !nodes[7].heading_start && nodes[7].baseline>nodes[0].baseline);
+        assert(nodes[8].heading_start && nodes[8].style.heading && !nodes[9].style.heading && nodes[9].x_64==0);
+    }
+    {
+        pn_layout_t decorated=layout;decorated.width=64;decorated.height=260;decorated.chapter_style=PN_CHAPTER_RIDGE;
+        input_data=(input_t){"<html xmlns='http://www.w3.org/1999/xhtml'><body><h2>第二百零三章 <em>山中来信</em></h2><h3>序言</h3></body></html>",0};
+        assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&decorated,&measures,&page)==PN_OK && page.count==13);
+        assert(nodes[0].chapter_mark==205 && nodes[7].codepoint==0x5c71);
+        for(size_t i=0;i<7;i++)assert(pn_chapter_hidden(nodes[i].chapter_mark) && !nodes[i].metrics.advance_64 && nodes[i].baseline==nodes[7].baseline);
+        assert(!nodes[7].chapter_mark && nodes[7].style.italic && nodes[11].chapter_mark==PN_CHAPTER_PLAIN_START);
+    }
+    {
+        pn_layout_t press=layout;press.width=450;press.height=500;press.chapter_style=PN_CHAPTER_TYPEBLOCK;
+        input_data=(input_t){"<html xmlns='http://www.w3.org/1999/xhtml'><body><h2>第三章 渡口</h2></body></html>",0};
+        assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&press,&measures,&page)==PN_OK);
+        assert(!nodes[0].press_stacked && nodes[4].x_64==pn_chapter_row_insets(PN_CHAPTER_TYPEBLOCK,450,true).left*64);
+        input_data=(input_t){"<html xmlns='http://www.w3.org/1999/xhtml'><body><h2>第三章 春风经过旧桥与河岸时我在渡口等一封远方的来信直到晚霞漫过江面</h2></body></html>",0};
+        assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&press,&measures,&page)==PN_OK);
+        assert(nodes[0].press_stacked && !nodes[0].metrics.advance_64 && nodes[4].x_64==0 && nodes[4].baseline>pn_press_header_height(450));
+        press.chapter_style=PN_CHAPTER_OFFSET_DISC;
+        input_data=(input_t){"<html xmlns='http://www.w3.org/1999/xhtml'><body><h2>序言</h2></body></html>",0};
+        assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&press,&measures,&page)==PN_OK && page.count==2);
+        assert(!nodes[0].press_stacked && nodes[0].chapter_mark==PN_CHAPTER_PLAIN_START && nodes[0].metrics.advance_64>0);
+        assert(nodes[0].x_64==pn_chapter_row_insets(press.chapter_style,press.width,true).left*64);
+    }
     // 满宽段首图片必须为首行缩进留位置，否则冷上一页会卡在此页。/ A full-width paragraph image must reserve first-line indent, or cold previous turns get stuck here.
     input_data=(input_t){"<html xmlns='http://www.w3.org/1999/xhtml'><body><p><img src='a.png'/></p></body></html>",0};measures.image=wide_image;layout.indent=12;
     assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&layout,&measures,&page)==PN_OK && page.count==1 && images[0].width==38 && nodes[0].x_64==12*64);

@@ -7,6 +7,7 @@
  * Frozen: no page numbers or position changes; never guess defaults for invalid or unknown configuration.
  */
 #pragma once
+#include "pn_chapter_style.h"
 #include "pn_progress.h"
 #include "pn_reading_background.h"
 #include "pn_input_prefs.h"
@@ -47,7 +48,7 @@ typedef struct {
     uint8_t footer_font_pixels; ///< 页脚字号：0默认26px，或20..30偶数像素 / Footer font size: 0 default (26 px), or even 20..30 px
     uint8_t reading_line_dash; ///< 虚线自定义长度：0自动，或4..40偶数像素 / Custom dash length: 0 auto, or even 4..40 px
     uint8_t reading_line_gap; ///< 虚线/点线自定义间隔：0自动，或4..40偶数像素 / Custom dash/dot gap: 0 auto, or even 4..40 px
-    uint8_t chapter_rail; ///< 章节标题左侧竖线样式 / Chapter heading with a vertical rule on the left
+    uint8_t chapter_style; ///< 章节装饰的持久编号 / Persistent chapter design ID
     uint8_t chapter_italic; ///< 章节标题斜体 / Slanted chapter heading
     uint8_t chapter_face; ///< 章节字体：0正文、1备用优先、2内置中文优先 / Heading font: 0 body, 1 fallback first, 2 resident CJK first
     uint8_t quote_flags; ///< 引号与引用的启用、加粗、斜体标志 / Enable, bold and slant flags for quotations
@@ -66,7 +67,7 @@ enum {
 /// 打包新增排版字段供存储和布局键使用。/ Pack new typography fields for storage and layout identity.
 static inline unsigned pn_style_type_options(const pn_style_t *s){
     unsigned quote_scale=s->quote_scale_percent?1u+(s->quote_scale_percent-80u)/5u:0;
-    return s->chapter_rail | ((unsigned)s->chapter_italic<<1) | ((unsigned)s->chapter_face<<2) |
+    return (s->chapter_style?1u:0u) | (s->chapter_style>1?(unsigned)s->chapter_style<<13:0u) | ((unsigned)s->chapter_italic<<1) | ((unsigned)s->chapter_face<<2) |
         ((unsigned)s->quote_flags<<4) | ((unsigned)s->quote_face<<7) | (quote_scale<<9);
 }
 /// 引号文字字号，按正文比例取整。/ Quote text size, rounded from the body-size ratio.
@@ -79,7 +80,7 @@ const char *pn_style_face_label(unsigned face);
 static inline int pn_style_guide_thickness(const pn_style_t *s){return 1+(s && s->reading_line_thickness_extra<=2u?(int)s->reading_line_thickness_extra:0);}
 static inline int pn_style_chapter_scale(const pn_style_t *s){return (s && s->chapter_scale_percent)?(int)s->chapter_scale_percent:125;}
 static inline int pn_style_footer_pixels(const pn_style_t *s){return (s && s->footer_font_pixels)?(int)s->footer_font_pixels:26;}
-static inline bool pn_style_has_chapter_body(const pn_style_t *s){return s && (s->chapter_scale_percent || s->chapter_align || s->chapter_bold || s->chapter_gap || s->chapter_rail || s->chapter_italic || s->chapter_face || pn_style_font_selected(&s->chapter_font));}
+static inline bool pn_style_has_chapter_body(const pn_style_t *s){return s && (s->chapter_scale_percent || s->chapter_align || s->chapter_bold || s->chapter_gap || s->chapter_style || s->chapter_italic || s->chapter_face || pn_style_font_selected(&s->chapter_font));}
 static inline bool pn_style_has_extended_v2(const pn_style_t *s){return s && (s->tracking_percent<0 || s->reading_line_thickness_extra || s->reading_line_follow || s->chapter_scale_percent || s->chapter_align || s->chapter_bold || s->chapter_gap || s->footer_title_mode || s->footer_font_pixels);}
 static inline bool pn_style_has_extended_v3(const pn_style_t *s){return s && (s->reading_line==3u || s->reading_line_dash || s->reading_line_gap);}
 /// 有效四周边距与正文区域几何辅助。/ Helpers for effective four-side margins and body viewport geometry.
@@ -128,3 +129,12 @@ pn_status_t pn_style_global_load(pn_media_t *state_media,const char *state_dir,p
 pn_status_t pn_style_global_save(pn_media_t *state_media,const char *state_dir,const pn_style_t *style);
 /// 删除单书排版覆盖文件（style.a/b），使该书恢复继承全局默认排版。/ Remove per-book style override files (style.a/b) so the book inherits global defaults again.
 pn_status_t pn_style_clear_files(const pn_journal_files_t *files);
+
+/// 未单设字号的题名按设计字面与正文字号缩放。/ Size a default press title by its master lettering and the chosen body size.
+static inline int pn_style_press_pixels(const pn_style_t *style,int normal){
+    const pn_press_geometry_t *p=pn_press_geometry(style->chapter_style);
+    if(!p || style->chapter_scale_percent)return normal;
+    int w=pn_style_body_width(style);
+    int px=(pn_press_scale(p->title_width,w<420?620:w)*style->pixels+2*PN_STYLE_DEFAULT_PIXELS)/(4*PN_STYLE_DEFAULT_PIXELS);
+    return px<20?20:px>96?96:px;
+}

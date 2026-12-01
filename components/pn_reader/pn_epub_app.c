@@ -6,6 +6,7 @@
  * Frozen: one serialized owner; no power/calibration writes, automatic mounts or formatting.
  */
 #define _POSIX_C_SOURCE 200809L
+#include "pn_chapter_art.h"
 #include "pn_profile.h"
 #include "pn_resume.h"
 #include "pn_bootstrap.h"
@@ -123,7 +124,7 @@ static pn_status_t glyph(void *ctx,uint32_t cp,const pn_xhtml_style_t *style,pn_
     int pixels=a->style.pixels;
     if(style->heading){
         int scale=pn_style_chapter_scale(&a->style);
-        pixels=(a->style.pixels*scale+50)/100;
+        pixels=pn_style_press_pixels(&a->style,(a->style.pixels*scale+50)/100);
         if(pixels>96)pixels=96;
         if(pixels<20)pixels=20;
     }else if(style->sup){
@@ -138,7 +139,9 @@ static pn_status_t glyph(void *ctx,uint32_t cp,const pn_xhtml_style_t *style,pn_
     if(status==PN_OK)status=pn_style_fonts_choose(&a->special_fonts,text_role(a,style),chain(a),text_face(a,style),cp,&choice);
     if(status==PN_OK){m.advance_64=choice.advance_64;m.ascent=choice.ascent;m.descent=choice.descent;}
     if(status==PN_EMPTY){m.advance_64=pixels*64;status=pn_font_vertical(body(a),&m.ascent,&m.descent);}
-    m.line_height=(pixels*a->style.line_percent+99)/100;if(status==PN_OK)*out=m;return status;
+    m.line_height=(pixels*a->style.line_percent+99)/100;
+    if(status==PN_OK)*out=m;
+    return status;
 }
 /// 可选图片允许占位；介质失效、I/O、取消和无效路径仍上报。/ Optional images may use placeholders; media loss, I/O, cancellation and invalid paths still propagate.
 static bool optional_image_error(pn_status_t s){return s==PN_EMPTY || s==PN_LIMIT || s==PN_NO_MEMORY || s==PN_UNSUPPORTED || s==PN_CORRUPT;}
@@ -152,7 +155,7 @@ static pn_status_t image_size(void *ctx,const char *path,int maxw,int maxh,int *
     uint64_t w=info.width,h=info.height;if(w>(unsigned)maxw){h=h*maxw/w;w=maxw;}if(h>(unsigned)maxh){w=w*maxh/h;h=maxh;}
     *outw=w?(int)w:1;*outh=h?(int)h:1;return PN_OK;
 }
-static pn_layout_t layout(const pn_style_t *s){return (pn_layout_t){.width=pn_style_body_width(s),.height=pn_style_body_height(s),.line_height=(s->pixels*s->line_percent+99)/100,.indent=s->pixels*s->indent_em,.paragraph_gap=s->pixels*s->gap_percent/100,.letter_spacing_64=s->pixels*64*s->tracking_percent/100,.chapter_align=s->chapter_align,.chapter_gap=s->chapter_gap,.chapter_rail=s->chapter_rail};}
+static pn_layout_t layout(const pn_style_t *s){return (pn_layout_t){.width=pn_style_body_width(s),.height=pn_style_body_height(s),.line_height=(s->pixels*s->line_percent+99)/100,.indent=s->pixels*s->indent_em,.paragraph_gap=s->pixels*s->gap_percent/100,.letter_spacing_64=s->pixels*64*s->tracking_percent/100,.chapter_align=s->chapter_align,.chapter_gap=s->chapter_gap,.chapter_style=s->chapter_style};}
 static bool visible_at_end(const app_t *a){
     pn_epub_reader_anchor_t anchor;
     return a && a->has_visible && pn_epub_reader_visible(&a->reader,&anchor)==PN_OK && !anchor.has_next;
@@ -422,13 +425,35 @@ static int node_draw_baseline(const app_t *a,const pn_epub_page_node_t *n){
     int b=n->baseline-lift;
     return b<n->metrics.ascent?n->metrics.ascent:b;
 }
+static pn_status_t ui_font_ready(app_t *a){
+    if(a->ui.impl)return PN_OK;
+    pn_text_source_t built=pn_font_builtin_source();
+    return pn_font_open(&a->ui,a->pool,&built,24);
+}
 static pn_status_t paint_text_node(app_t *a,pn_frame_t *viewport,const pn_epub_page_t *page,size_t index,unsigned *missing,bool prepared){
     const pn_epub_page_node_t *n=&page->nodes[index];
-    if(a->style.chapter_rail && n->style.heading && (!index || page->nodes[index-1].baseline!=n->baseline)){
+    if(a->style.chapter_style && n->style.heading && (!index || page->nodes[index-1].baseline!=n->baseline)){
         int height=n->metrics.line_height,ink_height=n->metrics.ascent+n->metrics.descent;
-        pn_frame_rect(viewport,1,n->baseline-n->metrics.ascent,3,height>ink_height?height:ink_height,3);
+        if(n->heading_start && a->style.chapter_style>PN_CHAPTER_RAIL){
+            pn_status_t ready=ui_font_ready(a);if(ready!=PN_OK)return ready;
+        }
+        pn_chapter_span_t title={0};
+        if(n->heading_start && !n->press_stacked && pn_chapter_uses_title_span(a->style.chapter_style)){
+            for(size_t j=index;j<page->count && page->nodes[j].baseline==n->baseline;j++){
+                const pn_epub_page_node_t *item=&page->nodes[j];
+                if(item->codepoint>32 && item->codepoint!=0x3000 && !pn_chapter_hidden(item->chapter_mark)){
+                    if(!title.right)title.left=item->x_64/64;
+                    title.right=(item->x_64+item->metrics.advance_64+63)/64;
+                }
+            }
+        }
+        pn_status_t art=pn_chapter_draw(&a->ui,viewport,a->style.chapter_style,0,n->baseline-n->metrics.ascent,viewport->width,
+            height>ink_height?height:ink_height,title,
+            n->heading_start || (a->style.chapter_style==PN_CHAPTER_RAIL && !index),
+            n->chapter_mark,n->press_stacked);
+        if(art!=PN_OK)return art;
     }
-    if(n->codepoint==9)return PN_OK;
+    if(n->codepoint==9 || pn_chapter_hidden(n->chapter_mark))return PN_OK;
     pn_status_t status=font_size(a,n->metrics.pixels);
     bool quote=styled_quote(a,&n->style);
     bool italic=n->style.heading?a->style.chapter_italic:quote && (a->style.quote_flags&PN_STYLE_QUOTE_ITALIC);
@@ -438,9 +463,15 @@ static pn_status_t paint_text_node(app_t *a,pn_frame_t *viewport,const pn_epub_p
         status=pn_font_weight(body(a),w);
     }
     int bl=node_draw_baseline(a,n);
-    if(status==PN_OK)status=pn_style_fonts_draw(&a->special_fonts,text_role(a,&n->style),chain(a),text_face(a,&n->style),viewport,n->codepoint,n->x_64,bl,italic,prepared);
+    uint8_t ink=0;int reverse=0;
+    if(n->style.heading && pn_chapter_reverse_width(a->style.chapter_style,viewport->width)>0){
+        size_t row=index;while(row && page->nodes[row-1].baseline==n->baseline)row--;
+        if(page->nodes[row].heading_start && !page->nodes[row].press_stacked)reverse=pn_chapter_reverse_width(a->style.chapter_style,viewport->width);
+    }
+    if(reverse==viewport->width){ink=15;reverse=0;}
+    if(status==PN_OK)status=pn_style_fonts_draw(&a->special_fonts,text_role(a,&n->style),chain(a),text_face(a,&n->style),viewport,n->codepoint,n->x_64,bl,italic,prepared,ink,reverse);
     if(boost){pn_status_t restored=pn_font_weight(body(a),a->style.weight);if(status==PN_OK)status=restored;}
-    if(status==PN_EMPTY){int x=n->x_64/64,y=bl-n->metrics.pixels,size=n->metrics.pixels-4;pn_frame_rect(viewport,x,y,size,1,0);pn_frame_rect(viewport,x,y+size,size,1,0);pn_frame_rect(viewport,x,y,1,size,0);pn_frame_rect(viewport,x+size,y,1,size,0);(*missing)++;return PN_OK;}
+    if(status==PN_EMPTY){int x=n->x_64/64,y=bl-n->metrics.pixels,size=n->metrics.pixels-4;pn_frame_rect(viewport,x,y,size,1,ink);pn_frame_rect(viewport,x,y+size,size,1,ink);pn_frame_rect(viewport,x,y,1,size,ink);pn_frame_rect(viewport,x+size,y,1,size,ink);(*missing)++;return PN_OK;}
     return status;
 }
 /// 前台和空闲预绘共用原图片采样；空闲不回收前台缓存，取消始终有效。/ Foreground and idle prerender share original image sampling; idle never reclaims foreground caches and cancellation stays active.
@@ -524,7 +555,7 @@ static pn_status_t paint_footer(app_t *a,pn_frame_t *frame,bool at_end,unsigned 
     bool show_return=(a->has_bookmark_origin || a->bookmark_navigation) && !a->bookmark_returning;
     if(a->style.hide_bars){
         if(show_return && !a->draft_render){
-            if(!a->ui.impl){pn_text_source_t built=pn_font_builtin_source();pn_status_t status=pn_font_open(&a->ui,a->pool,&built,24);if(status!=PN_OK)return status;}
+            pn_status_t ready=ui_font_ready(a);if(ready!=PN_OK)return ready;
             size_t index=0;unsigned basis=0;bool known=a->footer_path[0] && section_progress(a,a->footer_path,at_end,&index,&basis);
             pn_reader_bar_info_t info={.book_basis=known?(int)basis:-1,.show_return=true};
             pn_status_t status=pn_reader_return_bar_render(&a->ui,body(a),frame,&info,a->style.background);
@@ -532,7 +563,7 @@ static pn_status_t paint_footer(app_t *a,pn_frame_t *frame,bool at_end,unsigned 
         }
         a->status=pn_w_status_snapshot();return PN_OK;
     }
-    if(!a->ui.impl){pn_text_source_t built=pn_font_builtin_source();pn_status_t status=pn_font_open(&a->ui,a->pool,&built,24);if(status!=PN_OK)return status;}
+    pn_status_t ready=ui_font_ready(a);if(ready!=PN_OK)return ready;
     size_t index=0;unsigned basis=0;bool known=a->footer_path[0] && section_progress(a,a->footer_path,at_end,&index,&basis);
     if(pn_status_bar_active().enabled){
         char sec[32]="";if(known)snprintf(sec,sizeof sec,"%zu/%zu",index+1,a->info.spine_count);

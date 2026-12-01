@@ -27,7 +27,7 @@ pn_status_t pn_style_fonts_validate(const pn_style_fonts_t *);
 /// 选定文件优先，缺字沿正文回退链查找。/ Prefer the selected file and use the body chain for missing glyphs.
 pn_status_t pn_style_fonts_choose(pn_style_fonts_t *,unsigned,pn_font_chain_t *,unsigned,uint32_t,pn_font_choice_t *);
 /// 绘制与度量使用同一来源。/ Render with the same source used for measurement.
-pn_status_t pn_style_fonts_draw(pn_style_fonts_t *,unsigned,pn_font_chain_t *,unsigned,pn_frame_t *,uint32_t,int32_t,int,bool,bool);
+pn_status_t pn_style_fonts_draw(pn_style_fonts_t *,unsigned,pn_font_chain_t *,unsigned,pn_frame_t *,uint32_t,int32_t,int,bool,bool,uint8_t ink,int reverse_width);
 /// 合入选定字体的垂直度量。/ Include the selected face's vertical metrics.
 pn_status_t pn_style_fonts_vertical(pn_style_fonts_t *,unsigned,pn_font_chain_t *,int *,int *);
 /// 构造按有效字体区分的缓存身份。/ Derive cache identity from effective fonts.

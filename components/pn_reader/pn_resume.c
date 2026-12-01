@@ -165,7 +165,14 @@ pn_status_t pn_resume_bind(pn_resume_t *h, pn_pool_t *pool, pn_media_t *media, c
     memcpy(key, layout->sha256, 32);
     memcpy(key + 32, "PN-resume-render-2", 18);
     // 含图片策略、去上下栏及四周边距/背景边距的完整绘制键。/ Complete render key covering image policy, bar visibility and body/background margins.
-    put(key + 50, (uint64_t)(style->hide_images | (style->hide_bars ? 2u : 0u)), 2);
+    key[50] = style->hide_images | (style->hide_bars ? 2u : 0u);
+    if (style->chapter_style == PN_CHAPTER_RAIL)
+        key[51] = PN_CHAPTER_RAIL_WIDTH;
+    else if (style->chapter_style == PN_CHAPTER_OPEN_FRAME || style->chapter_style == PN_CHAPTER_SPLIT_REGISTER ||
+             style->chapter_style == PN_CHAPTER_TIDE)
+        key[51] = 1; // 更新章饰调整前的续读图像 / Refresh resume images from before the ornament revisions.
+    else if (style->chapter_style == PN_CHAPTER_RAIN)
+        key[51] = 3; // 放大并减淡的檐角 / Enlarged eave in lighter ink.
     const int values[] = {
         style->pixels,           style->line_percent, style->gap_percent,         style->indent_em,          style->margin,
         style->tracking_percent, style->reading_line, style->reading_line_offset, style->reading_line_shade, style->weight,

@@ -701,6 +701,22 @@ int main(void){
         shelf_page->items[slot].format=PN_BOOK_PDF;shelf_mode=true;status_page=false;shown=presents;
         apply_selection(slot);assert(status_page && !shelf_mode && presents>shown && !reader_active());
     }
+    // 解锁后立即画回原目录，第一次点击直接命中，不依赖上下键刷新。/ Unlock repaints the same directory and the first tap works without a focus-key repaint.
+    if(!sd_media.available)assert(pn_media_attach(&sd_media,1)==PN_OK);
+    sd_async=true;sd_probing=true;sd_polls=3;
+    file_manager_open();assert(files_mode && file_manager);
+    pn_file_manager_t *locked_files=file_manager;
+    locked_files->category=PN_FM_CAT_BOOKS;locked_files->view=PN_FM_VIEW_LIST;locked_files->page=2;
+    snprintf(locked_files->subpath,sizeof locked_files->subpath,"fixture");
+    assert(file_manager_paint()==PN_OK && prepare_lock());
+    wallpaper_ready=true;locked=true;show_lock("");
+    lock_slept=true;stub_media_unchanged=true;lock_failure_reason=NULL;
+    shown=presents;resume_reader();
+    assert(!locked && !shelf_mode && files_mode && presents>shown && file_manager==locked_files &&
+           locked_files->view==PN_FM_VIEW_LIST && locked_files->page==2 && !strcmp(locked_files->subpath,"fixture"));
+    int file_back=active_hit(80,90);assert(file_back==PN_FM_BACK);apply_selection(file_back);
+    assert(files_mode && !locked_files->subpath[0] && locked_files->page==0);
+    file_manager_close();
     free(original);free(logical);
     home_banner_release();pn_free(page_copy);pn_free(shelf_page);pn_free(shelf_covers);pn_free(recent_snapshot);pn_free(favorites);pn_free(read_marks);pn_menu_cache_close(&menu_cache);
     pn_font_close(&management_font);pn_w_font_scope_end(&management_scope);

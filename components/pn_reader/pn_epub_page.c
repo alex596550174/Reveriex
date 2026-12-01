@@ -37,6 +37,7 @@ static pn_status_t reserve_links(pn_epub_page_t *page,size_t need){
 }
 typedef struct {
     pn_epub_page_t *page;const pn_layout_t *layout;const pn_epub_measure_t *measure;const pn_xhtml_position_t *start,*stop;uint64_t order;bool stop_seen;
+    pn_epub_metrics_t opening_metrics; ///< 可回退的章首原始度量 / Original opener metrics for adaptive reflow
     size_t row,last_space;int y,row_ascent,row_height;int32_t x;
     bool active,matched,full,paragraph,has_begin;
     bool in_link,link_note;
@@ -57,14 +58,14 @@ static int height(layout_t *l,const pn_epub_metrics_t *m){
 }
 static void recompute(layout_t *l,size_t end,bool reposition){
     l->row_ascent=0;l->row_height=0;l->last_space=SIZE_MAX;
-    if(reposition)l->x=l->row<end && l->layout->chapter_rail && l->page->nodes[l->row].style.heading?PN_CHAPTER_RAIL_PAD*64:0;
+    if(reposition)l->x=l->row<end && l->page->nodes[l->row].style.heading?pn_chapter_row_insets(l->layout->chapter_style,l->layout->width,l->page->nodes[l->row].heading_start && !l->page->nodes[l->row].press_stacked).left*64:0;
     int descent=0;
     for(size_t i=l->row;i<end;i++){
         pn_epub_page_node_t *n=&l->page->nodes[i];if(reposition){n->x_64=l->x;l->x+=(n->image_index==UINT_MAX)?pn_layout_tracked_advance(n->metrics.advance_64,l->layout->letter_spacing_64):n->metrics.advance_64;}
         if(n->metrics.ascent>l->row_ascent)l->row_ascent=n->metrics.ascent;
         if(n->metrics.descent>descent)descent=n->metrics.descent;
         int h=height(l,&n->metrics);if(h>l->row_height)l->row_height=h;
-        if(n->image_index==UINT_MAX && (n->codepoint==32 || n->codepoint==9))l->last_space=i;
+        if(n->image_index==UINT_MAX && !pn_chapter_hidden(n->chapter_mark) && (n->codepoint==32 || n->codepoint==9))l->last_space=i;
     }
     if(l->row_height<l->row_ascent+descent)l->row_height=l->row_ascent+descent;
 }
@@ -105,10 +106,12 @@ static void baselines(layout_t *l,size_t end,bool wrapped){
     if(wrapped)justify_row(l,end);
     pn_epub_page_node_t *nodes=l->page->nodes;int32_t edge=0;
     for(size_t i=l->row;i<end;i++){int32_t right=nodes[i].x_64+nodes[i].metrics.advance_64;if(right>edge)edge=right;}
-    int32_t shift=l->layout->width*64-edge;
+    int right=nodes[l->row].style.heading?pn_chapter_row_insets(l->layout->chapter_style,l->layout->width,nodes[l->row].heading_start && !nodes[l->row].press_stacked).right:0;
+    int32_t shift=(l->layout->width-right)*64-edge;
     pn_xhtml_align_t align=nodes[l->row].style.align;
-    if(nodes[l->row].style.heading && l->layout->chapter_align){
-        align=l->layout->chapter_align==2?PN_XHTML_ALIGN_CENTER:l->layout->chapter_align==3?PN_XHTML_ALIGN_RIGHT:PN_XHTML_ALIGN_LEFT;
+    uint8_t heading_align=pn_chapter_alignment(l->layout->chapter_style,l->layout->chapter_align);
+    if(nodes[l->row].style.heading && heading_align){
+        align=heading_align==2?PN_XHTML_ALIGN_CENTER:heading_align==3?PN_XHTML_ALIGN_RIGHT:PN_XHTML_ALIGN_LEFT;
     }
     if(align==PN_XHTML_ALIGN_CENTER)shift/=2;
     else if(align!=PN_XHTML_ALIGN_RIGHT)shift=0;
@@ -168,17 +171,66 @@ static void image_geometry(const pn_xhtml_style_t *style,int available_w,int ava
     if(*w<1)*w=1;
     if(*h<1)*h=1;
 }
+// 在题名首字到来时收起源前缀；保留所有语义节点和链接锚点。/ Fold the prefix when the first subtitle glyph arrives, retaining all semantic and link anchors.
+static void press_metrics(layout_t *l,pn_epub_page_node_t *n,bool beside){
+    n->metrics=l->opening_metrics;
+    if(pn_chapter_hidden(n->chapter_mark))n->metrics.advance_64=0;
+    int base=height(l,&n->metrics);
+    pn_chapter_insets_t box=pn_press_opening(pn_press_geometry(l->layout->chapter_style),l->layout->width,n->metrics.ascent,base,beside);
+    n->metrics.ascent+=box.top;n->metrics.descent+=box.bottom;
+    n->metrics.line_height=base+box.top+box.bottom;n->press_stacked=!beside;
+}
+static void fold_chapter_prefix(layout_t *l,uint32_t incoming,int left){
+    pn_epub_page_t *page=l->page;
+    size_t start=page->count;
+    uint32_t chars[32];
+    while(start && page->count-start+1<sizeof chars/sizeof *chars){
+        pn_epub_page_node_t *n=&page->nodes[start-1];
+        if(!n->style.heading || n->image_index!=UINT_MAX)return;
+        start--;
+        if(n->heading_start)break;
+    }
+    size_t count=page->count-start;
+    if(!count)return;
+    pn_epub_page_node_t *first=&page->nodes[start];
+    if(!first->heading_start || pn_chapter_hidden(first->chapter_mark))return;
+    if(first->codepoint!=0x7b2c && first->codepoint!='C' && first->codepoint!='c' && first->codepoint!=' ')return;
+    for(size_t i=0;i<count;i++)chars[i]=first[i].codepoint;
+    chars[count]=incoming;
+    uint16_t mark=0;
+    if(pn_chapter_prefix(chars,count+1,&mark)!=count){first->chapter_mark=mark;return;}
+    if(start<l->row){
+        l->y=first->baseline-first->metrics.ascent;l->row=start;
+    }
+    if(first->press_stacked && pn_chapter_inline(l->layout->chapter_style,l->layout->width,l->opening_metrics.ascent)){
+        press_metrics(l,first,true);
+        left=pn_chapter_row_insets(l->layout->chapter_style,l->layout->width,true).left;
+    }
+    for(size_t i=0;i<count;i++){
+        first[i].chapter_mark=i?PN_CHAPTER_PREFIX:mark;
+        first[i].metrics.advance_64=0;first[i].x_64=left*64;
+    }
+    recompute(l,page->count,false);
+    l->x=left*64;l->last_space=SIZE_MAX;
+}
+static pn_chapter_insets_t row_insets(layout_t *l,const pn_epub_page_node_t *incoming){
+    const pn_epub_page_node_t *first=l->row<l->page->count?&l->page->nodes[l->row]:incoming;
+    return pn_chapter_row_insets(first->style.heading?l->layout->chapter_style:0,l->layout->width,first->heading_start && !first->press_stacked);
+}
 static pn_status_t item(layout_t *l,const pn_xhtml_event_t *event,bool paragraph){
     pn_epub_page_t *p=l->page;if(l->full)return PN_OK;
     if(l->y>=l->layout->height){next(l,&event->position,p->count,l->order);return PN_OK;}
-    pn_epub_page_node_t node={.source_order=l->order,.position=event->position,.style=event->style,.codepoint=event->codepoint,.image_index=UINT_MAX};
+    pn_epub_page_node_t node={.source_order=l->order,.heading_start=paragraph && event->style.heading,.position=event->position,.style=event->style,.codepoint=event->codepoint,.image_index=UINT_MAX};
     pn_epub_page_image_t image={0};pn_status_t status;
+    pn_chapter_insets_t inset=row_insets(l,&node);
+    int content_width=l->layout->width-inset.left-inset.right;
+    if(content_width<1)return PN_LIMIT;
     if(event->kind==PN_XHTML_IMAGE){
         if(!l->measure->image)return PN_UNSUPPORTED;
         if(p->image_count>=p->image_capacity && p->owner){size_t cap=p->image_capacity?p->image_capacity*2:2;if(cap>PN_EPUB_PAGE_IMAGES_MAX)cap=PN_EPUB_PAGE_IMAGES_MAX;status=pn_epub_page_reserve(p,p->owner,p->capacity,cap);if(status!=PN_OK)return status;}
         if(!p->images || p->image_count>=p->image_capacity)return PN_LIMIT;
         // 段首图片与文字同样占用缩进，测量前扣除该空间，不能对空行反复wrap。/ Paragraph-leading images consume indent like text; reserve it before measurement instead of wrapping an empty row forever.
-        int available_w=l->layout->width-(l->layout->chapter_rail && node.style.heading?PN_CHAPTER_RAIL_PAD:0);
+        int available_w=content_width;
         if(p->count==l->row && paragraph && !node.style.pre && !node.style.heading)available_w-=l->layout->indent;
         status=l->measure->image(l->measure->ctx,event->value,available_w,l->layout->height,&image.width,&image.height);if(status!=PN_OK)return status;
         if(image.width<1 || image.height<1 || image.width>l->layout->width || image.height>l->layout->height)return PN_LIMIT;
@@ -211,12 +263,42 @@ static pn_status_t item(layout_t *l,const pn_xhtml_event_t *event,bool paragraph
     }else{
         status=l->measure->glyph(l->measure->ctx,node.codepoint,&node.style,&node.metrics);if(status!=PN_OK)return status;
     }
+    if(node.style.heading && l->layout->chapter_style>PN_CHAPTER_RAIL){
+        const pn_press_geometry_t *plate=pn_press_geometry(l->layout->chapter_style);
+        if(node.heading_start)node.chapter_mark=PN_CHAPTER_PLAIN_START;
+        if(!node.heading_start && event->kind==PN_XHTML_TEXT){
+            fold_chapter_prefix(l,node.codepoint,inset.left);inset=row_insets(l,&node);
+        }
+        if(plate && node.heading_start){
+            l->opening_metrics=node.metrics;
+            bool numbered=node.codepoint==0x7b2c || node.codepoint=='C' || node.codepoint=='c' || node.codepoint==' ';
+            press_metrics(l,&node,(numbered || pn_chapter_art_plate(l->layout->chapter_style)) && pn_chapter_inline(l->layout->chapter_style,l->layout->width,node.metrics.ascent));inset=row_insets(l,&node);
+        }else if(!plate){
+            int top=node.heading_start?inset.top:0;
+            node.metrics.line_height=height(l,&node.metrics)+top+inset.bottom;
+            node.metrics.ascent+=top;node.metrics.descent+=inset.bottom;
+        }
+    }
     status=metric_valid(l,&node.metrics);if(status!=PN_OK)return status;
     if(p->count==l->row){
-        if(l->layout->chapter_rail && node.style.heading)l->x=PN_CHAPTER_RAIL_PAD*64;
+        if(node.style.heading)l->x=inset.left*64;
         else if(paragraph && !node.style.pre && !node.style.heading)l->x=l->layout->indent*64;
     }
-    while(l->x>l->layout->width*64-node.metrics.advance_64){status=wrap(l,&node);if(status!=PN_OK || l->full)return status;}
+    // 短题留在题名栏，长题在紧凑章号行下方通栏排印，避免只剩一个字的续行。/ Keep short titles on the master; move a long title as a block rather than orphaning its last glyph.
+    if(node.style.heading && pn_press_geometry(l->layout->chapter_style) &&
+       l->x>(l->layout->width-inset.right)*64-node.metrics.advance_64){
+        pn_epub_page_node_t *first=p->count>l->row?&p->nodes[l->row]:&node;
+        if(first->heading_start && !first->press_stacked){
+            press_metrics(l,first,false);
+            recompute(l,p->count,true);inset=row_insets(l,&node);
+        }
+    }
+    if(node.metrics.advance_64>(l->layout->width-inset.left-inset.right)*64)return PN_LIMIT;
+    while(l->x>(l->layout->width-inset.right)*64-node.metrics.advance_64){
+        status=wrap(l,&node);if(status!=PN_OK || l->full)return status;
+        inset=row_insets(l,&node);
+        if(p->count==l->row)l->x=inset.left*64;
+    }
     int ascent=l->row_ascent>node.metrics.ascent?l->row_ascent:node.metrics.ascent;
     int h=l->row_height>height(l,&node.metrics)?l->row_height:height(l,&node.metrics);
     int descent=node.metrics.descent;for(size_t i=l->row;i<p->count;i++)if(p->nodes[i].metrics.descent>descent)descent=p->nodes[i].metrics.descent;

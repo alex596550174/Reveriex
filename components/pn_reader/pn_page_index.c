@@ -77,9 +77,23 @@ static pn_status_t pn_page_index_key_impl(const pn_book_id_t *book,const pn_styl
     put(bytes+192,(uint32_t)pn_style_body_top(style),4);put(bytes+196,(uint32_t)pn_style_body_height(style),4);
     put(bytes+200,1u|((uint32_t)(uint16_t)style->margin_right_delta<<16),4);
     uint32_t chapter_key=((uint32_t)style->chapter_scale_percent<<8)|((uint32_t)style->chapter_align<<16)|((uint32_t)style->chapter_gap<<20)|((uint32_t)style->chapter_bold<<24);
+    if(style->chapter_style>PN_CHAPTER_RAIL){
+        // 样式编号独占一字节，避免新版高位与原版布局键相撞。/ A dedicated byte distinguishes the full design ID from legacy layout keys.
+        bytes[39]=style->chapter_style;chapter_key|=8u;
+        // 八款图形章首收紧了行高，旧页图和分页锚点需重新生成。/ Rebuild page images and anchors for the tighter graphic openers.
+        chapter_key|=style->chapter_style>=PN_CHAPTER_OPEN_FRAME?128u:64u;
+        // 分别更新艺术章首和其余已调整款式的缓存身份。/ Distinguish the art plates and the other revised openers from their earlier caches.
+        switch(style->chapter_style){
+            case PN_CHAPTER_DRYBRUSH:case PN_CHAPTER_ENGRAVED_WAVE:case PN_CHAPTER_OFFSET_DISC:chapter_key|=128u;break;
+            case PN_CHAPTER_RAIN:case PN_CHAPTER_FAULT:case PN_CHAPTER_TICKET:chapter_key|=32u;break;
+            default:break;
+        }
+    }
     put(bytes+204,(style->hide_images?2u:1u)|(style->hide_bars?4u:0u)|chapter_key,4); // 正文几何、去上下栏、图片与章节排版键；默认键不变 / Body geometry, bar/image policy and chapter heading keys; default keys stay unchanged
     pn_book_id_t digest;pn_status_t s=PN_OK;if(known_primary)digest=*known_primary;else s=pn_font_source_identity(primary,&digest);if(s!=PN_OK)return s;memcpy(bytes+96,digest.sha256,32);
     for(unsigned j=0;j<chain->count;j++){const pn_text_source_t *source=&chain->sources[j];s=pn_font_source_identity(source,&digest);if(s!=PN_OK)return s;memcpy(bytes+128+32*j,digest.sha256,32);}
+    // 新引号配对改变可能的分页和字体度量；只换代引号格式已启用的缓存。/ New quote pairing can change pagination and metrics; invalidate caches only when quote formatting is enabled.
+    if(style->quote_flags&PN_STYLE_QUOTE_ENABLED)bytes[38]=1;
     unsigned typography=pn_style_type_options(style);put(bytes+208,typography,2);
     if(pn_style_font_selected(&style->chapter_font) || pn_style_font_selected(&style->quote_font)){
         memcpy(bytes+210,style->chapter_font.sha256,32);memcpy(bytes+242,style->quote_font.sha256,32);
