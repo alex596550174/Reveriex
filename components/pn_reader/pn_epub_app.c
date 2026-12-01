@@ -150,12 +150,13 @@ static pn_status_t last_image_error;
 static pn_status_t image_size(void *ctx,const char *path,int maxw,int maxh,int *outw,int *outh){
     app_t *a=ctx;
     if(a->style.hide_images){*outw=maxw<256?maxw:256;*outh=maxh<160?maxh:160;return PN_OK;}
-    pn_image_info_t info;pn_status_t status=pn_epub_image_probe(a->pool,&a->epub,path,&info);
+    pn_image_info_t info;pn_status_t status=pn_epub_svg_spine(&a->epub,path)?
+        pn_epub_svg_page(a->pool,&a->epub,path,a->salt,NULL,(pn_image_rect_t){0},&info):pn_epub_image_probe(a->pool,&a->epub,path,&info);
     if(status!=PN_OK){if(!optional_image_error(status))return status;*outw=maxw<256?maxw:256;*outh=maxh<160?maxh:160;return PN_OK;}
     uint64_t w=info.width,h=info.height;if(w>(unsigned)maxw){h=h*maxw/w;w=maxw;}if(h>(unsigned)maxh){w=w*maxh/h;h=maxh;}
     *outw=w?(int)w:1;*outh=h?(int)h:1;return PN_OK;
 }
-static pn_layout_t layout(const pn_style_t *s){return (pn_layout_t){.width=pn_style_body_width(s),.height=pn_style_body_height(s),.line_height=(s->pixels*s->line_percent+99)/100,.indent=s->pixels*s->indent_em,.paragraph_gap=s->pixels*s->gap_percent/100,.letter_spacing_64=s->pixels*64*s->tracking_percent/100,.chapter_align=s->chapter_align,.chapter_gap=s->chapter_gap,.chapter_style=s->chapter_style};}
+static pn_layout_t layout(const pn_style_t *s){return (pn_layout_t){.width=pn_style_body_width(s),.height=pn_style_body_height(s),.line_height=(s->pixels*s->line_percent+99)/100,.indent=s->pixels*s->indent_em,.paragraph_gap=s->pixels*s->gap_percent/100,.letter_spacing_64=s->pixels*64*s->tracking_percent/100,.chapter_align=s->chapter_align,.chapter_gap=s->chapter_gap,.chapter_style_txt=pn_style_has_chapter_body(s),.chapter_style=s->chapter_style};}
 static bool visible_at_end(const app_t *a){
     pn_epub_reader_anchor_t anchor;
     return a && a->has_visible && pn_epub_reader_visible(&a->reader,&anchor)==PN_OK && !anchor.has_next;
@@ -180,7 +181,7 @@ static bool basis_section(app_t *a,unsigned basis,size_t *index){
     uint64_t target=total*basis/10000u,start=0;*index=0;
     for(size_t i=0;i<a->info.spine_count;i++){
         pn_epub_item_t item;
-        if(pn_epub_spine(&a->epub,i,&item)!=PN_OK || item.media!=PN_EPUB_XHTML)continue;
+        if(pn_epub_spine(&a->epub,i,&item)!=PN_OK || !pn_epub_content_media(item.media))continue;
         if(start>target)break;
         *index=i;start=a->chapter_starts[i+1];
     }
@@ -210,6 +211,11 @@ static pn_status_t confirmed(void *ctx,const pn_epub_progress_t *p,bool turn,uin
     app_t *a=ctx;a->visible=*p;a->has_visible=true;a->last_confirmed=true;a->semantic_due=now>UINT64_MAX-1500?UINT64_MAX:now+1500;
     // 摘录预览态不覆盖磁盘阅读进度或近期记录，防止查看摘录丢失原阅读位置。
     // Highlight-preview mode never overwrites persisted progress or recents, keeping the true reading position intact.
+#if defined(ESP_PLATFORM) && defined(CONFIG_PN_TEST_CONSOLE) && CONFIG_PN_TEST_CONSOLE
+    // 诊断串口只在显示回执后记录书籍和章节，用于真机核对跳转。/ Trace book and chapter only after display confirmation on diagnostic hardware.
+    printf("EPUB confirmed book=%s chapter=%s element=%llu offset=%llu\n",a->book_path,p->location.path,
+        (unsigned long long)p->location.position.element,(unsigned long long)p->location.position.offset);
+#endif
     if(a->highlight_preview)return PN_OK;
     pn_status_t status=a->persistent?pn_epub_save_confirm(&a->save,p,turn,now):PN_OK;
     // 首屏回执只标记近期记录；换章或抵达末页均刷新近期进度。 / Only mark recents at confirmation; refresh on section changes or reaching the final page.
@@ -437,20 +443,30 @@ static pn_status_t paint_text_node(app_t *a,pn_frame_t *viewport,const pn_epub_p
         if(n->heading_start && a->style.chapter_style>PN_CHAPTER_RAIL){
             pn_status_t ready=ui_font_ready(a);if(ready!=PN_OK)return ready;
         }
-        pn_chapter_span_t title={0};
-        if(n->heading_start && !n->press_stacked && pn_chapter_uses_title_span(a->style.chapter_style)){
-            for(size_t j=index;j<page->count && page->nodes[j].baseline==n->baseline;j++){
-                const pn_epub_page_node_t *item=&page->nodes[j];
-                if(item->codepoint>32 && item->codepoint!=0x3000 && !pn_chapter_hidden(item->chapter_mark)){
-                    if(!title.right)title.left=item->x_64/64;
-                    title.right=(item->x_64+item->metrics.advance_64+63)/64;
-                }
+        pn_chapter_span_t title={.wide=n->wide_heading,.first_baseline=n->metrics.ascent,.first_pixels=n->metrics.pixels};
+        char label[PN_CHAPTER_LABEL_BYTES];
+        if(n->heading_start && pn_chapter_uses_source_label(a->style.chapter_style) && pn_chapter_hidden(page->nodes[index].chapter_mark)){
+            uint32_t prefix[PN_CHAPTER_PREFIX_LIMIT];size_t count=0;
+            for(size_t j=index;j<page->count && count<PN_CHAPTER_PREFIX_LIMIT;j++){
+                if(j!=index && page->nodes[j].chapter_mark!=PN_CHAPTER_PREFIX)break;
+                prefix[count++]=page->nodes[j].codepoint;
             }
+            pn_chapter_label(prefix,count,label);title.label=label;
+        }
+        if(height<ink_height)height=ink_height;
+        if(n->heading_start && pn_press_geometry(a->style.chapter_style)){
+            int last=n->baseline;
+            for(size_t j=index;j<page->count && page->nodes[j].style.heading;j++){
+                const pn_epub_page_node_t *item=&page->nodes[j];
+                if(j!=index && item->heading_start)break;
+                last=item->baseline;
+                if(item->codepoint>32 && item->codepoint!=0x3000 && !pn_chapter_hidden(item->chapter_mark))
+                    pn_chapter_span_add(&title,item->x_64,item->metrics.advance_64);
+            }
+            height+=n->press_bottom+last-n->baseline;
         }
         pn_status_t art=pn_chapter_draw(&a->ui,viewport,a->style.chapter_style,0,n->baseline-n->metrics.ascent,viewport->width,
-            height>ink_height?height:ink_height,title,
-            n->heading_start || (a->style.chapter_style==PN_CHAPTER_RAIL && !index),
-            n->chapter_mark,n->press_stacked);
+            height,title,n->heading_start || (a->style.chapter_style==PN_CHAPTER_RAIL && !index),n->chapter_mark);
         if(art!=PN_OK)return art;
     }
     if(n->codepoint==9 || pn_chapter_hidden(n->chapter_mark))return PN_OK;
@@ -464,10 +480,7 @@ static pn_status_t paint_text_node(app_t *a,pn_frame_t *viewport,const pn_epub_p
     }
     int bl=node_draw_baseline(a,n);
     uint8_t ink=0;int reverse=0;
-    if(n->style.heading && pn_chapter_reverse_width(a->style.chapter_style,viewport->width)>0){
-        size_t row=index;while(row && page->nodes[row-1].baseline==n->baseline)row--;
-        if(page->nodes[row].heading_start && !page->nodes[row].press_stacked)reverse=pn_chapter_reverse_width(a->style.chapter_style,viewport->width);
-    }
+    if(n->style.heading)reverse=pn_chapter_reverse_width(a->style.chapter_style,viewport->width);
     if(reverse==viewport->width){ink=15;reverse=0;}
     if(status==PN_OK)status=pn_style_fonts_draw(&a->special_fonts,text_role(a,&n->style),chain(a),text_face(a,&n->style),viewport,n->codepoint,n->x_64,bl,italic,prepared,ink,reverse);
     if(boost){pn_status_t restored=pn_font_weight(body(a),a->style.weight);if(status==PN_OK)status=restored;}
@@ -484,7 +497,7 @@ static pn_status_t paint_image_node(app_t *a,const pn_epub_page_t *page,const pn
             if(page->count==1 && page->image_count==1 && !strcmp(image->path,a->info.cover_path)){
                 // 独页封面按原图比例居中适配正文区，不沿用段首缩进或源CSS的小尺寸；正文插图仍沿原排版。
                 // Fit a standalone declared cover centrally in the body using its native aspect ratio, ignoring paragraph indent/small CSS sizes; inline illustrations retain layout geometry.
-                status=pn_epub_image_probe(a->pool,&a->epub,image->path,&info);
+                status=pn_epub_svg_spine(&a->epub,image->path)?pn_epub_svg_page(a->pool,&a->epub,image->path,a->salt,NULL,(pn_image_rect_t){0},&info):pn_epub_image_probe(a->pool,&a->epub,image->path,&info);
                 if(status==PN_OK){uint64_t width=(unsigned)viewport->width,height=(uint64_t)info.height*width/info.width;
                     if(height>(unsigned)viewport->height){height=(unsigned)viewport->height;width=(uint64_t)info.width*height/info.height;}
                     w=width?(int)width:1;h=height?(int)height:1;x=(viewport->width-w)/2;y=(viewport->height-h)/2;}
@@ -498,7 +511,7 @@ static pn_status_t paint_image_node(app_t *a,const pn_epub_page_t *page,const pn
         status=PN_OK;
     }
     if(status==PN_OK){pn_profile_span_t decoded;pn_profile_begin(&decoded,a->pool,"epub.raster.image");
-        status=pn_epub_image_draw(a->pool,&a->epub,image->path,viewport,*rect,&info);pn_profile_end(&decoded,status);}
+        status=pn_epub_svg_spine(&a->epub,image->path)?pn_epub_svg_page(a->pool,&a->epub,image->path,a->salt,viewport,*rect,&info):pn_epub_image_draw(a->pool,&a->epub,image->path,viewport,*rect,&info);pn_profile_end(&decoded,status);}
     if(status==PN_OK && cacheable && reclaim)pn_epub_image_cache_store_region(&a->image_cache,&a->book_file,image->path,&a->style,viewport,*rect,&underlay);
     return status;
 }
@@ -797,8 +810,7 @@ static pn_status_t open_metadata(app_t *a){
         a->chapter_starts=pn_alloc_tagged(pool,PN_MEM_LAYOUT,(a->info.spine_count+1)*sizeof *a->chapter_starts);
         if(!a->chapter_starts)status=PN_NO_MEMORY;
         else{a->chapter_starts[0]=0;for(size_t i=0;status==PN_OK && i<a->info.spine_count;i++){
-            pn_epub_item_t item;status=pn_epub_spine(&a->epub,i,&item);uint64_t size=item.media==PN_EPUB_XHTML?item.unpacked:0;
-            if(status==PN_OK)a->chapter_starts[i+1]=a->chapter_starts[i]+size;
+            pn_epub_item_t item;status=pn_epub_spine(&a->epub,i,&item);if(status==PN_OK)a->chapter_starts[i+1]=a->chapter_starts[i]+item.unpacked;
         }}
     }
     return status;

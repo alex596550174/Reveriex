@@ -92,9 +92,10 @@
 #define PN_SETUI_SBAR_FONT_DEC 396 ///< 状态栏字号减1px / Decrease bar font size by 1 px
 #define PN_SETUI_SBAR_FONT_INC 397 ///< 状态栏字号加1px / Increase bar font size by 1 px
 #define PN_SETUI_SBAR_PROG 398 ///< 398..400进度条模式（全书/本章/关闭）/ 398..400 progress bar (book/chapter/off)
-#define PN_SETUI_SBAR_MARGIN_DEC 401 ///< 状态栏距屏间距减2px / Decrease bar edge margin by 2 px
-#define PN_SETUI_SBAR_MARGIN_INC 402 ///< 状态栏距屏间距加2px / Increase bar edge margin by 2 px
+#define PN_SETUI_SBAR_MARGIN_DEC 401 ///< 状态栏距屏间距减一步 / Decrease bar edge margin by one step
+#define PN_SETUI_SBAR_MARGIN_INC 402 ///< 状态栏距屏间距加一步 / Increase bar edge margin by one step
 #define PN_SETUI_SBAR_RESET 403 ///< 恢复默认经典双栏 / Restore default dual-bar status layout
+#define PN_SETUI_SBAR_STEP 405 ///< 405..407 状态栏距屏倍率 / Status bar edge step multipliers
 #define PN_SETUI_SBAR_MODAL_CLOSE 404 ///< 关闭状态栏插槽选择弹窗 / Dismiss slot picker modal
 #define PN_SETUI_GESTURES 410 ///< 打开可视化“屏幕手势”线框页 / Open visual screen-gesture wireframe sub-page
 #define PN_SETUI_GSLOT 411 ///< 411..419点击9个手势方位胶囊 / 411..419 tap one of 9 gesture wireframe slots

@@ -45,7 +45,7 @@ typedef struct {uint32_t rank[11];bool display_hidden,visibility_hidden;} cascad
 typedef struct {
     sheet_t *sheet;
     pn_pool_t *pool; ///< 有界引文暂存使用的内存池 / Pool for bounded quotation staging
-    frame_t frames[PN_XML_DEPTH_MAX+1];unsigned depth,bodies;bool root,line_text,pending;
+    frame_t frames[PN_XML_DEPTH_MAX+1];unsigned depth,bodies;bool root,line_text,pending,svg_document;
     pn_xhtml_event_t pending_space;pn_xhtml_sink_t sink;void *ctx;const char *base;pn_xhtml_stats_t stats;
     pn_xhtml_event_t inline_quote[QUOTE_INLINE_EVENTS]; ///< 短引文沿用栈外内联空间 / Inline space for short quotations
     pn_xhtml_event_t *quoted; ///< 长引文暂存区，按需增长 / On-demand staging for long quotations
@@ -360,7 +360,20 @@ static pn_status_t start(void *ctx,const char *name,const char *const *attrs){
     // 几何不继承；文字与行对齐仍继承。/ Geometry is not inherited; text and row alignment remain inherited.
     f->style.width=f->style.height=f->style.max_width=f->style.max_height=(pn_xhtml_length_t){0};
     if(attr(attrs,"http://www.w3.org/XML/1998/namespace|base"))return PN_UNSUPPORTED;
-    if(p->depth==1){if(!html_name(name,"html"))return PN_CORRUPT;p->root=true;return PN_OK;}
+    if(p->depth==1){
+        p->svg_document=!strcmp(name,SVG "svg") && p->sheet && pn_epub_svg_spine(p->sheet->epub,p->base);
+        if(!p->svg_document && !html_name(name,"html"))return PN_CORRUPT;
+        p->root=true;if(!p->svg_document)return PN_OK;
+        p->bodies=1;
+    }
+    if(p->svg_document){
+        // 整幅图是一页；其内部锚点均在该图的绘制事件之前。/ All fragment anchors precede the single graphic in reading order.
+        const char *id=attr(attrs,"id");if(!id)id=attr(attrs,"http://www.w3.org/XML/1998/namespace|id");
+        if(!id || !*id)return PN_OK;
+        if(strlen(id)>=PN_RESOURCE_FRAGMENT_MAX)return PN_LIMIT;
+        pn_xhtml_event_t anchor={.kind=PN_XHTML_ANCHOR,.position=position(f,PN_XHTML_ELEMENT),.value=id};
+        p->stats.anchors++;return send(p,&anchor);
+    }
     bool html=!strncmp(name,HTML,sizeof HTML-1);f->foreign=parent->foreign || !html;const char *local=html?name+sizeof HTML-1:"";
     if(p->depth==2 && html_name(name,"body")){if(++p->bodies>1)return PN_CORRUPT;f->body=true;}
     if(!f->body)return PN_OK;
@@ -452,6 +465,12 @@ static pn_status_t text(void *ctx,const char *value,size_t n){
 }
 static pn_status_t end(void *ctx,const char *name){
     parser_t *p=ctx;frame_t *f=&p->frames[p->depth];
+    if(p->svg_document && p->depth==1){
+        if(p->stats.elements==UINT64_MAX)return PN_LIMIT;
+        f->element=++p->stats.elements;
+        pn_xhtml_event_t graphic={.kind=PN_XHTML_IMAGE,.position=position(f,PN_XHTML_ELEMENT),.value=p->base,.alt="SVG"};
+        p->stats.images++;pn_status_t s=send(p,&graphic);if(s!=PN_OK)return s;
+    }
     if(f->link){
         pn_xhtml_event_t event={.kind=PN_XHTML_LINK_CLOSE,.position=position(f,PN_XHTML_ELEMENT),.style=f->style};
         pn_status_t status=send(p,&event);if(status!=PN_OK)return status;

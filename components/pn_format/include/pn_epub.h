@@ -21,7 +21,9 @@ typedef struct {
     pn_status_t (*source_guard)(void *,const char *); ///< 消费语义缓存前完整验证当前资源块，NULL沿原整书证明 / Verify current resource blocks before semantic-cache consumption; NULL uses the original whole-source proof
     void *source_guard_ctx; ///< 控制层来源验证上下文 / Controller source-verification context
 } pn_epub_t;
-typedef enum {PN_EPUB_OTHER=0,PN_EPUB_XHTML,PN_EPUB_NCX,PN_EPUB_IMAGE,PN_EPUB_CSS,PN_EPUB_FONT} pn_epub_media_t;
+typedef enum {PN_EPUB_OTHER=0,PN_EPUB_XHTML,PN_EPUB_NCX,PN_EPUB_IMAGE,PN_EPUB_CSS,PN_EPUB_FONT,PN_EPUB_SVG} pn_epub_media_t;
+/// 可作为正文的清单类型 / Manifest types supported as content documents.
+static inline bool pn_epub_content_media(pn_epub_media_t media){return media==PN_EPUB_XHTML || media==PN_EPUB_SVG;}
 typedef struct {
     char id[PN_EPUB_ID_MAX]; ///< OPF资源ID / OPF resource ID
     char path[PN_ZIP_PATH_MAX]; ///< 容器内归一资源路径 / Normalized container resource path
@@ -63,6 +65,8 @@ pn_status_t pn_epub_manifest(pn_epub_t *,size_t,pn_epub_item_t *);
 /// Locate the first corresponding spine entry by exact resource path; EMPTY for non-spine resources, preserving output on errors.
 /// 命中复用完整验证后的内存路径索引，每次仍验证源；不增加索引数组或跳过原始ZIP/OPF/资源校验。/ Hits reuse the fully verified in-memory path index and still validate the source each time; no extra index array or skipped ZIP/OPF/resource checks.
 pn_status_t pn_epub_spine_find(pn_epub_t *epub,const char *path,size_t *index);
+/// 判断路径是否为独立 SVG 正文章节。/ Identify a standalone SVG content document in the spine.
+bool pn_epub_svg_spine(pn_epub_t *,const char *);
 /// 在出版物所属ZIP打开精确路径资源流；流必须先于出版物关闭，不改源寿命。
 /// Open an exact-path resource stream in the publication's own ZIP; close stream before publication without changing source lifetime.
 pn_status_t pn_epub_resource_open(pn_epub_t *epub,const char *path,pn_zip_stream_t *stream);

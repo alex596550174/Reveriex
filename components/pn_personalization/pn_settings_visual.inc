@@ -37,7 +37,7 @@ static int hit_picker_modal(unsigned count,int x,int y,int base_cmd,int close_cm
     return pn_status_bar_ui_picker_hit(count,x,y,base_cmd,close_cmd);
 }
 static pn_status_t draw_status_bar(pn_settings_ui_t *ui,su_t *u){
-    return pn_status_bar_ui_render(&u->font,&u->canvas,&ui->status_bar,u->sbar_pick_slot,PN_SBAR_SCOPE_GLOBAL,
+    return pn_status_bar_ui_render(&u->font,&u->canvas,&ui->status_bar,u->sbar_pick_slot,u->sbar_step_mult,PN_SBAR_SCOPE_GLOBAL,
         u->status_bar_return_screen==SCREEN_MAIN?"< 设置":"< 返回",u->message);
 }
 
@@ -234,7 +234,7 @@ static unsigned gestures_active_count(const pn_gesture_prefs_t *g){
 static int visual_settings_hit(const su_t *u,const pn_settings_ui_t *ui,int x,int y){
     if(u->screen==SCREEN_STATUS_BAR){
         int act=pn_status_bar_ui_hit(&ui->status_bar,u->sbar_pick_slot,PN_SBAR_SCOPE_GLOBAL,x,y);
-        return act>=0 && act<=PN_SBAR_UI_MODAL_CLOSE?sbar_commands[act]:-1;
+        return act>=0 && act<=PN_SBAR_UI_LAST?sbar_commands[act]:-1;
     }
     if(u->screen==SCREEN_GESTURES){
         if(u->gesture_pick_slot>=0)return hit_picker_modal(PN_GACT_COUNT,x,y,PN_SETUI_GACT_PICK,PN_SETUI_GMODAL_CLOSE);

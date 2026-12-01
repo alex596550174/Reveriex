@@ -7,13 +7,18 @@
 const char *pn_chapter_name(unsigned design);
 typedef struct {
     int left,right; ///< 相对正文栏的可见文字首尾，单位像素。/ Visible text edges relative to the column, in pixels.
+    int first_baseline,first_pixels; ///< 首行基线相对章饰顶端的距离和实际字号 / First title baseline from the plate top and its actual type size
+    bool wide; ///< 题名已扩展到整栏 / The title uses the full column
+    const char *label; ///< 借用本行折叠的原文章号，已显示或未编号时为空 / Borrow the folded source label, absent when visible in the title or unnumbered
 } pn_chapter_span_t;
-/// 这些装饰随实际题名定位。/ Position these marks from the measured title span.
-static inline bool pn_chapter_uses_title_span(unsigned design){
-    return pn_chapter_art_plate(design) || design==PN_CHAPTER_TICKET || design==PN_CHAPTER_OPEN_FRAME || design==PN_CHAPTER_SPLIT_REGISTER || design==PN_CHAPTER_DIAMOND_TAB;
+/// 汇总所有题名行的字面边界，饰线据此避让文字。/ Enclose the ink from every title row before painting the plate.
+static inline void pn_chapter_span_add(pn_chapter_span_t *span,int32_t x,int32_t advance){
+    int left=x/64,right=(x+advance+63)/64;
+    if(!span->right || left<span->left)span->left=left;
+    if(right>span->right)span->right=right;
 }
-/// 在指定行高内绘制章首，通栏长题名使用紧凑章号。/ Paint an opener inside its row, with a compact number for stacked titles.
-pn_status_t pn_chapter_draw(pn_font_t *,pn_frame_t *,unsigned design,int x,int y,int width,int height,pn_chapter_span_t title,bool first,uint16_t mark,bool stacked);
+/// 在完整题名的高度内绘制原款章饰。/ Paint the selected plate around the entire title.
+pn_status_t pn_chapter_draw(pn_font_t *,pn_frame_t *,unsigned design,int x,int y,int width,int height,pn_chapter_span_t title,bool first,uint16_t mark);
 /// 绘制可容纳的样本并返回占用高度，空间不足时为零。/ Paint the sample if it fits and report the occupied height, or zero.
 pn_status_t pn_chapter_sample(pn_font_t *,pn_frame_t *,const pn_style_t *,int x,int y,int width,int px,int available_height,bool center_sample,int *height);
 enum { PN_CHAPTER_PAGES=3 };

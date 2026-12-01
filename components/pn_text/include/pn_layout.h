@@ -43,11 +43,16 @@ typedef struct {
     uint8_t quote; ///< 位于已配对双引号内部 / Inside a matched double-quote span
     uint16_t chapter_mark; ///< 保留源锚点的章号标记 / Ordinal presentation attached to the source anchor
 } pn_page_glyph_t;
-enum { PN_TXT_PLATE_BELOW=2 }; ///< 题名超出预留栏宽，在章号下通栏排字 / Title exceeds its column and moves below the number
+
+enum { PN_TXT_WIDE_HEADING=2 }; ///< 整栏题名行 / Full-column title row
+
 /// 判断一行独立文本（不含换行）是否为常见中英文章节标题。/ Check whether a standalone line of codepoints (without newline) matches a common CJK/English chapter heading.
 bool pn_text_is_chapter_line(const uint32_t *cps,size_t count);
 /// 识别有题名的中英文章号，返回题名起点。/ Parse a numbered heading with a subtitle and return the subtitle offset.
 size_t pn_chapter_prefix(const uint32_t *chars,size_t count,uint16_t *mark);
+enum { PN_CHAPTER_PREFIX_LIMIT=48, PN_CHAPTER_LABEL_BYTES=3*PN_CHAPTER_PREFIX_LIMIT+1 };
+/// 将已识别的源章号转为 UTF-8，仅去除两端分隔符。/ Encode a recognized source ordinal in UTF-8, trimming surrounding separators only.
+void pn_chapter_label(const uint32_t *chars,size_t count,char out[PN_CHAPTER_LABEL_BYTES]);
 /// 安全叠加字间距（负字间距保留正向步进下限，防止窄字重叠或死循环）。/ Safely apply letter spacing (negative tracking preserves a positive advance floor against overlap or loops).
 static inline int32_t pn_layout_tracked_advance(int32_t advance_64,int32_t letter_spacing_64){
     if(advance_64<=0)return advance_64;

@@ -114,24 +114,6 @@ static pn_status_t margin_stepper(pn_font_t *font,pn_frame_t *frame,const char *
     if(s==PN_OK)s=pn_w_text_ex(font,frame,value,lx+MBTN_W,by+42,rx-(lx+MBTN_W),PN_ALIGN_CENTER,PN_UI_INK,true);
     return s;
 }
-static int margin_step_mult_of(uint8_t m){return (m==5u || m==10u)?(int)m:1;}
-static pn_status_t paint_margin_step_bar(pn_font_t *font,pn_frame_t *frame,int y,uint8_t mult_raw){
-    int mult=margin_step_mult_of(mult_raw);
-    char lbl[32];snprintf(lbl,sizeof lbl,"步进 %d px",4*mult);
-    pn_status_t s=pn_font_size(font,24);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,lbl,32,y+38,240,PN_ALIGN_LEFT,mult>1?PN_UI_INK:PN_UI_MUTED,mult>1);
-    static const char *const ml[3]={"×1","×5","×10"};
-    static const int mv[3]={1,5,10};
-    pn_w_round_stroke(frame,292,y,360,58,12,1.5f,PN_UI_INK);
-    if(s==PN_OK)s=pn_font_size(font,24);
-    for(int i=0;i<3 && s==PN_OK;i++){
-        int cx=292+i*120;bool sel=(mult==mv[i]);
-        if(sel)pn_w_round_fill(frame,cx+3,y+3,114,52,9,PN_UI_INK);
-        s=pn_w_text_ex(font,frame,ml[i],cx+4,y+38,112,PN_ALIGN_CENTER,sel?PN_UI_PAPER:PN_UI_INK,sel);
-        if(i<2 && !sel && mult!=mv[i+1])pn_frame_rect(frame,cx+120,y+12,1,34,11);
-    }
-    return s;
-}
 static pn_status_t paint_margins(pn_style_ui_t *u,pn_font_t *font,pn_frame_t *frame){
     pn_status_t s=pn_w_header(font,frame,"< 返回","边距与栏位",NULL);
     if(s==PN_OK){s=pn_font_size(font,26);if(s==PN_OK)s=pn_w_text_ex(font,frame,"重置边距",480,100,172,PN_ALIGN_RIGHT,PN_UI_MUTED,false);}
@@ -180,7 +162,7 @@ static pn_status_t paint_margins(pn_style_ui_t *u,pn_font_t *font,pn_frame_t *fr
     if(s==PN_OK)s=margin_stepper(font,frame,"背景下边距",u->draft.bg_margin_bottom,352,762);
     if(s==PN_OK)s=margin_stepper(font,frame,"背景左边距",u->draft.bg_margin_left,32,880);
     if(s==PN_OK)s=margin_stepper(font,frame,"背景右边距",u->draft.bg_margin_right,352,880);
-    if(s==PN_OK)s=paint_margin_step_bar(font,frame,1004,u->margin_step_mult);
+    if(s==PN_OK)s=pn_margin_step_bar(font,frame,1004,4,u->margin_step_mult);
     if(s==PN_OK && u->notice){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_text_ex(font,frame,u->notice,32,APPLY_Y-14,620,PN_ALIGN_CENTER,PN_UI_INK,true);}
     if(s==PN_OK)s=pn_font_size(font,30);
     if(s==PN_OK)s=pn_w_button(font,frame,"整页预览",32,APPLY_Y,300,APPLY_H,0u);
@@ -307,7 +289,7 @@ pn_status_t pn_style_ui_render(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_
     if(u->status_bar_page){
         pn_status_bar_prefs_t sb=pn_status_bar_active();
         pn_sbar_ui_scope_t scope=status_bar_is_inherited(u)?PN_SBAR_SCOPE_BOOK_GLOBAL:PN_SBAR_SCOPE_BOOK_CUSTOM;
-        pn_status_t s=pn_status_bar_ui_render(font,frame,&sb,u->sbar_pick_slot,scope,"< 返回",u->notice);
+        pn_status_t s=pn_status_bar_ui_render(font,frame,&sb,u->sbar_pick_slot,u->sbar_step_mult,scope,"< 返回",u->notice);
         pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;
     }
     if(u->margins){pn_status_t s=paint_margins(u,font,frame);pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;}
@@ -506,10 +488,10 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
             }else u->notice="恢复全局失败，请重试";
             pn_status_t drawn=pn_style_ui_present(u,present,ctx);return drawn!=PN_OK?drawn:status;
         }
-        if(command>=PN_SUI_SBAR_ACTION && command<=PN_SUI_SBAR_ACTION+PN_SBAR_UI_MODAL_CLOSE){
+        if(command>=PN_SUI_SBAR_ACTION && command<=PN_SUI_SBAR_ACTION+PN_SBAR_UI_LAST){
             pn_status_bar_prefs_t next=pn_status_bar_active();
             bool changed=false;
-            if(!pn_status_bar_ui_apply(&next,&u->sbar_pick_slot,command-PN_SUI_SBAR_ACTION,&changed))return PN_EMPTY;
+            if(!pn_status_bar_ui_apply(&next,&u->sbar_pick_slot,&u->sbar_step_mult,command-PN_SUI_SBAR_ACTION,&changed))return PN_EMPTY;
             if(changed){
                 status=u->epub?pn_epub_app_status_bar_save(u->epub,&next):pn_reader_app_status_bar_save(u->reader,&next);
                 if(status==PN_OK){
@@ -660,17 +642,14 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
             return pn_style_ui_present(u,present,ctx);
         }
         if(command>=PN_SUI_MARGIN_STEP && command<PN_SUI_MARGIN_STEP+3){
-            static const uint8_t mults[3]={1u,5u,10u};
-            uint8_t want=mults[command-PN_SUI_MARGIN_STEP];
-            // 再次点击当前已选倍率（×5/×10）可一键切回 ×1。/ Tapping an already-active x5/x10 multiplier toggles cleanly back to x1.
-            u->margin_step_mult=(want>1u && margin_step_mult_of(u->margin_step_mult)==(int)want)?1u:want;
+            u->margin_step_mult=pn_margin_step_select(u->margin_step_mult,(unsigned)(command-PN_SUI_MARGIN_STEP));
             return pn_style_ui_present(u,present,ctx);
         }
         if(command>=PN_SUI_MARGIN_ADJ && command<PN_SUI_MARGIN_ADJ+16){
             unsigned item=(unsigned)(command-PN_SUI_MARGIN_ADJ)/2;bool up=((command-PN_SUI_MARGIN_ADJ)&1)!=0;
-            int step=4*margin_step_mult_of(u->margin_step_mult),delta=up?step:-step;
+            int step=4*pn_margin_step_mult(u->margin_step_mult),delta=up?step:-step;
             pn_style_t next=u->draft;
-            int cur=0,hi=(item==0 || item==1 || item==4 || item==5)?200:160;
+            int cur=0,hi=(item==0 || item==1 || item==4 || item==5)?PN_STYLE_VERTICAL_MARGIN_MAX:160;
             switch(item){
                 case 0:cur=pn_style_margin_top(&next);break;
                 case 1:cur=pn_style_margin_bottom(&next);break;
@@ -745,7 +724,7 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
         u->chapter_page=command==PN_SUI_CHAPTER;u->quote_page=command==PN_SUI_QUOTE;
         pn_style_font_picker_labels(&u->font_picker,&u->draft);return pn_style_ui_present(u,present,ctx);
     }
-    if(command==PN_SUI_STATUS_BAR){u->status_bar_page=true;u->sbar_pick_slot=-1;return pn_style_ui_present(u,present,ctx);}
+    if(command==PN_SUI_STATUS_BAR){u->status_bar_page=true;u->sbar_pick_slot=-1;u->sbar_step_mult=1;return pn_style_ui_present(u,present,ctx);}
     if(command==PN_SUI_TOGGLE_BARS){
         pn_style_t next=u->draft;next.hide_bars=next.hide_bars?0:1;
         if(pn_style_validate(&next)==PN_OK)u->draft=next;else status=PN_EMPTY;

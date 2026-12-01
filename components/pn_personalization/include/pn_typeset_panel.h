@@ -17,3 +17,10 @@ pn_status_t pn_typeset_panel_draw(pn_font_t *,pn_frame_t *,const pn_style_t *,co
 int pn_typeset_panel_hit(int x,int y);
 /// 绘制排版预览中的阅读线。/ Draw a guide line in a typesetting preview.
 void pn_typeset_preview_guide(pn_frame_t *,unsigned,unsigned,int,int,int,int,uint8_t,uint8_t,int,bool);
+
+/// 取当前步进倍率，未指定时使用 ×1。/ Resolve the active multiplier, defaulting to x1.
+int pn_margin_step_mult(uint8_t);
+/// 选择 ×1/×5/×10（索引 0..2），再点已选项恢复 ×1。/ Select multiplier by index 0..2, tapping again restores x1.
+uint8_t pn_margin_step_select(uint8_t current,unsigned choice);
+/// 绘制带实际像素步长的倍率控件。/ Draw the multiplier selector and actual step in pixels.
+pn_status_t pn_margin_step_bar(pn_font_t *,pn_frame_t *,int y,int base,uint8_t multiplier);

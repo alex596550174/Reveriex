@@ -40,7 +40,8 @@ typedef struct {
     pn_xhtml_position_t position; ///< 对应源语义位置 / Corresponding source semantic position
     pn_xhtml_style_t style; ///< 源基础样式 / Basic source style
     bool heading_start; ///< 独立标题元素的首节点 / First node of a distinct heading block
-    bool press_stacked; ///< 整个题名位于章号行下方 / The entire title sits below the number line
+    bool wide_heading; ///< 长题名使用正文栏宽 / Long title uses the full column
+    int16_t press_bottom; ///< 首节点保存的版框底部留白 / Bottom margin of the plate, stored on its first node
     uint16_t chapter_mark; ///< 保留源节点的章号标记 / Ordinal presentation on the original source node
     pn_epub_metrics_t metrics; ///< 用于本次排版的实际度量 / Actual metrics used for this layout
     int32_t x_64; ///< 页内26.6横坐标 / In-page x coordinate in 26.6 units

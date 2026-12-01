@@ -25,7 +25,7 @@ unsigned pn_chapter_gallery_page(unsigned design){
     }
     return 0;
 }
-pn_status_t pn_chapter_draw(pn_font_t *font,pn_frame_t *f,unsigned design,int x,int y,int w,int h,pn_chapter_span_t title,bool first,uint16_t mark,bool stacked){
+pn_status_t pn_chapter_draw(pn_font_t *font,pn_frame_t *f,unsigned design,int x,int y,int w,int h,pn_chapter_span_t title,bool first,uint16_t mark){
     if(w<=0 || h<=0)return PN_OK;
     // 用原画布的行视图限制章饰，不覆盖相邻正文或图选的标题。/ Clip ornaments to this row on the original canvas so adjacent text and captions stay clear.
     int ox=x>0?(x&~1):0,oy=y>0?y:0;
@@ -34,7 +34,7 @@ pn_status_t pn_chapter_draw(pn_font_t *font,pn_frame_t *f,unsigned design,int x,
     pn_frame_t band={f->pixels+oy*f->stride+ox/2,rx-ox,ry-oy,f->stride};
     f=&band;x-=ox;y-=oy;
     if(design==PN_CHAPTER_RAIL){pn_frame_rect(f,x+1,y,PN_CHAPTER_RAIL_WIDTH,h,3);return PN_OK;}
-    return first && pn_press_geometry(design)?pn_chapter_press_draw(font,f,design,x,y,w,h,title,mark,stacked):PN_OK;
+    return first && pn_press_geometry(design)?pn_chapter_press_draw(font,f,design,x,y,w,h,title,mark):PN_OK;
 }
 
 pn_status_t pn_chapter_sample(pn_font_t *font,pn_frame_t *frame,const pn_style_t *style,int x,int y,int width,int px,int available_height,bool center_sample,int *height){
@@ -58,7 +58,7 @@ pn_status_t pn_chapter_sample(pn_font_t *font,pn_frame_t *frame,const pn_style_t
     for(int i=0;i<rows && s==PN_OK;i++){
         int top=y+i*pitch+(i?inset.top:0);
         int cap=i?0:inset.top;
-        s=pn_chapter_draw(font,frame,style->chapter_style,x,top,width,pitch+cap,(pn_chapter_span_t){0},i==0,5,false);
+        s=pn_chapter_draw(font,frame,style->chapter_style,x,top,width,pitch+cap,(pn_chapter_span_t){0},i==0,5);
         if(s==PN_OK)s=pn_w_text_slant_ex(font,frame,lines[i],x+inset.left,top+cap+px+2,span,align,style->chapter_style==PN_CHAPTER_RIBBON?15:PN_UI_INK,style->chapter_bold,style->chapter_italic);
     }
     return s;

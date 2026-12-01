@@ -5,6 +5,29 @@
 #include "pn_widgets.h"
 #include <stdio.h>
 
+int pn_margin_step_mult(uint8_t m){return (m==5u || m==10u)?(int)m:1;}
+pn_status_t pn_margin_step_bar(pn_font_t *font,pn_frame_t *frame,int y,int base,uint8_t mult_raw){
+    int mult=pn_margin_step_mult(mult_raw);
+    char lbl[32];snprintf(lbl,sizeof lbl,"步进 %d px",base*mult);
+    pn_status_t s=pn_font_size(font,24);
+    if(s==PN_OK)s=pn_w_text_ex(font,frame,lbl,32,y+38,240,PN_ALIGN_LEFT,mult>1?PN_UI_INK:PN_UI_MUTED,mult>1);
+    static const char *const ml[3]={"×1","×5","×10"};
+    static const int mv[3]={1,5,10};
+    pn_w_round_stroke(frame,292,y,360,58,12,1.5f,PN_UI_INK);
+    if(s==PN_OK)s=pn_font_size(font,24);
+    for(int i=0;i<3 && s==PN_OK;i++){
+        int cx=292+i*120;bool sel=(mult==mv[i]);
+        if(sel)pn_w_round_fill(frame,cx+3,y+3,114,52,9,PN_UI_INK);
+        s=pn_w_text_ex(font,frame,ml[i],cx+4,y+38,112,PN_ALIGN_CENTER,sel?PN_UI_PAPER:PN_UI_INK,sel);
+        if(i<2 && !sel && mult!=mv[i+1])pn_frame_rect(frame,cx+120,y+12,1,34,11);
+    }
+    return s;
+}
+uint8_t pn_margin_step_select(uint8_t current,unsigned choice){
+    static const uint8_t scales[]={1,5,10};
+    uint8_t next=scales[choice];
+    return current==next?1:next;
+}
 void pn_typeset_preview_guide(pn_frame_t *frame,unsigned style,unsigned shade,int x0,int width,int y,int thickness,uint8_t custom_dash,uint8_t custom_gap,int font_pixels,bool follow){
     if(!frame || !frame->pixels || style<1u || style>3u || width<=0 || y<0 || y>=frame->height)return;
     int h=thickness<1?1:(thickness>3?3:thickness);

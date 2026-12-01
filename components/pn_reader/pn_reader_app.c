@@ -297,22 +297,35 @@ static pn_status_t paint_text(app_t *a,pn_frame_t *frame,const pn_page_glyph_t *
                 !i || !glyphs[i-1].heading || glyphs[i-1].source.codepoint==10;
             if(g->chapter_mark>=2){
                 const pn_press_geometry_t *plate=pn_press_geometry(a->style.chapter_style);
-                pn_chapter_insets_t opening=plate?pn_press_opening(plate,viewport.width,ascent,height,g->heading!=PN_TXT_PLATE_BELOW):
+                pn_press_geometry_t broad=pn_chapter_wide_plate(a->style.chapter_style);
+                if(g->heading==PN_TXT_WIDE_HEADING)plate=&broad;
+                pn_chapter_insets_t opening=plate?pn_press_opening(plate,viewport.width,ascent,height):
                     pn_chapter_insets(a->style.chapter_style,viewport.width);
                 ascent+=opening.top;height+=opening.top+(plate?opening.bottom:0);
             }
-            pn_chapter_span_t title={0};
-            if(head && g->heading!=PN_TXT_PLATE_BELOW && pn_chapter_uses_title_span(a->style.chapter_style)){
-                for(size_t j=i;j<total && glyphs[j].baseline==g->baseline;j++){
-                    const pn_page_glyph_t *item=&glyphs[j];
-                    if(item->source.codepoint>32 && item->source.codepoint!=0x3000 && !pn_chapter_hidden(item->chapter_mark)){
-                        if(!title.right)title.left=item->x_64/64;
-                        title.right=(item->x_64+item->advance_64+63)/64;
-                    }
+            pn_chapter_span_t title={.wide=g->heading==PN_TXT_WIDE_HEADING,.first_baseline=ascent,.first_pixels=hpx};
+            char label[PN_CHAPTER_LABEL_BYTES];
+            if(head && pn_chapter_uses_source_label(a->style.chapter_style) && pn_chapter_hidden(glyphs[i].chapter_mark)){
+                uint32_t prefix[PN_CHAPTER_PREFIX_LIMIT];size_t count=0;
+                for(size_t j=i;j<total && count<PN_CHAPTER_PREFIX_LIMIT;j++){
+                    if(j!=i && glyphs[j].chapter_mark!=PN_CHAPTER_PREFIX)break;
+                    prefix[count++]=glyphs[j].source.codepoint;
                 }
+                pn_chapter_label(prefix,count,label);title.label=label;
             }
-            s=pn_chapter_draw(&a->ui,&viewport,a->style.chapter_style,0,g->baseline-ascent,viewport.width,height,title,
-                head,g->chapter_mark,g->heading==PN_TXT_PLATE_BELOW);
+            if(head && pn_press_geometry(a->style.chapter_style)){
+                int last=g->baseline;
+                for(size_t j=i;j<total && glyphs[j].heading;j++){
+                    const pn_page_glyph_t *item=&glyphs[j];
+                    if(j!=i && item->chapter_mark>=2)break;
+                    if(item->source.codepoint==10)break;
+                    last=item->baseline;
+                    if(item->source.codepoint>32 && item->source.codepoint!=0x3000 && !pn_chapter_hidden(item->chapter_mark))
+                        pn_chapter_span_add(&title,item->x_64,item->advance_64);
+                }
+                height+=last-g->baseline;
+            }
+            s=pn_chapter_draw(&a->ui,&viewport,a->style.chapter_style,0,g->baseline-ascent,viewport.width,height,title,head,g->chapter_mark);
             if(s!=PN_OK)break;
         }
         if(g->source.codepoint==10 || g->source.codepoint==9 || pn_chapter_hidden(g->chapter_mark))continue;
@@ -345,10 +358,7 @@ static pn_status_t paint_text(app_t *a,pn_frame_t *frame,const pn_page_glyph_t *
         if(want_px!=cur_px){s=ensure_size(a,want_px);if(s!=PN_OK)break;cur_px=want_px;}
         if(want_w!=cur_w){s=pn_font_weight(body(a),want_w);if(s!=PN_OK)break;cur_w=want_w;}
         uint8_t ink=0;int reverse=0;
-        if(g->heading && pn_chapter_reverse_width(a->style.chapter_style,viewport.width)>0){
-            size_t row=i;while(row && glyphs[row-1].baseline==g->baseline)row--;
-            if(glyphs[row].chapter_mark>=2 && glyphs[row].heading!=PN_TXT_PLATE_BELOW)reverse=pn_chapter_reverse_width(a->style.chapter_style,viewport.width);
-        }
+        if(g->heading)reverse=pn_chapter_reverse_width(a->style.chapter_style,viewport.width);
         if(reverse==viewport.width){ink=15;reverse=0;}
         s=pn_style_fonts_draw(&a->special_fonts,g->heading?0:g->quote?1:2,chain(a),face,&viewport,g->source.codepoint,g->x_64,g->baseline,italic,prepared,ink,reverse);
         if(s==PN_EMPTY){int x=g->x_64/64,y=g->baseline-want_px,size=want_px-4;pn_frame_rect(&viewport,x,y,size,1,ink);pn_frame_rect(&viewport,x,y+size,size,1,ink);pn_frame_rect(&viewport,x,y,1,size,ink);pn_frame_rect(&viewport,x+size,y,1,size,ink);(*missing)++;s=PN_OK;}

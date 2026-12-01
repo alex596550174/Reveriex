@@ -21,11 +21,14 @@
 #define PN_SBAR_UI_FONT_DEC 22 ///< 字号减 1px / Decrease font size by 1 px
 #define PN_SBAR_UI_FONT_INC 23 ///< 字号加 1px / Increase font size by 1 px
 #define PN_SBAR_UI_PROG_BASE 24 ///< 24..26：进度条（全书/本章/关闭）/ 24..26: progress bar (book/chapter/off)
-#define PN_SBAR_UI_MARGIN_DEC 27 ///< 距离屏幕间距减 2px / Decrease edge margin by 2 px
-#define PN_SBAR_UI_MARGIN_INC 28 ///< 距离屏幕间距加 2px / Increase edge margin by 2 px
+#define PN_SBAR_UI_MARGIN_DEC 27 ///< 距离屏幕间距减一个步长 / Decrease edge spacing by one step
+#define PN_SBAR_UI_MARGIN_INC 28 ///< 距离屏幕间距加一个步长 / Increase edge spacing by one step
 #define PN_SBAR_UI_RESET 29 ///< 恢复默认经典双栏 / Restore default classic dual bars
 #define PN_SBAR_UI_MODAL_CLOSE 30 ///< 关闭插槽内容选择弹窗 / Dismiss slot content picker modal
 #define PN_SBAR_UI_USE_GLOBAL 31 ///< 清除本书独立状态栏并恢复跟随全局设置 / Clear per-book status bar override and follow global
+
+#define PN_SBAR_UI_STEP_BASE 32 ///< 32..34：间距步进 ×1 / ×5 / ×10 / Edge spacing multipliers
+#define PN_SBAR_UI_LAST (PN_SBAR_UI_STEP_BASE+2) ///< 最后一个有效动作 / Last valid editor action
 
 /// 状态栏设置页作用域 / Scope mode for the shared visual status-bar settings UI
 typedef enum {
@@ -50,7 +53,7 @@ int pn_status_bar_ui_picker_hit(unsigned count,int x,int y,int base_cmd,int clos
 /// 绘制可视化状态栏设置全页（纯绘制，不写存储或改全局状态）。
 /// Render the full visual status bar settings screen (pure drawing, no storage or global side effects).
 pn_status_t pn_status_bar_ui_render(pn_font_t *font,pn_frame_t *frame,const pn_status_bar_prefs_t *sb,
-    int pick_slot,pn_sbar_ui_scope_t scope,const char *back_label,const char *notice);
+    int pick_slot,uint8_t step_mult,pn_sbar_ui_scope_t scope,const char *back_label,const char *notice);
 
 /// 可视化状态栏设置页坐标命中，返回 PN_SBAR_UI_* 或 -1。
 /// Hit-test the visual status bar settings screen, returning PN_SBAR_UI_* or -1.
@@ -58,4 +61,4 @@ int pn_status_bar_ui_hit(const pn_status_bar_prefs_t *sb,int pick_slot,pn_sbar_u
 
 /// 纯状态更新：将 PN_SBAR_UI_* 动作应用到配置草稿与弹窗槽位；若需持久化则 *changed=true。
 /// Pure state transition applying a PN_SBAR_UI_* action to prefs and pick_slot; sets *changed=true when persistence is needed.
-bool pn_status_bar_ui_apply(pn_status_bar_prefs_t *prefs,int *pick_slot,int action,bool *changed);
+bool pn_status_bar_ui_apply(pn_status_bar_prefs_t *prefs,int *pick_slot,uint8_t *step_mult,int action,bool *changed);

@@ -67,7 +67,7 @@ pn_status_t pn_epub_snapshot_read(pn_epub_t *epub,pn_pool_t *pool,pn_zip_t *zip,
         pn_format_string(io,id,sizeof id,false);
         pn_format_string(io,path,sizeof path,false);
         s=io->status;
-        if(s==PN_OK && (v[0]>=pn_zip_count(zip) || v[2] || v[3]>PN_EPUB_FONT || v[4]>1 || v[5]>1 || !id_valid(id) || !*path || (i && strcmp(b->items[i-1]->id,id)>=0)))s=PN_CORRUPT;
+        if(s==PN_OK && (v[0]>=pn_zip_count(zip) || v[2] || v[3]>PN_EPUB_SVG || v[4]>1 || v[5]>1 || !id_valid(id) || !*path || (i && strcmp(b->items[i-1]->id,id)>=0)))s=PN_CORRUPT;
         if(s!=PN_OK)break;
         size_t a=strlen(id)+1,n=strlen(path)+1;
         item_t *item=pn_alloc_tagged(pool,PN_MEM_DOCUMENT,sizeof *item+a+n);
@@ -89,7 +89,7 @@ pn_status_t pn_epub_snapshot_read(pn_epub_t *epub,pn_pool_t *pool,pn_zip_t *zip,
         uint32_t v[2]={0};
         for(unsigned j=0;j<2;j++)pn_format_u32(io,&v[j],false);
         s=io->status;
-        if(s==PN_OK && (v[0]>=items || v[1]>1 || b->items[v[0]]->media!=PN_EPUB_XHTML))s=PN_CORRUPT;
+        if(s==PN_OK && (v[0]>=items || v[1]>1 || !pn_epub_content_media(b->items[v[0]]->media)))s=PN_CORRUPT;
         if(s==PN_OK){b->spine[b->info.spine_count++]=(spine_t){.item=b->items[v[0]],.linear=v[1]!=0};
         linear+=v[1];
         }

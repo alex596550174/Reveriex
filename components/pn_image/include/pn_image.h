@@ -9,6 +9,7 @@
 #include "pn_jpeg.h"
 typedef enum {
     PN_IMAGE_PNG=1, ///< PNG图片 / PNG image
+    PN_IMAGE_SVG=3, ///< 独立 SVG 正文图 / Standalone SVG content graphic
     PN_IMAGE_JPEG=2 ///< JPEG图片 / JPEG image
 } pn_image_kind_t;
 typedef struct {

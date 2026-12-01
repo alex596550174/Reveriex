@@ -55,6 +55,19 @@ with tempfile.TemporaryDirectory() as folder:
     epub3 = package.replace('version="2.0"', 'version="3.0"').replace('id="one" href=', 'id="one" properties="nav" href=').replace('<o:meta name="cover" content="cover"/>', '<o:meta property="rendition:layout">pre-paginated</o:meta>').replace('id="cover" href=', 'id="cover" properties="cover-image" href=')
     write(opf=epub3);data=json.loads(run().stdout)
     assert data["version"]==3 and data["nav_path"]=="OPS/Text/a.xhtml" and data["fixed_layout"] and data["cover_declared"]
+    # 仅允许清单中的字体混淆；正文或未知算法仍拒绝。/ Only manifest font obfuscation is allowed; reject protected prose and unknown algorithms.
+    font_opf = epub3.replace('</o:manifest>', '<o:item id="letter" href="Assets/letter.ttf" media-type="font/ttf"/></o:manifest>')
+    enc = ('<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:e="http://www.w3.org/2001/04/xmlenc#">'
+           '<e:EncryptedData><e:EncryptionMethod Algorithm="http://www.idpf.org/2008/embedding"/><e:CipherData>'
+           '<e:CipherReference URI="OPS/Assets/letter.ttf"/></e:CipherData></e:EncryptedData></encryption>')
+    def protected(description, success):
+        write(opf=font_opf, extra={"OPS/Assets/letter.ttf": b"fixture", "META-INF/encryption.xml": description})
+        run(success)
+    protected(enc, True)
+    protected(enc.replace("OPS/Assets/letter.ttf", "OPS/Text/a.xhtml"), False)
+    protected(enc.replace("OPS/Assets/letter.ttf", "OPS/Assets/unknown.ttf"), False)
+    protected(enc.replace("http://www.idpf.org/2008/embedding", "urn:example:other"), False)
+    protected(enc.replace("</encryption>", "<e:EncryptedData/></encryption>"), False)
     per_item = package.replace('idref="two" linear="no"', 'idref="two" linear="no" properties="rendition:layout-pre-paginated"')
     write(opf=per_item);assert json.loads(run().stdout)["fixed_layout"]
     items = ''.join(f'<o:item id="c{i}" href="Text/c{i}.xhtml" media-type="application/xhtml+xml"/>' for i in range(1000))

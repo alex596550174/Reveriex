@@ -37,6 +37,7 @@ typedef struct {pn_pool_t *pool;pn_media_t *state;char dir[PN_JOURNAL_PATH_MAX];
     bool auto_lock_known; ///< 自动锁屏偏好可读才允许修改 / Permit changes only when the auto-lock preference is readable
     bool status_bar_known; ///< 状态栏偏好可读才允许修改 / Permit changes only when status-bar prefs are readable
     bool gestures_known; ///< 手势与交互偏好可读才允许修改 / Permit changes only when gesture prefs are readable
+    uint8_t sbar_step_mult; ///< 本次状态栏编辑的间距倍率 / Edge step multiplier for this editing session
     int sbar_pick_slot; ///< 状态栏正在编辑的插槽 0..4，-1表示无弹窗 / Active status-bar slot modal (0..4) or -1
     int gesture_pick_slot; ///< 屏幕手势正在编辑的方位 0..8，-1表示无弹窗 / Active gesture slot modal (0..8) or -1
     int status_bar_return_screen; ///< 状态栏页返回目标（SCREEN_REFRESH 或 SCREEN_GLOBAL_STYLE）/ Return screen for Status Bar sub-page
@@ -442,24 +443,6 @@ static pn_status_t draw_global_margin_cell(pn_font_t *font,pn_frame_t *f,const c
     if(s==PN_OK)s=pn_w_text_ex(font,f,val,x+104,y+78,92,PN_ALIGN_CENTER,PN_UI_INK,true);
     return s;
 }
-static int gmargin_step_mult_of(uint8_t m){return (m==5u || m==10u)?(int)m:1;}
-static pn_status_t draw_global_margin_step_bar(pn_font_t *font,pn_frame_t *f,int y,uint8_t mult_raw){
-    int mult=gmargin_step_mult_of(mult_raw);
-    char lbl[32];snprintf(lbl,sizeof lbl,"步进 %d px",4*mult);
-    pn_status_t s=pn_font_size(font,24);
-    if(s==PN_OK)s=pn_w_text_ex(font,f,lbl,32,y+38,240,PN_ALIGN_LEFT,mult>1?PN_UI_INK:5,mult>1);
-    static const char *const ml[3]={"×1","×5","×10"};
-    static const int mv[3]={1,5,10};
-    pn_w_round_stroke(f,292,y,360,58,12,1.5f,PN_UI_INK);
-    if(s==PN_OK)s=pn_font_size(font,24);
-    for(int i=0;i<3 && s==PN_OK;i++){
-        int cx=292+i*120;bool sel=(mult==mv[i]);
-        if(sel)pn_w_round_fill(f,cx+3,y+3,114,52,9,PN_UI_INK);
-        s=pn_w_text_ex(font,f,ml[i],cx+4,y+38,112,PN_ALIGN_CENTER,sel?PN_UI_PAPER:PN_UI_INK,sel);
-        if(i<2 && !sel && mult!=mv[i+1])pn_frame_rect(f,cx+120,y+12,1,34,11);
-    }
-    return s;
-}
 static pn_status_t draw_global_margins(su_t *u){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;const pn_style_t *st=&u->global_style;
     pn_status_t s=pn_w_header(font,f,"< 返回","全局边距与栏位",NULL);
@@ -486,7 +469,7 @@ static pn_status_t draw_global_margins(su_t *u){
     if(s==PN_OK)s=draw_global_margin_cell(font,f,"背景下",st->bg_margin_bottom,352,732);
     if(s==PN_OK)s=draw_global_margin_cell(font,f,"背景左",st->bg_margin_left,32,850);
     if(s==PN_OK)s=draw_global_margin_cell(font,f,"背景右",st->bg_margin_right,352,850);
-    if(s==PN_OK)s=draw_global_margin_step_bar(font,f,992,u->margin_step_mult);
+    if(s==PN_OK)s=pn_margin_step_bar(font,f,992,4,u->margin_step_mult);
     if(s==PN_OK){s=pn_font_size(font,28);if(s==PN_OK)s=pn_w_button(font,f,"整页预览",32,1086,620,80,PN_W_SELECTED);}
     if(s==PN_OK && *u->message)s=note(u,u->message,1194);
     return s;
@@ -1047,7 +1030,7 @@ static pn_status_t draw_home_banner(pn_settings_ui_t *ui,su_t *u){
     return s;
 }
 // 将全局设置的命令映射到共用状态栏控件。/ Map global settings commands to the shared status bar controls.
-static const int sbar_commands[PN_SBAR_UI_MODAL_CLOSE+1]={
+static const int sbar_commands[PN_SBAR_UI_LAST+1]={
     [PN_SBAR_UI_BACK]=PN_SETUI_BACK,
     [PN_SBAR_UI_SLOT_BASE]=PN_SETUI_SBAR_SLOT,PN_SETUI_SBAR_SLOT+1,PN_SETUI_SBAR_SLOT+2,PN_SETUI_SBAR_SLOT+3,PN_SETUI_SBAR_SLOT+4,
     [PN_SBAR_UI_BSLOT_BASE]=PN_SETUI_SBAR_BSLOT,PN_SETUI_SBAR_BSLOT+1,PN_SETUI_SBAR_BSLOT+2,PN_SETUI_SBAR_BSLOT+3,PN_SETUI_SBAR_BSLOT+4,
@@ -1063,7 +1046,9 @@ static const int sbar_commands[PN_SBAR_UI_MODAL_CLOSE+1]={
     [PN_SBAR_UI_MARGIN_DEC]=PN_SETUI_SBAR_MARGIN_DEC,
     [PN_SBAR_UI_MARGIN_INC]=PN_SETUI_SBAR_MARGIN_INC,
     [PN_SBAR_UI_RESET]=PN_SETUI_SBAR_RESET,
-    [PN_SBAR_UI_MODAL_CLOSE]=PN_SETUI_SBAR_MODAL_CLOSE
+    [PN_SBAR_UI_MODAL_CLOSE]=PN_SETUI_SBAR_MODAL_CLOSE,
+    [PN_SBAR_UI_USE_GLOBAL]=-1,
+    [PN_SBAR_UI_STEP_BASE]=PN_SETUI_SBAR_STEP,PN_SETUI_SBAR_STEP+1,PN_SETUI_SBAR_STEP+2
 };
 
 #include "pn_settings_visual.inc"
@@ -1574,16 +1559,16 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         }
         ui->active=false;return PN_OK;
     }
-    if(command==PN_SETUI_STATUS_BAR){u->status_bar_return_screen=(u->screen==SCREEN_GLOBAL_STYLE)?SCREEN_GLOBAL_STYLE:SCREEN_MAIN;u->sbar_pick_slot=-1;u->screen=SCREEN_STATUS_BAR;return show(ui,present,ctx);}
+    if(command==PN_SETUI_STATUS_BAR){u->status_bar_return_screen=(u->screen==SCREEN_GLOBAL_STYLE)?SCREEN_GLOBAL_STYLE:SCREEN_MAIN;u->sbar_pick_slot=-1;u->sbar_step_mult=1;u->screen=SCREEN_STATUS_BAR;return show(ui,present,ctx);}
     if(command==PN_SETUI_GESTURES){u->gesture_pick_slot=-1;u->screen=SCREEN_GESTURES;return show(ui,present,ctx);}
     if(command==PN_SETUI_TAP_ZONES){u->screen=SCREEN_TAP_ZONES;return show(ui,present,ctx);}
     if(command==PN_SETUI_KEY_HIGHLIGHT){u->screen=SCREEN_KEY_HIGHLIGHT;return show(ui,present,ctx);}
     if(u->screen==SCREEN_STATUS_BAR){
         int action=PN_SBAR_UI_SLOT_BASE;
-        while(action<=PN_SBAR_UI_MODAL_CLOSE && sbar_commands[action]!=command)action++;
+        while(action<=PN_SBAR_UI_LAST && sbar_commands[action]!=command)action++;
         pn_status_bar_prefs_t next=ui->status_bar;
         bool changed=false;
-        if(action>PN_SBAR_UI_MODAL_CLOSE || !pn_status_bar_ui_apply(&next,&u->sbar_pick_slot,action,&changed))return PN_EMPTY;
+        if(action>PN_SBAR_UI_LAST || !pn_status_bar_ui_apply(&next,&u->sbar_pick_slot,&u->sbar_step_mult,action,&changed))return PN_EMPTY;
         if(changed)status=commit_status_bar(ui,u,&next);
         pn_status_t shown=show(ui,present,ctx);
         return status==PN_OK?shown:status;
@@ -1777,10 +1762,7 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
     }
     if(u->screen==SCREEN_GLOBAL_MARGINS){
         if(command>=PN_SETUI_GSTYLE_MSTEP && command<PN_SETUI_GSTYLE_MSTEP+3){
-            static const uint8_t mults[3]={1u,5u,10u};
-            uint8_t want=mults[command-PN_SETUI_GSTYLE_MSTEP];
-            // 再次点击当前已选倍率（×5/×10）可一键切回 ×1。/ Tapping an already-active x5/x10 multiplier toggles cleanly back to x1.
-            u->margin_step_mult=(want>1u && gmargin_step_mult_of(u->margin_step_mult)==(int)want)?1u:want;
+            u->margin_step_mult=pn_margin_step_select(u->margin_step_mult,(unsigned)(command-PN_SETUI_GSTYLE_MSTEP));
             return show(ui,present,ctx);
         }
         pn_style_t next=u->global_style;bool handled=true;
@@ -1789,8 +1771,8 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
             next.bg_margin_top=0;next.bg_margin_bottom=0;next.bg_margin_left=0;next.bg_margin_right=0;
         }else if(command>=PN_SETUI_GSTYLE_MADJ && command<PN_SETUI_GSTYLE_MADJ+16){
             unsigned item=(unsigned)(command-PN_SETUI_GSTYLE_MADJ)/2;bool up=((command-PN_SETUI_GSTYLE_MADJ)&1)!=0;
-            int step=4*gmargin_step_mult_of(u->margin_step_mult),delta=up?step:-step;
-            int cur=0,hi=(item==0 || item==1 || item==4 || item==5)?200:160;
+            int step=4*pn_margin_step_mult(u->margin_step_mult),delta=up?step:-step;
+            int cur=0,hi=(item==0 || item==1 || item==4 || item==5)?PN_STYLE_VERTICAL_MARGIN_MAX:160;
             switch(item){
                 case 0:cur=pn_style_margin_top(&next);break;
                 case 1:cur=pn_style_margin_bottom(&next);break;

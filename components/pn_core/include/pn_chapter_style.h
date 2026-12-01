@@ -38,7 +38,7 @@ static inline const pn_press_geometry_t *pn_press_geometry(unsigned design){
         [PN_CHAPTER_SEAL]     ={226,235,934,65,151,358,66,64,85,73},
         [PN_CHAPTER_DRYBRUSH]      ={252,125,765,68,150,375,117,1,190,43},
         [PN_CHAPTER_RIDGE]    ={233,26,605,73,154,385,25,12,151,42},
-        [PN_CHAPTER_TIDE]     ={240,250,950,68,149,372,35,54,152,44},
+        [PN_CHAPTER_TIDE]     ={240,250,950,75,156,372,250,8,220,41},
         [PN_CHAPTER_ENGRAVED_WAVE]     ={277,119,762,73,154,377,112,3,190,43},
         [PN_CHAPTER_FISHTAIL] ={244,89,935,103,186,360,402,40,220,41},
         [PN_CHAPTER_RAIN]     ={223,43,594,78,164,386,40,15,151,42},
@@ -49,38 +49,98 @@ static inline const pn_press_geometry_t *pn_press_geometry(unsigned design){
         [PN_CHAPTER_TYPEBLOCK]={232,390,966,70,152,382,16,17,305,181},
         [PN_CHAPTER_OPEN_FRAME]    ={240,126,845,75,153,360,0,0,0,0},
         [PN_CHAPTER_RISING_SLASH]  ={232,425,971,79,156,362,34,8,267,149},
-        [PN_CHAPTER_RAISED_LABEL]  ={236,287,738,94,168,347,358,0,277,96},
-        [PN_CHAPTER_ARROW_BAND]    ={231,85,706,101,178,336,43,3,137,66},
+        [PN_CHAPTER_RAISED_LABEL]  ={236,196,839,94,168,347,358,0,277,96},
+        [PN_CHAPTER_ARROW_BAND]    ={231,72,853,94,171,306,45,1,330,48},
         [PN_CHAPTER_CROSS_RULE]    ={184,286,919,39,115,360,41,15,185,95},
         [PN_CHAPTER_SPLIT_REGISTER]={176,301,874,45,125,364,30,11,205,132},
         [PN_CHAPTER_ROUND_BADGE]   ={197,234,912,42,124,370,0,0,0,0},
-        [PN_CHAPTER_DIAMOND_TAB]   ={182,215,730,44,121,360,0,0,166,110},
+        [PN_CHAPTER_DIAMOND_TAB]   ={236,215,947,89,168,360,215,10,530,47},
     };
     return design<PN_CHAPTER_STYLE_COUNT && plates[design].height?&plates[design]:0;
+}
+/// 长题侧饰的目标范围和原版取景范围，均在 1024 单位网格中。/ Destination and original artwork crop in master units.
+typedef struct {uint16_t x,y,w,h,sx,sy,sw,sh;} pn_chapter_float_t;
+static inline const pn_chapter_float_t *pn_chapter_float(unsigned design,bool right){
+    static const pn_chapter_float_t art[PN_CHAPTER_STYLE_COUNT][2]={
+        [PN_CHAPTER_SEAL]={{8,12,148,145,38,32,142,139}},
+        [PN_CHAPTER_SPINE]={{5,8,144,162,24,15,142,173}},
+        [PN_CHAPTER_RIDGE]={[1]={705,82,306,45,599,97,399,59}},
+        [PN_CHAPTER_TIDE]={[1]={711,94,297,56,497,105,500,95}},
+        [PN_CHAPTER_RAIN]={[1]={788,75,220,117,712,32,253,135}},
+        [PN_CHAPTER_OFFSET_DISC]={{6,75,175,190,0,7,213,232}},
+        [PN_CHAPTER_DIAGONAL]={[1]={772,8,236,173,714,12,262,194}},
+        [PN_CHAPTER_TYPEBLOCK]={{5,10,231,162,10,6,303,216}},
+        [PN_CHAPTER_FAULT]={{8,9,204,143,8,7,256,180}},
+        [PN_CHAPTER_OPEN_FRAME]={[1]={883,37,124,79,626,64,128,91}},
+        [PN_CHAPTER_RISING_SLASH]={{3,7,235,128,24,4,420,212}},
+        [PN_CHAPTER_RAISED_LABEL]={{45,138,66,5,148,131,33,6},{916,138,62,5,850,131,33,6}},
+        [PN_CHAPTER_ARROW_BAND]={[1]={923,116,72,43,859,113,75,43}},
+        [PN_CHAPTER_CROSS_RULE]={{4,7,194,128,33,11,227,154}},
+        [PN_CHAPTER_SPLIT_REGISTER]={{5,10,191,109,25,7,262,148},{948,67,59,9,813,78,54,10}},
+        [PN_CHAPTER_ROUND_BADGE]={{6,12,140,140,47,13,143,143}},
+        [PN_CHAPTER_DIAMOND_TAB]={{5,86,122,109,34,48,137,127}}
+    };
+    return design<PN_CHAPTER_STYLE_COUNT && art[design][right].w?&art[design][right]:0;
+}
+/// 长题借用整栏，按各款章眉和收尾图案预留上下边距。/ Long titles use the full column between design-specific head and foot ornaments.
+static inline pn_press_geometry_t pn_chapter_wide_plate(unsigned design){
+    pn_press_geometry_t p={.left=12,.right=1012,.title_top=95,.title_bottom=177};
+    int foot=26;
+    switch(design){
+        case PN_CHAPTER_FOLIO:case PN_CHAPTER_SPINE:case PN_CHAPTER_OPEN_FRAME:p.left=35;foot=35;break;
+        case PN_CHAPTER_TICKET:case PN_CHAPTER_RAISED_LABEL:p.left=39;p.right=985;foot=39;break;
+        case PN_CHAPTER_ARROW_BAND:p.left=30;p.right=998;foot=32;break;
+        case PN_CHAPTER_RIBBON:p.left=24;break;
+        case PN_CHAPTER_SEAL:case PN_CHAPTER_DIAGONAL:case PN_CHAPTER_TYPEBLOCK:p.title_top=116;p.title_bottom=198;break;
+        case PN_CHAPTER_RIDGE:case PN_CHAPTER_TIDE:case PN_CHAPTER_RAIN:foot=88;break;
+        case PN_CHAPTER_DRYBRUSH:foot=95;break;
+        case PN_CHAPTER_ENGRAVED_WAVE:foot=192;break;
+        case PN_CHAPTER_OFFSET_DISC:foot=85;break;
+        case PN_CHAPTER_ROUND_BADGE:p.title_top=111;p.title_bottom=193;foot=35;break;
+        default:break;
+    }
+    const pn_chapter_float_t *left=pn_chapter_float(design,false),*right=pn_chapter_float(design,true);
+    if((left || right) && (design==PN_CHAPTER_SEAL || design==PN_CHAPTER_SPINE || design==PN_CHAPTER_DIAGONAL ||
+       design==PN_CHAPTER_TYPEBLOCK || design==PN_CHAPTER_FAULT || design==PN_CHAPTER_OPEN_FRAME ||
+       design==PN_CHAPTER_RISING_SLASH || design==PN_CHAPTER_CROSS_RULE || design==PN_CHAPTER_SPLIT_REGISTER ||
+       design==PN_CHAPTER_ROUND_BADGE)){p.title_top=36;p.title_bottom=118;}
+    if(design==PN_CHAPTER_RIDGE || design==PN_CHAPTER_TIDE || design==PN_CHAPTER_RAIN || design==PN_CHAPTER_OFFSET_DISC)foot=24;
+    // 上框折角和底边圆点分别预留净距。/ Leave clearance below the corner lip and above the footer dots.
+    if(design==PN_CHAPTER_OPEN_FRAME){p.title_top=76;p.title_bottom=158;}
+    if(design==PN_CHAPTER_ROUND_BADGE)foot=45;
+    p.height=p.title_bottom+foot;
+    if(left && p.height<left->y+left->h+6)p.height=left->y+left->h+6;
+    if(right && p.height<right->y+right->h+6)p.height=right->y+right->h+6;
+    return p;
 }
 static inline int pn_press_scale(int coordinate,int width){return (coordinate*width+512)/1024;}
 /// 艺术章首按实际字面留出纸白。/ Reserve an ink-free title bay in each art opener.
 static inline bool pn_chapter_art_plate(unsigned design){
     return design==PN_CHAPTER_DRYBRUSH || design==PN_CHAPTER_ENGRAVED_WAVE || design==PN_CHAPTER_OFFSET_DISC;
 }
-/// 参考版式的题名须容于上下饰线之间，放大字体时改排在章号下。/ A reference title must clear the upper and lower rules; oversized type uses the compact masthead.
-static inline bool pn_chapter_inline(unsigned design,int width,int ascent){
-    if(width<420)return false;
-    const pn_press_geometry_t *p=pn_press_geometry(design);
-    return (design<PN_CHAPTER_OPEN_FRAME && design!=PN_CHAPTER_TICKET && !pn_chapter_art_plate(design)) || !p || ascent<=pn_press_scale(p->title_width/3+6,width);
+/// 数字以横向切口排印的两款章饰。/ Plates with a horizontally split numeral.
+static inline bool pn_chapter_split_numeral(unsigned design){return design==PN_CHAPTER_FAULT || design==PN_CHAPTER_SPLIT_REGISTER;}
+/// 题签使用原文章号，其余款式使用各自的数字字样。/ These captions print the source ordinal verbatim.
+static inline bool pn_chapter_uses_source_label(unsigned design){
+    return pn_chapter_art_plate(design) || design==PN_CHAPTER_ARROW_BAND || design==PN_CHAPTER_DIAMOND_TAB || design==PN_CHAPTER_FISHTAIL ||
+           design==PN_CHAPTER_FOLIO || design==PN_CHAPTER_RIDGE || design==PN_CHAPTER_TIDE || design==PN_CHAPTER_RAIN;
+}
+/// 题名带上方固定，下方随末行移动，跨带的边线连续延长。/ Anchor the top, translate the foot, and extend edges through the title bay.
+static inline int pn_press_y(const pn_press_geometry_t *plate,int width,int y,int extra){
+    int offset=y<=plate->title_top?0:y>=plate->title_bottom?extra:extra*(y-plate->title_top)/(plate->title_bottom-plate->title_top);
+    return pn_press_scale(y,width)+offset;
 }
 /// 反白跨栏的共同墨色边界，半字节帧按像素裁切。/ Shared knockout boundary in the packed frame.
 static inline int pn_chapter_reverse_width(unsigned design,int width){return design==PN_CHAPTER_ARROW_BAND?width:design==PN_CHAPTER_RIBBON?pn_press_scale(403,width):0;}
-/// 长题名改用紧凑的章号行，下一行留给完整题名。/ Give long titles the full measure under a compact number line.
-static inline int pn_press_header_height(int width){return pn_press_scale(86,width)+4;}
 /// 中轴版默认居中，显式对齐优先。/ The axial design centers by default and honors explicit overrides.
 static inline uint8_t pn_chapter_alignment(unsigned design,uint8_t align){return !align && (design==PN_CHAPTER_AXIAL || design==PN_CHAPTER_FISHTAIL || design==PN_CHAPTER_RAISED_LABEL)?2:align;}
 /// 首行题名的光学位置和字身外留白。/ Optical position and leading of the opening title line.
-static inline pn_chapter_insets_t pn_press_opening(const pn_press_geometry_t *plate,int width,int ascent,int line_height,bool beside){
+static inline pn_chapter_insets_t pn_press_opening(const pn_press_geometry_t *plate,int width,int ascent,int line_height){
     int height=pn_press_scale(plate->height,width);
-    if(!beside)return (pn_chapter_insets_t){0,0,pn_press_header_height(width),0,false};
+    int bay=pn_press_scale(plate->title_bottom-plate->title_top,width);
+    if(ascent>bay)height+=ascent-bay;
     int center=pn_press_scale((plate->title_top+plate->title_bottom)/2,width);
-    int top=center-ascent*7/10;if(top<0)top=0;
+    int top=center-(ascent>bay?bay:ascent)*7/10;if(top<0)top=0;
     int bottom=height-top-line_height;if(bottom<0)bottom=0;
     // 扣除汉字左边承和基线以上留白，按字面而非字身对齐。/ Align the ink rather than the em square, allowing for the CJK sidebearing.
     int left=pn_press_scale(plate->left,width)-pn_press_scale(plate->title_bottom-plate->title_top,width)/10;
@@ -94,8 +154,26 @@ static inline pn_chapter_insets_t pn_chapter_insets(unsigned design,int width){
 }
 
 /// 同源分页的当前行可用宽度。/ Resolve the shared gutters of the current heading row.
-static inline pn_chapter_insets_t pn_chapter_row_insets(unsigned design,int width,bool first){
+static inline pn_chapter_insets_t pn_chapter_row_insets(unsigned design,int width,bool wide){
+    if(wide){
+        pn_press_geometry_t plate=pn_chapter_wide_plate(design);
+        return pn_press_opening(&plate,width,0,0);
+    }
     const pn_press_geometry_t *plate=pn_press_geometry(design);
-    if(first && plate)return pn_press_opening(plate,width,0,0,width>=420);
+    if(plate)return pn_press_opening(plate,width,0,0);
     return pn_chapter_insets(design,width);
+}
+
+/// 左图标为全题建立统一起排线，右图案只影响与其同高的行。/ Hang every title row from the same left edge, excluding right-side art only on intersecting rows.
+static inline pn_chapter_insets_t pn_chapter_flow_row(unsigned design,int width,int top,int height){
+    pn_chapter_insets_t row=pn_chapter_row_insets(design,width,true);
+    for(unsigned side=0;side<2;side++){
+        const pn_chapter_float_t *f=pn_chapter_float(design,side!=0);
+        if(!f)continue;
+        if(side && (top+height<=pn_press_scale(f->y,width)-2 || top>=pn_press_scale(f->y+f->h,width)+2))continue;
+        int gutter=pn_press_scale((side?1024-f->x:f->x+f->w)+12,width);
+        if(side){if(row.right<gutter)row.right=gutter;}
+        else if(row.left<gutter)row.left=gutter;
+    }
+    return row;
 }

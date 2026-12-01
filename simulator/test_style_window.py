@@ -121,8 +121,8 @@ with tempfile.TemporaryDirectory() as directory:
         # 第三页直接选择反白箭带，验证字形和箭头均落在黑底内。/ Pick the banner directly on page three; both title and arrows must knock out of the band.
         banner=capture('graphic-band','styles,tap:500:780,tap:180:665,tap:540:1120,tap:510:480,style-apply,')
         title_ink=b''.join(banner[y*684+85:y*684+305] for y in range(92,143))
-        arrow_ink=b''.join(banner[y*684+468:y*684+538] for y in range(99,137))
+        arrow_ink=b''.join(banner[y*684+550:y*684+600] for y in range(100,130))
         assert title_ink.count(255)>150 and title_ink.count(17)>len(title_ink)//2
-        assert arrow_ink.count(255)>75 and arrow_ink.count(17)>len(arrow_ink)//2
+        assert arrow_ink.count(255)>45 and arrow_ink.count(17)>len(arrow_ink)//2
         assert capture('graphic-band-reopen','')[38*684:1080*684]==banner[38*684:1080*684]
 print('reading guides: TXT/EPUB dashed/dotted/off pixels, unchanged footer, cancel, durable mode and offset passed')

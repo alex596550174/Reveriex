@@ -77,9 +77,12 @@ static pn_status_t pn_page_index_key_impl(const pn_book_id_t *book,const pn_styl
     put(bytes+192,(uint32_t)pn_style_body_top(style),4);put(bytes+196,(uint32_t)pn_style_body_height(style),4);
     put(bytes+200,1u|((uint32_t)(uint16_t)style->margin_right_delta<<16),4);
     uint32_t chapter_key=((uint32_t)style->chapter_scale_percent<<8)|((uint32_t)style->chapter_align<<16)|((uint32_t)style->chapter_gap<<20)|((uint32_t)style->chapter_bold<<24);
+    if(pn_style_has_chapter_body(style))bytes[37]=(style->chapter_style==PN_CHAPTER_OPEN_FRAME || style->chapter_style==PN_CHAPTER_ROUND_BADGE)?3:2;
     if(style->chapter_style>PN_CHAPTER_RAIL){
         // 样式编号独占一字节，避免新版高位与原版布局键相撞。/ A dedicated byte distinguishes the full design ID from legacy layout keys.
+        if(pn_chapter_split_numeral(style->chapter_style))bytes[37]=4;
         bytes[39]=style->chapter_style;chapter_key|=8u;
+        if(pn_chapter_uses_source_label(style->chapter_style))chapter_key|=16u;
         // 八款图形章首收紧了行高，旧页图和分页锚点需重新生成。/ Rebuild page images and anchors for the tighter graphic openers.
         chapter_key|=style->chapter_style>=PN_CHAPTER_OPEN_FRAME?128u:64u;
         // 分别更新艺术章首和其余已调整款式的缓存身份。/ Distinguish the art plates and the other revised openers from their earlier caches.

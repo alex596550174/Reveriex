@@ -13,6 +13,9 @@
 #include "pn_input_prefs.h"
 #include <stddef.h>
 #include <string.h>
+
+#define PN_STYLE_VERTICAL_MARGIN_MAX 400 ///< 正文和背景上下边距上限 / Maximum vertical text and paper margins
+#define PN_STYLE_MIN_BODY_HEIGHT 200 ///< 阅读区最小高度 / Minimum reading viewport height
 typedef struct {
     uint16_t pixels; ///< 正文28..72px / Body 28..72 px
     uint16_t line_percent; ///< 行距100..220百分比 / Line spacing 100..220 percent
@@ -31,11 +34,11 @@ typedef struct {
     pn_book_id_t background_identity; ///< 外部背景完整源摘要，内置时全零 / Full external-source digest, all zero for built-ins
     uint16_t hide_images; ///< 0默认显示书内图片，1仅保留占位，不解码图片 / Zero shows book images by default; one keeps placeholders without image decoding
     uint16_t hide_bars; ///< 0默认显示上下栏，1隐藏状态栏与页脚 / Zero shows top/bottom bars by default; one hides status bar and footer
-    uint16_t margin_top; ///< 正文上边距0..200偶数像素 / Even body top margin 0..200 px
-    uint16_t margin_bottom; ///< 正文下边距0..200偶数像素 / Even body bottom margin 0..200 px
+    uint16_t margin_top; ///< 正文上边距0..400偶数像素 / Even body top margin 0..400 px
+    uint16_t margin_bottom; ///< 正文下边距0..400偶数像素 / Even body bottom margin 0..400 px
     int16_t margin_right_delta; ///< 正文右边距相对左边距偏移（偶数，0表示与左边距相同）/ Even right-margin delta relative to left margin (zero means symmetric)
-    uint16_t bg_margin_top; ///< 阅读背景上边距0..200偶数像素 / Even reading-background top margin 0..200 px
-    uint16_t bg_margin_bottom; ///< 阅读背景下边距0..200偶数像素 / Even reading-background bottom margin 0..200 px
+    uint16_t bg_margin_top; ///< 阅读背景上边距0..400偶数像素 / Even reading-background top margin 0..400 px
+    uint16_t bg_margin_bottom; ///< 阅读背景下边距0..400偶数像素 / Even reading-background bottom margin 0..400 px
     uint16_t bg_margin_left; ///< 阅读背景左边距0..160偶数像素 / Even reading-background left margin 0..160 px
     uint16_t bg_margin_right; ///< 阅读背景右边距0..160偶数像素 / Even reading-background right margin 0..160 px
     uint8_t reading_line_thickness_extra; ///< 阅读线额外粗细0..2（有效粗细1..3px）/ Extra guide thickness 0..2 (effective 1..3 px)
@@ -91,8 +94,17 @@ static inline int pn_style_margin_bottom(const pn_style_t *s){return s?(int)s->m
 static inline void pn_style_set_margin_left(pn_style_t *s,int left){if(!s)return;int right=pn_style_margin_right(s);s->margin=(uint16_t)left;s->margin_right_delta=(int16_t)(right-left);}
 static inline void pn_style_set_margin_right(pn_style_t *s,int right){if(!s)return;s->margin_right_delta=(int16_t)(right-(int)s->margin);}
 static inline void pn_style_set_margins_lr(pn_style_t *s,int lr){if(!s)return;s->margin=(uint16_t)lr;s->margin_right_delta=0;}
-static inline int pn_style_body_top(const pn_style_t *s){int top_bar=0,bot_bar=0;pn_status_bar_insets(s && s->hide_bars,&top_bar,&bot_bar);return top_bar+pn_style_margin_top(s);}
-static inline int pn_style_body_height(const pn_style_t *s){int top_bar=0,bot_bar=0;pn_status_bar_insets(s && s->hide_bars,&top_bar,&bot_bar);return (1216-bot_bar)-pn_style_margin_bottom(s)-(top_bar+pn_style_margin_top(s));}
+/// 返回结合生效状态栏后的正文起点与高度。/ Resolve the body origin and height with the effective status bar.
+static inline void pn_style_body_vertical(const pn_style_t *s,int *top,int *height){
+    int header,footer;pn_status_bar_insets(s && s->hide_bars,&header,&footer);
+    int first=pn_style_margin_top(s),sum=first+pn_style_margin_bottom(s);
+    int available=1216-header-footer,limit=available-PN_STYLE_MIN_BODY_HEIGHT;
+    // 栏距和正文边距可分别设置，组合过大时按比例缩小实际留白。/ Independently saved margins share the remaining space proportionally on crowded pages.
+    if(sum>limit){first=first*limit/sum;sum=limit;}
+    *top=header+first;*height=available-sum;
+}
+static inline int pn_style_body_top(const pn_style_t *s){int top,height;pn_style_body_vertical(s,&top,&height);return top;}
+static inline int pn_style_body_height(const pn_style_t *s){int top,height;pn_style_body_vertical(s,&top,&height);return height;}
 static inline int pn_style_body_width(const pn_style_t *s){return 684-pn_style_margin_left(s)-pn_style_margin_right(s);}
 static inline bool pn_style_has_bg_margins(const pn_style_t *s){return s && (s->bg_margin_top || s->bg_margin_bottom || s->bg_margin_left || s->bg_margin_right);}
 static inline bool pn_style_has_extended_layout(const pn_style_t *s){return s && (s->hide_bars || s->margin_top || s->margin_bottom || s->margin_right_delta || s->margin<16 || s->margin>80 || pn_style_has_bg_margins(s));}

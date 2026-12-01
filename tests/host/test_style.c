@@ -78,11 +78,16 @@ int main(void){char root[]="/tmp/pn-style-XXXXXX";assert(mkdtemp(root));char a[3
      ext.background=PN_READING_BACKGROUND_EXTERNAL;strcpy(ext.background_name,"margin-bg.png");ext.background_identity.sha256[0]=77;
      assert(pn_style_save(&io,&book,&ext)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&ext,&loaded,sizeof ext));
      pn_record_t v12;assert(pn_journal_load(&io,&v12)==PN_OK && v12.size==256 && v12.payload[4]==12);
+     // 超过一字节的四个上/下边距在内置和外部背景中都能往返。/ All four vertical fields round-trip beyond one byte with either paper format.
+     ext.margin_top=400;ext.margin_bottom=258;ext.bg_margin_top=256;ext.bg_margin_bottom=398;
+     assert(pn_style_save(&io,&book,&ext)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&ext,&loaded,sizeof ext));
+     pn_style_t large=pn_style_default(44);large.margin_top=202;large.margin_bottom=400;large.bg_margin_top=396;large.bg_margin_bottom=2;
+     assert(pn_style_save(&io,&book,&large)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&large,&loaded,sizeof large));
      pn_style_t bad_ext=ext;bad_ext.hide_bars=2;assert(pn_style_validate(&bad_ext)==PN_INVALID);
-     bad_ext=ext;bad_ext.margin_top=202;assert(pn_style_validate(&bad_ext)==PN_INVALID);
+     bad_ext=ext;bad_ext.margin_top=402;assert(pn_style_validate(&bad_ext)==PN_INVALID);
      bad_ext=ext;bad_ext.margin_bottom=15;assert(pn_style_validate(&bad_ext)==PN_INVALID);
      bad_ext=ext;bad_ext.bg_margin_left=162;assert(pn_style_validate(&bad_ext)==PN_INVALID);
-     bad_ext=ext;bad_ext.bg_margin_top=202;assert(pn_style_validate(&bad_ext)==PN_INVALID);
+     bad_ext=ext;bad_ext.bg_margin_top=402;assert(pn_style_validate(&bad_ext)==PN_INVALID);
      pn_style_t plain=pn_style_default(44);assert(!pn_style_has_extended_layout(&plain) && pn_style_save(&io,&book,&plain)==PN_OK);
      pn_record_t fallback;assert(pn_journal_load(&io,&fallback)==PN_OK && fallback.size==64 && fallback.payload[4]==4);}
     // schema 13/14：负字间距、阅读线粗细/跟随、正文章节排版与页脚名称/字号往返与边界校验。
@@ -132,6 +137,8 @@ int main(void){char root[]="/tmp/pn-style-XXXXXX";assert(mkdtemp(root));char a[3
             assert(pn_style_save(&io,&book,&design)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK);
             assert(!memcmp(&loaded,&design,sizeof design) && pn_journal_load(&io,&style_record)==PN_OK);
             assert(style_record.payload[4]==21+variant && !pn_style_same_typesetting(&design,&custom));
+            pn_style_t tall=design;tall.margin_top=400;tall.bg_margin_bottom=258;
+            assert(pn_style_save(&io,&book,&tall)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&tall,&loaded,sizeof tall));
             pn_style_t next=design;
             assert(pn_style_adjust_type(&next,0,true)==PN_OK && next.chapter_style==(id+1)%PN_CHAPTER_STYLE_COUNT);
             assert(pn_style_adjust_type(&next,0,false)==PN_OK && pn_style_same_typesetting(&next,&design));

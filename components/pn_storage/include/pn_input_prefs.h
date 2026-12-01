@@ -75,7 +75,7 @@ typedef enum {
 } pn_sbar_prog_t;
 
 #define PN_SBAR_SLOTS 5u ///< 状态栏单行可配置格子数 / Configurable slots per status bar
-#define PN_SBAR_MARGIN_MAX 200u ///< 状态栏距屏幕边沿最大像素 / Maximum status bar edge spacing in pixels
+#define PN_SBAR_MARGIN_MAX 400u ///< 状态栏距屏幕边沿最大像素 / Maximum status bar edge spacing in pixels
 #define PN_SBAR_FONT_MIN 12u ///< 状态栏最小字号（像素）/ Minimum status bar font size in pixels
 #define PN_SBAR_FONT_MAX 36u ///< 状态栏最大字号（像素）/ Maximum status bar font size in pixels
 #define PN_SBAR_FONT_DEFAULT 22u ///< 状态栏默认字号（像素）/ Default status bar font size in pixels
@@ -87,7 +87,7 @@ typedef struct {
     uint8_t position; ///< pn_sbar_pos_t: 0上方、1下方、2关闭、3双栏 / Top, bottom, off, or dual
     uint8_t font_px; ///< 状态栏字号，单位像素 / Status bar font size in pixels
     uint8_t progress_bar; ///< pn_sbar_prog_t: 0全书、1本章、2关闭 / Book, chapter, or off
-    uint8_t margin_px; ///< 距离屏幕边沿间距 0..200px（偶数，默认8）/ Edge spacing 0..200 even px (default 8)
+    uint16_t margin_px; ///< 距离屏幕边沿间距 0..400px（偶数，默认8）/ Edge spacing 0..400 even px (default 8)
     uint8_t slots[PN_SBAR_SLOTS]; ///< 顶栏（或单栏）5格插槽内容（pn_sbar_slot_t）/ Top (or single) bar 5 slots
     uint8_t bottom_slots[PN_SBAR_SLOTS]; ///< 双栏模式下底栏5格插槽内容（pn_sbar_slot_t）/ Bottom bar 5 slots in dual mode
 } pn_status_bar_prefs_t;

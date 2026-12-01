@@ -6,6 +6,7 @@
  */
 #include "pn_status_bar_ui.h"
 #include "pn_widgets.h"
+#include "pn_typeset_panel.h"
 #include <stdio.h>
 
 #define SBAR_W PN_UI_WIDTH
@@ -108,7 +109,7 @@ static pn_status_t draw_px_stepper(pn_font_t *font,pn_frame_t *f,int y,unsigned 
 }
 
 pn_status_t pn_status_bar_ui_render(pn_font_t *font,pn_frame_t *f,const pn_status_bar_prefs_t *sb,
-    int pick_slot,pn_sbar_ui_scope_t scope,const char *back_label,const char *notice){
+    int pick_slot,uint8_t step_mult,pn_sbar_ui_scope_t scope,const char *back_label,const char *notice){
     if(!font || !font->impl || !f || !f->pixels || !sb)return PN_INVALID;
     uint8_t eff_pos=sb->enabled?sb->position:(uint8_t)PN_SBAR_POS_DUAL;
     pn_status_t s=pn_w_header(font,f,(back_label && *back_label)?back_label:"< 返回","状态栏设置",NULL);
@@ -202,8 +203,10 @@ pn_status_t pn_status_bar_ui_render(pn_font_t *font,pn_frame_t *f,const pn_statu
     if(s==PN_OK){s=pn_font_size(font,28);if(s==PN_OK)s=pn_w_text_ex(font,f,"距离屏幕间距",32,ry+42,260,PN_ALIGN_LEFT,PN_UI_INK,false);}
     if(s==PN_OK)s=draw_px_stepper(font,f,ry,sb->margin_px,0,PN_SBAR_MARGIN_MAX);
 
+    if(s==PN_OK)s=pn_margin_step_bar(font,f,842,2,step_mult);
+
     // 底部：按作用域显示“恢复全局状态栏 / 恢复默认”操作区 / Footer: scope-aware restore-global / reset-defaults action bar.
-    ry=884;
+    ry=920;
     if(scope==PN_SBAR_SCOPE_BOOK_CUSTOM){
         pn_w_round_fill(f,32,ry,344,76,14,PN_UI_INK);
         if(s==PN_OK){s=pn_font_size(font,26);if(s==PN_OK)s=pn_w_text_ex(font,f,"恢复全局状态栏",32,ry+47,344,PN_ALIGN_CENTER,PN_UI_PAPER,true);}
@@ -224,7 +227,7 @@ pn_status_t pn_status_bar_ui_render(pn_font_t *font,pn_frame_t *f,const pn_statu
     }
     if(s==PN_OK && notice && *notice){
         s=pn_font_size(font,24);
-        if(s==PN_OK)s=pn_w_text_lines_ex(font,f,notice,PN_UI_MARGIN+8,1012,604,3,34,PN_UI_MUTED,false);
+        if(s==PN_OK)s=pn_w_text_lines_ex(font,f,notice,PN_UI_MARGIN+8,1048,604,3,34,PN_UI_MUTED,false);
     }
 
     // 格子内容选择浮层（支持双栏顶/底共 10 格）/ Floating slot content picker modal (10 slots in dual mode).
@@ -270,7 +273,8 @@ int pn_status_bar_ui_hit(const pn_status_bar_prefs_t *sb,int pick_slot,pn_sbar_u
     if(y>=572 && y<636){if(minus)return PN_SBAR_UI_FONT_DEC;if(plus)return PN_SBAR_UI_FONT_INC;}
     if(y>=668 && y<732 && x>=292 && x<652)return PN_SBAR_UI_PROG_BASE+(x-292)/120;
     if(y>=764 && y<828){if(minus)return PN_SBAR_UI_MARGIN_DEC;if(plus)return PN_SBAR_UI_MARGIN_INC;}
-    if(y>=884 && y<960){
+    if(y>=842 && y<900 && x>=292 && x<652)return PN_SBAR_UI_STEP_BASE+(x-292)/120;
+    if(y>=920 && y<996){
         if(scope==PN_SBAR_SCOPE_BOOK_CUSTOM){
             if(x>=32 && x<376)return PN_SBAR_UI_USE_GLOBAL;
             if(x>=392 && x<652)return PN_SBAR_UI_RESET;
@@ -281,9 +285,13 @@ int pn_status_bar_ui_hit(const pn_status_bar_prefs_t *sb,int pick_slot,pn_sbar_u
     return -1;
 }
 
-bool pn_status_bar_ui_apply(pn_status_bar_prefs_t *prefs,int *pick_slot,int action,bool *changed){
+bool pn_status_bar_ui_apply(pn_status_bar_prefs_t *prefs,int *pick_slot,uint8_t *step_mult,int action,bool *changed){
     if(changed)*changed=false;
-    if(!prefs || !pick_slot)return false;
+    if(!prefs || !pick_slot || !step_mult)return false;
+    if(action>=PN_SBAR_UI_STEP_BASE && action<=PN_SBAR_UI_LAST){
+        *step_mult=pn_margin_step_select(*step_mult,(unsigned)(action-PN_SBAR_UI_STEP_BASE));
+        return true;
+    }
     if(action==PN_SBAR_UI_MODAL_CLOSE){*pick_slot=-1;return true;}
     if(action>=PN_SBAR_UI_SLOT_BASE && action<PN_SBAR_UI_SLOT_BASE+(int)PN_SBAR_SLOTS){*pick_slot=action-PN_SBAR_UI_SLOT_BASE;return true;}
     if(action>=PN_SBAR_UI_BSLOT_BASE && action<PN_SBAR_UI_BSLOT_BASE+(int)PN_SBAR_SLOTS){*pick_slot=(int)PN_SBAR_SLOTS+(action-PN_SBAR_UI_BSLOT_BASE);return true;}
@@ -301,8 +309,14 @@ bool pn_status_bar_ui_apply(pn_status_bar_prefs_t *prefs,int *pick_slot,int acti
     else if(action==PN_SBAR_UI_FONT_DEC){if(next.font_px<=PN_SBAR_FONT_MIN)return true;next.enabled=1;next.font_px--;}
     else if(action==PN_SBAR_UI_FONT_INC){if(next.font_px>=PN_SBAR_FONT_MAX)return true;next.enabled=1;next.font_px++;}
     else if(action>=PN_SBAR_UI_PROG_BASE && action<PN_SBAR_UI_PROG_BASE+3){next.enabled=1;next.progress_bar=(uint8_t)(action-PN_SBAR_UI_PROG_BASE);}
-    else if(action==PN_SBAR_UI_MARGIN_DEC){if(next.margin_px<2)return true;next.enabled=1;next.margin_px-=2;}
-    else if(action==PN_SBAR_UI_MARGIN_INC){if((unsigned)next.margin_px+2u>PN_SBAR_MARGIN_MAX)return true;next.enabled=1;next.margin_px+=2;}
+    else if(action==PN_SBAR_UI_MARGIN_DEC || action==PN_SBAR_UI_MARGIN_INC){
+        int step=2*pn_margin_step_mult(*step_mult);
+        int margin=(int)next.margin_px+(action==PN_SBAR_UI_MARGIN_INC?step:-step);
+        if(margin<0)margin=0;
+        if(margin>(int)PN_SBAR_MARGIN_MAX)margin=PN_SBAR_MARGIN_MAX;
+        if(margin==next.margin_px)return true;
+        next.enabled=1;next.margin_px=(uint16_t)margin;
+    }
     else if(action==PN_SBAR_UI_RESET){next=pn_status_bar_prefs_default();}
     else return false;
     *prefs=next;

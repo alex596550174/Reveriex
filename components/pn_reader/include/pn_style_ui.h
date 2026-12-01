@@ -51,7 +51,7 @@
 #define PN_SUI_GUIDE_STYLE 144 ///< 144..147：半屏阅读线样式（关闭/虚线/点线/实线）/ 144..147: live half-sheet style (off/dash/dot/solid)
 #define PN_SUI_GUIDE_ADJ 150 ///< 150..161：半屏阅读线微调（粗细/深浅/长度/间隔/偏移/跟随）/ 150..161: live half-sheet steppers (thick/shade/dash/gap/offset/follow)
 #define PN_SUI_MARGIN_STEP 162 ///< 162..164：边距步进倍率（×1=4px / ×5=20px / ×10=40px）/ 162..164: margin step multiplier (x1 / x5 / x10)
-#define PN_SUI_SBAR_ACTION 170 ///< 170..200：可视化状态栏设置页动作（170 + PN_SBAR_UI_*）/ 170..200: visual status-bar UI actions (170 + PN_SBAR_UI_*)
+#define PN_SUI_SBAR_ACTION 170 ///< 170..204：可视化状态栏设置页动作（170 + PN_SBAR_UI_*）/ 170..204: visual status-bar UI actions (170 + PN_SBAR_UI_*)
 #define PN_SUI_STYLE_FONT 226 ///< 选择标题或引号字体 / Pick a title or quote font
 #define PN_SUI_DESIGNS 289 ///< 打开章节样式图览 / Open chapter design gallery
 #define PN_SUI_DESIGN_PICK 290 ///< 图览中选择样式 / Select gallery design by ID
@@ -78,6 +78,7 @@ typedef struct {
     bool guide_restored_global; ///< 半屏阅读线内刚载入全局参数，保存时若整份草稿与全局一致则清除单书覆盖 / Global reading line loaded in sheet; if full draft matches global on Save, clear per-book override
     bool status_bar_page; ///< 正显示共享可视化状态栏设置页 / Shared visual status-bar settings sub-page is showing
     bool status_bar_changed; ///< 本次打开期间修改过本书状态栏，返回阅读时需重排视口 / Per-book status bar changed during this session; relayout viewport on return
+    uint8_t sbar_step_mult; ///< 本次状态栏编辑的间距倍率 / Edge step multiplier for this editing session
     int sbar_pick_slot; ///< 状态栏正在编辑的插槽 0..9，-1 表示无弹窗 / Active status-bar slot picker (0..9) or -1
     pn_background_gallery_t gallery; ///< 图库所有权仅在选择页 / Gallery ownership lives only in the picker
     bool more; ///< 正显示“更多排版”页 / The more-options page is showing

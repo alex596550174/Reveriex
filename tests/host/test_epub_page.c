@@ -84,18 +84,29 @@ int main(void){
         assert(!nodes[7].chapter_mark && nodes[7].style.italic && nodes[11].chapter_mark==PN_CHAPTER_PLAIN_START);
     }
     {
-        pn_layout_t press=layout;press.width=450;press.height=500;press.chapter_style=PN_CHAPTER_TYPEBLOCK;
+        pn_layout_t press=layout;press.width=450;press.height=500;press.chapter_align=1;press.chapter_style=PN_CHAPTER_TYPEBLOCK;
         input_data=(input_t){"<html xmlns='http://www.w3.org/1999/xhtml'><body><h2>第三章 渡口</h2></body></html>",0};
         assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&press,&measures,&page)==PN_OK);
-        assert(!nodes[0].press_stacked && nodes[4].x_64==pn_chapter_row_insets(PN_CHAPTER_TYPEBLOCK,450,true).left*64);
-        input_data=(input_t){"<html xmlns='http://www.w3.org/1999/xhtml'><body><h2>第三章 春风经过旧桥与河岸时我在渡口等一封远方的来信直到晚霞漫过江面</h2></body></html>",0};
-        assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&press,&measures,&page)==PN_OK);
-        assert(nodes[0].press_stacked && !nodes[0].metrics.advance_64 && nodes[4].x_64==0 && nodes[4].baseline>pn_press_header_height(450));
+        assert(nodes[4].x_64==pn_chapter_row_insets(PN_CHAPTER_TYPEBLOCK,450,false).left*64);
+        input_data=(input_t){"<html xmlns='http://www.w3.org/1999/xhtml'><body><h2>第三章 春风经过旧桥与河岸时我在渡口等一封远方的来信直到晚霞漫过江面再等到远山最后一束光照在帆船上才听见邮船靠岸的声音</h2></body></html>",0};
+        for(unsigned design=PN_CHAPTER_DIAGONAL;design<PN_CHAPTER_STYLE_COUNT;design++){
+            press.chapter_style=(uint8_t)design;input_data.pos=0;
+            assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&press,&measures,&page)==PN_OK);
+            pn_chapter_insets_t bay=pn_chapter_row_insets(press.chapter_style,press.width,true);
+            assert(nodes[0].wide_heading && bay.left+bay.right<press.width/10);
+            assert(!nodes[0].metrics.advance_64 && page.count>5 && nodes[page.count-1].baseline>nodes[4].baseline);
+            for(size_t i=4;i<page.count && nodes[i].style.heading;i++){
+                pn_chapter_insets_t row=pn_chapter_flow_row(design,press.width,nodes[i].baseline-18,21);
+                assert(nodes[i].x_64>=row.left*64 && nodes[i].x_64+nodes[i].metrics.advance_64<=(press.width-row.right)*64);
+                if(pn_chapter_float(design,false) && (i==4 || nodes[i-1].baseline!=nodes[i].baseline))
+                    assert(nodes[i].x_64==nodes[4].x_64);
+            }
+        }
         press.chapter_style=PN_CHAPTER_OFFSET_DISC;
         input_data=(input_t){"<html xmlns='http://www.w3.org/1999/xhtml'><body><h2>序言</h2></body></html>",0};
         assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&press,&measures,&page)==PN_OK && page.count==2);
-        assert(!nodes[0].press_stacked && nodes[0].chapter_mark==PN_CHAPTER_PLAIN_START && nodes[0].metrics.advance_64>0);
-        assert(nodes[0].x_64==pn_chapter_row_insets(press.chapter_style,press.width,true).left*64);
+        assert(nodes[0].chapter_mark==PN_CHAPTER_PLAIN_START && nodes[0].metrics.advance_64>0);
+        assert(nodes[0].x_64==pn_chapter_row_insets(press.chapter_style,press.width,false).left*64);
     }
     // 满宽段首图片必须为首行缩进留位置，否则冷上一页会卡在此页。/ A full-width paragraph image must reserve first-line indent, or cold previous turns get stuck here.
     input_data=(input_t){"<html xmlns='http://www.w3.org/1999/xhtml'><body><p><img src='a.png'/></p></body></html>",0};measures.image=wide_image;layout.indent=12;

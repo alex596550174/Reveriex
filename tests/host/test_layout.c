@@ -14,6 +14,14 @@ typedef struct {const uint8_t *data;size_t size;} memory_t;
 static pn_status_t read_at(void *ctx,uint64_t offset,uint8_t *out,size_t cap,size_t *n){memory_t *m=ctx;size_t take=m->size-(size_t)offset;if(take>cap)take=cap;memcpy(out,m->data+offset,take);*n=take;return PN_OK;}
 static pn_status_t advance(void *ctx,uint32_t cp,int32_t *out){(void)ctx;*out=cp<128?5*64:10*64;return PN_OK;}
 int main(void){
+    // 字面仅去除题名分隔，保留数字写法、单位和英文词间空格。/ Trim title delimiters but preserve numeral spelling, units and English spacing.
+    char source_label[PN_CHAPTER_LABEL_BYTES];
+    const uint32_t chinese_label[]={0x3000,0x7b2c,'0','5','5',0x56de,0xff1a,' '};
+    pn_chapter_label(chinese_label,sizeof chinese_label/sizeof *chinese_label,source_label);
+    assert(!strcmp(source_label,"第055回"));
+    const uint32_t english_label[]={'C','h','a','p','t','e','r',' ','0','7',' ','-', ' '};
+    pn_chapter_label(english_label,sizeof english_label/sizeof *english_label,source_label);
+    assert(!strcmp(source_label,"Chapter 07"));
     const uint8_t bytes[]="one two three four five\nabcdef\nXYZ";
     memory_t m={bytes,sizeof bytes-1};pn_text_source_t source={&m,m.size,read_at,NULL};pn_text_reader_t reader;
     assert(pn_text_open(&reader,&source,PN_TEXT_UTF8)==PN_OK);
@@ -123,21 +131,50 @@ int main(void){
         assert(glyphs[0].advance_64==0 && glyphs[3].advance_64==0 && glyphs[4].advance_64>0);
         assert(!glyphs[7].heading && glyphs[7].x_64==0);
     }
-    // 短题排在题名栏，长题排在章号下并占满整行。/ Keep a short title in its column and a long title at full measure below the number.
+    // 短题保留原栏，长题切换到完整栏宽。/ Keep short titles in their bay and expand long titles to the full column.
     layout.width=450;layout.height=500;layout.chapter_style=PN_CHAPTER_TYPEBLOCK;layout.chapter_align=1;
     assert(pn_text_seek(&reader,0)==PN_OK && pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK);
-    assert(glyphs[0].heading==1 && glyphs[4].x_64==pn_chapter_row_insets(PN_CHAPTER_TYPEBLOCK,450,true).left*64);
-    const uint8_t long_title[]="第三章 春风经过旧桥与河岸时我在渡口等一封远方的来信直到晚霞漫过江面\n正文";
+    assert(glyphs[0].heading==1 && glyphs[4].x_64==pn_chapter_row_insets(PN_CHAPTER_TYPEBLOCK,450,false).left*64);
+    const uint8_t long_title[]="第三章 春风经过旧桥与河岸时我在渡口等一封远方的来信直到晚霞漫过江面再等到远山最后一束光照在帆船上才听见邮船靠岸的声音\n正文";
     m=(memory_t){long_title,sizeof long_title-1};source.size=m.size;
-    assert(pn_text_open(&reader,&source,PN_TEXT_UTF8)==PN_OK && pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK);
-    assert(glyphs[0].heading==PN_TXT_PLATE_BELOW && glyphs[4].x_64==0);
-    assert(glyphs[4].baseline>pn_press_header_height(450));
+    pn_chapter_insets_t bay;
+    for(unsigned design=PN_CHAPTER_DIAGONAL;design<PN_CHAPTER_STYLE_COUNT;design++){
+        layout.chapter_style=(uint8_t)design;
+        assert(pn_text_open(&reader,&source,PN_TEXT_UTF8)==PN_OK && pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK);
+        bay=pn_chapter_row_insets(layout.chapter_style,layout.width,true);
+        assert(glyphs[0].heading==PN_TXT_WIDE_HEADING && bay.left+bay.right<layout.width/10);
+        size_t last=4;
+        for(;last<page.count && glyphs[last].source.codepoint!=10;last++){
+            pn_chapter_insets_t row=pn_chapter_flow_row(design,layout.width,glyphs[last].baseline-layout.ascent,layout.line_height);
+            assert(glyphs[last].x_64>=row.left*64 && glyphs[last].x_64+glyphs[last].advance_64<=(layout.width-row.right)*64);
+            if(pn_chapter_float(design,false) && (last==4 || glyphs[last-1].baseline!=glyphs[last].baseline))
+                assert(glyphs[last].x_64==glyphs[4].x_64);
+        }
+        assert(last>4 && glyphs[last-1].baseline>glyphs[4].baseline && page.end==source.size);
+    }
+    layout.chapter_style=PN_CHAPTER_TYPEBLOCK;
+    bay=pn_chapter_row_insets(layout.chapter_style,layout.width,true);
+    // 超过识别窗口的题名跨页时保持栏位与字节顺序。/ Preserve the bay and source order beyond the recognition window and a page break.
+    const uint8_t many[]="第55章 这狗腿是断了，但课还没完：机器狗从讲桌上迈出的第一步，又在黑板前迈出第二步，直到所有同学都看清楚了它的脚步才回到讲台，然后又沿着教室走了一圈再回到黑板前，用最后一行粉笔字写下这一堂课的全部经过\n正文";
+    m=(memory_t){many,sizeof many-1};source.size=m.size;
+    pn_press_geometry_t broad=pn_chapter_wide_plate(layout.chapter_style);
+    pn_chapter_insets_t opening=pn_press_opening(&broad,layout.width,layout.ascent,layout.line_height);
+    layout.height=opening.top+layout.line_height+opening.bottom;
+    assert(pn_text_open(&reader,&source,PN_TEXT_UTF8)==PN_OK);
+    paragraph=true;uint64_t cursor=0;unsigned turns=0;
+    while(cursor<source.size){
+        assert(pn_text_paginate(&reader,&layout,&metrics,paragraph,&page)==PN_OK && page.begin==cursor && page.end>cursor);
+        for(size_t i=0;i<page.count && glyphs[i].source.begin<sizeof many-1-6;i++)
+            assert(glyphs[i].heading && glyphs[i].x_64>=bay.left*64);
+        cursor=page.end;paragraph=page.next_paragraph_start;turns++;
+    }
+    assert(turns>1);layout.height=500;
     // 无编号题名仍在艺术留白中，保留原文字形。/ An unnumbered short title retains its live glyphs in the art plate.
     const uint8_t foreword[]="序言\n正文";
     m=(memory_t){foreword,sizeof foreword-1};source.size=m.size;layout.chapter_style=PN_CHAPTER_OFFSET_DISC;
     assert(pn_text_open(&reader,&source,PN_TEXT_UTF8)==PN_OK && pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK);
     assert(glyphs[0].chapter_mark==PN_CHAPTER_PLAIN_START && glyphs[0].heading==1 && glyphs[0].advance_64>0);
-    assert(glyphs[0].x_64==pn_chapter_row_insets(layout.chapter_style,layout.width,true).left*64);
+    assert(glyphs[0].x_64==pn_chapter_row_insets(layout.chapter_style,layout.width,false).left*64);
     uint16_t serial=0;
     const uint32_t numbered[]={0x7b2c,0x4e8c,0x767e,0x96f6,0x4e09,0x7ae0,0xff1a,0x5c71};
     assert(pn_chapter_prefix(numbered,8,&serial)==7 && serial==205);

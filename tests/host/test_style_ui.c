@@ -83,6 +83,9 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
     /* 跟随全局态底部为提示条（不触发恢复全局按钮），修改任意项后转为本书独立并显示「恢复全局状态栏 / 本书恢复默认」。
      * While following global, footer is informational; editing any field creates a per-book override and shows Restore Global / Reset Book Default buttons. */
     assert(pn_style_ui_hit(&ui,180,920)==-1);
+    assert(pn_style_ui_hit(&ui,470,865)==PN_SUI_SBAR_ACTION+PN_SBAR_UI_STEP_BASE+1);
+    assert(pn_style_ui_event(&ui,PN_SUI_SBAR_ACTION+PN_SBAR_UI_STEP_BASE+1,2,present,&screen)==PN_OK);
+    assert(ui.sbar_step_mult==5 && !ui.status_bar_changed && pn_reader_app_status_bar_is_inherited(&app));
     assert(pn_style_ui_hit(&ui,360,500)==PN_SUI_SBAR_ACTION+PN_SBAR_UI_POS_TOP);
     assert(pn_style_ui_event(&ui,PN_SUI_SBAR_ACTION+PN_SBAR_UI_POS_TOP,2,present,&screen)==PN_OK && ui.status_bar_changed && !ui.draft.hide_bars);
     assert(!pn_reader_app_status_bar_is_inherited(&app) && pn_status_bar_has_book_override());
