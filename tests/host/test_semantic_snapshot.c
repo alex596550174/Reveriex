@@ -124,8 +124,18 @@ int main(int argc,char **argv){
     }
     // CRC之外也检查结构和标量；修复CRC后坏字段仍必须回到完整源。/ Structural/scalar checks also reject bad fields after CRC repair and fall back to complete source parsing.
     // 旧包缺少引号标记，必须重解析；兼容解析的新包仍可直接复用。/ Reparse old packets to get quote markers; current compatibility packets still replay directly.
-    pn_xhtml_cache_close(&epub);memcpy(packet,pristine,original_size);packet[4]=6;repair();parses=0;actual=parse(&pool,&epub,"a.xhtml");assert(actual.hash==expected.hash && actual.count==expected.count && !parses);
-    for(unsigned legacy=1;legacy<=4;legacy++){pn_xhtml_cache_close(&epub);memcpy(packet,pristine,original_size);packet[4]=(uint8_t)legacy;repair();parses=0;actual=parse(&pool,&epub,"a.xhtml");assert(actual.hash==expected.hash && actual.count==expected.count && parses>0);}
+    pn_xhtml_cache_close(&epub);
+    memcpy(packet,pristine,original_size);
+    put32(packet+4,PN_XHTML_SNAPSHOT_COMPAT_VERSION);
+    repair();parses=0;actual=parse(&pool,&epub,"a.xhtml");
+    assert(actual.hash==expected.hash && actual.count==expected.count && !parses);
+    for(unsigned legacy=1;legacy<PN_XHTML_SNAPSHOT_STRICT_VERSION;legacy++){
+        pn_xhtml_cache_close(&epub);
+        memcpy(packet,pristine,original_size);
+        put32(packet+4,legacy);
+        repair();parses=0;actual=parse(&pool,&epub,"a.xhtml");
+        assert(actual.hash==expected.hash && actual.count==expected.count && parses>0);
+    }
     for(unsigned mode=0;mode<7;mode++){
         pn_xhtml_cache_close(&epub);memcpy(packet,pristine,original_size);packet_size=original_size;
         if(mode==0)packet[4]=99;else if(mode==1)packet[8]^=1;else if(mode==2)packet[40]^=1;else if(mode==3)packet[152+20]=255;else if(mode==4)packet[packet_size-1]^=1;else if(mode==5)packet_size--;else{packet[118]=33;}
