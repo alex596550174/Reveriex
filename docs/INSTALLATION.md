@@ -1,6 +1,13 @@
 # PicoNano 安装、异机升级与发布
 
-更新于 2026-12-01。当前正式版本为 **1.2.3**，下载见[GitHub 发布页](https://github.com/windssea/pico_nano/releases/tag/v1.2.3)。提供保留数据升级、完整安装、离线网页安装器及签名 OTA。可在[网页安装器](https://windssea.github.io/pico_nano/)或设备端「传输 → 在线下载」浏览并获取 165 张开源共享墨水屏素材与开源 StarDict 离线词典包，或直接从 Gitee 下载/本地导入官方 ZIP 固件包刷入。精确固件源码以包内 `source_commit` 为准。
+更新于 2026-12-02。当前正式版本为 **1.2.4**，下载见[GitHub 发布页](https://github.com/windssea/pico_nano/releases/tag/v1.2.4)。提供保留数据升级、完整安装、离线网页安装器及签名 OTA。可在[网页安装器](https://windssea.github.io/pico_nano/)或设备端「传输 → 在线下载」浏览并获取 165 张开源共享墨水屏素材与开源 StarDict 离线词典包，或直接从 Gitee 下载/本地导入官方 ZIP 固件包刷入。精确固件源码以包内 `source_commit` 为准。
+
+## 1.2.4（2026-12-02）
+
+- EPUB 目录显示二级章节，单章进度按当前子章计算。TXT 按相邻章节计算进度。全局排版预览跟随正文字体，修复页底留白和段首引号缩进。
+- 优化「方寸闲章」长题折行，移除「错版圆相」。已有全局或单书设置会回到「原书样式」，保留原字号、对齐和其余排版选项。
+- 阅读手势和中键可绑定锁屏或添加书签，阅读遮罩与书架壁纸轮播可分别使用。书架长按书籍可删除该书阅读记录。系统字号新增三档，传书和设置子页跟随系统字体。
+- 娱乐页新增 USB「AI看板」，可查看 Codex、Antigravity、Grok Build 和 DeepSeek Harness 的会话状态。Windows 桌面管理器的安装及接入方法见[构建文档](BUILDING.md#ai看板)。
 
 ## 1.2.3（2026-12-01）
 

@@ -129,8 +129,7 @@ static pn_status_t folio(pn_font_t *font,const grid_t *g,const char *label,int x
 }
 static const ornament_t *art_plate(unsigned design,bool small){
     if(design==PN_CHAPTER_DRYBRUSH)return small?&drybrush_268:&drybrush_620;
-    if(design==PN_CHAPTER_ENGRAVED_WAVE)return small?&engraving_268:&engraving_620;
-    return small?&disc_268:&disc_620;
+    return small?&engraving_268:&engraving_620;
 }
 // 保留起笔的宽度，题名下的低段随字宽伸缩，上扬的线条留在末字右侧。/ Preserve the entry stroke, stretch the low run beneath the title and turn upward beyond its last glyph.
 static void underprint(const grid_t *g,unsigned design,int title_end){
@@ -150,23 +149,7 @@ static void underprint(const grid_t *g,unsigned design,int title_end){
 static pn_status_t art_opening(pn_font_t *font,const grid_t *g,unsigned design,pn_chapter_span_t title,bool numbered){
     const pn_press_geometry_t *p=pn_press_geometry(design);
     int label=(title.left*1024+g->width/2)/g->width;
-    if(design==PN_CHAPTER_OFFSET_DISC){
-        const ornament_t *o=art_plate(design,g->width<390);
-        int left=label-43;
-        if(left<0)left=0;
-        if(left>808)left=808;
-        // 沿原印版的空白带分开两半，给每一行题名留下纸白。/ Separate the two impressions at the paper gap to clear every title row.
-        int cut=o->height/2,stride=(o->width+1)/2;
-        ornament_t upper={o->width,cut,o->data},lower={o->width,o->height-cut,o->data+cut*stride};
-        int x=g->x+pn_press_scale(left,g->width),y=g->y+pn_press_scale(9,g->width);
-        int width=pn_press_scale(211,g->width),height=pn_press_scale(228,g->width),split=height*cut/o->height;
-        ink_strip(g->frame,&upper,0,o->width,x,y,width,split);
-        ink_strip(g->frame,&lower,0,o->width,x,y+split+g->extra,width,height-split);
-        label=left+224;
-        if(label+p->number_w>1024)label=left-p->number_w-12;
-    }else{
-        underprint(g,design,title.right);
-    }
+    underprint(g,design,title.right);
     return numbered?folio(font,g,title.label,label,p->number_y,p->number_w,p->number_h,PN_ALIGN_LEFT):PN_OK;
 }
 static void fishtail(const grid_t *g,int center,int y){
@@ -177,6 +160,7 @@ static void fishtail(const grid_t *g,int center,int y){
     }
 }
 // 长题把侧章移到上方，把地纹降到末行下面，正文宽度贯穿章饰。/ For wide titles, move side marks into the head and landscape prints below the last line.
+static const char *const seal_digits[]={"零","壹","贰","叁","肆","伍","陆","柒","捌","玖","拾"};
 static pn_status_t wide_press(pn_font_t *font,const grid_t *g,unsigned design,int band,pn_chapter_span_t title,uint16_t mark){
     bool numbered=mark>=2 && mark!=PN_CHAPTER_PLAIN_START;
     unsigned ordinal=numbered?(unsigned)((mark&~PN_CHAPTER_KEEP_NUMBER)-2):0;
@@ -190,7 +174,24 @@ static pn_status_t wide_press(pn_font_t *font,const grid_t *g,unsigned design,in
             block(&foot,392,12,240,2);return folio(font,&head,title.label,12,36,1000,35,PN_ALIGN_CENTER);
         case PN_CHAPTER_DIAGONAL:slash(&foot,12,18,990,3);return PN_OK;
         case PN_CHAPTER_TYPEBLOCK:block(&head,258,10,743,8);return PN_OK;
-        case PN_CHAPTER_SEAL:block(&foot,12,12,91,3);return PN_OK;
+        case PN_CHAPTER_SEAL:{
+            // 长题的章印单独占一行，题名各行共用整栏。/ Place the mark in its own header so wrapped titles use the full column.
+            int size=pn_press_scale(92,g->width),top=g->y+pn_press_scale(9,g->width);
+            rule_box(&head,23,9,92,92,3);block(&head,29,15,80,80);
+            if(numbered && ordinal<=10){
+                int saved=font->pixels;
+                pn_status_t s=pn_font_size(font,size*2/3<8?8:size*2/3);
+                if(s==PN_OK)s=pn_w_text_ex(font,g->frame,seal_digits[ordinal],g->x+pn_press_scale(23,g->width),top+size*3/4,size,PN_ALIGN_CENTER,15,true);
+                pn_status_t restored=pn_font_size(font,saved);
+                if(s!=PN_OK || restored!=PN_OK)return s!=PN_OK?s:restored;
+            }else if(numbered)specimen_number(&head,ordinal,36,29,65,48,12,15);
+            int used=0;
+            pn_status_t s=pn_chapter_print_label(font,g->frame,title.label,g->x+pn_press_scale(138,g->width),
+                top+size*3/4,pn_press_scale(700,g->width),size/2,PN_ALIGN_LEFT,&used);
+            int line=g->x+pn_press_scale(165,g->width)+used;
+            pn_frame_rect(g->frame,line,top+size/2,g->x+g->width-line,1,8);
+            return s;
+        }
         case PN_CHAPTER_SPINE:return PN_OK;
         case PN_CHAPTER_RIBBON:
             pn_frame_rect(g->frame,g->x,g->y,pn_chapter_reverse_width(design,g->width),band,0);
@@ -215,7 +216,7 @@ static pn_status_t wide_press(pn_font_t *font,const grid_t *g,unsigned design,in
             ink_strip(g->frame,o,start,crest-start,x+entry,foot.y,w-entry-tail,h);
             ink_strip(g->frame,o,crest,o->width-crest,x+w-tail,foot.y,tail,h);break;
         }
-        case PN_CHAPTER_RIDGE:case PN_CHAPTER_TIDE:case PN_CHAPTER_RAIN:case PN_CHAPTER_OFFSET_DISC:break;
+        case PN_CHAPTER_RIDGE:case PN_CHAPTER_TIDE:case PN_CHAPTER_RAIN:break;
         default:return PN_INVALID;
     }
     return folio(font,&head,title.label,design==PN_CHAPTER_FOLIO?34:12,11,970,47,PN_ALIGN_LEFT);
@@ -251,7 +252,7 @@ static pn_status_t press_draw(pn_font_t *font,pn_frame_t *frame,unsigned design,
             }
         case PN_CHAPTER_RAIN:
             ornament(&g,716,36,&corner_eave_268,&corner_eave_620);break;
-        case PN_CHAPTER_DRYBRUSH:case PN_CHAPTER_ENGRAVED_WAVE:case PN_CHAPTER_OFFSET_DISC:
+        case PN_CHAPTER_DRYBRUSH:case PN_CHAPTER_ENGRAVED_WAVE:
             return art_opening(font,&g,design,title,numbered);
         case PN_CHAPTER_FOLIO:
             block(&g,27,25,4,177);block(&g,36,25,2,177);block(&g,27,202,920,3);block(&g,36,210,911,2);break;
@@ -260,7 +261,6 @@ static pn_status_t press_draw(pn_font_t *font,pn_frame_t *frame,unsigned design,
             block(&g,234,173,91,3);
             if(numbered && ordinal<=10){
                 int saved=font->pixels,px=pn_press_scale(93,width);if(px<8)px=8;
-                static const char *const seal_digits[]={"零","壹","贰","叁","肆","伍","陆","柒","捌","玖","拾"};
                 const char *number=seal_digits[ordinal];
                 pn_status_t s=pn_font_size(font,px);
                 if(s==PN_OK)s=pn_w_text_ex(font,frame,number,x+pn_press_scale(48,width),side.y+pn_press_scale(135,width),

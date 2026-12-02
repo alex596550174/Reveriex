@@ -21,18 +21,21 @@ nav = '''<h:html xmlns:h="http://www.w3.org/1999/xhtml" xmlns:e="http://www.idpf
 <h:li><h:a href="Text/b.xhtml"> 第二章 </h:a></h:li></h:ol></h:li></h:ol></h:nav></h:body></h:html>'''
 with tempfile.TemporaryDirectory() as folder:
     path = pathlib.Path(folder) / "book.epub"
-    def write(content=ncx, epub3=False, repeat=False):
+    def write(content=ncx, epub3=False, repeat=False, alternate=False):
         package = f'''<package xmlns="http://www.idpf.org/2007/opf" xmlns:d="http://purl.org/dc/elements/1.1/" version="{'3.0' if epub3 else '2.0'}" unique-identifier="uid">
 <metadata><d:title>目录测试</d:title><d:identifier id="uid">test</d:identifier></metadata><manifest>
 <item id="b" href="Text/b.xhtml" media-type="application/xhtml+xml"/><item id="a" href="Text/a.xhtml" media-type="application/xhtml+xml"/>
 <item id="toc" href="{'nav.xhtml' if epub3 else 'toc.ncx'}" media-type="{'application/xhtml+xml' if epub3 else 'application/x-dtbncx+xml'}" {'properties="nav"' if epub3 else ''}/>
 </manifest><spine {'toc="toc"' if not epub3 else ''}><itemref idref="a"/><itemref idref="b" linear="no"/></spine></package>'''
+        if alternate:
+            package=package.replace('</manifest>','<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest>')
         if repeat:
             package=package.replace('</spine>', '<itemref idref="a"/></spine>')
         with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as book:
             book.writestr("mimetype", b"application/epub+zip", compress_type=zipfile.ZIP_STORED)
             book.writestr("META-INF/container.xml", container)
             book.writestr("OPS/book.opf", package)
+            if alternate:book.writestr("OPS/toc.ncx",ncx)
             book.writestr("OPS/Text/a.xhtml", b"body")
             book.writestr("OPS/Text/b.xhtml", b"body")
             book.writestr("OPS/nav.xhtml" if epub3 else "OPS/toc.ncx", content, compress_type=zipfile.ZIP_STORED)
@@ -66,6 +69,9 @@ with tempfile.TemporaryDirectory() as folder:
     assert [e["level"] for e in entries]==[0,1,1]
     assert not entries[0]["target"] and entries[0]["spine_index"] is None
     assert entries[1]["fragment"]=="章一" and entries[2]["spine_index"]==1
+    flat=nav[:nav.index('<h:nav e:type="toc">')]+'<h:nav e:type="toc"><h:ol><h:li><h:a href="Text/a.xhtml">卷一</h:a></h:li></h:ol></h:nav></h:body></h:html>'
+    write(flat,True,alternate=True)
+    assert [e["level"] for e in json.loads(run().stdout)["toc"]]==[0,1]
     for content,epub3 in [(ncx.replace("Text/b.xhtml","missing.xhtml"),False),
                          (ncx.replace("Text/b.xhtml","https://example.invalid/book"),False),
                          (ncx.replace("Text/b.xhtml","../../escape.xhtml"),False),

@@ -1,5 +1,31 @@
 # PicoNano 构建、运行与验证
 
+## AI看板
+
+Windows 桌面管理器可勾选 Codex、Antigravity、Grok Build、DeepSeek Harness，查看当前发送到设备的会话和更新时间。运行 `powershell -ExecutionPolicy Bypass -File tools/install_agent_dashboard.ps1` 安装到当前用户环境并创建「PicoNano AI看板」桌面快捷方式。安装器需要支持 Tk 的 Python 3、py 启动器与安装依赖所需的网络；可传 `-Python` 指定解释器。首次选择设备的 COM 端口后，「自动检测」会按设备 USB 序列号重新识别。管理器独占所选串口，切换前请退出旧的命令行桥接器。
+
+在「接入设置」中将 hook 合并到对应客户端的配置，修改前自动备份已有文件。Codex 可在「设置 → Hooks」查看和信任新增的具体命令。Grok Build 可直接读取本地会话日志，合并 hook 后也可收到客户端推送。DeepSeek Harness 桌面版和 CLI 的 v4 压缩会话日志由管理器自动读取。在「接入设置 → 检查本地会话」可核对最近事件。取消勾选会清除该来源在本机看板中的缓存并停止显示；选择会保留到下次启动。窗口最小化、点击「收起到托盘」或关闭主窗口，均继续监控。点击托盘图标或再次打开快捷方式可恢复同一窗口；在托盘菜单选「退出」结束进程。刷机或诊断前可点「暂停 USB」释放端口，操作完后点「连接 USB」。
+
+在设备打开「书库 → 娱乐 → AI看板」（右下角），顺时针横放。右上角的插头图标表示电脑端心跳是否在线，短按中键返回娱乐。空闲页点「查看演示」可预览四种黑白像素宠物，再点「切换演示」可轮看十种工作状态。四个会话保留大四宫格，第五个仅缩小下排，到六个时两排各三张。超过六个时总览约每六秒轮播，末页按实际人数排。点卡片可停在详情，点「全部会话」恢复轮播；总数降至六个即自动停播。桌面和设备均优先显示待确认与活动中的会话。五分钟无新事件时，每种客户端最多显示最近更新的一条超时会话，放在列表末尾。「本轮结束」保留五分钟，随后桌面和设备同步隐藏；该会话再次工作时自动出现。电脑安装 Python 3 和 pyserial，关闭占用目标串口的监视器；USB-C 使用支持数据的线。以下命令在仓库根目录运行，按实际端口替换 COM3。AI看板只读显示，审批仍在原客户端处理。
+
+```powershell
+python -m pip install pyserial
+python -m serial.tools.list_ports
+python tools/agent_workbench.py bridge --port COM3
+```
+
+保持桥接进程运行。另一终端可发送一条自定义事件核对链路，或将此入口用于自己的 DeepSeek API 应用。相同客户端与会话名会更新原卡片。
+
+```powershell
+python tools/agent_workbench.py report codex trial testing --project PicoNano
+python tools/agent_workbench.py report codex trial waiting --project PicoNano
+python tools/agent_workbench.py report codex trial close
+```
+
+自动接入时，运行 `python tools/agent_workbench.py config codex`（也可选 `antigravity`、`grok`、`deepseek`），在实际运行该客户端的电脑生成命令。把输出**合并**到该客户端的 hook 配置，保留已有规则，并按客户端提示启用或信任。脚本仅输出配置，不修改用户目录。Codex 使用 `~/.codex/hooks.json`；Antigravity 使用工作区 `.agents/hooks.json` 或 `~/.gemini/config/hooks.json`；Grok Build 终端使用 `~/.grok/hooks/piconano.json`。仅通过命令行桥接器接收 DeepSeek hook 时，可启用 `@deepseek-ai/dsh-hooks-codex` 并将 `configPath` 指向独立生成的 DeepSeek 配置。各客户端和桌面版本所发事件不同。[Codex Hooks](https://learn.chatgpt.com/docs/hooks) · [Antigravity Hooks](https://antigravity.google/docs/hooks) · [Grok 终端 Hooks](https://docs.grok.com/build/features/hooks) · [DeepSeek Harness 适配](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/experimental/hooks-codex/README.md)
+
+开发预览可运行 `python tools/dev.py sdl-run` 后使用 `tools/run_sim.ps1 -Demo`，进入同一入口。要在可见模拟器接收本机事件，将桥接命令改为 `python tools/agent_workbench.py bridge --snapshot-file build-dev/workbench.pnw`。模拟器用文件替换 USB 端口。退出AI看板或锁屏会结束设备接收；刷机、诊断或 USB 传书前先在电脑用 Ctrl+C 结束桥接。
+
 ## 1.2.3 正式构建（2026-12-01）
 
 固件源码 `4b0d036f636f1295b191e7743784a666f4768b42`。ESP-IDF v6.1 板级与 CI 独立配置均报告版本 `1.2.3`，诊断开关全部关闭。板级应用 5,114,160 字节，6 MiB OTA 槽剩余 1,177,296 字节（18.713%），DIRAM 占用 50.81%（余 168,107 字节），SHA-256 为 `7c4d834202d2516416b70250fe31ed9f9cef830d8a881f61e06f8f3803793fb9`。CI 应用 5,110,960 字节（槽余 18.763%，DIRAM 50.08%），SHA-256 为 `b38bb4c0f9d824c02fb4426ab5af52bb1ab509e5fd1094b949fdbad44e6f2efe`。完整包沿用 1.2.2 已资格引导程序，新 OTA 清单使用既有 P-256 公钥验签通过。离线网页包提供升级与完整安装，附 165 张共享素材与 3 套离线词典。

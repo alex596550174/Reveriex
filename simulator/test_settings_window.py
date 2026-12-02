@@ -38,4 +38,9 @@ with tempfile.TemporaryDirectory() as folder:
     assert out.count('library_turn pointer=1 status=0')==2 and 'library_confirmed offset=0' in out.split('library_turn pointer=1 status=0')[2],out
     out=run('settings,tap:100:660,tap:200:480,tap:160:250,back,back,back')
     assert 'settings command=480 status=0' in out,out
+    # 中键与手势分别锁屏，书签手势存入后可以直接在正文打开书签列表。/ Lock via both bindings and inspect the bookmark directly from the body.
+    out=run('settings,tap:100:660,tap:200:390,tap:342:500,tap:342:710,tap:342:700,tap:342:968,back,tap:200:570,tap:605:386,back,back,back')
+    assert 'settings command=426 status=0' in out and 'settings command=430 status=0' in out and 'settings command=475 status=0' in out,out
+    out=run('enter,press:340:800,release:340:440,bookmarks,mark-back,press:340:420,release:340:810,enter,key-home,enter,back')
+    assert 'bookmark_ui open status=0 mode=1 count=1' in out and out.count('lock_preview wake status=0')==2,out
 print('settings window: gesture persistence, vertical taps, refresh levels, lock/wake, all-off refusal and sub-page navigation passed')

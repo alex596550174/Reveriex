@@ -81,7 +81,7 @@ with tempfile.TemporaryDirectory() as tmp:
             bands = [render(Path(tmp), kind, label, design, pick)[0][32*684:82*684] for label in ("第55章", "第55回", "第055章")]
             assert len(set(bands)) == 3, (kind, design, "ordinal lost its suffix or leading zero")
 
-        for design, pick in [(14, "tap:540:1120,tap:160:458"), (23, "tap:540:1120,tap:540:1120,tap:480:688")]:
+        for design, pick in [(14, "tap:540:1120,tap:480:228"), (23, "tap:540:1120,tap:540:1120,tap:480:688")]:
             for ordinal, large in [("第55章", False), ("第1234章", True)]:
                 page, setting = render(Path(tmp), kind, ordinal, design, pick, large)
                 check_split(setting, design, True)

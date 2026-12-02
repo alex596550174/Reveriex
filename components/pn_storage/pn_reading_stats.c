@@ -4,6 +4,9 @@
  */
 #include "pn_reading_stats.h"
 #include <stdio.h>
+#include <errno.h>
+#include "pn_read_marks.h"
+#include "pn_recent.h"
 #include <string.h>
 #define DAY_MS UINT64_C(86400000)
 #define OFFSET_MS UINT64_C(28800000)
@@ -91,6 +94,31 @@ pn_status_t pn_reading_stats_select(pn_reading_stats_t *s,const pn_book_id_t *id
     if(status==PN_OK){status=decode_archive(&r,&next);if(status!=PN_OK)return status;if(memcmp(next.id.sha256,id->sha256,32))return PN_CORRUPT;}
     else if(status!=PN_EMPTY)return status;
     s->book=next;s->has_book=true;s->dirty=true;s->active=false;return PN_OK;
+}
+pn_status_t pn_reading_history_clear(pn_reading_stats_t *stats,pn_pool_t *pool,const pn_book_id_t *id,const char *path,bool epub,uint64_t now){
+    if(!stats || !pool || !id || !path || !*path || stats->active)return PN_INVALID;
+    pn_status_t s=pn_reading_stats_select(stats,id);
+    if(s!=PN_OK)return s;
+    stats->book=(pn_reading_book_t){.id=*id};stats->dirty=true;
+    s=pn_reading_stats_save(stats,now,true);
+    if(s!=PN_OK)return s;
+    pn_media_lease_t lease={0};
+    s=pn_media_acquire(stats->media,PN_MEDIA_WRITE,&lease);
+    if(s!=PN_OK)return s;
+    char hash[65],slot[PN_JOURNAL_PATH_MAX];
+    for(unsigned i=0;i<32;i++)snprintf(hash+2*i,3,"%02x",id->sha256[i]);
+    for(unsigned i=0;i<2 && s==PN_OK;i++){
+        int n=snprintf(slot,sizeof slot,"%s/%s%s.%c",stats->root,hash,epub?".epub":"","ab"[i]);
+        if(n<0 || (size_t)n>=sizeof slot)s=PN_LIMIT;
+        else if(remove(slot)!=0 && errno!=ENOENT)s=PN_IO;
+    }
+    pn_journal_files_t files;pn_journal_io_t io;
+    if(s==PN_OK)s=pn_read_marks_files(&files,stats->media,&lease,stats->root,&io);
+    if(s==PN_OK)s=pn_read_marks_set(&io,pool,path,PN_READ_MARK_AUTO);
+    if(s==PN_OK)s=pn_recent_files(&files,stats->media,&lease,stats->root,&io);
+    if(s==PN_OK)s=pn_recent_forget(&io,pool,id);
+    pn_status_t released=pn_media_release(stats->media,&lease);
+    return s==PN_OK?released:s;
 }
 void pn_reading_stats_gate(pn_reading_stats_t *s,uint64_t now,bool body,bool dated,uint64_t utc){
     if(!s)return;

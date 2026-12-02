@@ -172,7 +172,7 @@ pn_status_t pn_reader_custom_bar_render(pn_font_t *ui,pn_font_t *fallback,pn_fra
         }
         int bot_text_y=prog_h?(bot_y0+prog_h):bot_y0;
         if(s==PN_OK && prog_h && !(info->draft_hint && *info->draft_hint)){
-            int b=(cfg.progress_bar==PN_SBAR_PROG_CHAPTER && info->chapter_basis>=0)?info->chapter_basis:info->book_basis;
+            int b=cfg.progress_bar==PN_SBAR_PROG_CHAPTER?info->chapter_basis:info->book_basis;
             int tx=24,tw=PN_UI_WIDTH-48;
             pn_frame_rect(frame,tx,bot_y0+1,tw,2,12);
             if(b>=0 && b<=10000){int fill=tw*b/10000;if(fill>0)pn_frame_rect(frame,tx,bot_y0+1,fill,3,PN_UI_INK);}
@@ -201,7 +201,7 @@ pn_status_t pn_reader_custom_bar_render(pn_font_t *ui,pn_font_t *fallback,pn_fra
     int text_y=prog_h?(y0+prog_h):y0,prog_y=y0+1;
     // 细进度条（全书/本章）/ Thin progress bar line (whole book or current section).
     if(prog_h && !(info->draft_hint && *info->draft_hint)){
-        int b=(cfg.progress_bar==PN_SBAR_PROG_CHAPTER && info->chapter_basis>=0)?info->chapter_basis:info->book_basis;
+        int b=cfg.progress_bar==PN_SBAR_PROG_CHAPTER?info->chapter_basis:info->book_basis;
         int tx=24,tw=PN_UI_WIDTH-48;
         pn_frame_rect(frame,tx,prog_y,tw,2,12);
         if(b>=0 && b<=10000){int fill=tw*b/10000;if(fill>0)pn_frame_rect(frame,tx,prog_y,fill,3,PN_UI_INK);}

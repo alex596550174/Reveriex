@@ -57,6 +57,7 @@ typedef struct {
     size_t image_capacity,image_count; ///< 最多16槽 / At most 16 slots
     pn_epub_page_link_t *links; ///< 可选页内链接/脚注缓冲，按需池分配 / Optional in-page link/footnote buffer, allocated on demand
     size_t link_capacity,link_count; ///< 最多32槽 / At most 32 slots
+    uint64_t chapter_events; ///< 本节完整语义事件总数 / Complete semantic event count in this spine item
     uint64_t begin_order,next_order; ///< 临时源顺序，用于有界上一页重建 / Transient source order for bounded previous-page reconstruction
     pn_xhtml_position_t begin,next; ///< 首节点及下一页位置，不是永久页号 / First node and next-page positions, not permanent page numbers
     bool valid,has_next; ///< 完整CRC成功及还有下一页 / Complete CRC success and another page exists

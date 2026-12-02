@@ -205,7 +205,7 @@ static pn_status_t pn_font_open_impl(pn_font_t *font,pn_pool_t *pool,const pn_te
     e->bmp_budget=BMP_BUDGET;
     e->memory=(struct FT_MemoryRec_){e,allocate,release,resize};
     e->stream.size=(unsigned long)source->size;e->stream.descriptor.pointer=e;e->stream.read=stream_read;
-    pn_font_t temporary={e,0,0};uint8_t prefix[4];
+    pn_font_t temporary={.impl=e};uint8_t prefix[4];
     if(stream_read(&e->stream,0,prefix,4)!=4){pn_status_t s=e->source_error;pn_font_close(&temporary);return s;}
     // TrueType轮廓(TTF/OTF)与CFF轮廓OTF(OTTO)；字体集合等仍拒绝。/ TrueType outlines (TTF/OTF) and CFF-outline OTF (OTTO); collections and others stay refused.
     bool cff=!memcmp(prefix,"OTTO",4);e->deep=cff;

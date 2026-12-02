@@ -246,6 +246,7 @@ static pn_status_t resolve_model(parse_t *p){
     if(*p->cover){item_t *cover=find(b,p->cover);if(!cover || (cover->media!=PN_EPUB_IMAGE && cover->media!=PN_EPUB_SVG))return PN_CORRUPT;strcpy(b->info.cover_path,cover->path);b->info.cover_declared=true;}
     for(size_t i=0;i<b->info.manifest_count;i++){
         item_t *item=b->items[i];
+        if(!*p->toc && item->media==PN_EPUB_NCX && !*b->info.ncx_path)strcpy(b->info.ncx_path,item->path);
         if(item->nav){if(item->media!=PN_EPUB_XHTML || *b->info.nav_path)return PN_CORRUPT;strcpy(b->info.nav_path,item->path);}
         if(item->cover){if(item->media!=PN_EPUB_IMAGE && item->media!=PN_EPUB_SVG)return PN_CORRUPT;
             if(b->info.cover_declared && strcmp(b->info.cover_path,item->path))return PN_CORRUPT;

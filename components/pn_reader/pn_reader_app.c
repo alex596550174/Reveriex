@@ -83,6 +83,8 @@ typedef struct {
     char state_directory[301];
     char book_path[PN_RECENT_PATH_MAX];
     char footer_chapter[128]; ///< 最近识别到的TXT章节名，供页脚显示 / Latest detected TXT chapter heading for footer display
+    int chapter_basis; ///< 当前页的单章进度 / Prepared chapter progress for this page
+    uint64_t section_begin,section_end; ///< 当前 TXT 章的字节范围 / Byte range of the current TXT chapter
     uint64_t footer_chapter_end; ///< 已扫描过的TXT页尾位置 / End offset of the last TXT page scanned for chapter headings
     pn_status_t recent_status;
     pn_recent_observer_fn recent_observer;void *recent_observer_ctx; ///< 借用已保存快照的同步接收者 / Synchronous receiver of a borrowed saved snapshot
@@ -193,6 +195,47 @@ static unsigned progress_basis(const app_t *a,pn_reader_anchor_t anchor){
     if(anchor.end>=size)return 10000;
     return (unsigned)(anchor.begin*10000u/size);
 }
+/// 只取与标题识别器相同长度的行首，继续消费到下一行。/ Keep the same heading prefix as pagination and advance to the next line.
+static pn_status_t txt_heading_line(pn_text_reader_t *probe,bool *heading){
+    uint32_t line[PN_CHAPTER_PREFIX_LIMIT];size_t count=0;
+    while(probe->cursor<probe->source.size){
+        pn_text_char_t ch;pn_status_t s=pn_text_next(probe,&ch);
+        if(s!=PN_OK)return s;
+        if(ch.codepoint==10)break;
+        if(count<PN_CHAPTER_PREFIX_LIMIT)line[count++]=ch.codepoint;
+    }
+    *heading=pn_text_is_chapter_line(line,count);
+    return PN_OK;
+}
+static int txt_section_progress(app_t *a,pn_reader_anchor_t page){
+    pn_status_bar_prefs_t bar=pn_status_bar_active();
+    if(!bar.enabled || bar.progress_bar!=PN_SBAR_PROG_CHAPTER || a->draft_render || a->style.hide_bars)return -1;
+    if(page.begin<a->section_begin || page.begin>=a->section_end){
+        pn_text_reader_t probe=a->reader.decoder;
+        bool heading=false;uint64_t start=probe.content_begin,end=probe.source.size;
+        if(a->section_end && page.begin==a->section_end){start=page.begin;probe.cursor=start;}
+        else{
+            probe.cursor=page.begin;
+            size_t unit=(probe.encoding==PN_TEXT_UTF16_LE || probe.encoding==PN_TEXT_UTF16_BE)?2:1;
+            for(;;){
+                if(pn_text_line_begin(&probe,SIZE_MAX,&start)!=PN_OK)return -1;
+                probe.cursor=start;if(txt_heading_line(&probe,&heading)!=PN_OK)return -1;
+                if(heading || start==probe.content_begin)break;
+                probe.cursor=start-unit;
+            }
+        }
+        probe.cursor=start;
+        if(txt_heading_line(&probe,&heading)!=PN_OK)return -1;
+        while(probe.cursor<end){
+            uint64_t offset=probe.cursor;
+            if(txt_heading_line(&probe,&heading)!=PN_OK)return -1;
+            if(heading){end=offset;break;}
+        }
+        a->section_begin=start;a->section_end=end;
+    }
+    if(page.end>=a->section_end)return 10000;
+    return (int)((page.end-a->section_begin)*10000u/(a->section_end-a->section_begin));
+}
 static void encode_utf8_cp(uint32_t cp,char *out,size_t cap,size_t *len){
     if(cp<0x80u){if(*len+1<cap)out[(*len)++]=(char)cp;}
     else if(cp<0x800u){if(*len+2<cap){out[(*len)++]=(char)(0xc0u|(cp>>6));out[(*len)++]=(char)(0x80u|(cp&0x3fu));}}
@@ -204,7 +247,7 @@ static void encode_utf8_cp(uint32_t cp,char *out,size_t cap,size_t *len){
 static void update_txt_chapter_label(app_t *a){
     const pn_text_page_t *page=&a->reader.page;
     if(!page->valid || !page->count)return;
-    if(a->footer_chapter_end && page->begin<a->footer_chapter_end-4096u && page->begin!=a->footer_chapter_end){
+    if(a->footer_chapter_end && page->begin<a->footer_chapter_end && a->footer_chapter_end-page->begin>4096u && page->begin!=a->footer_chapter_end){
         // 向前跳转或重定位时清除旧章节缓存，避免错配。/ Clear stale chapter label on backward jumps so footers stay truthful.
         a->footer_chapter[0]=0;
     }
@@ -387,7 +430,7 @@ static pn_status_t paint_footer(app_t *a,pn_frame_t *frame,const pn_reader_recei
         pn_reader_bar_info_t info={
             .chapter=a->footer_chapter[0]?a->footer_chapter:book,.book=book,.section=NULL,
             .book_basis=a->draft_render?-1:(int)basis,
-            .chapter_basis=a->draft_render?-1:(int)basis,
+            .chapter_basis=a->chapter_basis,
             .show_return=show_return,
             .draft_hint=a->draft_render?(a->font_render?"字体预览，设置尚未保存":"排版预览，设置尚未保存"):NULL
         };
@@ -784,6 +827,7 @@ static pn_status_t step_location(pn_reader_app_t *app,pn_reader_action_t action,
         if(s==PN_EMPTY)s=pn_reader_prepare(&a->reader,intent,offset,&receipt);
     }
     if(s!=PN_OK){if(return_resized)(void)sync_return_bar(a,prev_return_bar);return s;}
+    a->chapter_basis=txt_section_progress(a,receipt.anchor);
     pn_draw_lease_t lease={0};pn_frame_t *frame=NULL;s=pn_display_begin_draw(&a->display,a->reader.token,&lease,&frame);
     if(s==PN_OK)s=a->font_view?paint_font_view(a,frame):render(a,frame,&receipt,show_return);
     if(s==PN_OK && !a->font_view && a->body_layer.paint)s=a->body_layer.paint(a->body_layer.ctx,frame);

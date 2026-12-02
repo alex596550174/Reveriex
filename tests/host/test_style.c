@@ -130,6 +130,7 @@ int main(void){char root[]="/tmp/pn-style-XXXXXX";assert(mkdtemp(root));char a[3
     assert(pn_style_save(&io,&book,&custom)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&custom,&loaded,sizeof custom));
     assert(pn_journal_load(&io,&style_record)==PN_OK && style_record.payload[4]==19 && style_record.size==148);
     for(unsigned id=PN_CHAPTER_DIAGONAL;id<PN_CHAPTER_STYLE_COUNT;id++){
+        if(!pn_chapter_style_available(id))continue;
         for(unsigned variant=0;variant<4;variant++){
             pn_style_t design=custom;design.chapter_style=(uint8_t)id;design.reading_line_shade=3;
             if(variant&1){design.background=PN_READING_BACKGROUND_EXTERNAL;strcpy(design.background_name,"纹理.png");design.background_identity.sha256[0]=1;}
@@ -139,11 +140,20 @@ int main(void){char root[]="/tmp/pn-style-XXXXXX";assert(mkdtemp(root));char a[3
             assert(style_record.payload[4]==21+variant && !pn_style_same_typesetting(&design,&custom));
             pn_style_t tall=design;tall.margin_top=400;tall.bg_margin_bottom=258;
             assert(pn_style_save(&io,&book,&tall)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&tall,&loaded,sizeof tall));
+            if(id==PN_CHAPTER_FAULT){
+                // 旧编号可出现在四种载荷中，字体和其余版式字段须逐字节保留。/ All four payloads can contain the retired ID; preserve every other style field.
+                assert(PN_CHAPTER_FAULT==14 && PN_CHAPTER_RETIRED_13==13);
+                style_record.payload[59]=13;
+                assert(pn_journal_save(&io,style_record.payload,style_record.size)==PN_OK);
+                pn_style_t expected=design;expected.chapter_style=PN_CHAPTER_ORIGINAL;
+                assert(pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&loaded,&expected,sizeof expected));
+            }
             pn_style_t next=design;
-            assert(pn_style_adjust_type(&next,0,true)==PN_OK && next.chapter_style==(id+1)%PN_CHAPTER_STYLE_COUNT);
+            assert(pn_style_adjust_type(&next,0,true)==PN_OK && next.chapter_style==(id==PN_CHAPTER_RAIN?PN_CHAPTER_FAULT:(id+1)%PN_CHAPTER_STYLE_COUNT));
             assert(pn_style_adjust_type(&next,0,false)==PN_OK && pn_style_same_typesetting(&next,&design));
         }
     }
+    custom.chapter_style=PN_CHAPTER_RETIRED_13;assert(pn_style_save(&io,&book,&custom)==PN_INVALID);
     custom.chapter_style=PN_CHAPTER_STYLE_COUNT;assert(pn_style_validate(&custom)==PN_INVALID);
     pn_book_id_t other=book;other.sha256[1]=1;loaded=pn_style_default(30);assert(pn_style_load(&io,&other,&loaded)==PN_STALE_JOB && loaded.pixels==30);
     assert(pn_media_release(&media,&lease)==PN_OK);assert(unlink(a)==0 && unlink(b)==0 && rmdir(root)==0);puts("style: ranges, true journal reopen and book identity passed");return 0;

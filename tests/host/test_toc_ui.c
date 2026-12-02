@@ -13,7 +13,7 @@ int main(int argc,char **argv){
     screen.fail=true;assert(pn_toc_ui_open(&ui,&app,present,&screen)==PN_IO && ui.active && !ui.presented);unsigned calls=screen.calls;
     assert(pn_toc_ui_event(&ui,PN_TOC_UI_ROW+1,now++,present,&screen)==PN_BUSY && screen.calls==calls && pn_epub_app_progress(&app,&after)==PN_OK && same(&origin,&after));
     screen.fail=false;assert(pn_toc_ui_event(&ui,PN_TOC_UI_RETRY,now++,present,&screen)==PN_OK && ui.presented && ui.count==10 && ui.total==12);
-    assert(ui.current==(unique?1:SIZE_MAX));
+    assert(ui.current==1);
     if(unique)assert(pn_toc_ui_hit(&ui,620,100)==PN_TOC_UI_CURRENT);
     assert(pn_toc_ui_hit(&ui,100,170)==PN_TOC_UI_ROW && pn_toc_ui_hit(&ui,100,262)==PN_TOC_UI_ROW+1 && pn_toc_ui_hit(&ui,100,1027)==PN_TOC_UI_ROW+9 && pn_toc_ui_hit(&ui,100,1028)==-1);
     assert(pn_toc_ui_event(&ui,PN_TOC_UI_ROW,now++,present,&screen)==PN_EMPTY && ui.active && pn_epub_app_progress(&app,&after)==PN_OK && same(&after,&origin));
@@ -23,7 +23,7 @@ int main(int argc,char **argv){
     screen.fail=true;assert(pn_toc_ui_event(&ui,PN_TOC_UI_ROW+2,now++,present,&screen)==PN_IO && ui.active && !ui.presented && pn_epub_app_progress(&app,&after)==PN_OK && same(&after,&origin));
     screen.fail=false;assert(pn_toc_ui_event(&ui,PN_TOC_UI_RETRY,now++,present,&screen)==PN_OK);
     assert(pn_toc_ui_event(&ui,PN_TOC_UI_ROW+2,now++,present,&screen)==PN_OK && !ui.active && pn_epub_app_progress(&app,&after)==PN_OK && !same(&origin,&after));
-    origin=after;assert(pn_toc_ui_open(&ui,&app,present,&screen)==PN_OK && pn_toc_ui_event(&ui,PN_TOC_UI_BACK,now++,present,&screen)==PN_OK && !ui.active && pn_epub_app_progress(&app,&after)==PN_OK && same(&origin,&after));
+    origin=after;assert(pn_toc_ui_open(&ui,&app,present,&screen)==PN_OK && ui.current==2 && pn_toc_ui_event(&ui,PN_TOC_UI_BACK,now++,present,&screen)==PN_OK && !ui.active && pn_epub_app_progress(&app,&after)==PN_OK && same(&origin,&after));
     if(unique){
         assert(pn_epub_app_toc_jump(&app,11,now++,present,&screen)==PN_OK && pn_epub_app_progress(&app,&origin)==PN_OK);
         assert(pn_toc_ui_open(&ui,&app,present,&screen)==PN_OK && ui.current==11 && ui.start==10 && ui.selected==1);

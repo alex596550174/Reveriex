@@ -26,6 +26,7 @@ static bool map_gesture_action(uint8_t gact,pn_reader_action_t *out){
         case PN_GACT_BOOKMARK:*out=PN_APP_BOOKMARK;return true;
         case PN_GACT_DICT:*out=PN_APP_DICT_SEARCH;return true;
         case PN_GACT_REFRESH:*out=PN_APP_REFRESH;return true;
+        case PN_GACT_LOCK:*out=PN_APP_LOCK;return true;
         case PN_GACT_AUTO_TURN:*out=PN_APP_AUTO_TURN;return true;
         default:return false;
     }

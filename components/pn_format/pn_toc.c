@@ -7,13 +7,14 @@
  * Frozen: publish after complete XML/CRC only; no external links or assumptions that anchors exist.
  */
 #include "pn_toc.h"
+#include "pn_xhtml.h"
 #include <string.h>
 #define NCX "http://www.daisy.org/z3986/2005/ncx/|"
 #define HTML "http://www.w3.org/1999/xhtml|"
 #define EPUB "http://www.idpf.org/2007/ops|"
 typedef struct {
     char *label,*path,*fragment;size_t label_size,label_capacity,spine_index;
-    unsigned level;bool target,label_seen,pending_space;
+    unsigned level;bool target,label_seen,pending_space,located;uint64_t order;
 } entry_t;
 typedef struct {pn_pool_t *pool;pn_epub_t *epub;char base[PN_ZIP_PATH_MAX];entry_t *entries;size_t count,capacity;} toc_t;
 enum {OTHER,NCX_ROOT,MAP,POINT,LABEL,TEXT,HTML_ROOT,BODY,NAV,OL,LI,LINK,GROUP};
@@ -93,7 +94,8 @@ static pn_status_t start(void *ctx,const char *name,const char *const *attrs){
     else if(f->body && !strcmp(name,HTML "nav") && token(attr(attrs,EPUB "type"),"toc")){
         if(++p->maps>1)return PN_CORRUPT;
         f->tag=NAV;
-    }else if((parent.tag==NAV || parent.tag==LI) && !strcmp(name,HTML "ol"))f->tag=OL;
+    }else if((parent.tag==NAV || parent.tag==LI) && (!strcmp(name,HTML "ol") || !strcmp(name,HTML "ul")))f->tag=OL;
+    else if((parent.tag==NAV || parent.tag==LI) && (!strcmp(name,HTML "div") || !strcmp(name,HTML "section") || !strcmp(name,HTML "p")))f->tag=parent.tag;
     else if(parent.tag==OL && !strcmp(name,HTML "li")){
         // OL的父节点确定层级，帧只保存稳定数组索引。/ The OL parent determines hierarchy; frames retain stable array indices only.
         frame_t ancestor=p->frames[p->depth-2];unsigned level=ancestor.tag==NAV?0:p->toc->entries[ancestor.index].level+1;
@@ -108,7 +110,7 @@ static pn_status_t start(void *ctx,const char *name,const char *const *attrs){
 static pn_status_t end(void *ctx,const char *name){
     (void)name;parse_t *p=ctx;frame_t *f=&p->frames[p->depth];
     if(p->label_depth==p->depth)p->label_depth=0;
-    if(f->tag==POINT || f->tag==LI){
+    if(f->tag==POINT || (f->tag==LI && !strcmp(name,HTML "li"))){
         entry_t *e=&p->toc->entries[f->index];if(!e->label_size || (!p->nav && !e->target))return PN_CORRUPT;
     }
     if(p->depth)p->depth--;
@@ -123,10 +125,10 @@ void pn_toc_close(pn_toc_t *toc){
     toc_t *t=toc->impl;for(size_t i=0;i<t->count;i++){pn_free(t->entries[i].label);pn_free(t->entries[i].path);}
     pn_free(t->entries);pn_free(t);toc->impl=NULL;
 }
-pn_status_t pn_toc_open(pn_toc_t *toc,pn_pool_t *pool,pn_epub_t *epub,const uint8_t salt[16]){
+static pn_status_t read_map(pn_toc_t *toc,pn_pool_t *pool,pn_epub_t *epub,const uint8_t salt[16],bool nav){
     if(!toc || toc->impl || !pool || !epub || !salt)return PN_INVALID;
     pn_epub_info_t info;pn_status_t status=pn_epub_info(epub,&info);if(status!=PN_OK)return status;
-    bool nav=*info.nav_path!=0;const char *path=nav?info.nav_path:info.ncx_path;if(!*path)return PN_EMPTY;
+    const char *path=nav?info.nav_path:info.ncx_path;if(!*path)return PN_EMPTY;
     toc_t *t=pn_alloc_tagged(pool,PN_MEM_DOCUMENT,sizeof *t);if(!t)return PN_NO_MEMORY;*t=(toc_t){.pool=pool,.epub=epub};strcpy(t->base,path);
     parse_t *p=pn_alloc_tagged(pool,PN_MEM_DOCUMENT,sizeof *p);if(!p){pn_free(t);return PN_NO_MEMORY;}*p=(parse_t){.toc=t,.nav=nav};
     pn_zip_stream_t stream={0};status=pn_epub_resource_open(epub,path,&stream);
@@ -137,6 +139,25 @@ pn_status_t pn_toc_open(pn_toc_t *toc,pn_pool_t *pool,pn_epub_t *epub,const uint
     pn_free(p);
     if(status!=PN_OK){pn_toc_t partial={t};pn_toc_close(&partial);return status;}
     toc->impl=t;return PN_OK;
+}
+pn_status_t pn_toc_open(pn_toc_t *toc,pn_pool_t *pool,pn_epub_t *epub,const uint8_t salt[16]){
+    if(!toc || toc->impl || !pool || !epub || !salt)return PN_INVALID;
+    pn_epub_info_t info;pn_status_t s=pn_epub_info(epub,&info);
+    if(s!=PN_OK)return s;
+    if(!*info.nav_path)return read_map(toc,pool,epub,salt,false);
+    s=read_map(toc,pool,epub,salt,true);
+    if(!*info.ncx_path || (s!=PN_OK && s!=PN_EMPTY && s!=PN_CORRUPT && s!=PN_UNSUPPORTED))return s;
+    toc_t *nav=toc->impl;
+    if(nav)for(size_t i=0;i<nav->count;i++)if(nav->entries[i].level)return PN_OK;
+    // 有些书的导航页只有卷名，完整章目在 NCX。/ Some navigation pages list volumes while the NCX includes the chapters.
+    pn_toc_t other={0};pn_status_t fallback=read_map(&other,pool,epub,salt,false);
+    toc_t *ncx=other.impl;
+    if(fallback==PN_OK && (!nav || ncx->count>nav->count)){
+        pn_toc_close(toc);*toc=other;return PN_OK;
+    }
+    pn_toc_close(&other);
+    if(fallback==PN_CANCELLED || fallback==PN_STALE_MEDIA){pn_toc_close(toc);return fallback;}
+    return s;
 }
 static pn_status_t valid(pn_toc_t *toc,toc_t **owner){
     if(!toc || !toc->impl)return PN_INVALID;
@@ -153,6 +174,47 @@ pn_status_t pn_toc_get(pn_toc_t *toc,size_t index,pn_toc_entry_t *entry){
     toc_t *t;pn_status_t status=valid(toc,&t);if(status!=PN_OK)return status;if(index>=t->count)return PN_EMPTY;
     entry_t *e=&t->entries[index];pn_toc_entry_t result={.spine_index=e->spine_index,.level=e->level,.target=e->target};
     strcpy(result.label,e->label);if(e->target){strcpy(result.path,e->path);strcpy(result.fragment,e->fragment);}*entry=result;return PN_OK;
+}
+typedef struct {toc_t *toc;const char *path;uint64_t order;} anchor_scan_t;
+static pn_status_t locate_anchor(void *ctx,const pn_xhtml_event_t *event){
+    anchor_scan_t *scan=ctx;scan->order++;
+    if(event->kind!=PN_XHTML_ANCHOR || !event->value)return PN_OK;
+    for(size_t i=0;i<scan->toc->count;i++){
+        entry_t *e=&scan->toc->entries[i];
+        if(e->target && !strcmp(e->path,scan->path) && !strcmp(e->fragment,event->value))e->order=scan->order;
+    }
+    return PN_OK;
+}
+static void restart_anchors(void *ctx,uint64_t order,const pn_xhtml_event_t *context){
+    (void)context;anchor_scan_t *scan=ctx;scan->order=order;
+    for(size_t i=0;i<scan->toc->count;i++){
+        entry_t *e=&scan->toc->entries[i];if(e->target && !strcmp(e->path,scan->path))e->order=0;
+    }
+}
+pn_status_t pn_toc_at(pn_toc_t *toc,const char *path,const uint8_t salt[16],uint64_t position,uint64_t total,size_t *index,uint64_t *begin,uint64_t *end){
+    if(!path || !salt || !index || !begin || !end)return PN_INVALID;
+    toc_t *t;pn_status_t s=valid(toc,&t);if(s!=PN_OK)return s;
+    size_t first=SIZE_MAX,matches=0;bool scan=false;
+    for(size_t i=0;i<t->count;i++){
+        entry_t *e=&t->entries[i];if(!e->target || strcmp(e->path,path))continue;
+        if(first==SIZE_MAX)first=i;
+        matches++;if(*e->fragment && !e->located)scan=true;
+    }
+    if(first==SIZE_MAX)return PN_EMPTY;
+    if(matches>1 && scan){
+        anchor_scan_t data={t,path,0};pn_xhtml_stats_t stats;
+        restart_anchors(&data,0,NULL);
+        s=pn_xhtml_parse_window(t->pool,t->epub,path,salt,NULL,locate_anchor,NULL,restart_anchors,&data,&stats);
+        if(s!=PN_OK)return s;
+        for(size_t i=0;i<t->count;i++)if(t->entries[i].target && !strcmp(t->entries[i].path,path))t->entries[i].located=true;
+    }
+    *begin=0;*end=total;*index=first;
+    for(size_t i=first;matches>1 && i<t->count;i++){
+        entry_t *e=&t->entries[i];if(!e->target || strcmp(e->path,path) || (*e->fragment && !e->order))continue;
+        if(e->order<=position && (e->order>*begin || (e->order==*begin && e->level>=t->entries[*index].level))){*begin=e->order;*index=i;}
+        if(e->order>position && e->order<*end)*end=e->order;
+    }
+    return PN_OK;
 }
 static bool heading_space(uint32_t cp){
     return cp==' ' || cp=='\t' || cp=='\r' || cp=='\n' || cp==0x00a0u || cp==0x3000u || cp==0xfeffu;

@@ -358,6 +358,8 @@ pn_status_t pn_text_paginate_ending_at(pn_text_reader_t *reader,const pn_layout_
     int width=layout->width-(in_heading?ornament.right:0);
     int32_t x=(paragraph && !in_heading)?layout->indent*64:pad*64;
     size_t line_start=0,last_space=SIZE_MAX;bool next_paragraph=paragraph;
+    bool leading=paragraph && !in_heading && layout->indent && layout->compact_paragraphs;
+    int last_bottom=0;
     while(work.cursor<end && y+cur_lh<=layout->height) {
         pn_text_char_t character;pn_status_t status=pn_text_next(&work,&character);
         if(status==PN_EMPTY)break;
@@ -377,7 +379,8 @@ pn_status_t pn_text_paginate_ending_at(pn_text_reader_t *reader,const pn_layout_
             else if(character.begin<title)tag=PN_CHAPTER_PREFIX;
             else if(!page->count)tag=PN_CHAPTER_PLAIN_START;
         }
-        bool hidden=pn_chapter_hidden(tag);
+        bool indent_space=leading && (character.codepoint==' ' || character.codepoint==9 || character.codepoint==0x3000 || character.codepoint==0xa0);
+        bool hidden=pn_chapter_hidden(tag) || indent_space;
         if(character.codepoint!=10 && !hidden){
             pn_status_t (*adv_fn)(void *,uint32_t,int32_t *)=(in_heading && metrics->heading_advance)?metrics->heading_advance:quoted?metrics->quote_advance:metrics->advance;
             status=adv_fn(metrics->ctx,character.codepoint,&advance);if(status!=PN_OK)return failure(page,status);
@@ -389,6 +392,10 @@ pn_status_t pn_text_paginate_ending_at(pn_text_reader_t *reader,const pn_layout_
             size_t cut=page->count;
             if(last_space!=SIZE_MAX && last_space+1<page->count)cut=last_space+1;
             else if(page->count-line_start>=2 && (opening(page->glyphs[page->count-1].source.codepoint) || closing(character.codepoint)))cut=page->count-1;
+            if(in_heading && wide)for(size_t i=line_start;i+1<page->count;i++){
+                pn_page_glyph_t *g=&page->glyphs[i];
+                if(g->x_64>=pad*64+(width-pad)*20 && pn_chapter_phrase_break(layout->chapter_style,g->source.codepoint))cut=i+1;
+            }
             work.cursor=cut<page->count?page->glyphs[cut].source.begin:character.begin;
             if(in_heading)align_line(page->glyphs,line_start,cut,width,pad,heading_align);
             else justify_line(page->glyphs,line_start,cut,layout->width);
@@ -405,7 +412,9 @@ pn_status_t pn_text_paginate_ending_at(pn_text_reader_t *reader,const pn_layout_
         page->glyphs[page->count]=(pn_page_glyph_t){character,x,y+cur_asc,advance,role,quoted?1u:0u,tag};
         if(!hidden && (character.codepoint==' ' || character.codepoint==9))last_space=page->count;
         page->count++;
-        if(character.codepoint!=10)x+=pn_layout_tracked_advance(advance,layout->letter_spacing_64);
+        if(!indent_space)leading=false;
+        if(character.codepoint!=10 && !indent_space)last_bottom=y+cur_lh;
+        if(character.codepoint!=10 && !indent_space)x+=pn_layout_tracked_advance(advance,layout->letter_spacing_64);
         next_paragraph=false;
         if(character.codepoint==10){
             // 原文空行仅作分段，不再与用户段距叠加；保留换行节点及字节范围。/ Blank source lines mark paragraphs without stacking onto user spacing; retain newline nodes and byte ranges.
@@ -437,11 +446,28 @@ pn_status_t pn_text_paginate_ending_at(pn_text_reader_t *reader,const pn_layout_
             if(in_heading && wide)ornament=pn_chapter_flow_row(layout->chapter_style,layout->width,lead,h_lh);
             pad=in_heading?ornament.left:0;
             width=layout->width-(in_heading?ornament.right:0);
+            leading=!in_heading && layout->indent && layout->compact_paragraphs;
             x=in_heading?pad*64:layout->indent*64;line_start=page->count;last_space=SIZE_MAX;
         }
     }
     if(in_heading && page->count>line_start)align_line(page->glyphs,line_start,page->count,width,pad,heading_align);
     if(!page->count)return PN_EMPTY;
+    // 只在满页的正文行之间分摊余白，末页与章首装饰保持自然高度。/ Distribute slack across body rows on full pages and preserve short endings and title plates.
+    int slack=layout->height-last_bottom-pn_layout_bottom_air(layout->line_height);
+    if(layout->compact_paragraphs && work.cursor<reader->source.size && slack>0 && slack<=2*layout->line_height){
+        int first=-1,last=-1;
+        for(size_t i=0;i<page->count;i++){
+            pn_page_glyph_t *g=&page->glyphs[i];
+            if(g->heading){first=last=-1;continue;}
+            if(g->source.codepoint==10)continue;
+            if(first<0)first=g->baseline;
+            last=g->baseline;
+        }
+        if(last>first)for(size_t i=0;i<page->count;i++){
+            pn_page_glyph_t *g=&page->glyphs[i];
+            if(!g->heading && g->baseline>first && g->baseline<=last)g->baseline+=slack*(g->baseline-first)/(last-first);
+        }
+    }
     page->end=work.cursor;page->next_paragraph_start=next_paragraph;page->valid=true;*reader=work;return PN_OK;
 }
 pn_status_t pn_text_paginate(pn_text_reader_t *reader,const pn_layout_t *layout,

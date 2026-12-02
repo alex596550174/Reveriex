@@ -164,6 +164,13 @@ static pn_status_t wrap(layout_t *l,const pn_epub_page_node_t *incoming){
     uint32_t following=cut<count?l->page->nodes[cut].codepoint:incoming->codepoint;
     if(l->last_space!=SIZE_MAX && l->last_space+1<cut)cut=l->last_space+1;
     else if(cut-l->row>=2 && (opening(l->page->nodes[cut-1].codepoint) || closing(following)))cut--;
+    if(l->page->nodes[l->row].wide_heading){
+        size_t limit=cut;
+        for(size_t i=l->row;i<limit;i++){
+            pn_epub_page_node_t *n=&l->page->nodes[i];
+            if(n->x_64>=l->layout->width*20 && pn_chapter_phrase_break(l->layout->chapter_style,n->codepoint))cut=i+1;
+        }
+    }
     recompute(l,cut,false);baselines(l,cut,true);l->y+=l->row_height;l->row=cut;
     recompute(l,count,true);
     if(l->row_height && l->y+l->row_height+l->press_bottom>l->layout->height){pn_xhtml_position_t at=l->page->nodes[cut].position;next(l,&at,cut,l->page->nodes[cut].source_order);}
@@ -397,9 +404,11 @@ static pn_status_t process_event(layout_t *l,const pn_xhtml_event_t *event,uint6
         return PN_OK;
     }
     bool paragraph=l->paragraph;
-    if(event->kind==PN_XHTML_BLOCK_OPEN && event->block!=PN_XHTML_CONTAINER)l->paragraph=true;
+    if(event->kind==PN_XHTML_BLOCK_OPEN || event->kind==PN_XHTML_BREAK)l->paragraph=true;
     // 标题内的前导小图标不应吞掉后续标题首字的 heading_start。/ A leading icon inside a heading must not consume heading_start from the title text that follows.
-    if(event->kind==PN_XHTML_TEXT || (event->kind==PN_XHTML_IMAGE && !event->style.heading))l->paragraph=false;
+    bool indent_space=paragraph && l->layout->indent && !event->style.pre && !event->style.heading &&
+        event->kind==PN_XHTML_TEXT && (event->codepoint==' ' || event->codepoint==9 || event->codepoint==0xa0 || event->codepoint==0x3000);
+    if((event->kind==PN_XHTML_TEXT && !indent_space) || (event->kind==PN_XHTML_IMAGE && !event->style.heading))l->paragraph=false;
     if(!l->active || l->full)return PN_OK;
     if(event->kind==PN_XHTML_BLOCK_OPEN){line_end(l,false,0);return PN_OK;}
     if(event->kind==PN_XHTML_BLOCK_CLOSE){
@@ -415,7 +424,10 @@ static pn_status_t process_event(layout_t *l,const pn_xhtml_event_t *event,uint6
         if(l->y+l->layout->line_height>l->layout->height){next(l,&event->position,l->page->count,order);return PN_OK;}
         if(!l->has_begin){l->page->begin=event->position;l->page->begin_order=order;l->has_begin=true;}line_end(l,true,0);return PN_OK;
     }
-    if(event->kind==PN_XHTML_TEXT || event->kind==PN_XHTML_IMAGE)return item(l,event,paragraph,order);
+    if(event->kind==PN_XHTML_TEXT || event->kind==PN_XHTML_IMAGE){
+        if(indent_space)return PN_OK;
+        return item(l,event,paragraph,order);
+    }
     return PN_OK;
 }
 static bool cand_matches(const layout_t *l){
@@ -524,10 +536,32 @@ static pn_status_t init(pn_pool_t *pool,const char *path,const pn_xhtml_position
     if(cand)*cand=(cand_state_t){0};
     *l=(layout_t){.page=page,.layout=layout,.measure=measure,.start=start,.stop=stop,.path=path,.cand=cand,.last_space=SIZE_MAX,.active=start==NULL,.matched=start==NULL,.paragraph=true,.active_link=SIZE_MAX};*owner=l;return PN_OK;
 }
+static uint64_t chapter_events(const pn_xhtml_stats_t *s){
+    return s->text_codepoints+2*s->blocks+s->images+s->anchors+s->inline_events;
+}
 static pn_status_t finish_page(layout_t *l,pn_status_t status){
     pn_epub_page_t *page=l->page;
     if(status==PN_OK && l->cand && l->cand->open){bool promote=l->cand->text>0 && cand_matches(l);status=flush_cand(l,promote);l->cand->element=0;}
     if(status==PN_OK){if(!l->full)line_end(l,false,0);if(!l->matched || (l->stop && !l->stop_seen) || (!page->count && !page->has_next) || (l->stop && l->full && !l->has_begin))status=PN_EMPTY;}
+    if(status==PN_OK && page->has_next && page->count){
+        int first=-1,last=-1,baseline_bottom=0;
+        for(size_t i=0;i<page->count;i++){
+            pn_epub_page_node_t *n=&page->nodes[i];
+            if(n->style.heading || n->image_index!=UINT_MAX || n->style.pre){first=last=-1;continue;}
+            if(first<0)first=n->baseline;
+            if(last!=n->baseline)baseline_bottom=0;
+            last=n->baseline;
+            int below=height(l,&n->metrics)-n->metrics.ascent;
+            if(below>baseline_bottom)baseline_bottom=below;
+        }
+        int slack=l->layout->height-last-baseline_bottom-pn_layout_bottom_air(l->layout->line_height);
+        if(last>first && slack>0 && slack<=2*l->layout->line_height){
+            for(size_t i=0;i<page->count;i++){
+                pn_epub_page_node_t *n=&page->nodes[i];
+                if(n->baseline>first)n->baseline+=slack*(n->baseline-first)/(last-first);
+            }
+        }
+    }
     if(status==PN_OK)page->valid=true;else{page->count=0;page->image_count=0;page->link_count=0;page->has_next=false;page->valid=false;}
     return status;
 }
@@ -563,6 +597,7 @@ static pn_status_t page_job_step(pn_epub_page_job_t *job,bool compiler){
     if(!job || !job->impl)return PN_EMPTY;
     page_job_t *j=job->impl;pn_xhtml_stats_t stats;pn_status_t s=compiler?pn_xhtml_job_index_step(&j->source,&stats):pn_xhtml_job_step(&j->source,&stats);
     if(s!=PN_BUSY){
+        if(s==PN_OK)j->layout->page->chapter_events=chapter_events(&stats);
         if(compiler && s==PN_OK){s=finish_page(j->layout,s);if(s==PN_OK)return s;}
         pn_xhtml_job_close(&j->source);s=finish(j->layout,s);j->layout=NULL;pn_epub_page_job_close(job);
     }
@@ -581,11 +616,11 @@ pn_status_t pn_epub_page_job_index_continue(pn_epub_page_job_t *job){
 }
 pn_status_t pn_epub_page_input(pn_pool_t *pool,const pn_xml_input_t *input,const char *base,const uint8_t salt[16],const pn_xhtml_position_t *start,const pn_layout_t *layout,const pn_epub_measure_t *measure,pn_epub_page_t *page){
     layout_t *l;pn_status_t status=init(pool,base,start,NULL,layout,measure,page,&l);if(status!=PN_OK)return status;
-    pn_xhtml_stats_t stats;status=pn_xhtml_parse_input(pool,input,base,salt,consume,l,&stats);return finish(l,status);
+    pn_xhtml_stats_t stats;status=pn_xhtml_parse_input(pool,input,base,salt,consume,l,&stats);if(status==PN_OK)page->chapter_events=chapter_events(&stats);return finish(l,status);
 }
 static pn_status_t pn_epub_page_prepare_impl(pn_pool_t *pool,pn_epub_t *epub,const char *path,const uint8_t salt[16],const pn_xhtml_position_t *start,const pn_layout_t *layout,const pn_epub_measure_t *measure,pn_epub_page_t *page){
     layout_t *l;pn_status_t status=init(pool,path,start,NULL,layout,measure,page,&l);if(status!=PN_OK)return status;
-    pn_xhtml_stats_t stats;status=pn_xhtml_parse_window(pool,epub,path,salt,start,consume,page_done,page_restart,l,&stats);return finish(l,status);
+    pn_xhtml_stats_t stats;status=pn_xhtml_parse_window(pool,epub,path,salt,start,consume,page_done,page_restart,l,&stats);if(status==PN_OK)page->chapter_events=chapter_events(&stats);return finish(l,status);
 }
 pn_status_t pn_epub_page_prepare(pn_pool_t *pool,pn_epub_t *epub,const char *path,const uint8_t salt[16],const pn_xhtml_position_t *start,const pn_layout_t *layout,const pn_epub_measure_t *measure,pn_epub_page_t *page){
     pn_profile_span_t span;pn_profile_begin(&span,pool,"epub.layout");
@@ -594,7 +629,7 @@ pn_status_t pn_epub_page_prepare(pn_pool_t *pool,pn_epub_t *epub,const char *pat
 
 static pn_status_t pn_epub_page_prepare_until_impl(pn_pool_t *pool,pn_epub_t *epub,const char *path,const uint8_t salt[16],const pn_xhtml_position_t *start,const pn_xhtml_position_t *stop,const pn_layout_t *layout,const pn_epub_measure_t *measure,pn_epub_page_t *page){
     layout_t *l;pn_status_t status=init(pool,path,start,stop,layout,measure,page,&l);if(status!=PN_OK)return status;
-    pn_xhtml_stats_t stats;status=pn_xhtml_parse_window(pool,epub,path,salt,start,consume,page_done,page_restart,l,&stats);return finish(l,status);
+    pn_xhtml_stats_t stats;status=pn_xhtml_parse_window(pool,epub,path,salt,start,consume,page_done,page_restart,l,&stats);if(status==PN_OK)page->chapter_events=chapter_events(&stats);return finish(l,status);
 }
 pn_status_t pn_epub_page_prepare_until(pn_pool_t *pool,pn_epub_t *epub,const char *path,const uint8_t salt[16],const pn_xhtml_position_t *start,const pn_xhtml_position_t *stop,const pn_layout_t *layout,const pn_epub_measure_t *measure,pn_epub_page_t *page){
     pn_profile_span_t span;pn_profile_begin(&span,pool,"epub.layout-until");

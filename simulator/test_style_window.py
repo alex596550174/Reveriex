@@ -106,11 +106,11 @@ with tempfile.TemporaryDirectory() as directory:
         off=capture('off','styles,tap:160:780,tap:100:740,tap:590:655,style-apply,')
         assert off==plain
         # 跨进程冷开也须绘出章号，含尚未初始化栏位字体的 EPUB 首屏。/ Cold reopen must render the ordinal even before EPUB chrome has initialized its font.
-        art=capture('chapter','styles,tap:500:780,tap:180:665,tap:540:1120,tap:510:690,style-apply,')
+        art=capture('chapter','styles,tap:500:780,tap:180:665,tap:540:1120,tap:160:690,style-apply,')
         assert art[38*684:300*684]!=plain[38*684:300*684]
         assert capture('chapter-reopen','')[38*684:1080*684]==art[38*684:1080*684]
         # 选择反白跨栏，以冷开实际页校验正负字形。/ Select the knockout composition and compare its live lettering after a cold open.
-        columns=capture('columns','styles,tap:500:780,tap:180:665,tap:510:480,style-apply,')
+        columns=capture('columns','styles,tap:500:780,tap:180:665,tap:160:480,style-apply,')
         assert columns[38*684:300*684]!=art[38*684:300*684]
         # 同一标题左半为白字、右半为墨字，两个取样窗只含题名。/ Sample the live title on both sides of its knockout boundary.
         white_on_ink=b''.join(columns[y*684+120:y*684+260] for y in range(87,155))

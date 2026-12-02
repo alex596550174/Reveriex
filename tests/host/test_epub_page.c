@@ -72,6 +72,7 @@ int main(void){
     assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&layout,&measures,&page)==PN_OK && page.count==3 && page.image_count==1 && nodes[0].baseline==30 && nodes[2].baseline==30);
     assert(!strcmp(images[0].path,"OPS/a.png") && nodes[1].image_index==0);
     for(unsigned design=PN_CHAPTER_DIAGONAL;design<PN_CHAPTER_STYLE_COUNT;design++){
+        if(!pn_chapter_style_available(design))continue;
         input_data=(input_t){"<html xmlns='http://www.w3.org/1999/xhtml'><body><h2>山中来信山中来信</h2><h3>续</h3><p>A</p></body></html>",0};
         pn_layout_t decorated=layout;decorated.height=240;decorated.chapter_style=(uint8_t)design;decorated.chapter_align=3;
         assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&decorated,&measures,&page)==PN_OK && page.count==10);
@@ -95,6 +96,7 @@ int main(void){
         assert(nodes[4].x_64==pn_chapter_row_insets(PN_CHAPTER_TYPEBLOCK,450,false).left*64);
         input_data=(input_t){"<html xmlns='http://www.w3.org/1999/xhtml'><body><h2>第三章 春风经过旧桥与河岸时我在渡口等一封远方的来信直到晚霞漫过江面再等到远山最后一束光照在帆船上才听见邮船靠岸的声音</h2></body></html>",0};
         for(unsigned design=PN_CHAPTER_DIAGONAL;design<PN_CHAPTER_STYLE_COUNT;design++){
+            if(!pn_chapter_style_available(design))continue;
             press.chapter_style=(uint8_t)design;input_data.pos=0;
             assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&press,&measures,&page)==PN_OK);
             pn_chapter_insets_t bay=pn_chapter_row_insets(press.chapter_style,press.width,true);
@@ -107,7 +109,7 @@ int main(void){
                     assert(nodes[i].x_64==nodes[4].x_64);
             }
         }
-        press.chapter_style=PN_CHAPTER_OFFSET_DISC;
+        press.chapter_style=PN_CHAPTER_ENGRAVED_WAVE;
         input_data=(input_t){"<html xmlns='http://www.w3.org/1999/xhtml'><body><h2>序言</h2></body></html>",0};
         assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&press,&measures,&page)==PN_OK && page.count==2);
         assert(nodes[0].chapter_mark==PN_CHAPTER_PLAIN_START && nodes[0].metrics.advance_64>0);

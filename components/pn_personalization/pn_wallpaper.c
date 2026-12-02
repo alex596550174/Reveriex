@@ -285,15 +285,16 @@ pn_status_t pn_wallpaper_mask_open(pn_wallpaper_mask_t *mask,pn_pool_t *pool,pn_
 pn_status_t pn_wallpaper_mask_open_cached(pn_wallpaper_mask_t *mask,pn_pool_t *pool,pn_media_t *media,const pn_lock_selection_t *selection,const char *cache_dir){
     return pn_wallpaper_mask_open_stored(mask,pool,media,selection,cache_dir?media:NULL,cache_dir);
 }
-pn_status_t pn_wallpaper_mask_open_stored(pn_wallpaper_mask_t *mask,pn_pool_t *pool,pn_media_t *media,const pn_lock_selection_t *selection,pn_media_t *cache_media,const char *cache_dir){
+static pn_status_t open_mask(pn_wallpaper_mask_t *mask,pn_pool_t *pool,pn_media_t *media,const pn_lock_selection_t *selection,pn_media_t *cache_media,const char *cache_dir,bool snapshot){
     if(!mask || !pool || !media || !selection || selection->mode!=PN_LOCK_MASK || (cache_dir && (!*cache_dir || !cache_media)))return PN_INVALID;
     if(mask->impl)return PN_BUSY;
     mask_t *m=pn_alloc_tagged(pool,PN_MEM_UI,sizeof *m);if(!m)return PN_NO_MEMORY;memset(m,0,sizeof *m);
-    m->pixels=pn_alloc_tagged(pool,PN_MEM_UI,3u*PN_WALLPAPER_BYTES);
+    m->pixels=pn_alloc_tagged(pool,PN_MEM_UI,(snapshot?3u:2u)*PN_WALLPAPER_BYTES);
     if(!m->pixels){pn_free(m);return PN_NO_MEMORY;}
     (void)pn_frame_bind(&m->gray,m->pixels,PN_WALLPAPER_BYTES,W,H);
     (void)pn_frame_bind(&m->alpha,m->pixels+PN_WALLPAPER_BYTES,PN_WALLPAPER_BYTES,W,H);
-    (void)pn_frame_bind(&m->shown,m->pixels+2u*PN_WALLPAPER_BYTES,PN_WALLPAPER_BYTES,W,H);
+
+    if(snapshot)(void)pn_frame_bind(&m->shown,m->pixels+2u*PN_WALLPAPER_BYTES,PN_WALLPAPER_BYTES,W,H);
     bool hit=false;pn_media_lease_t lease;pn_status_t s=PN_OK;
     // 缓存命中只读两平面，不再解码原图；缓存介质可与原图不同，避免与阅读中的书争用写租约。
     // A cache hit reads both planes without decoding; the cache media may differ from the source so it never contends with an open book for a write lease.
@@ -308,13 +309,21 @@ pn_status_t pn_wallpaper_mask_open_stored(pn_wallpaper_mask_t *mask,pn_pool_t *p
     if(s==PN_OK && !hit && cache_dir && pn_media_acquire(cache_media,PN_MEDIA_WRITE,&lease)==PN_OK){(void)mask_cache_store(cache_media,&lease,cache_dir,selection,&m->gray,&m->alpha);(void)pn_media_release(cache_media,&lease);}
     if(s!=PN_OK){pn_free(m->pixels);pn_free(m);return s;}mask->impl=m;return PN_OK;
 }
+pn_status_t pn_wallpaper_mask_open_stored(pn_wallpaper_mask_t *mask,pn_pool_t *pool,pn_media_t *media,const pn_lock_selection_t *selection,pn_media_t *cache_media,const char *cache_dir){
+    return open_mask(mask,pool,media,selection,cache_media,cache_dir,true);
+}
+pn_status_t pn_wallpaper_mask_open_for_lock(pn_wallpaper_mask_t *mask,pn_pool_t *pool,pn_media_t *media,const pn_lock_selection_t *selection,pn_media_t *cache_media,const char *cache_dir){
+    return open_mask(mask,pool,media,selection,cache_media,cache_dir,false);
+}
 pn_status_t pn_wallpaper_mask_paint(void *ctx,pn_frame_t *frame){
     pn_wallpaper_mask_t *mask=ctx;if(!mask || !mask->impl)return PN_INVALID;
     mask_t *m=mask->impl;return pn_wallpaper_mask_render(&m->gray,&m->alpha,frame);
 }
 void pn_wallpaper_mask_complete(void *ctx,const pn_frame_t *frame,bool shown){
     pn_wallpaper_mask_t *mask=ctx;if(!mask || !mask->impl || !shown || !full_frame(frame))return;
-    mask_t *m=mask->impl;memcpy(m->shown.pixels,frame->pixels,PN_WALLPAPER_BYTES);m->confirmed=true;
+    mask_t *m=mask->impl;
+    if(!m->shown.pixels)return;
+    memcpy(m->shown.pixels,frame->pixels,PN_WALLPAPER_BYTES);m->confirmed=true;
 }
 bool pn_wallpaper_mask_snapshot(const pn_wallpaper_mask_t *mask,pn_frame_t *frame){
     if(!mask || !mask->impl || !full_frame(frame))return false;

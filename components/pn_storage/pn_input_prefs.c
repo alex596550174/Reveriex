@@ -241,7 +241,7 @@ pn_status_t pn_gesture_prefs_validate(const pn_gesture_prefs_t *p){
     if(!p)return PN_INVALID;
     for(unsigned i=0;i<PN_GSLOT_COUNT;i++)if(p->slots[i]>=PN_GACT_COUNT)return PN_INVALID;
     if(p->tap_zone>=PN_TAP_ZONE_COUNT || p->key_map>=PN_KEY_MAP_COUNT || p->long_press_mode>=PN_LP_COUNT)return PN_INVALID;
-    if(p->auto_turn_sec<PN_AUTO_TURN_MIN_SEC || p->auto_turn_sec>PN_AUTO_TURN_MAX_SEC || p->key2_short_action>4u)return PN_INVALID;
+    if(p->auto_turn_sec<PN_AUTO_TURN_MIN_SEC || p->auto_turn_sec>PN_AUTO_TURN_MAX_SEC || p->key2_short_action>5u)return PN_INVALID;
     if(p->swipe_turn>=PN_SWIPE_TURN_COUNT || p->shake_turn>1u || p->shake_sensitivity>=PN_SHAKE_SENS_COUNT)return PN_INVALID;
     return PN_OK;
 }

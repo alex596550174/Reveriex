@@ -29,6 +29,8 @@ with tempfile.TemporaryDirectory() as tmp:
   z.writestr('OPS/book.opf','<package xmlns="http://www.idpf.org/2007/opf" xmlns:d="http://purl.org/dc/elements/1.1/" version="2.0" unique-identifier="uid"><metadata><d:title>传书</d:title><d:identifier id="uid">upload</d:identifier></metadata><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>')
   z.writestr('OPS/a.xhtml','<html xmlns="http://www.w3.org/1999/xhtml"><body><p>传书验证</p></body></html>')
  check(epub,1,'小说.epub',True)
+ check(epub,1,'诡舍（夜来风雨声、） (z-library.sk, 1lib.sk, z-lib.sk) .epub',True)
+ check(epub,1,'多点.书名 (1lib.sk).EPUB',True)
  damaged=bytearray(epub.read_bytes())
  with zipfile.ZipFile(epub) as z:info=z.getinfo('OPS/a.xhtml');at=info.header_offset;name_len,extra_len=struct.unpack_from('<HH',damaged,at+26);offset=at+30+name_len+extra_len;damaged[offset+info.compress_size//2]^=1
  bad=root/'bad.epub';bad.write_bytes(damaged);check(bad,1,'坏小说.epub',False)

@@ -267,6 +267,7 @@ int main(void) {
     assert(pn_settings_ui_event(&set, PN_SETUI_KEY_HIGHLIGHT, present, scr) == PN_OK);
     assert(set.gestures.key2_short_action == 0); // 默认返回首页 / Default: Home
     assert(pn_settings_ui_event(&set, PN_SETUI_KEY_MAP + PN_KEY_MAP_SWAP_LR, present, scr) == PN_OK);
+    assert(pn_settings_ui_event(&set, PN_SETUI_KEY2_SHORT + 5, present, scr) == PN_OK && set.gestures.key2_short_action==5);
     assert(pn_settings_ui_event(&set, PN_SETUI_KEY2_SHORT + 4, present, scr) == PN_OK); // 切到自动翻页 / Switch to auto-turn
     assert(set.gestures.key2_short_action == 4);
     assert(pn_settings_ui_event(&set, PN_SETUI_KEY2_SHORT + 0, present, scr) == PN_OK); // 可设回默认返回首页 / Can restore default Home

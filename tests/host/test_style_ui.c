@@ -120,7 +120,9 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
     assert(pn_style_ui_event(&ui,PN_SUI_DESIGNS,2,present,&screen)==PN_OK);
     assert(pn_style_ui_hit(&ui,100,250)==PN_SUI_DESIGN_PICK+PN_CHAPTER_ORIGINAL);
     assert(pn_style_ui_event(&ui,pn_style_ui_hit(&ui,550,1120),2,present,&screen)==PN_OK);
-    int stepped=pn_style_ui_hit(&ui,510,690);
+    assert(pn_style_ui_event(&ui,PN_SUI_DESIGN_PICK+PN_CHAPTER_RETIRED_13,2,present,&screen)==PN_EMPTY && ui.chapter_gallery);
+    assert(pn_style_ui_hit(&ui,510,918)==-1);
+    int stepped=pn_style_ui_hit(&ui,160,690);
     assert(stepped==PN_SUI_DESIGN_PICK+PN_CHAPTER_TYPEBLOCK && pn_style_ui_event(&ui,stepped,2,present,&screen)==PN_OK);
     assert(ui.draft.chapter_style==PN_CHAPTER_TYPEBLOCK && !ui.chapter_gallery);
     assert(pn_style_ui_event(&ui,PN_SUI_DESIGNS,2,present,&screen)==PN_OK && ui.chapter_gallery_page==1);
@@ -128,7 +130,7 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
     assert(pn_style_ui_event(&ui,pn_style_ui_hit(&ui,510,918),2,present,&screen)==PN_OK && ui.draft.chapter_style==PN_CHAPTER_DIAMOND_TAB);
     assert(pn_style_ui_event(&ui,PN_SUI_DESIGNS,2,present,&screen)==PN_OK && ui.chapter_gallery_page==2);
     assert(pn_style_ui_event(&ui,pn_style_ui_hit(&ui,100,1120),2,present,&screen)==PN_OK && ui.chapter_gallery_page==1);
-    int design=pn_style_ui_hit(&ui,510,480);
+    int design=pn_style_ui_hit(&ui,160,480);
     assert(design==PN_SUI_DESIGN_PICK+PN_CHAPTER_RIBBON && pn_style_ui_event(&ui,design,2,present,&screen)==PN_OK);
     pn_style_t before_apply;assert(pn_reader_app_style_get(&app,&before_apply)==PN_OK);
     assert(ui.draft.chapter_style==PN_CHAPTER_RIBBON && before_apply.chapter_style==PN_CHAPTER_ORIGINAL && !ui.chapter_gallery);

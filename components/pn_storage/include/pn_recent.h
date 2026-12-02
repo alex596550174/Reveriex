@@ -35,6 +35,8 @@ pn_status_t pn_recent_touch(const pn_journal_io_t *io,pn_pool_t *pool,const pn_r
 typedef void (*pn_recent_observer_fn)(void *ctx,const pn_recent_snapshot_t *snapshot);
 /// 成功保存或确认未变化后同步通知，失败不通知；复用原暂存，不常驻副本。/ Notify after durable save or verified no-change; never on failure, reusing existing scratch without a resident copy.
 pn_status_t pn_recent_touch_notify(const pn_journal_io_t *io,pn_pool_t *pool,const pn_recent_item_t *item,pn_recent_observer_fn observer,void *ctx);
+/// 从最近阅读快照移除本书，重复调用安全。/ Remove one book from recent history, idempotently.
+pn_status_t pn_recent_forget(const pn_journal_io_t *,pn_pool_t *,const pn_book_id_t *);
 /// 绑定既有root的recent.a/b；不创建目录或挂载。
 /// Bind recent.a/b under an existing root without creating directories or mounting.
 pn_status_t pn_recent_files(pn_journal_files_t *files,pn_media_t *media,const pn_media_lease_t *lease,const char *root,pn_journal_io_t *io);

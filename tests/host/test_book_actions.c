@@ -39,7 +39,7 @@ int main(void){
     uint8_t *bytes=pn_alloc(&pool,684*1216/2);pn_frame_t frame;assert(pn_frame_bind(&frame,bytes,684*1216/2,684,1216));
     pn_book_actions_t a={0};a.item=page->items[0];a.favorites_known=true;a.read_marks_known=true;
     assert(pn_book_actions_render(&a,&font,&frame)==PN_OK && font.pixels==24);
-    assert(pn_book_actions_hit(&a,300,300)==PN_BA_CANCEL && pn_book_actions_hit(&a,300,860)==PN_BA_OPEN && pn_book_actions_hit(&a,300,960)==PN_BA_FAVORITE && pn_book_actions_hit(&a,500,960)==PN_BA_MARK_READ && pn_book_actions_hit(&a,300,1060)==PN_BA_DELETE && pn_book_actions_hit(&a,10,960)==-1);
+    assert(pn_book_actions_hit(&a,300,300)==PN_BA_CANCEL && pn_book_actions_hit(&a,300,860)==PN_BA_OPEN && pn_book_actions_hit(&a,300,960)==PN_BA_FAVORITE && pn_book_actions_hit(&a,500,960)==PN_BA_MARK_READ && pn_book_actions_hit(&a,300,1060)==PN_BA_DELETE && pn_book_actions_hit(&a,500,1060)==PN_BA_HISTORY && pn_book_actions_hit(&a,10,960)==-1);
     a.favorites_known=false;a.read_marks_known=false;assert(pn_book_actions_render(&a,&font,&frame)==PN_OK && pn_book_actions_hit(&a,300,960)==-1 && pn_book_actions_hit(&a,500,960)==-1);
     /* 手动已读/未读标记往返与100%自动完读逻辑。/ Manual read/unread marks roundtrip and automatic 100% completion. */
     {assert(pn_media_acquire(&media,PN_MEDIA_WRITE,&lease)==PN_OK);

@@ -97,6 +97,8 @@ pn_status_t pn_wallpaper_mask_open_cached(pn_wallpaper_mask_t *mask,pn_pool_t *p
 /// 同上，但缓存读写使用cache_media（如内部壁纸分区），原图仍只在media上读取；PackBits压缩并整文件CRC。
 /// As above, but cache I/O uses cache_media (such as the internal wallpaper partition) while the source is read only from media; PackBits-compressed with a whole-file CRC.
 pn_status_t pn_wallpaper_mask_open_stored(pn_wallpaper_mask_t *mask,pn_pool_t *pool,pn_media_t *media,const pn_lock_selection_t *selection,pn_media_t *cache_media,const char *cache_dir);
+/// 锁屏已有正文副本，仅预留灰阶与透明度平面。/ Open only gray and alpha planes when the lock controller owns the body snapshot.
+pn_status_t pn_wallpaper_mask_open_for_lock(pn_wallpaper_mask_t *mask,pn_pool_t *pool,pn_media_t *media,const pn_lock_selection_t *selection,pn_media_t *cache_media,const char *cache_dir);
 /// 锁屏遮罩纯绘制回调，不解码或读取文件。/ Lock-mask drawing callback without decoding or reading files.
 pn_status_t pn_wallpaper_mask_paint(void *mask,pn_frame_t *frame);
 /// 正文推屏完成通知；失败保留上一次成功底图。/ Body presentation notification; failures retain the previous successful underlay.

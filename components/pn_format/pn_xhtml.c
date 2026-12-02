@@ -105,6 +105,7 @@ static pn_status_t stage_quote(parser_t *p,const pn_xhtml_event_t *event){
     return PN_OK;
 }
 static pn_status_t send(parser_t *p,pn_xhtml_event_t *event){
+    if(event->kind==PN_XHTML_BREAK || event->kind==PN_XHTML_LINK_OPEN || event->kind==PN_XHTML_LINK_CLOSE)p->stats.inline_events++;
     bool text=event->kind==PN_XHTML_TEXT;
     if(event->style.pre || event->style.heading){
         if(p->pair.depth){pn_status_t s=finish_quote(p,false);if(s!=PN_OK)return s;}

@@ -298,7 +298,7 @@ pn_status_t pn_font_manage_open(pn_font_manage_t *ui,pn_pool_t *pool,pn_media_t 
     if(state_media)strcpy(f->state_dir,state_dir);
     f->pixels=pn_alloc_tagged(pool,PN_MEM_UI,(size_t)W/2*H);
     pn_status_t status=f->pixels?PN_OK:PN_NO_MEMORY;
-    if(status==PN_OK){(void)pn_frame_bind(&f->canvas,f->pixels,(size_t)W/2*H,W,H);pn_text_source_t builtin=pn_font_builtin_source();status=pn_font_open(&f->ui,pool,&builtin,28);}
+    if(status==PN_OK){(void)pn_frame_bind(&f->canvas,f->pixels,(size_t)W/2*H,W,H);pn_text_source_t builtin=pn_font_builtin_source();status=pn_font_open(&f->ui,pool,&builtin,28);f->ui.interface_text=true;}
     if(status!=PN_OK){pn_cache_detach(&f->row_owner);pn_free(f->pixels);pn_free(f);return status;}
     load_global(f);
     if(load_page(f,"",false)!=PN_OK)memset(&f->page,0,sizeof f->page);

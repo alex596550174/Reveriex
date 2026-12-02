@@ -104,6 +104,15 @@ int main(void){
      assert(pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK && page.count==6);
      assert(glyphs[0].heading==1 && glyphs[0].x_64==(100-30)*64/2 && glyphs[4].heading==0 && glyphs[4].x_64==10*64 && glyphs[4].baseline==8+10+6);}
     // 引号内换页后继续标记，成对边界及未配对引号保持原样。/ A quotation remains styled across page turns; delimiters and unmatched quotes stay plain.
+    {
+        const uint8_t body[]="　　“甲乙丙丁戊己庚辛”\n甲乙丙丁戊己庚辛";
+        m=(memory_t){body,sizeof body-1};source.size=m.size;assert(pn_text_open(&reader,&source,PN_TEXT_UTF8)==PN_OK);
+        layout=(pn_layout_t){.width=50,.height=35,.line_height=10,.ascent=8,.indent=10,.paragraph_gap=3,.compact_paragraphs=true};
+        metrics.quote_advance=advance;
+        assert(pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK && page.end<m.size);
+        assert(glyphs[2].source.codepoint==0x201c && glyphs[2].x_64==10*64);
+        assert(glyphs[page.count-1].baseline==32);
+    }
     const uint8_t quotes[]="甲“乙丙丁戊己庚”辛\n壬“未配对\n";
     m=(memory_t){quotes,sizeof quotes-1};source.size=m.size;assert(pn_text_open(&reader,&source,PN_TEXT_UTF8)==PN_OK);
     layout=(pn_layout_t){.width=35,.height=24,.line_height=10,.ascent=8};
@@ -129,6 +138,7 @@ int main(void){
     assert(glyphs[0].heading && glyphs[0].x_64==PN_CHAPTER_RAIL_PAD*64 && glyphs[0].baseline<glyphs[4].baseline);
     assert(glyphs[4].heading && glyphs[4].source.begin==10 && !glyphs[7].heading);
     for(unsigned design=PN_CHAPTER_DIAGONAL;design<PN_CHAPTER_STYLE_COUNT;design++){
+        if(!pn_chapter_style_available(design))continue;
         assert(pn_text_seek(&reader,0)==PN_OK);
         layout.width=64;layout.chapter_style=(uint8_t)design;layout.chapter_align=3;
         assert(pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK && page.count==9);
@@ -149,6 +159,7 @@ int main(void){
     m=(memory_t){long_title,sizeof long_title-1};source.size=m.size;
     pn_chapter_insets_t bay;
     for(unsigned design=PN_CHAPTER_DIAGONAL;design<PN_CHAPTER_STYLE_COUNT;design++){
+        if(!pn_chapter_style_available(design))continue;
         layout.chapter_style=(uint8_t)design;
         assert(pn_text_open(&reader,&source,PN_TEXT_UTF8)==PN_OK && pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK);
         bay=pn_chapter_row_insets(layout.chapter_style,layout.width,true);
@@ -181,7 +192,7 @@ int main(void){
     assert(turns>1);layout.height=500;
     // 无编号题名仍在艺术留白中，保留原文字形。/ An unnumbered short title retains its live glyphs in the art plate.
     const uint8_t foreword[]="序言\n正文";
-    m=(memory_t){foreword,sizeof foreword-1};source.size=m.size;layout.chapter_style=PN_CHAPTER_OFFSET_DISC;
+    m=(memory_t){foreword,sizeof foreword-1};source.size=m.size;layout.chapter_style=PN_CHAPTER_ENGRAVED_WAVE;
     assert(pn_text_open(&reader,&source,PN_TEXT_UTF8)==PN_OK && pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK);
     assert(glyphs[0].chapter_mark==PN_CHAPTER_PLAIN_START && glyphs[0].heading==1 && glyphs[0].advance_64>0);
     assert(glyphs[0].x_64==pn_chapter_row_insets(layout.chapter_style,layout.width,false).left*64);

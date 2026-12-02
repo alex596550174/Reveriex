@@ -34,6 +34,8 @@ static pn_status_t resume_prepare(app_t *a, pn_read_intent_t intent, pn_epub_rea
     if (a->unshown_layout || a->style_preview || a->font_preview || a->font_view || a->body_layer.paint ||
         (intent != PN_READ_JUMP && intent != PN_READ_NEXT && intent != PN_READ_PREVIOUS))
         return PN_EMPTY;
+    pn_status_bar_prefs_t bar=pn_status_bar_active();
+    if(bar.enabled && bar.progress_bar==PN_SBAR_PROG_CHAPTER && !a->style.hide_bars)return PN_EMPTY;
     pn_resume_page_t wanted = {.format = 2}, page;
     if (intent == PN_READ_JUMP) {
         if (a->has_visible || !a->has_restore)

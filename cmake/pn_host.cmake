@@ -25,11 +25,13 @@ add_custom_command(OUTPUT ${xiangqi_c} COMMAND ${Python3_EXECUTABLE} ${PN_ROOT}/
 set(klotski_c ${CMAKE_CURRENT_BINARY_DIR}/pn_klotski_bank.c)
 add_custom_command(OUTPUT ${klotski_c} COMMAND ${Python3_EXECUTABLE} ${PN_ROOT}/tools/embed_binary.py ${PN_ROOT}/assets/klotski/puzzles.pnkl ${klotski_c} pn_klotski_bank DEPENDS ${PN_ROOT}/tools/embed_binary.py ${PN_ROOT}/assets/klotski/puzzles.pnkl VERBATIM)
 set(tsumego_c ${CMAKE_CURRENT_BINARY_DIR}/pn_tsumego_bank.c)
+set(workbench_art_c ${CMAKE_CURRENT_BINARY_DIR}/pn_workbench_art.c)
 add_custom_command(OUTPUT ${tsumego_c} COMMAND ${Python3_EXECUTABLE} ${PN_ROOT}/tools/embed_binary.py ${PN_ROOT}/assets/tsumego/puzzles.pntg ${tsumego_c} pn_tsumego_bank DEPENDS ${PN_ROOT}/tools/embed_binary.py ${PN_ROOT}/assets/tsumego/puzzles.pntg VERBATIM)
+add_custom_command(OUTPUT ${workbench_art_c} COMMAND ${Python3_EXECUTABLE} ${PN_ROOT}/tools/embed_binary.py ${PN_ROOT}/assets/workbench/pets.pbm ${workbench_art_c} pn_workbench_art DEPENDS ${PN_ROOT}/tools/embed_binary.py ${PN_ROOT}/assets/workbench/pets.pbm VERBATIM)
 set(art_c ${CMAKE_CURRENT_BINARY_DIR}/pn_firmware_art.c)
 file(GLOB art_cover_sources CONFIGURE_DEPENDS "${PN_ROOT}/assets/image/bookPic/*.png" "${PN_ROOT}/assets/image/bg/*.png")
 add_custom_command(OUTPUT ${art_c} COMMAND ${Python3_EXECUTABLE} ${PN_ROOT}/tools/build_firmware_art.py "${PN_ROOT}/assets/image/水墨熊猫阅读时光.png" ${PN_ROOT}/assets/image/bookPic "${PN_ROOT}/assets/image/书签背景.png" ${art_c} ${CMAKE_CURRENT_BINARY_DIR}/pn_firmware_art.json DEPENDS ${PN_ROOT}/tools/build_firmware_art.py ${PN_ROOT}/tools/build_brand_image.py "${PN_ROOT}/assets/image/水墨熊猫阅读时光.png" "${PN_ROOT}/assets/image/书签背景.png" ${art_cover_sources} VERBATIM)
-add_library(pn_core STATIC ${ui_font_c} ${reading_font_c} ${harmony_font_c} ${art_c} ${sudoku_c} ${sokoban_c} ${nonogram_c} ${xiangqi_c} ${klotski_c} ${tsumego_c}
+add_library(pn_core STATIC ${ui_font_c} ${reading_font_c} ${harmony_font_c} ${art_c} ${sudoku_c} ${sokoban_c} ${nonogram_c} ${xiangqi_c} ${klotski_c} ${tsumego_c} ${workbench_art_c}
     ${PN_ROOT}/components/pn_image/pn_builtin_art.c
     ${PN_ROOT}/components/pn_update/pn_update.c
     ${PN_ROOT}/components/pn_personalization/pn_brand_image.c
@@ -106,6 +108,7 @@ add_library(pn_core STATIC ${ui_font_c} ${reading_font_c} ${harmony_font_c} ${ar
     ${PN_ROOT}/components/pn_library/pn_tsumego_ui.c
     ${PN_ROOT}/components/pn_library/pn_scoundrel.c
     ${PN_ROOT}/components/pn_library/pn_scoundrel_ui.c
+    ${PN_ROOT}/components/pn_library/pn_workbench.c
     ${PN_ROOT}/components/pn_library/pn_shelf_view.c
     ${PN_ROOT}/components/pn_library/pn_stats_view.c
     ${PN_ROOT}/components/pn_library/pn_excerpts_ui.c

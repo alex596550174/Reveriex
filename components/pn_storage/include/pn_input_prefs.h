@@ -136,6 +136,7 @@ typedef enum {
     PN_GACT_DICT, ///< 离线查词 / Dictionary search
     PN_GACT_REFRESH, ///< 立即全刷 / Full refresh
     PN_GACT_AUTO_TURN, ///< 自动翻页 / Auto page-turn
+    PN_GACT_LOCK, ///< 锁屏 / Lock screen
     PN_GACT_COUNT
 } pn_gesture_action_t;
 
@@ -210,7 +211,7 @@ typedef struct {
     uint8_t key_map; ///< pn_key_map_t / Bottom 3-key reading map (0..3)
     uint8_t long_press_mode; ///< pn_long_press_mode_t / Long-press mode (dict / highlight / off / dual menu)
     uint8_t auto_turn_sec; ///< 自动翻页间隔（秒，3..120，默认15）/ Auto page-turn interval in seconds
-    uint8_t key2_short_action; ///< 中键短按动作：0返回首页（默认）、1阅读菜单、2立即全刷、3添加书签、4自动翻页 / KEY2 short action: 0 home (default), 1 menu, 2 refresh, 3 bookmark, 4 auto-turn
+    uint8_t key2_short_action; ///< 中键短按动作：0返回首页（默认）、1阅读菜单、2立即全刷、3添加书签、4自动翻页、5锁屏 / KEY2 short action: 0 home (default), 1 menu, 2 refresh, 3 bookmark, 4 auto-turn, 5 lock
     uint8_t swipe_turn; ///< pn_swipe_turn_t：0左右滑动（默认）、1上下滑动、2关闭滑动 / Swipe page-turn mode (0 LR, 1 TB, 2 off)
     uint8_t shake_turn; ///< 体感晃动翻页开关：0关闭（默认）、1开启 / Shake-to-turn toggle: 0 off (default), 1 on
     uint8_t shake_sensitivity; ///< pn_shake_sens_t：0低、1中（默认）、2高 / Shake sensitivity: 0 low, 1 medium (default), 2 high

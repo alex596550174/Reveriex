@@ -42,7 +42,9 @@ with tempfile.TemporaryDirectory() as folder:
     assert 'lock_preview status=0 mode=1 cached=0' in out and 'lock_mask status=0' in out and 'lock_preview status=0 mode=4 cached=0' in out and 'lock_preview wake status=0' in out,out
     # 锁前/锁后正文像素必须逐字节相同，只有锁屏帧在左侧叠加不透明遮罩。 / Reading pixels before/after lock must match bytewise; only the lock frame contains the opaque left mask.
     captures=root/'mask-frames';captures.mkdir()
-    out=run('tap:100:500,lock,enter,back,quit',*opts,frames=captures)
+    out=run('wallpaper,tap:500:320,back,tap:100:500,lock,enter,lock,enter,back,quit',*opts,frames=captures)
+    assert out.count('lock_preview status=0 mode=4 cached=0')==2,out
+    run('wallpaper,tap:500:320,back,quit',*opts)
     pages=[p.read_bytes().split(b'255\n',1)[1] for p in sorted(captures.glob('frame-*.pgm'))]
     probe=10*684+10
     assert any(pages[i-1]==pages[i+1] and pages[i-1][probe]==255 and pages[i][probe]<100 for i in range(1,len(pages)-1)),(len(pages),out)

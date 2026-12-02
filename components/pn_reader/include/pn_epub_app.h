@@ -153,6 +153,8 @@ pn_status_t pn_epub_app_jump(pn_epub_app_t *,const pn_epub_location_t *,uint64_t
 pn_status_t pn_epub_app_toc_count(pn_epub_app_t *,size_t *);
 /// 复制目录条目，不改变位置。/ Copy a TOC entry without changing location.
 pn_status_t pn_epub_app_toc_get(pn_epub_app_t *,size_t,pn_toc_entry_t *);
+/// 解析当前正文页所属目录项。/ Locate the TOC entry for the visible body page.
+pn_status_t pn_epub_app_toc_current(pn_epub_app_t *,size_t *);
 /// 解析目录id/章节，实际推屏确认后跳转；分组EMPTY。/ Resolve TOC ID/chapter and jump after presentation; groups return EMPTY.
 pn_status_t pn_epub_app_toc_jump(pn_epub_app_t *,size_t,uint64_t,pn_reader_present_fn,void *);
 

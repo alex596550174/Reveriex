@@ -41,5 +41,7 @@ void pn_reading_stats_gate(pn_reading_stats_t *,uint64_t now,bool body,bool date
 void pn_reading_stats_turn(pn_reading_stats_t *,bool dated,uint64_t utc_ms);
 /// 仅安静时调用：每60秒检查点，错误至少3秒后重试；force用于锁屏/离书。/ Call while quiet: checkpoints every 60 seconds, retries at least three seconds apart; force for lock/leave.
 pn_status_t pn_reading_stats_save(pn_reading_stats_t *,uint64_t now,bool force);
+/// 清除指定书的续读位置、最近记录、手动标记与单书统计。/ Reset the selected book's position, recent entry, read mark and book counters.
+pn_status_t pn_reading_history_clear(pn_reading_stats_t *,pn_pool_t *,const pn_book_id_t *,const char *path,bool epub,uint64_t now);
 /// 只读快照；周图按已确认的当前周显示，未记录日期保持零。/ Read-only snapshot; weekly bars use the confirmed current week and leave unrecorded dates zero.
 pn_reading_summary_t pn_reading_stats_summary(const pn_reading_stats_t *,bool dated,uint64_t utc_ms);

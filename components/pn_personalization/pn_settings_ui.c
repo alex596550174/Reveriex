@@ -50,6 +50,7 @@ typedef struct {pn_pool_t *pool;pn_media_t *state;char dir[PN_JOURNAL_PATH_MAX];
     bool password_step,reveal,forget_armed; ///< 第二步/明文显示/忘记待确认 / Second step, plain display, forget awaiting confirmation
     bool testing,test_failed; ///< 连接测试中/上次测试失败可仍然保存 / Connection test running; last test failed and saving anyway is offered
     pn_style_font_picker_t style_font_picker; ///< 已安装字体选择器 / Installed font picker
+    pn_font_asset_t sample_body,sample_fallback; ///< 全局正文主字体 / Selected global body face
     pn_style_fonts_t sample_faces; ///< 全屏样页临时借用的标题和引号字体 / Temporary title and quote faces for the full-page sample
     uint8_t chapter_gallery_page; ///< 标题图选的当前页 / Current page of chapter designs
     bool chapter_gallery; ///< 章节样式图览 / Chapter design gallery
@@ -414,7 +415,10 @@ static pn_status_t draw_appearance(pn_settings_ui_t *ui,su_t *u){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;pn_status_t s=pn_w_header(font,f,"< 设置","书架与主页",NULL);
     if(s==PN_OK)s=pn_w_group(font,f,"书架密度",176);
     if(s==PN_OK)s=draw_columns(ui,u);
-    if(s==PN_OK)s=note(u,"选项会自动保存。网格使用此密度，列表与搜索结果仍每页显示 5 本。",342);
+    static const char *const sizes[]={"小","标准","大"};
+    if(s==PN_OK)s=pn_w_group(font,f,"系统字号",331);
+    unsigned preset=ui->home.ui_size;
+    if(s==PN_OK)s=pn_w_segments(font,f,sizes,NULL,3,preset==1?0:preset==2?2:1,346,60);
     if(s==PN_OK)s=pn_w_group(font,f,"书架样式",432);
     for(unsigned i=0;i<PN_SHELF_STYLE_COUNT && s==PN_OK;i++)s=draw_style(ui,u,i);
     if(s==PN_OK)s=pn_w_group(font,f,"主页个性设置",928);
@@ -425,7 +429,7 @@ static pn_status_t draw_appearance(pn_settings_ui_t *ui,su_t *u){
     return s;
 }
 static pn_status_t draw_global_style(pn_settings_ui_t *ui,su_t *u){
-    pn_typeset_panel_t panel={.bar_summary=pn_status_bar_ui_summary(&ui->status_bar,false),.font_label="管理全局字体",.selected_command=-1};
+    pn_typeset_panel_t panel={.body=pn_font_asset_font(&u->sample_body),.sample_fallback=pn_font_asset_font(&u->sample_fallback),.bar_summary=pn_status_bar_ui_summary(&ui->status_bar,false),.font_label="管理全局字体",.selected_command=-1};
     pn_status_t status=pn_typeset_panel_draw(&u->font,&u->canvas,&u->global_style,&panel);
     if(status==PN_OK && *u->message)status=note(u,u->message,1136);
     return status;
@@ -583,21 +587,46 @@ static pn_status_t draw_preview_sbar_slots(pn_font_t *font,pn_frame_t *f,const u
     }
     return s;
 }
-static pn_status_t prepare_global_sample_faces(su_t *u){
+static void close_sample_body(su_t *u){
+    (void)pn_font_asset_close(&u->sample_body);
+    (void)pn_font_asset_close(&u->sample_fallback);
+}
+static pn_status_t sample_asset(su_t *u,pn_font_asset_t *asset,const pn_font_reference_t *ref,const pn_media_lease_t *lease){
+    if(ref->kind!=PN_FONT_FILE)return PN_OK;
+    pn_font_reference_t actual;
+    pn_status_t s=pn_font_asset_open(asset,u->pool,u->style_font_picker.images,lease,ref->path,ref->size,u->global_style.pixels);
+    if(s==PN_OK)s=pn_font_asset_details(asset,&actual,NULL);
+    if(s==PN_OK && memcmp(&actual.identity,&ref->identity,sizeof actual.identity))s=PN_STALE_JOB;
+    if(s==PN_IO || s==PN_STALE_JOB || s==PN_CORRUPT || s==PN_UNSUPPORTED){
+        (void)pn_font_asset_close(asset);snprintf(u->message,sizeof u->message,"所选字体不可用，样页使用备用字体");return PN_OK;
+    }
+    return s;
+}
+static pn_status_t prepare_global_sample_faces(su_t *u,bool body){
     pn_style_font_picker_t *picker=&u->style_font_picker;
     if(!picker->images || !u->state)return PN_OK;
-    if(!pn_style_font_selected(&u->global_style.chapter_font) &&
-       (!(u->global_style.quote_flags&PN_STYLE_QUOTE_ENABLED) || !pn_style_font_selected(&u->global_style.quote_font)))return PN_OK;
     pn_media_lease_t state_lease,media_lease;
     pn_status_t s=pn_media_acquire(u->state,PN_MEDIA_READ,&state_lease);
     if(s!=PN_OK)return s;
     s=pn_media_acquire(picker->images,PN_MEDIA_READ,&media_lease);
     if(s==PN_OK){
-        s=pn_style_fonts_prepare(&u->sample_faces,&u->global_style,u->pool,picker->images,&media_lease,u->state,&state_lease,u->dir);
+        if(body){
+            close_sample_body(u);
+            pn_font_preferences_t prefs={0};
+            pn_journal_files_t files;pn_journal_io_t io;
+            s=pn_font_preferences_files(&files,u->state,&state_lease,u->dir,NULL,&io);
+            if(s==PN_OK)s=pn_font_preferences_load(&io,u->pool,NULL,&prefs);
+            if(s==PN_EMPTY)s=PN_OK;
+            if(s==PN_OK)s=sample_asset(u,&u->sample_body,&prefs.primary,&media_lease);
+            if(s==PN_OK)s=sample_asset(u,&u->sample_fallback,&prefs.fallback,&media_lease);
+            if(s!=PN_OK)close_sample_body(u);
+        }else{
+            s=pn_style_fonts_prepare(&u->sample_faces,&u->global_style,u->pool,picker->images,&media_lease,u->state,&state_lease,u->dir);
+            if(s!=PN_OK)pn_style_fonts_close(&u->sample_faces);
+        }
         (void)pn_media_release(picker->images,&media_lease);
     }
     (void)pn_media_release(u->state,&state_lease);
-    if(s!=PN_OK)pn_style_fonts_close(&u->sample_faces);
     return s;
 }
 /// 在控制路径完整校验并准备底图，绘制仅使用内存。/ Validate and prepare paper on the control path, keeping rendering memory-only.
@@ -614,6 +643,10 @@ static pn_status_t prepare_global_paper(su_t *u,const pn_style_t *style,pn_paper
 }
 static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip_y_max,bool full_preview){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;const pn_style_t *st=&u->global_style;
+    pn_font_t *body=pn_font_asset_font(&u->sample_body);
+    if(!body)body=font;
+    bool ui_sizes=font->interface_text;font->interface_text=false;
+    pn_font_t *prior_fallback=pn_w_reading_fallback(pn_font_asset_font(&u->sample_fallback));
     int orig_px=font->pixels,orig_w=pn_font_weight_level(font),orig_c=pn_font_clarity_level(font);
     pn_status_t s=PN_OK;
     if(full_preview && st->background==PN_READING_BACKGROUND_EXTERNAL){
@@ -652,7 +685,7 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
         pn_font_t *heading=pn_font_asset_font(&u->sample_faces.assets[0]);
         pn_w_font_scope_t scope={0};
         if(heading)s=pn_w_font_scope_begin(&scope,u->pool,font);
-        else heading=font;
+        else heading=body;
         if(s==PN_OK)s=pn_font_size(heading,cpx);
         if(s==PN_OK)s=pn_font_weight(heading,cw);
         if(s==PN_OK)s=pn_font_clarity(heading,st->clarity);
@@ -667,7 +700,7 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
             pn_font_t *quote=pn_font_asset_font(&u->sample_faces.assets[1]);
             pn_w_font_scope_t scope={0};
             if(quote)s=pn_w_font_scope_begin(&scope,u->pool,font);
-            else quote=font;
+            else quote=body;
             if(s==PN_OK)s=pn_font_size(quote,qpx);
             if(s==PN_OK)s=pn_font_weight(quote,st->weight);
             if(s==PN_OK)s=pn_font_clarity(quote,st->clarity);
@@ -685,10 +718,10 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
         "此处展示的是全局默认排版的真实比例效果，保存后对所有未单独定制的书籍自动生效。"
     };
     if(s==PN_OK){
-        s=pn_font_size(font,bpx);
-        if(s==PN_OK)(void)pn_font_weight(font,st->weight);
-        if(s==PN_OK)(void)pn_font_clarity(font,st->clarity);
-        int ascent=bpx*4/5,descent=bpx/5;(void)pn_font_vertical(font,&ascent,&descent);
+        s=pn_font_size(body,bpx);
+        if(s==PN_OK)(void)pn_font_weight(body,st->weight);
+        if(s==PN_OK)(void)pn_font_clarity(body,st->clarity);
+        int ascent=bpx*4/5,descent=bpx/5;(void)pn_font_vertical(body,&ascent,&descent);
         int pitch=(bpx*(int)st->line_percent+99)/100;if(pitch<ascent+descent)pitch=ascent+descent;
         int gap=pitch-ascent-descent;if(gap<0)gap=0;
         int para_gap=bpx*(int)st->gap_percent/100;
@@ -702,7 +735,7 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
             unsigned max_lines=(unsigned)(avail/pitch)+1u;
             if(max_lines<1u)break;
             unsigned used=0;
-            s=pn_w_text_flow(font,f,paras[pi],left,y+ascent,bw,max_lines,pitch,indent,tracking,&used);
+            s=pn_w_text_flow(body,f,paras[pi],left,y+ascent,bw,max_lines,pitch,indent,tracking,&used);
             if(s==PN_OK && st->reading_line && used){
                 for(unsigned li=0;li<used;li++){
                     int gx0=left+((follow && li==0)?indent:0);
@@ -717,6 +750,7 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
         }
     }
     (void)pn_font_weight(font,orig_w);(void)pn_font_clarity(font,orig_c);
+    pn_w_reading_fallback(prior_fallback);
     // 全屏预览叠画状态栏/经典页脚与退出提示胶囊 / Full-screen preview paints status bar / classic footer and tap-to-return pill.
     if(s==PN_OK && full_preview){
         const pn_status_bar_prefs_t *sb=&ui->status_bar;
@@ -753,7 +787,7 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
         pn_w_round_stroke(f,122,pill_y,440,52,26,2.0f,PN_UI_INK);
         if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,f,"全局排版全屏预览 · 轻点任意处返回",134,pill_y+34,416,PN_ALIGN_CENTER,PN_UI_INK,true);}
     }
-    pn_status_t r=pn_font_size(font,orig_px);return s==PN_OK?r:s;
+    pn_status_t r=pn_font_size(font,orig_px);font->interface_text=ui_sizes;return s==PN_OK?r:s;
 }
 #define GG_SHEET_Y 616
 #define GG_STYLE_Y 698
@@ -1057,7 +1091,7 @@ static uint64_t set_hash_str(uint64_t h,const char *s){if(!s)return set_hash(h,0
 static uint64_t settings_root_key(const pn_settings_ui_t *ui,const su_t *u){
     uint64_t h=0x504e53455431ull; // "PNSET1"
     h=set_hash(h,u->frame_cache.font_epoch);
-    h=set_hash(h,ui->flags);h=set_hash(h,ui->auto_lock_minutes);
+    h=set_hash(h,ui->home.ui_size);h=set_hash(h,ui->flags);h=set_hash(h,ui->auto_lock_minutes);
     h=set_hash(h,ui->status_bar.enabled);h=set_hash(h,ui->status_bar.position);
     h=set_hash(h,ui->status_bar.font_px);h=set_hash(h,ui->status_bar.progress_bar);h=set_hash(h,ui->status_bar.margin_px);
     h=set_hash(h,u->global_style.pixels);h=set_hash(h,u->global_style.line_percent);
@@ -1309,7 +1343,7 @@ pn_status_t pn_settings_ui_open_fast(pn_settings_ui_t *ui,pn_pool_t *pool,pn_med
     pn_home_prefs_t home=pn_home_prefs_default();
     if(snapshot && snapshot->has_home)home=snapshot->home;
     else if(state)(void)pn_home_prefs_load_dir(state,dir,&home);
-    pn_w_set_brand(home.header);
+    u->font.interface_text=true;pn_w_set_brand(home.header);pn_w_set_system_size(home.ui_size);
     u->global_style=pn_style_default(PN_STYLE_DEFAULT_PIXELS);
     if(snapshot && snapshot->has_global_style){u->global_style=snapshot->global_style;u->global_style_known=true;}
     else if(state){pn_style_t gs;pn_status_t gstatus=pn_style_global_load(state,dir,&gs);if(gstatus==PN_OK)u->global_style=gs;u->global_style_known=gstatus==PN_OK || gstatus==PN_EMPTY;}
@@ -1460,8 +1494,8 @@ static pn_status_t commit_shelf(pn_settings_ui_t *ui,su_t *u,pn_shelf_prefs_t ne
 }
 static pn_status_t commit_home(pn_settings_ui_t *ui,su_t *u,const pn_home_prefs_t *next){
     pn_status_t s=u->state?pn_home_prefs_save_dir(u->state,u->dir,next):PN_UNSUPPORTED;
-    if(s==PN_OK){ui->home=*next;pn_w_set_brand(ui->home.header);}
-    else{pn_home_prefs_t reread;if(u->state && pn_home_prefs_load_dir(u->state,u->dir,&reread)==PN_OK){ui->home=reread;pn_w_set_brand(ui->home.header);}
+    if(s==PN_OK){ui->home=*next;pn_w_set_brand(ui->home.header);pn_w_set_system_size(ui->home.ui_size);}
+    else{pn_home_prefs_t reread;if(u->state && pn_home_prefs_load_dir(u->state,u->dir,&reread)==PN_OK){ui->home=reread;pn_w_set_brand(ui->home.header);pn_w_set_system_size(ui->home.ui_size);}
         snprintf(u->message,sizeof u->message,s==PN_UNSUPPORTED?"内部存储不可用，设置不能保存":"保存失败，请重试");}
     return s;
 }
@@ -1511,7 +1545,7 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         int page=command-PN_SETUI_GSTYLE_DESIGN_PICK-PN_CHAPTER_STYLE_COUNT;
         if(page>=0 && page<PN_CHAPTER_PAGES)u->chapter_gallery_page=(uint8_t)page;
         else if(command==PN_SETUI_BACK)u->chapter_gallery=false;
-        else if(command>=PN_SETUI_GSTYLE_DESIGN_PICK && command<PN_SETUI_GSTYLE_DESIGN_PICK+PN_CHAPTER_STYLE_COUNT){
+        else if(command>=PN_SETUI_GSTYLE_DESIGN_PICK && pn_chapter_style_available((unsigned)(command-PN_SETUI_GSTYLE_DESIGN_PICK))){
             pn_style_t next=u->global_style;
             next.chapter_style=(uint8_t)(command-PN_SETUI_GSTYLE_DESIGN_PICK);
             status=commit_global_style(u,&next);
@@ -1540,7 +1574,9 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
     }
     if(command==PN_SETUI_BACK){
-        if(u->screen==SCREEN_GLOBAL_PREVIEW){pn_style_fonts_close(&u->sample_faces);pn_paper_close(&u->sample_paper);}
+        if(u->screen==SCREEN_GLOBAL_GUIDE || (u->screen==SCREEN_GLOBAL_PREVIEW && u->global_preview_return_screen!=SCREEN_GLOBAL_GUIDE)){pn_style_fonts_close(&u->sample_faces);}
+        if(u->screen==SCREEN_GLOBAL_STYLE)close_sample_body(u);
+        if(u->screen==SCREEN_GLOBAL_PREVIEW)pn_paper_close(&u->sample_paper);
         if(u->screen==SCREEN_GLOBAL_BG)pn_background_gallery_close(&u->paper_gallery);
         if(u->screen==SCREEN_STATUS_BAR && u->sbar_pick_slot>=0){u->sbar_pick_slot=-1;return show(ui,present,ctx);}
         if(u->screen==SCREEN_GESTURES && u->gesture_pick_slot>=0){u->gesture_pick_slot=-1;return show(ui,present,ctx);}
@@ -1609,7 +1645,7 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         pn_gesture_prefs_t prev_g=ui->gestures,next=ui->gestures;bool handled=true;
         static const uint8_t speed_steps[8]={5,10,15,20,30,45,60,90};
         if(command>=PN_SETUI_KEY_MAP && command<PN_SETUI_KEY_MAP+(int)PN_KEY_MAP_COUNT)next.key_map=(uint8_t)(command-PN_SETUI_KEY_MAP);
-        else if(command>=PN_SETUI_KEY2_SHORT && command<PN_SETUI_KEY2_SHORT+5)next.key2_short_action=(uint8_t)(command-PN_SETUI_KEY2_SHORT);
+        else if(command>=PN_SETUI_KEY2_SHORT && command<PN_SETUI_KEY2_SHORT+6)next.key2_short_action=(uint8_t)(command-PN_SETUI_KEY2_SHORT);
         else if(command>=PN_SETUI_LP_MODE && command<PN_SETUI_LP_MODE+(int)PN_LP_COUNT)next.long_press_mode=(uint8_t)(command-PN_SETUI_LP_MODE);
         else if(command==PN_SETUI_AUTO_TURN_DEC){
             uint8_t cur=next.auto_turn_sec,prev=speed_steps[0];
@@ -1627,7 +1663,7 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
                 pn_w_font_scope_t scope={0};(void)pn_w_font_scope_begin(&scope,u->pool,NULL);
                 pn_status_t ps=PN_OK;
                 if(prev_g.key_map!=ui->gestures.key_map){pn_frame_rect(&u->canvas,26,188,632,100,PN_UI_PAPER);ps=pn_w_segments(&u->font,&u->canvas,key_map_names,key_map_notes,PN_KEY_MAP_COUNT,(int)ui->gestures.key_map,194,88);}
-                else if(prev_g.key2_short_action!=ui->gestures.key2_short_action){pn_frame_rect(&u->canvas,26,344,632,90,PN_UI_PAPER);ps=pn_w_segments(&u->font,&u->canvas,key2_short_names,key2_short_notes,5,(int)ui->gestures.key2_short_action,350,78);}
+                else if(prev_g.key2_short_action!=ui->gestures.key2_short_action){pn_frame_rect(&u->canvas,26,344,632,90,PN_UI_PAPER);ps=pn_w_segments(&u->font,&u->canvas,key2_short_names,key2_short_notes,6,(int)ui->gestures.key2_short_action,350,78);}
                 else if(prev_g.long_press_mode!=ui->gestures.long_press_mode){pn_frame_rect(&u->canvas,26,486,632,100,PN_UI_PAPER);ps=pn_w_segments(&u->font,&u->canvas,lp_disp_names,lp_disp_notes,PN_LP_COUNT,lp_disp_index(ui->gestures.long_press_mode),492,88);}
                 else if(prev_g.auto_turn_sec!=ui->gestures.auto_turn_sec){ps=draw_auto_turn_box(&u->font,&u->canvas,&ui->gestures);}
                 pn_w_font_scope_end(&scope);
@@ -1638,9 +1674,9 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         }
         return PN_EMPTY;
     }
-    if(command==PN_SETUI_GLOBAL_STYLE){u->screen=SCREEN_GLOBAL_STYLE;return show(ui,present,ctx);}
+    if(command==PN_SETUI_GLOBAL_STYLE){status=prepare_global_sample_faces(u,true);if(status!=PN_OK)return status;u->screen=SCREEN_GLOBAL_STYLE;return show(ui,present,ctx);}
     if(command==PN_SETUI_GSTYLE_PREVIEW && (u->screen==SCREEN_GLOBAL_STYLE || u->screen==SCREEN_GLOBAL_MARGINS || u->screen==SCREEN_GLOBAL_CHAPTER || u->screen==SCREEN_GLOBAL_QUOTE || u->screen==SCREEN_GLOBAL_GUIDE)){
-        status=prepare_global_sample_faces(u);if(status!=PN_OK)return status;
+        status=prepare_global_sample_faces(u,false);if(status!=PN_OK)return status;
         status=prepare_global_paper(u,&u->global_style,&u->sample_paper);
         if(status==PN_CANCELLED){pn_style_fonts_close(&u->sample_faces);return status;}
         u->global_preview_return_screen=u->screen;u->screen=SCREEN_GLOBAL_PREVIEW;return show(ui,present,ctx);
@@ -1665,7 +1701,7 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
             u->screen=command==PN_SETUI_GSTYLE_CHAPTER?SCREEN_GLOBAL_CHAPTER:SCREEN_GLOBAL_QUOTE;
             pn_style_font_picker_labels(&u->style_font_picker,&u->global_style);return show(ui,present,ctx);
         }
-        if(command==PN_SETUI_GSTYLE_GUIDE){u->screen=SCREEN_GLOBAL_GUIDE;return show(ui,present,ctx);}
+        if(command==PN_SETUI_GSTYLE_GUIDE){status=prepare_global_sample_faces(u,false);if(status!=PN_OK)return status;u->screen=SCREEN_GLOBAL_GUIDE;return show(ui,present,ctx);}
         pn_style_t next=u->global_style;bool handled=true;
         if(command==PN_SETUI_GSTYLE_RESET){next=pn_style_default(PN_STYLE_DEFAULT_PIXELS);}
         else if(command==PN_SETUI_GSTYLE_BARS){next.hide_bars=next.hide_bars?0:1;}
@@ -1881,6 +1917,12 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
     if(command==PN_SETUI_TIME){u->screen=SCREEN_TIME;return show(ui,present,ctx);}
     if(command==PN_SETUI_TIME_SYNC || command==PN_SETUI_TIME_CANCEL){if(!ui->presented)return PN_BUSY;if(u->screen!=SCREEN_TIME || (command==PN_SETUI_TIME_SYNC?(!u->time.available || u->time.running):!u->time.running))return PN_EMPTY;ui->request=command;return PN_OK;}
     if(command==PN_SETUI_WALLPAPER || command==PN_SETUI_FONTS || command==PN_SETUI_SHELF || command==PN_SETUI_TRANSFER || command==PN_SETUI_HOME){ui->request=command;return PN_OK;}
+    if(u->screen==SCREEN_APPEARANCE && command>=PN_SETUI_SYSTEM_SIZE && command<PN_SETUI_SYSTEM_SIZE+3){
+        const uint8_t presets[]={1,0,2};
+        pn_home_prefs_t next=ui->home;next.ui_size=presets[command-PN_SETUI_SYSTEM_SIZE];
+        status=commit_home(ui,u,&next);
+        pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
+    }
     if(command==PN_SETUI_APPEARANCE){u->screen=SCREEN_APPEARANCE;return show(ui,present,ctx);}
     if(command==PN_SETUI_KEYS || command==PN_SETUI_REFRESH || command==PN_SETUI_ABOUT){u->screen=command==PN_SETUI_KEYS?SCREEN_KEYS:command==PN_SETUI_REFRESH?SCREEN_REFRESH:SCREEN_ABOUT;return show(ui,present,ctx);}
     if(command>=PN_SETUI_COLUMNS && command<PN_SETUI_STYLE+PN_SHELF_STYLE_COUNT){
@@ -2095,6 +2137,7 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
     if(u->screen==SCREEN_UPDATE){if(y>=810 && y<898 && (u->update.running || u->update.install || u->update.reboot))return PN_SETUI_UPDATE_CANCEL;if(y>=700 && y<788 && !u->update.running)return u->update.reboot?PN_SETUI_UPDATE_REBOOT:u->update.install?PN_SETUI_UPDATE_INSTALL:u->update.available?PN_SETUI_UPDATE_CHECK:-1;return -1;}
     if(u->screen==SCREEN_TIME){if(y>=700 && y<788)return u->time.running?PN_SETUI_TIME_CANCEL:u->time.available?PN_SETUI_TIME_SYNC:-1;return -1;}
     if(u->screen==SCREEN_APPEARANCE){int cell=pn_w_segments_hit(2,190,108,x,y);if(cell>=0)return PN_SETUI_COLUMNS+cell;
+        int size=pn_w_segments_hit(3,346,60,x,y);if(size>=0)return PN_SETUI_SYSTEM_SIZE+size;
         if(y>=460 && y<900){int row=(y-460)/230,col=(x-32)/318;
             if(row<2 && col<2 && (y-460)%230<210 && (x-32)%318<302)return PN_SETUI_STYLE+row*2+col;}
         if(y>=944 && y<944+ROW_H)return PN_SETUI_HOME_MOTTO;
@@ -2128,7 +2171,7 @@ void pn_settings_ui_close(pn_settings_ui_t *ui){
     // Keep the engine address and cache owner; returning it neither reads nor allocates and is not blocked by cancellation.
     if(!u->return_font || pn_font_move(u->return_font,&u->font,u->pool)!=PN_OK)pn_font_close(&u->font);
     pn_background_gallery_close(&u->paper_gallery);pn_paper_close(&u->sample_paper);
-    pn_style_fonts_close(&u->sample_faces);pn_style_font_picker_close(&u->style_font_picker);banner_preview_release(u);motto_excerpts_release(u);wipe_edit(u);pn_free(u->pixels);pn_free(u);*ui=(pn_settings_ui_t){0};
+    close_sample_body(u);pn_style_fonts_close(&u->sample_faces);pn_style_font_picker_close(&u->style_font_picker);banner_preview_release(u);motto_excerpts_release(u);wipe_edit(u);pn_free(u->pixels);pn_free(u);*ui=(pn_settings_ui_t){0};
 }
 pn_status_t pn_settings_ui_set_lan(pn_settings_ui_t *ui,const char *ssid,pn_settings_present_fn present,void *ctx){
     if(!ui || !ui->impl || !present)return PN_INVALID;

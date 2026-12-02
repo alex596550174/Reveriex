@@ -3,6 +3,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include "pn_reading_stats.h"
+#include "pn_recent.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -39,6 +40,23 @@ int main(void){
     // 新周不展示旧周，重复绝对快照存档不重复累加。/ A new week hides old bars; repeated absolute checkpoints never double count.
     v=pn_reading_stats_summary(&r,true,MONDAY+7*86400000);for(unsigned i=0;i<7;i++)assert(v.week_ms[i]==0);
     assert(pn_reading_stats_save(&r,4500,true)==PN_OK);r.dirty=true;assert(pn_reading_stats_save(&r,4501,true)==PN_OK);s=fresh(&media,path);assert(pn_reading_stats_select(&s,&b)==PN_OK && s.book.ms==9000);
+    // 删除一册后重开，另一册的最近记录和本册书签文件仍可用。/ Reopen after a reset and verify the other recent book and the selected book's bookmark file.
+    pn_pool_t pool;assert(!pn_pool_init(&pool,1024*1024,NULL,NULL,NULL));
+    pn_recent_item_t item={.book=a,.source_size=100,.format=1,.progress=7000,.path="/books/a.txt"};
+    pn_journal_files_t files;pn_journal_io_t io;
+    assert(pn_media_acquire(&media,PN_MEDIA_WRITE,&held)==PN_OK);
+    assert(pn_recent_files(&files,&media,&held,path,&io)==PN_OK && pn_recent_touch(&io,&pool,&item)==PN_OK);
+    item.book=b;strcpy(item.path,"/books/b.txt");assert(pn_recent_touch(&io,&pool,&item)==PN_OK);
+    assert(pn_media_release(&media,&held)==PN_OK);
+    char anchor[512],mark[512];snprintf(anchor,sizeof anchor,"%s/02%062u.a",path,0u);
+    snprintf(mark,sizeof mark,"%s/02%062u.bookmark.a",path,0u);
+    FILE *saved=fopen(anchor,"wb");assert(saved && !fclose(saved));saved=fopen(mark,"wb");assert(saved && !fclose(saved));
+    assert(pn_reading_history_clear(&s,&pool,&b,item.path,false,4502)==PN_OK);
+    assert(pn_reading_history_clear(&s,&pool,&b,item.path,false,4503)==PN_OK && access(anchor,F_OK)!=0 && access(mark,F_OK)==0);
+    s=fresh(&media,path);assert(pn_reading_stats_select(&s,&b)==PN_OK && !s.book.ms && !s.book.turns);
+    assert(pn_media_acquire(&media,PN_MEDIA_READ,&held)==PN_OK);
+    pn_recent_snapshot_t recent;assert(pn_recent_files(&files,&media,&held,path,&io)==PN_OK && pn_recent_load(&io,&pool,&recent)==PN_OK);
+    assert(recent.count==1 && !memcmp(&recent.items[0].book,&a,sizeof a));assert(pn_media_release(&media,&held)==PN_OK && !pool.used);
     char fpath[512];for(unsigned i=0;i<2;i++){snprintf(fpath,sizeof fpath,"%s/reading.%c",path,'a'+i);FILE *f=fopen(fpath,"wb");assert(f && fwrite("bad",1,3,f)==3 && !fclose(f));}
     s=fresh(&media,path);assert(pn_reading_stats_select(&s,&a)==PN_CORRUPT && !s.loaded && !s.has_book);assert(pn_reading_stats_save(&s,10000,true)==PN_OK && !s.dirty);
     assert(!pn_media_active(&media));cleanup(path);puts("reading_stats: gating, date split, correction, persistence, switching, retry and corrupt preservation passed");return 0;

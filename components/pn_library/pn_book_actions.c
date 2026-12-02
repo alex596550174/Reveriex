@@ -39,12 +39,12 @@ pn_status_t pn_book_actions_render(const pn_book_actions_t *a,pn_font_t *font,pn
     if(a->confirming){
         // 删除确认整页：说明后果，取消在左、删除在右，删除不用黑底（规范11.2）。/ Full-page delete confirmation: state the consequence, Cancel on the left and Delete on the right, Delete not in black (spec 11.2).
         pn_frame_clear(frame,PN_UI_PAPER);
-        s=pn_w_header(font,frame,"","删除图书",NULL);
+        s=pn_w_header(font,frame,"",a->history?"删除阅读记录":"删除图书",NULL);
         pn_w_icon(frame,PN_ICON_TRASH,(PN_UI_WIDTH-88)/2,260,88,PN_UI_INK);
         if(s==PN_OK)s=pn_font_size(font,34);
         if(s==PN_OK)s=pn_w_text_lines_ex(font,frame,title,PN_UI_MARGIN,440,620,2,46,PN_UI_INK,true);
         if(s==PN_OK)s=pn_font_size(font,26);
-        if(s==PN_OK)s=pn_w_text_lines_ex(font,frame,"文件将从存储卡删除，无法撤销。阅读记录与书签会保留，重新导入同一本书后可以继续。",PN_UI_MARGIN,560,620,3,38,PN_UI_MUTED,false);
+        if(s==PN_OK)s=pn_w_text_lines_ex(font,frame,a->history?"清除本书的阅读位置、最近阅读、已读标记和阅读统计。下次从头打开，书签和摘录保留。":"文件将从存储卡删除，无法撤销。阅读记录与书签会保留，重新导入同一本书后可以继续。",PN_UI_MARGIN,560,620,3,38,PN_UI_MUTED,false);
         if(s==PN_OK)s=pn_font_size(font,32);
         if(s==PN_OK)s=pn_w_button(font,frame,"取消",BUTTON_X,CONFIRM_Y,300,BUTTON_H,0u);
         if(s==PN_OK){pn_w_round_stroke(frame,352,CONFIRM_Y,300,BUTTON_H,PN_UI_RADIUS,3.0f,PN_UI_INK);s=pn_w_text_ex(font,frame,"删除",352,CONFIRM_Y+BUTTON_H/2+12,300,PN_ALIGN_CENTER,PN_UI_INK,true);}
@@ -74,7 +74,8 @@ pn_status_t pn_book_actions_render(const pn_book_actions_t *a,pn_font_t *font,pn
         if(s==PN_OK)s=pn_w_button(font,frame,!a->favorites_known?"收藏不可用":a->favorite?"取消收藏":"加入收藏",BUTTON_X,FAVORITE_Y,302,BUTTON_H,a->favorites_known?0u:PN_W_DISABLED);
         if(s==PN_OK)s=pn_w_button(font,frame,!a->read_marks_known?"标记不可用":a->read_done?"标记未读":"标记已读",350,FAVORITE_Y,302,BUTTON_H,a->read_marks_known?0u:PN_W_DISABLED);
         if(s==PN_OK)s=pn_font_size(font,32);
-        if(s==PN_OK){pn_w_round_stroke(frame,BUTTON_X,DELETE_Y,BUTTON_W,BUTTON_H,PN_UI_RADIUS,2.0f,PN_UI_INK);pn_w_icon(frame,PN_ICON_TRASH,BUTTON_X+226,DELETE_Y+26,36,PN_UI_INK);s=pn_w_text(font,frame,"删除文件",BUTTON_X+272,DELETE_Y+BUTTON_H/2+12,200,PN_ALIGN_LEFT);}
+        if(s==PN_OK)s=pn_w_button(font,frame,"删除文件",BUTTON_X,DELETE_Y,302,BUTTON_H,0u);
+        if(s==PN_OK)s=pn_w_button(font,frame,"删除阅读记录",350,DELETE_Y,302,BUTTON_H,0u);
         if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,"点上方空白处关闭",PN_UI_MARGIN,PN_UI_HEIGHT-14,620,PN_ALIGN_CENTER,PN_UI_MUTED,false);}
     }
     if(s==PN_OK && a->notice){s=pn_font_size(font,26);if(s==PN_OK)s=pn_w_text_ex(font,frame,a->notice,PN_UI_MARGIN,a->confirming?CONFIRM_Y-30:OPEN_Y-16,620,PN_ALIGN_CENTER,PN_UI_INK,true);}
@@ -91,6 +92,6 @@ int pn_book_actions_hit(const pn_book_actions_t *a,int x,int y){
     if(x<BUTTON_X || x>=BUTTON_X+BUTTON_W)return -1;
     if(y>=OPEN_Y && y<OPEN_Y+BUTTON_H)return PN_BA_OPEN;
     if(y>=FAVORITE_Y && y<FAVORITE_Y+BUTTON_H){if(x<342)return a->favorites_known?PN_BA_FAVORITE:-1;return a->read_marks_known?PN_BA_MARK_READ:-1;}
-    if(y>=DELETE_Y && y<DELETE_Y+BUTTON_H)return PN_BA_DELETE;
+    if(y>=DELETE_Y && y<DELETE_Y+BUTTON_H)return x<342?PN_BA_DELETE:PN_BA_HISTORY;
     return -1;
 }

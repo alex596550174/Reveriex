@@ -6,6 +6,7 @@
 typedef struct {
     const char *book_scope; ///< 单书预览标题，全局传空 / Book preview caption, NULL for global
     pn_font_t *body; ///< 预览借用的正文字体 / Borrowed body face for sample text
+    pn_font_t *sample_fallback; ///< 样页的指定备用字体 / Selected fallback for the reading sample
     const char *bar_summary; ///< 当前状态栏摘要 / Active status bar summary
     const char *font_label; ///< 正文字体说明 / Body font description
     const char *notice; ///< 草稿操作反馈 / Draft action feedback

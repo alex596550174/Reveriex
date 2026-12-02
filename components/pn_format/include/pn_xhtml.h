@@ -42,6 +42,7 @@ typedef struct {
     uint64_t blocks; ///< 可见块开始数量 / Visible block-open count
     uint64_t images; ///< 图片引用数量，未解码 / Image reference count without decoding
     uint64_t anchors; ///< 正文id事件数量，含隐藏元素 / Body ID event count including hidden elements
+    uint64_t inline_events; ///< 换行及链接边界的事件数 / Breaks and link-boundary events
 } pn_xhtml_stats_t;
 typedef pn_status_t (*pn_xhtml_sink_t)(void *,const pn_xhtml_event_t *);
 /// 消费已验证EOF的XML流；支持严格XHTML与元素行内样式（无样式表加载），全部解析分配走pool；失败不改stats，sink须丢弃暂定内容。
@@ -76,8 +77,8 @@ void pn_xhtml_cache_close(pn_epub_t *);
 /// 显示确认后提升同路径/盐的完整已验证备用模型；只交换槽位，保留两份记录，忙时稍后重试，无IO。/ After display confirmation promote a fully verified alternate matching path/salt; swap slots retaining both models, retry when busy, without IO.
 pn_status_t pn_xhtml_cache_select(pn_epub_t *,const char *,const uint8_t[16]);
 #define PN_XHTML_SNAPSHOT_MAX (384u*1024u) ///< 含头的可重建序列化上限 / Rebuildable serialized size including header
-#define PN_XHTML_SNAPSHOT_STRICT_VERSION 7u ///< 含跨段及直双引号的严格模型 / Strict model with cross-paragraph and straight quotes
-#define PN_XHTML_SNAPSHOT_COMPAT_VERSION 8u ///< 含跨段及直双引号的兼容模型 / Compatible model with cross-paragraph and straight quotes
+#define PN_XHTML_SNAPSHOT_STRICT_VERSION 9u ///< 含完整事件计数的严格模型 / Strict model with full event counts
+#define PN_XHTML_SNAPSHOT_COMPAT_VERSION 10u ///< 含完整事件计数的兼容模型 / Compatibility model with full event counts
 #define PN_XHTML_SNAPSHOT_HEADER_BYTES 152u ///< 固定小端包头长度 / Fixed little-endian packet header size
 /// 只筛选包头的版本/书/章节/长度/头CRC，不证明载荷或模型有效；命中仍须完整解码校验。
 /// Filter only header version/book/chapter/size/header CRC; a match still requires full payload/model validation.

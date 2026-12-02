@@ -51,6 +51,14 @@ int pn_w_navigation_hit(int x,int y);
 /// 设置备用字体（例如用户的阅读字体）：主UI字体缺字时用同字号画它的字形；NULL取消。字体对象须在取消前保持有效。
 /// Set a fallback font (e.g. the user's reading font) used at the same size when the UI font lacks a glyph; NULL clears it. The font must outlive its use.
 void pn_w_set_fallback(pn_font_t *font);
+/// 更新管理界面的字号档位。/ Set the text-size preset for management screens.
+void pn_w_set_system_size(uint8_t preset);
+/// 临时优先采用阅读备用字形，返回之前的字源。/ Prefer the reading fallback for a sample and return the previous face.
+pn_font_t *pn_w_reading_fallback(pn_font_t *);
+/// 释放 TF 读租约前准备离线菜单字形。/ Prepare offline menu glyphs before relinquishing the card read lease.
+void pn_w_handoff_font_prepare(pn_pool_t *pool);
+/// 归还菜单字形内存。/ Release offline menu glyphs when returning to normal card access.
+void pn_w_handoff_font_close(void);
 /// 控制层持有的界面补字作用域；初始全零，禁止复制活动对象。/ Controller-owned UI glyph scope; initially zero, never copy a live object.
 typedef struct {
     pn_font_t resident; ///< 内置中文引擎，必要时初始化 / Resident Chinese engine, initialized when needed

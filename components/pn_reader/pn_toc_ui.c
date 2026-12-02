@@ -56,16 +56,7 @@ static pn_status_t paint(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_
     pn_status_t restored=pn_font_size(font,original);return status==PN_OK?restored:status;
 }
 static pn_status_t locate(pn_toc_ui_t *u){
-    u->current=SIZE_MAX;size_t sections,current;
-    if(pn_epub_app_section_info(u->reader,&sections,&current)!=PN_OK)return PN_EMPTY;
-    size_t found=SIZE_MAX;
-    for(size_t i=0;i<u->total;i++){pn_toc_entry_t entry;pn_status_t status=pn_epub_app_toc_get(u->reader,i,&entry);if(status!=PN_OK)return status;
-        if(entry.target && entry.spine_index==current){
-            // 同章多个片段时不猜测正在读哪一项，也不反复解析原文定位。/ Do not guess among multiple fragments of one section or repeatedly parse text to locate them.
-            if(found!=SIZE_MAX)return PN_EMPTY;
-            found=i;
-        }}
-    u->current=found;return found==SIZE_MAX?PN_EMPTY:PN_OK;
+    u->current=SIZE_MAX;return pn_epub_app_toc_current(u->reader,&u->current);
 }
 static void current_page(pn_toc_ui_t *u){u->start=u->current/PN_TOC_UI_ROWS*PN_TOC_UI_ROWS;u->selected=(unsigned)(u->current%PN_TOC_UI_ROWS);}
 static pn_status_t load(pn_toc_ui_t *u){

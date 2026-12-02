@@ -38,7 +38,7 @@ typedef struct {
     const char *book; ///< 当前书名（可空）/ Current book title (nullable)
     const char *section; ///< 节号文案，如 "3/20"（可空）/ Section label such as "3/20" (nullable)
     int book_basis; ///< 全书进度 0..10000（<0 未知）/ Whole-book progress 0..10000 (<0 unknown)
-    int chapter_basis; ///< 本章进度 0..10000（<0 未知，回退全书）/ Chapter progress 0..10000 (<0 falls back to book)
+    int chapter_basis; ///< 本章进度 0..10000（<0 未知，留空）/ Chapter progress 0..10000 (negative means unknown)
     bool show_return; ///< 显示“< 返回跳转前位置” / Show "< 返回跳转前位置" return button
     const char *draft_hint; ///< 预览提示（非空时覆盖左侧显示）/ Preview hint when non-NULL
 } pn_reader_bar_info_t;

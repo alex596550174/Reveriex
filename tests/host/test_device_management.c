@@ -624,6 +624,43 @@ int main(void){
     // 华容道与围棋死活从娱乐网格6/7槽进入，验证无内部存储拒绝、存档屏障、锁屏恢复与单次清屏退出。
     // Klotski and Tsumego enter from slots 6/7 without SD, honoring storage refusal, save barriers, lock resume and single-clear exits.
     assert(!sd_media.available && active_hit(556,648)==PN_SHELF_KLOTSKI && active_hit(128,888)==PN_SHELF_TSUMEGO);
+    // 第九格、旋转后的触点、串口失效演示与返回。/ Ninth slot, rotated targets, offline demo and return.
+    assert(active_hit(556,888)==PN_SHELF_WORKBENCH);
+    apply_selection(PN_SHELF_WORKBENCH);
+    assert(entertainment==PN_SHELF_WORKBENCH_VIEW && workbench.unavailable);
+    assert(root_navigation_hit(80,1150)<0 && active_hit(633,205)==PN_WB_DEMO);
+    apply_selection(active_hit(633,205));
+    assert(workbench.demo && workbench.count==4 && active_hit(180,1095)==PN_WB_CARD);
+    assert(active_hit(634,1060)<0);
+    {
+        assert(pn_wb_receive(&workbench,"PNW1\t0|00000001|7|Desk",now_ms()));
+        assert(draw_workbench(PN_REFRESH_GL16)==PN_OK);
+        unsigned gc=gc_updates,full=screen_full_calls,clear=clear_calls,diffs=area_diff_calls;
+        maintenance.management=atomic_load(&mgmt_refresh_limit)-1;
+        for(unsigned i=0;i<16;i++){
+            char wire[64];snprintf(wire,sizeof wire,"PNW1\t0|00000001|%u|Desk",3+i%4);
+            assert(pn_wb_receive(&workbench,wire,now_ms()));
+            assert(draw_workbench(PN_REFRESH_GL16)==PN_OK);
+            assert(last_diff_area.width*last_diff_area.height<684*1216/4);
+        }
+        assert(gc==gc_updates && full==screen_full_calls && clear==clear_calls && area_diff_calls==diffs+48);
+        // 状态保持六个循环，经过菜单清屏阈值也只传宠物区域。/ Six unchanged-state cycles must submit only pet regions even past the menu clean threshold.
+        uint64_t origin=workbench.slots[0].loop_started;
+        unsigned loop_diffs=area_diff_calls;
+        for(unsigned i=0;i<6;i++){
+            uint64_t start=origin+3000*i;
+            assert(pn_wb_receive(&workbench,"PNW1\t0|00000001|6|Desk",start));
+            pn_wb_tick(&workbench,start+900);assert(!workbench.pose && workbench.dirty);
+            assert(draw_workbench(PN_REFRESH_GL16)==PN_OK);
+            pn_wb_tick(&workbench,start+3000);assert(workbench.pose && workbench.dirty);
+            assert(draw_workbench(PN_REFRESH_GL16)==PN_OK);
+            assert(last_diff_area.width*last_diff_area.height<=392*392);
+        }
+        assert(gc==gc_updates && full==screen_full_calls && clear==clear_calls && area_diff_calls==loop_diffs+12);
+    }
+    apply_selection(active_hit(180,1095));assert(workbench.detail);
+    handle_key(PN_KEY_2,PN_KEY_SHORT);
+    assert(entertainment==1 && shelf_mode && active_hit(556,888)==PN_SHELF_WORKBENCH);
     old_data_ready=data_ready;data_ready=false;
     apply_selection(PN_SHELF_KLOTSKI);assert(!klotski.active && !klotski.impl && !reader_active());
     apply_selection(PN_SHELF_TSUMEGO);assert(!tsumego.active && !tsumego.impl && !reader_active());

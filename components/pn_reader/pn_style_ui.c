@@ -530,7 +530,7 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
             u->chapter_gallery_page=(uint8_t)page;
             return pn_style_ui_present(u,present,ctx);
         }
-        if(command>=PN_SUI_DESIGN_PICK && command<PN_SUI_DESIGN_PICK+PN_CHAPTER_STYLE_COUNT)
+        if(command>=PN_SUI_DESIGN_PICK && pn_chapter_style_available((unsigned)(command-PN_SUI_DESIGN_PICK)))
             u->draft.chapter_style=(uint8_t)(command-PN_SUI_DESIGN_PICK);
         else if(command!=PN_SUI_CHAPTER_BACK && command!=PN_SUI_CANCEL)return PN_EMPTY;
         u->chapter_gallery=false;

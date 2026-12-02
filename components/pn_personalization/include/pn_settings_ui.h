@@ -25,6 +25,7 @@
 #define PN_SETUI_FULL_REFRESH 15 ///< 立即整屏刷新本页 / Fully refresh this page now
 #define PN_SETUI_SHELF 16 ///< 底栏“书架”（request）/ Bottom-bar Shelf (request)
 #define PN_SETUI_TRANSFER 17 ///< 底栏“传书”（request）/ Bottom-bar Transfer (request)
+#define PN_SETUI_SYSTEM_SIZE 900 ///< 900..902 系统字号 / System text size presets
 #define PN_SETUI_APPEARANCE 18 ///< 打开书架外观 / Open shelf appearance
 #define PN_SETUI_COLUMNS 19 ///< 加0或1选择3或4列 / Plus zero or one for three or four columns
 #define PN_SETUI_HOME 25 ///< 底栏首页请求 / Bottom-bar home request
@@ -100,7 +101,7 @@
 #define PN_SETUI_GESTURES 410 ///< 打开可视化“屏幕手势”线框页 / Open visual screen-gesture wireframe sub-page
 #define PN_SETUI_GSLOT 411 ///< 411..419点击9个手势方位胶囊 / 411..419 tap one of 9 gesture wireframe slots
 #define PN_SETUI_GACT_PICK 420 ///< 420..429在弹窗中选择手势动作 / 420..429 pick gesture action in modal
-#define PN_SETUI_GMODAL_CLOSE 430 ///< 关闭手势动作选择弹窗 / Dismiss gesture action modal
+#define PN_SETUI_GMODAL_CLOSE 459 ///< 关闭手势动作选择弹窗 / Dismiss gesture action modal
 #define PN_SETUI_TAP_ZONES 431 ///< 打开“阅读触控区域”可视化选择页 / Open visual tap-zone picker sub-page
 #define PN_SETUI_TAP_ZONE_PICK 480 ///< 480..486选择7种触控区方案 / 480..486 pick 7 tap-zone schemes
 #define PN_SETUI_KEY_HIGHLIGHT 437 ///< 打开“三键、摘录与自动翻页”子页 / Open bottom keys, highlight & auto-turn sub-page

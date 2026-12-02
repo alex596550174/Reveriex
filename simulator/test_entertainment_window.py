@@ -28,6 +28,9 @@ with tempfile.TemporaryDirectory() as folder:
     assert not any(name + " screen=" in out for name in ("sudoku", "sokoban", "minesweeper", "nonogram", "xiangqi", "klotski", "tsumego", "scoundrel")), out
     out = run("tap:460:190,tap:128:408,back,tap:342:408,back,tap:556:408,back,tap:128:648,back,tap:342:648,back,tap:556:648,back,tap:128:888,back,tap:342:888,back,window-close")
     assert all(name + " screen=0 status=0" in out for name in ("sudoku", "sokoban", "minesweeper", "nonogram", "xiangqi", "klotski", "tsumego", "scoundrel")), out
+    out = run("tap:460:190,tap:556:888,press:1010:633,release:1010:633,wait:500,tap:130:208,wait:500,tap:540:632,wait:500,tap:155:634,enter,window-close")
+    assert "workbench count=0 detail=0 demo=0" in out and "count=4 detail=1 demo=1" in out, out
+    assert "game_exit_clean destination=entertainment" in out, out
     # 空书库也能进入，内容手势不误开旧书或书籍菜单。/ Empty shelves can enter; content gestures never open old books or book menus.
     (books / "one.txt").unlink()
     out = run("tap:460:190,press:128:408,wait:700,release:128:408,back,library-next,library-previous,enter,back,tap:50:190,quit")

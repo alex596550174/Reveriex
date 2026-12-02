@@ -126,6 +126,8 @@ pn_status_t pn_typeset_panel_draw(pn_font_t *font,pn_frame_t *f,const pn_style_t
         s=pn_w_text_lines_ex(font,f,panel->notice,50,224,580,2,32,PN_UI_INK,true);
     }else if(s==PN_OK){
         pn_font_t *sample=panel->body?panel->body:font;
+        bool ui_size=sample->interface_text;sample->interface_text=false;
+        pn_font_t *prior=pn_w_reading_fallback(panel->sample_fallback);
         int saved_weight=pn_font_weight_level(sample),saved_clarity=pn_font_clarity_level(sample);
         int saved_px=sample->pixels,px=(int)st->pixels*2/3;if(px>34)px=34;if(px<22)px=22;
         int inset=pn_style_margin_left(st)/2;if(inset<14)inset=14;if(inset>52)inset=52;
@@ -149,6 +151,7 @@ pn_status_t pn_typeset_panel_draw(pn_font_t *font,pn_frame_t *f,const pn_style_t
                 if(gy>174 && gy<288 && gw>0)pn_typeset_preview_guide(f,st->reading_line,st->reading_line_shade,gx0,gw,gy,thick,st->reading_line_dash,st->reading_line_gap,px,follow);
             }
         }
+        pn_w_reading_fallback(prior);sample->interface_text=ui_size;
         pn_status_t restored=pn_font_size(sample,saved_px);
         if(restored==PN_OK)restored=pn_font_weight(sample,saved_weight);
         if(restored==PN_OK)restored=pn_font_clarity(sample,saved_clarity);

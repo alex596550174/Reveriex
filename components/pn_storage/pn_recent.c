@@ -72,12 +72,18 @@ pn_status_t pn_recent_preview(pn_recent_snapshot_t *s,const pn_recent_item_t *it
 typedef struct {
     const pn_recent_item_t *item; ///< 本次条目，只同步借用 / Item borrowed only for this synchronous call
     pn_recent_snapshot_t *snapshot; ///< 未提交前不发布的候选 / Candidate unpublished until commit
+    const pn_book_id_t *forget; ///< 要移除的书籍身份 / Identity to remove
 } recent_update_t;
 /// 在已验证双槽的同一事务内去重和编码，不再次加载存储。/ Deduplicate and encode within the verified two-slot transaction without loading storage again.
 static pn_status_t update_snapshot(void *ctx,bool present,uint8_t *bytes,size_t capacity,size_t *next_size,bool *changed){
     recent_update_t *update=ctx;pn_recent_snapshot_t *s=update->snapshot;
     pn_status_t status=PN_OK;if(present)status=decode_snapshot(bytes,*next_size,s);else memset(s,0,sizeof *s);
-    if(status==PN_OK)status=pn_recent_preview(s,update->item,changed);
+    if(status==PN_OK && update->forget){
+        for(size_t i=0;i<s->count;i++)if(!memcmp(&s->items[i].book,update->forget,sizeof *update->forget)){
+            memmove(&s->items[i],&s->items[i+1],(s->count-i-1)*sizeof *s->items);
+            s->count--;*changed=true;break;
+        }
+    }else if(status==PN_OK)status=pn_recent_preview(s,update->item,changed);
     if(status!=PN_OK || !*changed)return status;
     size_t size=8+s->count*ENTRY_SIZE;if(size>capacity)return PN_LIMIT;
     memset(bytes,0,size);memcpy(bytes,"PNRH",4);put(bytes+4,1,2);put(bytes+6,s->count,2);
@@ -90,12 +96,19 @@ pn_status_t pn_recent_touch_notify(const pn_journal_io_t *io,pn_pool_t *pool,con
     if(!pool)return PN_INVALID;
     size_t length;pn_status_t status=valid(item,&length);if(status!=PN_OK)return status;
     pn_recent_snapshot_t *s=pn_alloc(pool,sizeof *s);if(!s)return PN_NO_MEMORY;
-    recent_update_t update={item,s};status=pn_blob_update(io,pool,update_snapshot,&update);
+    recent_update_t update={.item=item,.snapshot=s};status=pn_blob_update(io,pool,update_snapshot,&update);
     if(status==PN_OK && observer)observer(ctx,s);
     pn_free(s);return status;
 }
 pn_status_t pn_recent_touch(const pn_journal_io_t *io,pn_pool_t *pool,const pn_recent_item_t *item){
     return pn_recent_touch_notify(io,pool,item,NULL,NULL);
+}
+pn_status_t pn_recent_forget(const pn_journal_io_t *io,pn_pool_t *pool,const pn_book_id_t *book){
+    if(!pool || !book)return PN_INVALID;
+    recent_update_t update={.snapshot=pn_alloc(pool,sizeof(pn_recent_snapshot_t)),.forget=book};
+    if(!update.snapshot)return PN_NO_MEMORY;
+    pn_status_t status=pn_blob_update(io,pool,update_snapshot,&update);
+    pn_free(update.snapshot);return status;
 }
 pn_status_t pn_recent_files(pn_journal_files_t *files,pn_media_t *media,const pn_media_lease_t *lease,const char *root,pn_journal_io_t *io){
     if(!root || !*root)return PN_INVALID;

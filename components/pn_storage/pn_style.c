@@ -42,7 +42,11 @@ const char *pn_style_face_label(unsigned face){return face==1?"备用优先":fac
 pn_status_t pn_style_adjust_type(pn_style_t *s,unsigned field,bool increase){
     if(!s)return PN_INVALID;
     switch(field){
-        case 0:s->chapter_style=(uint8_t)((s->chapter_style+(increase?1u:PN_CHAPTER_STYLE_COUNT-1u))%PN_CHAPTER_STYLE_COUNT);break;
+        case 0:
+            do{
+                s->chapter_style=(uint8_t)((s->chapter_style+(increase?1u:PN_CHAPTER_STYLE_COUNT-1u))%PN_CHAPTER_STYLE_COUNT);
+            }while(!pn_chapter_style_available(s->chapter_style));
+            break;
         case 1:s->chapter_face=(uint8_t)((s->chapter_face+(increase?1u:2u))%3u);break;
         case 2:s->chapter_italic^=1u;break;
         case 3:s->quote_flags^=PN_STYLE_QUOTE_ENABLED;break;
@@ -67,7 +71,7 @@ static bool reference_valid(const pn_style_t *s){
 }
 pn_status_t pn_style_validate(const pn_style_t *s){
     if(!s)return PN_INVALID;
-    if(s->chapter_style>=PN_CHAPTER_STYLE_COUNT || s->chapter_italic>1 || s->chapter_face>2 || s->quote_flags>7 || s->quote_face>2 ||
+    if(!pn_chapter_style_available(s->chapter_style) || s->chapter_italic>1 || s->chapter_face>2 || s->quote_flags>7 || s->quote_face>2 ||
         (s->quote_scale_percent && (s->quote_scale_percent<80 || s->quote_scale_percent>140 || s->quote_scale_percent%5)))return PN_INVALID;
     int left=pn_style_margin_left(s),right=pn_style_margin_right(s);
     int top=pn_style_margin_top(s),bottom=pn_style_margin_bottom(s);
@@ -218,7 +222,7 @@ pn_status_t pn_style_load(const pn_journal_io_t *io,const pn_book_id_t *book,pn_
     if(type_external && !external_type_load(&value,external_code))return PN_CORRUPT;
     if(decorated){
         if(value.chapter_style!=PN_CHAPTER_RAIL)return PN_CORRUPT;
-        value.chapter_style=p[59];
+        value.chapter_style=p[59]==PN_CHAPTER_RETIRED_13?PN_CHAPTER_ORIGINAL:p[59];
     }
     if(font_refs){memcpy(value.chapter_font.sha256,p+expected_size,32);memcpy(value.quote_font.sha256,p+expected_size+32,32);}
     // schema5只为非标准字重写入，schema6只为非标准清晰度写入。/ Schema 5 is written only for non-regular weights, schema 6 only for non-standard sharpness.

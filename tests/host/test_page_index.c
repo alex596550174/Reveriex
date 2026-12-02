@@ -20,9 +20,10 @@ int main(void){
     pn_font_chain_t chain={0};pn_text_source_t builtin=pn_font_builtin_source();
     pn_book_id_t keys[PN_CHAPTER_STYLE_COUNT];
     for(unsigned id=0;id<PN_CHAPTER_STYLE_COUNT;id++){
+        if(!pn_chapter_style_available(id))continue;
         design.chapter_style=(uint8_t)id;
         assert(pn_page_index_key_known(&book,&design,&builtin,&chain,1,&key,&keys[id])==PN_OK);
-        for(unsigned prior=0;prior<id;prior++)assert(memcmp(keys[id].sha256,keys[prior].sha256,sizeof keys[id].sha256));
+        for(unsigned prior=0;prior<id;prior++)if(pn_chapter_style_available(prior))assert(memcmp(keys[id].sha256,keys[prior].sha256,sizeof keys[id].sha256));
     }
     counters_t c={0};pn_text_source_t source={&c,20u*1024u*1024u,read_at,NULL};pn_layout_t layout={.width=25,.height=20,.line_height=10,.ascent=8};pn_font_metrics_t metrics={.ctx=&c,.advance=measure};pn_page_glyph_t nodes[100];pn_reader_t reader;pn_reader_receipt_t receipt;uint64_t time=1;
     assert(!pn_reader_init(&reader,&source,PN_TEXT_UTF8,&book,&layout,&metrics,nodes,100,(pn_job_token_t){1,1},NULL));reader.index=&index;

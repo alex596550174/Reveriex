@@ -107,7 +107,11 @@ int main(int argc,char **argv){
     int turn_gallery=pn_settings_ui_hit(&ui,540,1120);
     assert(turn_gallery==PN_SETUI_GSTYLE_DESIGN_PICK+PN_CHAPTER_STYLE_COUNT+1);
     assert(pn_settings_ui_event(&ui,turn_gallery,present,NULL)==PN_OK);
-    assert(pn_settings_ui_hit(&ui,120,250)==PN_SETUI_GSTYLE_DESIGN_PICK+PN_CHAPTER_RAIN);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_DESIGN_PICK+PN_CHAPTER_RETIRED_13,present,NULL)==PN_EMPTY);
+    const unsigned middle[]={PN_CHAPTER_RAIN,PN_CHAPTER_FAULT,PN_CHAPTER_RIBBON,PN_CHAPTER_DIAGONAL,PN_CHAPTER_TYPEBLOCK,PN_CHAPTER_TICKET,PN_CHAPTER_AXIAL};
+    for(unsigned i=0;i<sizeof middle/sizeof middle[0];i++)
+        assert(pn_settings_ui_hit(&ui,120+(i%2)*320,250+(i/2)*230)==PN_SETUI_GSTYLE_DESIGN_PICK+(int)middle[i]);
+    assert(pn_settings_ui_hit(&ui,440,940)==-1);
     assert(pn_settings_ui_event(&ui,pn_settings_ui_hit(&ui,540,1120),present,NULL)==PN_OK);
     assert(pn_settings_ui_hit(&ui,540,1120)==-1);
     for(int i=0;i<8;i++)assert(pn_settings_ui_hit(&ui,120+(i%2)*320,250+(i/2)*230)==PN_SETUI_GSTYLE_DESIGN_PICK+PN_CHAPTER_OPEN_FRAME+i);

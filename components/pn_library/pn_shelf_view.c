@@ -8,6 +8,7 @@
  * English: catalog-list drawing preferring ready cover thumbnails over format placeholder cards, with complete paths retained by the controller.
  */
 #include "pn_shelf_view.h"
+#include "pn_workbench.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -382,7 +383,7 @@ static void dashed_frame(pn_frame_t *frame,int x,int y,int w,int h,int radius){
 static grid_box_t game_entry_box(unsigned i){
     return (grid_box_t){36+(int)(i%3)*214,304+(int)(i/3)*240,184,208};
 }
-static const int game_entry_commands[]={PN_SHELF_SUDOKU,PN_SHELF_SOKOBAN,PN_SHELF_MINESWEEPER,PN_SHELF_NONOGRAM,PN_SHELF_XIANGQI,PN_SHELF_KLOTSKI,PN_SHELF_TSUMEGO,PN_SHELF_SCOUNDREL};
+static const int game_entry_commands[]={PN_SHELF_SUDOKU,PN_SHELF_SOKOBAN,PN_SHELF_MINESWEEPER,PN_SHELF_NONOGRAM,PN_SHELF_XIANGQI,PN_SHELF_KLOTSKI,PN_SHELF_TSUMEGO,PN_SHELF_SCOUNDREL,PN_SHELF_WORKBENCH};
 /// 阶梯切角由矩形构成，不需要额外画布。/ Rectangle bands form stepped corners without another canvas.
 static void game_entry_step_fill(pn_frame_t *p,int x,int y,int w,int h,int cut,uint8_t color){
     pn_frame_rect(p,x+cut,y,w-cut*2,h,color);
@@ -419,18 +420,19 @@ static void game_entry_card(pn_frame_t *p,grid_box_t b){
 static pn_status_t entertainment_body(pn_font_t *font,pn_frame_t *frame,bool detail,int selected){
     pn_status_t s=pn_font_size(font,24);
     if(!detail){
-        static const char *const titles[]={"数独","推箱子","扫雷","数织","象棋残局","华容道","围棋死活","地牢纸牌"};
+        static const char *const titles[]={"数独","推箱子","扫雷","数织","象棋残局","华容道","围棋死活","地牢纸牌",PN_WB_TITLE};
         if(s==PN_OK)s=pn_w_text_ex(font,frame,"阅读之外，换一种思考。",32,266,620,PN_ALIGN_LEFT,PN_UI_MUTED,false);
-        for(unsigned i=0;i<8;i++){
+        for(unsigned i=0;i<sizeof titles/sizeof titles[0];i++){
             grid_box_t b=game_entry_box(i);
             game_entry_card(frame,b);
             if((int)i==selected)pn_w_round_stroke(frame,b.x-4,b.y-4,b.w+8,b.h+8,12,4.0f,PN_UI_INK);
-            game_entry_icon(frame,i,b.x+28,b.y+16);
+            if(game_entry_commands[i]==PN_SHELF_WORKBENCH)pn_wb_icon(frame,b.x+28,b.y+16);
+            else game_entry_icon(frame,i,b.x+28,b.y+16);
             if(s==PN_OK)s=pn_font_size(font,28);
             if(s==PN_OK)s=pn_w_text_ex(font,frame,titles[i],b.x+8,b.y+184,b.w-16,PN_ALIGN_CENTER,PN_UI_INK,true);
         }
         if(s==PN_OK)s=pn_font_size(font,22);
-        if(s==PN_OK)s=pn_w_text_ex(font,frame,"选一个游戏，慢慢想。",32,1048,620,PN_ALIGN_CENTER,PN_UI_MUTED,false);
+        if(s==PN_OK)s=pn_w_text_ex(font,frame,"选择项目以打开",32,1048,620,PN_ALIGN_CENTER,PN_UI_MUTED,false);
     }else{
         game_entry_icon(frame,0,278,320);
         if(s==PN_OK)s=pn_font_size(font,40);
@@ -625,7 +627,7 @@ int pn_shelf_hit_ex(const pn_catalog_page_t *page,int x,int y,const pn_shelf_opt
         if(options->folder_label && *options->folder_label && x>=250 && x<504)return PN_SHELF_FOLDER;
     }
     if(options->entertainment){
-        if(options->entertainment==1)for(unsigned i=0;i<8;i++){grid_box_t b=game_entry_box(i);if(x>=b.x && x<b.x+b.w && y>=b.y && y<b.y+b.h)return game_entry_commands[i];}
+        if(options->entertainment==1)for(unsigned i=0;i<sizeof game_entry_commands/sizeof game_entry_commands[0];i++){grid_box_t b=game_entry_box(i);if(x>=b.x && x<b.x+b.w && y>=b.y && y<b.y+b.h)return game_entry_commands[i];}
         if(options->entertainment==2 && x>=182 && x<502 && y>=966 && y<1054)return PN_SHELF_ENTERTAINMENT_BACK;
         return -1;
     }

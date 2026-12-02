@@ -51,10 +51,10 @@ static pn_status_t snapshot_decode_step(model_t *m,const pn_xhtml_store_t *store
         if(w->at==n){if(snap_get(data+144,4)!=w->crc)return PN_EMPTY;w->phase=2;}return PN_BUSY;
     }
     if(w->phase==2){
-    unsigned version=(unsigned)snap_get(data+4,4);unsigned styles=(unsigned)snap_get(data+118,2),flags=(unsigned)snap_get(data+112,4);size_t count=(size_t)snap_get(data+136,4);if(styles>32 || flags>7 || ((flags&6u) && !(flags&1u)) || count>(n-SNAP_HEADER)/SNAP_RECORD || (size_t)styles*SNAP_STYLE>n-SNAP_HEADER)return PN_EMPTY;
+    unsigned version=(unsigned)snap_get(data+4,4);unsigned styles=(unsigned)snap_get(data+118,2),flags=(unsigned)snap_get(data+112,4);size_t count=(size_t)snap_get(data+136,4);unsigned inline_events=flags>>3;flags&=7u;if(styles>32 || ((flags&6u) && !(flags&1u)) || count>(n-SNAP_HEADER)/SNAP_RECORD || (size_t)styles*SNAP_STYLE>n-SNAP_HEADER)return PN_EMPTY;
     if((flags&4u) && !((data[116]==PN_XHTML_TEXT || data[116]==PN_XHTML_IMAGE || data[116]==PN_XHTML_BLOCK_OPEN) && data[117]<=PN_XHTML_PREFORMATTED))return PN_EMPTY;
     model_drop(m);m->compatible=version==PN_XHTML_SNAPSHOT_COMPAT_VERSION;strcpy(m->path,path);memcpy(m->salt,salt,16);m->style_count=styles;m->windowed=(flags&1)!=0;m->truncated=(flags&2)!=0;m->has_context=(flags&4)!=0;m->base=snap_get(data+120,8);m->max_dropped=snap_get(data+128,8);m->context=(pn_xhtml_event_t){.kind=(pn_xhtml_event_kind_t)data[116],.block=(pn_xhtml_block_t)data[117]};
-    m->stats=(pn_xhtml_stats_t){snap_get(data+72,8),snap_get(data+80,8),snap_get(data+88,8),snap_get(data+96,8),snap_get(data+104,8)};if((!m->windowed && (m->base || m->max_dropped)) || m->max_dropped>m->stats.elements || m->stats.elements>UINT64_MAX/8 || m->stats.text_codepoints>UINT64_MAX/8 || m->stats.blocks>m->stats.elements || m->stats.images>m->stats.elements || m->stats.anchors>m->stats.elements || m->base>4*m->stats.elements+m->stats.text_codepoints)return PN_EMPTY;
+    m->stats=(pn_xhtml_stats_t){snap_get(data+72,8),snap_get(data+80,8),snap_get(data+88,8),snap_get(data+96,8),snap_get(data+104,8),inline_events};if((!m->windowed && (m->base || m->max_dropped)) || m->max_dropped>m->stats.elements || m->stats.elements>UINT64_MAX/8 || m->stats.text_codepoints>UINT64_MAX/8 || m->stats.blocks>m->stats.elements || m->stats.images>m->stats.elements || m->stats.anchors>m->stats.elements || m->base>4*m->stats.elements+m->stats.text_codepoints)return PN_EMPTY;
     size_t at=SNAP_HEADER;for(unsigned i=0;i<styles;i++,at+=SNAP_STYLE)if(!snap_style_get(data+at,&m->styles[i]))return PN_EMPTY;
         w->at=at;w->count=count;w->phase=3;return PN_BUSY;
     }
@@ -113,7 +113,8 @@ static pn_status_t snapshot_header(model_t *m,snapshot_write_t *w){
     uint8_t *data=w->data;memcpy(data,"PNSM",4);snap_put(data+4,m->compatible?PN_XHTML_SNAPSHOT_COMPAT_VERSION:PN_XHTML_SNAPSHOT_STRICT_VERSION,4);memcpy(data+8,w->store.book.sha256,32);
     pn_book_id_t key;pn_status_t s=pn_identity_bytes((const uint8_t *)m->path,strlen(m->path),&key);if(s!=PN_OK)return s;memcpy(data+40,key.sha256,32);
     const uint64_t stats[]={m->stats.elements,m->stats.text_codepoints,m->stats.blocks,m->stats.images,m->stats.anchors};for(unsigned i=0;i<5;i++)snap_put(data+72+8*i,stats[i],8);
-    snap_put(data+112,(m->windowed?1u:0u)|(m->truncated?2u:0u)|(m->has_context?4u:0u),4);data[116]=(uint8_t)m->context.kind;data[117]=(uint8_t)m->context.block;snap_put(data+118,m->style_count,2);snap_put(data+120,m->base,8);snap_put(data+128,m->max_dropped,8);snap_put(data+136,w->count,4);snap_put(data+140,w->size-SNAP_HEADER,4);
+    if(m->stats.inline_events>(UINT32_MAX>>3))return PN_LIMIT;
+    snap_put(data+112,(m->stats.inline_events<<3)|(m->windowed?1u:0u)|(m->truncated?2u:0u)|(m->has_context?4u:0u),4);data[116]=(uint8_t)m->context.kind;data[117]=(uint8_t)m->context.block;snap_put(data+118,m->style_count,2);snap_put(data+120,m->base,8);snap_put(data+128,m->max_dropped,8);snap_put(data+136,w->count,4);snap_put(data+140,w->size-SNAP_HEADER,4);
     w->at=SNAP_HEADER;for(unsigned i=0;i<m->style_count;i++,w->at+=SNAP_STYLE)snap_style_put(data+w->at,&m->styles[i]);
     return PN_OK;
 }

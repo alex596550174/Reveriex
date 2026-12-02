@@ -79,6 +79,7 @@ typedef struct {
     int chrome_top; ///< 当前已排版视口对应的顶边偏移 / Body top inset matching the active layout
     bool style_preview,draft_render,style_inherited,status_bar_inherited;pn_epub_location_t style_origin;uint8_t salt[16];uint64_t last_now;pn_refresh_policy_t refresh;pn_paper_t paper;
     bool persistent,has_restore,has_visible,lost,force_full,last_confirmed,style_pending,font_unavailable,toc_probed;
+    int chapter_basis; ///< 已按当前目录范围计算的进度 / Progress prepared for the current navigation interval
     uint64_t *chapter_starts; ///< 会话章节累计长度索引 / Session cumulative chapter-length index
     bool suspended; ///< 已保存的热挂起 / Saved warm suspension
     bool unshown_layout; ///< 本应用拥有未确认的首屏候选，不是可见位置 / This app owns an unconfirmed first page, never a visible position
@@ -556,7 +557,38 @@ repaint:;
     if(standalone && !*missing_images)pn_epub_image_cache_store(&a->image_cache,&a->book_file,a->page.images[0].path,&a->style,&viewport);
     return PN_OK;
 }
+static pn_status_t current_toc_range(app_t *a,size_t *index,uint64_t *begin,uint64_t *end){
+    if(!a->page.valid || !a->footer_path[0])return PN_EMPTY;
+    pn_status_t s=toc_open(a);
+    return s==PN_OK?pn_toc_at(&a->toc,a->footer_path,a->salt,a->page.begin_order,a->page.chapter_events,index,begin,end):s;
+}
+pn_status_t pn_epub_app_toc_current(pn_epub_app_t *app,size_t *index){
+    if(!app || !app->impl || !index)return PN_INVALID;
+    app_t *a=app->impl;uint64_t begin,end;
+    if(a->page.valid)return current_toc_range(a,index,&begin,&end);
+    if(!a->has_visible)return PN_EMPTY;
+    uint64_t order=0;pn_epub_location_t *loc=&a->visible.location;
+    pn_status_t s=toc_open(a);
+    if(s==PN_OK && !loc->chapter_start)s=pn_xhtml_order(a->pool,&a->epub,loc->path,&loc->position,a->salt,&order);
+    return s==PN_OK?pn_toc_at(&a->toc,loc->path,a->salt,order,UINT64_MAX,index,&begin,&end):s;
+}
+static int epub_section_basis(app_t *a){
+    if(a->draft_render || !a->page.valid || pn_status_bar_active().progress_bar!=PN_SBAR_PROG_CHAPTER)return -1;
+    size_t index;uint64_t begin=0,end=a->page.chapter_events;
+    (void)current_toc_range(a,&index,&begin,&end);
+    if(!a->page.has_next || (end && a->page.next_order>=end))return 10000;
+    return end>begin && a->page.next_order>=begin?(int)((a->page.next_order-begin)*10000/(end-begin)):-1;
+}
 static const char *epub_chapter_label(app_t *a,size_t spine_index){
+    size_t index;uint64_t begin,end;
+    if(current_toc_range(a,&index,&begin,&end)==PN_OK){
+        pn_toc_entry_t entry;
+        if(pn_toc_get(&a->toc,index,&entry)==PN_OK){
+            snprintf(a->footer_chapter_title,sizeof a->footer_chapter_title,"%s",entry.label);
+            snprintf(a->footer_chapter_path,sizeof a->footer_chapter_path,"%s",a->footer_path);
+            return a->footer_chapter_title;
+        }
+    }
     if(!a->footer_path[0])return NULL;
     if(strcmp(a->footer_chapter_path,a->footer_path)!=0){
         snprintf(a->footer_chapter_path,sizeof a->footer_chapter_path,"%s",a->footer_path);
@@ -592,11 +624,11 @@ static pn_status_t paint_footer(app_t *a,pn_frame_t *frame,bool at_end,unsigned 
     size_t index=0;unsigned basis=0;bool known=a->footer_path[0] && section_progress(a,a->footer_path,at_end,&index,&basis);
     if(pn_status_bar_active().enabled){
         char sec[32]="";if(known)snprintf(sec,sizeof sec,"%zu/%zu",index+1,a->info.spine_count);
-        const char *chap=known?epub_chapter_label(a,index):NULL;
+        const char *chap=known && a->footer_chapter_title[0]?a->footer_chapter_title:NULL;
         pn_reader_bar_info_t info={
             .chapter=chap,.book=a->info.title[0]?a->info.title:PN_BRAND_NAME,.section=sec,
             .book_basis=known && !a->draft_render?(int)basis:-1,
-            .chapter_basis=known && !a->draft_render?(int)basis:-1,
+            .chapter_basis=a->chapter_basis,
             .show_return=show_return,
             .draft_hint=a->draft_render?(a->font_render?"字体预览，设置尚未保存":"排版预览，设置尚未保存"):NULL
         };
@@ -612,7 +644,7 @@ static pn_status_t paint_footer(app_t *a,pn_frame_t *frame,bool at_end,unsigned 
     else if(a->style.footer_title_mode==3)left[0]=0;
     else if(a->style.footer_title_mode==2)snprintf(left,sizeof left,"%s",a->info.title[0]?a->info.title:PN_BRAND_NAME);
     else if(a->style.footer_title_mode==1){
-        const char *chap=known?epub_chapter_label(a,index):NULL;
+        const char *chap=known && a->footer_chapter_title[0]?a->footer_chapter_title:NULL;
         if(chap)snprintf(left,sizeof left,"%s",chap);
         else if(known)snprintf(left,sizeof left,"第 %zu/%zu 节",index+1,a->info.spine_count);
         else snprintf(left,sizeof left,"%s",a->info.title[0]?a->info.title:PN_BRAND_NAME);
@@ -1340,7 +1372,12 @@ static pn_status_t navigate(pn_epub_app_t *app,pn_reader_action_t action,const p
     if(status!=PN_OK){if(return_resized && status!=PN_BUSY)(void)sync_return_bar(a,prev_return_bar);return status;}
     pn_draw_lease_t lease={0};pn_frame_t *frame=NULL;
     if(status==PN_OK)status=pn_display_begin_draw(&a->display,a->token,&lease,&frame);
-    if(status==PN_OK){snprintf(a->footer_path,sizeof a->footer_path,"%s",receipt.anchor.begin.path);bool returning=a->bookmark_returning;a->bookmark_returning=returning || dismiss_return;status=a->font_view?paint_font_view(a,frame):paint(a,frame,&receipt);a->bookmark_returning=returning;}
+    if(status==PN_OK){snprintf(a->footer_path,sizeof a->footer_path,"%s",receipt.anchor.begin.path);pn_status_bar_prefs_t bar=pn_status_bar_active();
+        a->chapter_basis=epub_section_basis(a);
+        if(!a->style.hide_bars && !a->draft_render && (bar.enabled || a->style.footer_title_mode==1)){
+            size_t spine;if(pn_epub_spine_find(&a->epub,a->footer_path,&spine)==PN_OK)(void)epub_chapter_label(a,spine);
+        }
+        bool returning=a->bookmark_returning;a->bookmark_returning=returning || dismiss_return;status=a->font_view?paint_font_view(a,frame):paint(a,frame,&receipt);a->bookmark_returning=returning;}
     if(status==PN_OK && !a->font_view && a->body_layer.paint)status=a->body_layer.paint(a->body_layer.ctx,frame);
     if(status==PN_OK && !a->font_view && a->sheet_paint)status=paint_sheet(a,frame);
     bool turn=intent==PN_READ_NEXT || intent==PN_READ_PREVIOUS;

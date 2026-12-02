@@ -11,9 +11,10 @@
 #include <stdio.h>
 #define MAX_CHARS 256
 /* 文字来源：主字体、方框占位、备用字体、系统补字。/ Glyph source: primary font, box placeholder, external fallback and system fallback. */
-enum {SRC_PRIMARY=0,SRC_BOX=1,SRC_FALLBACK=2,SRC_SYSTEM=3};
+enum {SRC_PRIMARY=0,SRC_BOX=1,SRC_FALLBACK=2,SRC_SYSTEM=3,SRC_HANDOFF=4,SRC_READING=5};
 static pn_font_t *fallback_font;
-static pn_font_t *system_font;
+static pn_font_t *system_font,*reading_fallback;
+pn_font_t *pn_w_reading_fallback(pn_font_t *font){pn_font_t *prior=reading_fallback;reading_fallback=font;return prior;}
 /* 文字样式：墨色灰阶与是否加粗（加粗=右移1px整像素再画一遍，命中同一零相位字形缓存）。只在_ex调用期间生效。
  * Text style: ink gray and bold (bold draws again 1 integer px to the right, reusing the same zero-phase glyph cache); active only during an _ex call. */
 static uint8_t text_ink;static bool text_bold;
@@ -38,6 +39,70 @@ static pn_status_t string_read(void *ctx,uint64_t off,uint8_t *out,size_t cap,si
     const char *s=ctx;size_t size=strlen(s);if(off>size)return PN_INVALID;
     size_t take=size-(size_t)off;if(take>cap)take=cap;memcpy(out,s+off,take);*n=take;return PN_OK;
 }
+// TF 独占前在内存保留这些页面的界面字形。/ Keep interface glyphs in RAM while the card belongs to the transfer or management service.
+enum { TILE_EM=32, TILE_WIDTH=40, TILE_HEIGHT=42, TILE_BASE=33 };
+typedef struct {
+    uint32_t cp;
+    int32_t advance;
+    uint8_t pixels[TILE_WIDTH*TILE_HEIGHT/2];
+} ui_tile_t;
+static ui_tile_t *tiles;
+static size_t tile_count;
+static const char handoff_chars[]=
+    "°·×–“”…→、。「」一上下不与中为主书交享仍仓令以件任会传位体作使保候做停储先入全公共关典内"
+    "再写准出击分切删别到制刷前加务动勿区单卡即原发取叠口可同名后启回固图在地址域壁处备复大失子字存它"
+    "安完定对封将尚局屏已幅并库应底开弹归当录往径待忙性恢意感成或手打扫把拔择持按换据排接推播操支收改"
+    "放效数整文新旋无时明是显景暂更有服期未本机材束架查标校检横次款止正每没法浏消添清源满点热片版独理"
+    "生用电界留略的盖盘目直省码磁示称移稍第等签管籍类系素纸纹线经结络统继续缓缩网罩置翻背能脑自至获菜"
+    "蒙裁装西覆览认记设词试请读败资足路转轮载输过返还这进连退送选透遮部都里重铺锁长闭间阅除随需面页顶"
+    "项预饰首验高鸿默（），：；？";
+void pn_w_handoff_font_close(void){pn_free(tiles);tiles=NULL;tile_count=0;}
+void pn_w_handoff_font_prepare(pn_pool_t *pool){
+    pn_w_handoff_font_close();
+    if(!pn_font_system_available())return;
+    const size_t capacity=95+sizeof(handoff_chars)/2;
+    tiles=pn_alloc_optional(pool,PN_MEM_UI,capacity*sizeof *tiles);
+    if(!tiles)return;
+    pn_text_source_t src=pn_font_builtin_source();
+    pn_font_t font={0};
+    pn_status_t s=pn_font_open(&font,pool,&src,TILE_EM);
+    pn_text_source_t names={(void *)handoff_chars,sizeof(handoff_chars)-1,string_read,NULL};
+    pn_text_reader_t reader;
+    if(s==PN_OK)s=pn_text_open(&reader,&names,PN_TEXT_UTF8);
+    for(unsigned i=0;s==PN_OK && tile_count<capacity;i++){
+        uint32_t cp=32+i;
+        if(i>=95){pn_text_char_t ch;s=pn_text_next(&reader,&ch);if(s!=PN_OK)break;cp=ch.codepoint;}
+        ui_tile_t *tile=&tiles[tile_count];
+        s=pn_font_advance(&font,cp,&tile->advance);
+        if(s==PN_EMPTY){s=PN_OK;continue;}
+        if(s!=PN_OK)break;
+        pn_frame_t bitmap={tile->pixels,TILE_WIDTH,TILE_HEIGHT,TILE_WIDTH/2};
+        pn_frame_clear(&bitmap,15);
+        s=pn_font_draw(&font,&bitmap,cp,3*64,TILE_BASE,PN_FONT_GRAY);
+        if(s==PN_OK){tile->cp=cp;tile_count++;}
+    }
+    pn_font_close(&font);
+    if(s!=PN_OK && s!=PN_EMPTY)pn_w_handoff_font_close();
+}
+static const ui_tile_t *handoff_tile(uint32_t cp){
+    size_t lo=0,hi=tile_count;
+    while(lo<hi){size_t mid=lo+(hi-lo)/2;if(tiles[mid].cp<cp)lo=mid+1;else hi=mid;}
+    return lo<tile_count && tiles[lo].cp==cp?&tiles[lo]:NULL;
+}
+static void handoff_draw(const ui_tile_t *tile,pn_font_t *font,pn_frame_t *frame,int x,int base){
+    int em=font->pixels,left=x-(3*em+16)/32,top=base-(TILE_BASE*em+16)/32;
+    for(int y=0;y*TILE_EM<TILE_HEIGHT*em;y++)for(int dx=0;dx*TILE_EM<TILE_WIDTH*em;dx++){
+        int sx=dx*TILE_EM/em,sy=y*TILE_EM/em;
+        uint8_t v=tile->pixels[sy*TILE_WIDTH/2+sx/2];
+        int cover=15-((sx&1)?v>>4:v&15);
+        if(!cover)continue;
+        for(int b=0;b<=(text_bold?1:0);b++){
+            int px=left+dx+b,py=top+y;
+            int bg=pn_frame_get(frame,px,py);
+            pn_frame_pixel(frame,px,py,(uint8_t)((bg*(15-cover)+text_ink*cover+7)/15));
+        }
+    }
+}
 /* 把UTF-8解成码点与26.6字宽；超出MAX_CHARS的部分忽略。/ Decode UTF-8 into code points and 26.6 advances; anything past MAX_CHARS is ignored. */
 static pn_status_t decode(pn_font_t *font,const char *s,uint32_t *cp,int32_t *adv,uint8_t *missing,size_t *count){
     pn_text_source_t source={(void *)s,strlen(s),string_read,NULL};pn_text_reader_t reader;
@@ -45,11 +110,15 @@ static pn_status_t decode(pn_font_t *font,const char *s,uint32_t *cp,int32_t *ad
     pn_text_char_t c;size_t n=0;
     while(n<MAX_CHARS && (status=pn_text_next(&reader,&c))==PN_OK){
         if(c.codepoint=='\r' || c.codepoint=='\n'){cp[n]=c.codepoint;adv[n]=0;missing[n]=SRC_PRIMARY;n++;continue;}
-        int32_t advance;pn_status_t measured=pn_font_advance(font,c.codepoint,&advance);
-        missing[n]=SRC_PRIMARY;
+        int32_t advance;
+        const ui_tile_t *tile=font->interface_text?handoff_tile(c.codepoint):NULL;
+        pn_status_t measured=PN_OK;
+        if(tile){advance=(int32_t)((int64_t)tile->advance*font->pixels/TILE_EM);missing[n]=SRC_HANDOFF;}
+        else{measured=pn_font_advance(font,c.codepoint,&advance);missing[n]=SRC_PRIMARY;}
         if(measured==PN_EMPTY){
             // 主界面字库缺字先用系统中文补字，再问备用字体；都缺才画方框。/ Missing UI glyphs use system CJK first, then the external fallback; draw a box only if both lack the glyph.
-            if(system_font && system_font->impl && pn_font_size(system_font,font->pixels)==PN_OK && pn_font_advance(system_font,c.codepoint,&advance)==PN_OK)missing[n]=SRC_SYSTEM;
+            if(reading_fallback && pn_font_size(reading_fallback,font->pixels)==PN_OK && pn_font_advance(reading_fallback,c.codepoint,&advance)==PN_OK)missing[n]=SRC_READING;
+            else if(system_font && system_font->impl && pn_font_size(system_font,font->pixels)==PN_OK && pn_font_advance(system_font,c.codepoint,&advance)==PN_OK)missing[n]=SRC_SYSTEM;
             else if(fallback_font && fallback_font->impl && pn_font_size(fallback_font,font->pixels)==PN_OK && pn_font_advance(fallback_font,c.codepoint,&advance)==PN_OK)missing[n]=SRC_FALLBACK;
             else{advance=font->pixels*64;missing[n]=SRC_BOX;}
         }
@@ -72,6 +141,8 @@ static pn_status_t draw_styled(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int
 }
 static pn_status_t glyph(pn_font_t *font,pn_frame_t *frame,uint32_t cp,uint8_t source,int32_t x_64,int baseline){
     if(cp=='\r' || cp=='\n')return PN_OK;
+    if(source==SRC_HANDOFF){const ui_tile_t *tile=handoff_tile(cp);if(tile)handoff_draw(tile,font,frame,(x_64+32)/64,baseline);return PN_OK;}
+    if(source==SRC_READING)return draw_styled(reading_fallback,frame,cp,x_64,baseline);
     if(source==SRC_PRIMARY)return draw_styled(font,frame,cp,x_64,baseline);
     if(source==SRC_FALLBACK)return draw_styled(fallback_font,frame,cp,x_64,baseline);
     if(source==SRC_SYSTEM)return draw_styled(system_font,frame,cp,x_64,baseline);
@@ -161,9 +232,22 @@ static pn_status_t text_lines_impl(pn_font_t *font,pn_frame_t *frame,const char 
 }
 /* 备用字体借用时会被改字号；调用方（例如阅读页的正文字体）依赖原字号，所以每次绘制后还原。
  * Borrowing the fallback font changes its size; callers (e.g. the reading page's body font) depend on the original size, so it is restored after every drawing call. */
-typedef struct {int external,system;} fallback_sizes_t;
-static fallback_sizes_t fallback_saved(void){return (fallback_sizes_t){fallback_font && fallback_font->impl?fallback_font->pixels:0,system_font && system_font->impl?system_font->pixels:0};}
+static int interface_percent=100;
+void pn_w_set_system_size(uint8_t preset){interface_percent=preset==1?90:preset==2?112:100;}
+typedef struct {int external,system,original;pn_font_t *primary;} fallback_sizes_t;
+static fallback_sizes_t fallback_saved(pn_font_t *font){
+    fallback_sizes_t s={.external=fallback_font && fallback_font->impl?fallback_font->pixels:0,
+        .system=system_font && system_font->impl?system_font->pixels:0};
+    if(font && font->interface_text && interface_percent!=100){
+        int px=(font->pixels*interface_percent+50)/100;
+        if(px<8)px=8;
+        if(px>128)px=128;
+        s.original=font->pixels;s.primary=font;(void)pn_font_size(font,px);
+    }
+    return s;
+}
 static pn_status_t fallback_restore(fallback_sizes_t saved,pn_status_t status){
+    if(saved.primary){pn_status_t r=pn_font_size(saved.primary,saved.original);if(status==PN_OK)status=r;}
     if(saved.external>0 && fallback_font && fallback_font->pixels!=saved.external){pn_status_t restored=pn_font_size(fallback_font,saved.external);if(status==PN_OK)status=restored;}
     if(saved.system>0 && system_font && system_font->pixels!=saved.system){pn_status_t restored=pn_font_size(system_font,saved.system);if(status==PN_OK)status=restored;}
     return status;
@@ -186,21 +270,21 @@ pn_status_t pn_w_text_lines_ex(pn_font_t *font,pn_frame_t *frame,const char *utf
 pn_status_t pn_w_text_lines_centered_ex(pn_font_t *font,pn_frame_t *frame,const char *utf8,int x,int baseline,int width,unsigned max_lines,int pitch,uint8_t ink,bool bold,unsigned *used){
     if(!frame)return PN_INVALID;
     uint8_t ink_saved=text_ink;bool bold_saved=text_bold;text_ink=ink>15?15:ink;text_bold=bold;
-    fallback_sizes_t saved=fallback_saved();pn_status_t status=fallback_restore(saved,text_lines_impl(font,frame,utf8,x,baseline,width,max_lines,pitch,0,0,true,used));
+    fallback_sizes_t saved=fallback_saved(font);pn_status_t status=fallback_restore(saved,text_lines_impl(font,frame,utf8,x,baseline,width,max_lines,pitch,0,0,true,used));
     text_ink=ink_saved;text_bold=bold_saved;return status;
 }
 pn_status_t pn_w_text_lines_measure_ex(pn_font_t *font,const char *utf8,int width,unsigned max_lines,bool bold,unsigned *used){
     if(!used)return PN_INVALID;
-    bool bold_saved=text_bold;text_bold=bold;fallback_sizes_t saved=fallback_saved();
+    bool bold_saved=text_bold;text_bold=bold;fallback_sizes_t saved=fallback_saved(font);
     pn_status_t status=fallback_restore(saved,text_lines_impl(font,NULL,utf8,0,0,width,max_lines,1,0,0,false,used));text_bold=bold_saved;return status;
 }
 pn_status_t pn_w_text_width_ex(pn_font_t *font,const char *utf8,bool bold,int *width){
     bool bold_saved=text_bold;text_bold=bold;pn_status_t status=pn_w_text_width(font,utf8,width);text_bold=bold_saved;return status;
 }
-pn_status_t pn_w_text_width(pn_font_t *font,const char *utf8,int *width){fallback_sizes_t saved=fallback_saved();return fallback_restore(saved,text_width_impl(font,utf8,width));}
-pn_status_t pn_w_text(pn_font_t *font,pn_frame_t *frame,const char *utf8,int x,int baseline,int max_width,pn_align_t align){fallback_sizes_t saved=fallback_saved();return fallback_restore(saved,text_impl(font,frame,utf8,x,baseline,max_width,align));}
-pn_status_t pn_w_text_lines(pn_font_t *font,pn_frame_t *frame,const char *utf8,int x,int baseline,int width,unsigned max_lines,int pitch,unsigned *used){if(!frame)return PN_INVALID;fallback_sizes_t saved=fallback_saved();return fallback_restore(saved,text_lines_impl(font,frame,utf8,x,baseline,width,max_lines,pitch,0,0,false,used));}
-pn_status_t pn_w_text_flow(pn_font_t *font,pn_frame_t *frame,const char *utf8,int x,int baseline,int width,unsigned max_lines,int pitch,int first_indent,int tracking_64,unsigned *used){if(!frame)return PN_INVALID;fallback_sizes_t saved=fallback_saved();return fallback_restore(saved,text_lines_impl(font,frame,utf8,x,baseline,width,max_lines,pitch,first_indent,tracking_64,false,used));}
+pn_status_t pn_w_text_width(pn_font_t *font,const char *utf8,int *width){fallback_sizes_t saved=fallback_saved(font);return fallback_restore(saved,text_width_impl(font,utf8,width));}
+pn_status_t pn_w_text(pn_font_t *font,pn_frame_t *frame,const char *utf8,int x,int baseline,int max_width,pn_align_t align){fallback_sizes_t saved=fallback_saved(font);return fallback_restore(saved,text_impl(font,frame,utf8,x,baseline,max_width,align));}
+pn_status_t pn_w_text_lines(pn_font_t *font,pn_frame_t *frame,const char *utf8,int x,int baseline,int width,unsigned max_lines,int pitch,unsigned *used){if(!frame)return PN_INVALID;fallback_sizes_t saved=fallback_saved(font);return fallback_restore(saved,text_lines_impl(font,frame,utf8,x,baseline,width,max_lines,pitch,0,0,false,used));}
+pn_status_t pn_w_text_flow(pn_font_t *font,pn_frame_t *frame,const char *utf8,int x,int baseline,int width,unsigned max_lines,int pitch,int first_indent,int tracking_64,unsigned *used){if(!frame)return PN_INVALID;fallback_sizes_t saved=fallback_saved(font);return fallback_restore(saved,text_lines_impl(font,frame,utf8,x,baseline,width,max_lines,pitch,first_indent,tracking_64,false,used));}
 void pn_w_outline(pn_frame_t *frame,int x,int y,int width,int height,int thickness,uint8_t shade){
     if(!frame || width<=0 || height<=0 || thickness<=0)return;
     if(thickness*2>width)thickness=width/2;
@@ -239,7 +323,7 @@ pn_status_t pn_w_loading_phase(pn_font_t *font,pn_frame_t *frame,const char *tit
     if(s==PN_OK)s=pn_w_text_ex(font,frame,title,x+24,y+184,width-48,PN_ALIGN_CENTER,PN_UI_INK,true);
     if(s==PN_OK)s=pn_font_size(font,26);
     if(s==PN_OK && detail){
-        fallback_sizes_t fallback=fallback_saved();uint8_t ink_saved=text_ink;bool bold_saved=text_bold;text_ink=PN_UI_MUTED;text_bold=false;
+        fallback_sizes_t fallback=fallback_saved(font);uint8_t ink_saved=text_ink;bool bold_saved=text_bold;text_ink=PN_UI_MUTED;text_bold=false;
         s=text_lines_impl(font,frame,detail,x+32,y+226,width-64,2,32,0,0,true,NULL);
         text_ink=ink_saved;text_bold=bold_saved;s=fallback_restore(fallback,s);
     }
@@ -329,7 +413,7 @@ int pn_w_header_hit(int x,int y,bool has_action){
 }
 /* 分段控件：浅灰雾面槽内等宽格子，选中项深色胶囊白字，可选第二行小字说明。/ Segmented control: equal cells in a light fog track, the selected one a dark capsule with white text, with an optional small second line. */
 pn_status_t pn_w_segments(pn_font_t *font,pn_frame_t *frame,const char *const *labels,const char *const *notes,unsigned count,int selected,int y,int height){
-    if(!font || !font->impl || !frame || !labels || !count || count>5 || height<=0)return PN_INVALID;
+    if(!font || !font->impl || !frame || !labels || !count || count>6 || height<=0)return PN_INVALID;
     int original=font->pixels,gap=12,width=(PN_UI_WIDTH-2*PN_UI_MARGIN-gap*(int)(count-1))/(int)count;pn_status_t status=PN_OK;
     pn_w_round_fill(frame,PN_UI_MARGIN-6,y-6,PN_UI_WIDTH-2*PN_UI_MARGIN+12,height+12,PN_UI_CHIP_RADIUS,PN_UI_SURFACE);
     for(unsigned i=0;i<count && status==PN_OK;i++){
@@ -343,7 +427,7 @@ pn_status_t pn_w_segments(pn_font_t *font,pn_frame_t *frame,const char *const *l
     pn_status_t restored=pn_font_size(font,original);return status==PN_OK?restored:status;
 }
 int pn_w_segments_hit(unsigned count,int y,int height,int x,int hit_y){
-    if(!count || count>5 || hit_y<y || hit_y>=y+height || x<PN_UI_MARGIN || x>=PN_UI_WIDTH-PN_UI_MARGIN)return -1;
+    if(!count || count>6 || hit_y<y || hit_y>=y+height || x<PN_UI_MARGIN || x>=PN_UI_WIDTH-PN_UI_MARGIN)return -1;
     int gap=12,width=(PN_UI_WIDTH-2*PN_UI_MARGIN-gap*(int)(count-1))/(int)count,slot=(x-PN_UI_MARGIN)/(width+gap);
     return (x-PN_UI_MARGIN)%(width+gap)<width && slot<(int)count?slot:-1;
 }

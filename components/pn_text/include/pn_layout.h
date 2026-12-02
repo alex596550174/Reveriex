@@ -53,6 +53,8 @@ size_t pn_chapter_prefix(const uint32_t *chars,size_t count,uint16_t *mark);
 enum { PN_CHAPTER_PREFIX_LIMIT=48, PN_CHAPTER_LABEL_BYTES=3*PN_CHAPTER_PREFIX_LIMIT+1 };
 /// 将已识别的源章号转为 UTF-8，仅去除两端分隔符。/ Encode a recognized source ordinal in UTF-8, trimming surrounding separators only.
 void pn_chapter_label(const uint32_t *chars,size_t count,char out[PN_CHAPTER_LABEL_BYTES]);
+/// 满页末行留出一小段行距，防止阅读线紧贴版心底边。/ Leave a fraction of one line below a filled page so guides clear the bottom edge.
+static inline int pn_layout_bottom_air(int line_height){return line_height<64?line_height/8:8;}
 /// 安全叠加字间距（负字间距保留正向步进下限，防止窄字重叠或死循环）。/ Safely apply letter spacing (negative tracking preserves a positive advance floor against overlap or loops).
 static inline int32_t pn_layout_tracked_advance(int32_t advance_64,int32_t letter_spacing_64){
     if(advance_64<=0)return advance_64;

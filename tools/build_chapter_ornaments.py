@@ -13,14 +13,12 @@ MARKS = (
     ("corner_eave", "corner-eave.png", None, 244),
     ("drybrush", "art-openers.png", (58, 174, 892, 305), 805),
     ("engraving", "art-openers.png", (55, 584, 895, 823), 813),
-    ("disc", "art-openers.png", (117, 1041, 327, 1263), 211),
 )
 
 # 原稿纸白处的排版文字单独清除，书页会按真实字体绘制。/ Knock out specimen lettering; the reader supplies its own live type.
 TEXT_KNOCKOUT = {
     "drybrush": (151, 174, 554, 231),
     "engraving": (55, 584, 557, 711),
-    "disc": (151, 1110, 327, 1202),
 }
 
 
@@ -40,10 +38,10 @@ def main():
             width = round(units*measure/1024)
             height_scale = 1.04 if name == "corner_eave" else 1.0
             height = max(1, round(width*tile.height/tile.width*height_scale))
-            # 分别控制细刻线、飞白纹理和实色弧边的缩印墨量。/ Preserve engraving lines, dry-brush grain and solid arc edges at their print sizes.
+            # 分别控制细刻线、飞白纹理和檐角轮廓的缩印墨量。/ Preserve engraving lines, dry-brush grain and eave outlines at their print sizes.
             if name == "engraving":
                 stroke = 3
-            elif name in ("corner_eave", "disc"):
+            elif name == "corner_eave":
                 stroke = 1
             elif source == "art-openers.png":
                 stroke = 3 if measure == 268 else 1
