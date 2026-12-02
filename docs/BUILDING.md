@@ -26,6 +26,12 @@ python tools/agent_workbench.py report codex trial close
 
 开发预览可运行 `python tools/dev.py sdl-run` 后使用 `tools/run_sim.ps1 -Demo`，进入同一入口。要在可见模拟器接收本机事件，将桥接命令改为 `python tools/agent_workbench.py bridge --snapshot-file build-dev/workbench.pnw`。模拟器用文件替换 USB 端口。退出AI看板或锁屏会结束设备接收；刷机、诊断或 USB 传书前先在电脑用 Ctrl+C 结束桥接。
 
+## 1.2.4 正式构建（2026-12-02）
+
+固件源码为 `aded2d3d2eebfc625b1a20ad2d8fcc1e0aba1830`。ESP-IDF v6.1 板级与 CI 配置分别使用 120 MHz 和 80 MHz PSRAM，镜像版本均为 1.2.4，诊断开关关闭。板级应用 5,162,064 字节，6 MiB OTA 槽余 1,129,392 字节（17.95%）。板级 SHA-256 为 `3b5e700c9194a66b7dd215c49f17f57f02e84db8fd7cc5ef57d97dcbc74c041a`。CI 应用 5,158,848 字节，SHA-256 为 `b3dd4a754f2198443054a4ef52756921f7a3cdff2d5a95a5babd72ab4cd7f56a`。
+
+完整包沿用 1.2.3 的已资格引导，OTA 已用 1.2.3 的 P-256 公钥验签。三个 ZIP、OTA 应用、签名清单和校验文件均已通过分发前校验。离线网页包内含升级与完整安装两种模式、165 张素材和 3 套词典。正式镜像的硬件验收标记为 `false`。
+
 ## 1.2.3 正式构建（2026-12-01）
 
 固件源码 `4b0d036f636f1295b191e7743784a666f4768b42`。ESP-IDF v6.1 板级与 CI 独立配置均报告版本 `1.2.3`，诊断开关全部关闭。板级应用 5,114,160 字节，6 MiB OTA 槽剩余 1,177,296 字节（18.713%），DIRAM 占用 50.81%（余 168,107 字节），SHA-256 为 `7c4d834202d2516416b70250fe31ed9f9cef830d8a881f61e06f8f3803793fb9`。CI 应用 5,110,960 字节（槽余 18.763%，DIRAM 50.08%），SHA-256 为 `b38bb4c0f9d824c02fb4426ab5af52bb1ab509e5fd1094b949fdbad44e6f2efe`。完整包沿用 1.2.2 已资格引导程序，新 OTA 清单使用既有 P-256 公钥验签通过。离线网页包提供升级与完整安装，附 165 张共享素材与 3 套离线词典。

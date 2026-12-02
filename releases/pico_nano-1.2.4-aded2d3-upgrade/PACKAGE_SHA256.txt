@@ -1,0 +1,2 @@
+b8098ba22b9b0d9f0c147a784ebf7ef00d8d784e6fc5af267d7202d32b5ccca3  PicoNano-aded2d3-upgrade.zip
+ea9057c4bd63367adbb71d8cd8c3b346c94fd86eeedcb1b4a6ff959d55fbcbbc  PicoNano-web-installer-aded2d3.zip
