@@ -7,3 +7,7 @@
 bool pn_device_touch_wake_init(void);
 /// 等待触摸边沿或超时；返回是否由中断唤醒。/ Wait for a touch edge or the timeout; return whether the interrupt woke us.
 bool pn_device_touch_wake_wait(unsigned timeout_ms);
+/// 锁屏期间借用中断线作浅睡唤醒；退出后恢复原边沿处理。/ Borrow the IRQ for light-sleep wake, then restore its edge handler.
+bool pn_device_touch_lock_irq(bool armed);
+/// 读取低有效触控中断。/ Sample the active-low touch IRQ.
+bool pn_device_touch_lock_low(void);

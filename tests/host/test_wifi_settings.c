@@ -134,6 +134,27 @@ int main(int argc,char **argv){
     assert(press(&ui,PN_SETUI_WIFI_FORGET)==PN_OK && ui.network_changed);
     assert(load(&media,root,&c)==PN_OK && !*c.ssid);
     assert(pn_settings_ui_event(&ui,PN_SETUI_WIFI_FORGET,present,NULL)==PN_EMPTY);
+    // 从触控键盘选择汉字，混合名称经保存再读回。/ Select a Han character on the touch keyboard and read back the saved mixed SSID.
+    assert(press(&ui,PN_SETUI_WIFI_EDIT)==PN_OK);type(&ui,"AP");
+    assert(press(&ui,PN_SETUI_KB_IME_BASE-PN_KB_IME_TOGGLE)==PN_OK);
+    type(&ui,"ni");assert(press(&ui,PN_SETUI_KB_IME_BASE-PN_KB_CAND_BASE)==PN_OK);
+    assert(press(&ui,PN_SETUI_WIFI_NEXT)==PN_OK && !reachable(&ui,PN_SETUI_KB_IME_BASE-PN_KB_IME_TOGGLE));
+    confirm(&ui,PN_OK);assert(load(&media,root,&c)==PN_OK);
+    assert(!strncmp(c.ssid,"AP",2) && strlen(c.ssid)==5 && (unsigned char)c.ssid[2]>=0xe0);pn_network_wipe(&c);
+    // 剩两字节时选择三字节汉字，保留组字状态和原名。/ With two bytes left, a three-byte candidate preserves the composition and the original name.
+    assert(press(&ui,PN_SETUI_WIFI_EDIT)==PN_OK && press(&ui,PN_SETUI_WIFI_CLEAR)==PN_OK);
+    for(int i=0;i<30;i++)assert(pn_settings_ui_event(&ui,PN_SETUI_CHAR+'a',present,NULL)==PN_OK);
+    assert(press(&ui,PN_SETUI_KB_IME_BASE-PN_KB_IME_TOGGLE)==PN_OK);type(&ui,"ni");
+    assert(press(&ui,PN_SETUI_WIFI_NEXT)==PN_OK && reachable(&ui,PN_SETUI_KB_IME_BASE-PN_KB_CAND_BASE));
+    assert(press(&ui,PN_SETUI_KB_IME_BASE-PN_KB_IME_CLEAR)==PN_OK && press(&ui,PN_SETUI_WIFI_NEXT)==PN_OK);
+    confirm(&ui,PN_OK);assert(load(&media,root,&c)==PN_OK && strlen(c.ssid)==30);pn_network_wipe(&c);
+    assert(press(&ui,PN_SETUI_WIFI_ADD)==PN_OK);
+    type(&ui,"Guest");assert(press(&ui,PN_SETUI_WIFI_NEXT)==PN_OK);confirm(&ui,PN_OK);
+    assert(load(&media,root,&c)==PN_OK && !strcmp(c.ssid,"Guest"));pn_network_wipe(&c);
+    assert(press(&ui,PN_SETUI_WIFI_SELECT)==PN_OK);
+    assert(load(&media,root,&c)==PN_OK && strlen(c.ssid)==30);pn_network_wipe(&c);
+    assert(press(&ui,PN_SETUI_WIFI_SELECT+1)==PN_OK);
+    assert(load(&media,root,&c)==PN_OK && !strcmp(c.ssid,"Guest"));pn_network_wipe(&c);
     assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==0);
     pn_settings_ui_close(&ui);assert(!pool.used && !pool.live);
     /* 无内部存储：保存明确失败，不离开输入页。/ No internal storage: saving fails explicitly and stays on the entry page. */

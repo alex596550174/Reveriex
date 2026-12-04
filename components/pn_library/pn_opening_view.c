@@ -12,7 +12,7 @@ void pn_opening_view_close(pn_opening_view_t *view){
 pn_status_t pn_opening_view_resolve_resident(pn_opening_view_t *view,pn_pool_t *pool,const pn_catalog_item_t *item,const pn_shelf_covers_t *covers){
     if(!view || !pool || !item || !memchr(item->path,0,sizeof item->path))return PN_INVALID;
     pn_status_t s=pn_cancel_checkpoint();if(s!=PN_OK)return s;
-    pn_book_id_t path;s=pn_identity_bytes((const uint8_t *)item->path,strlen(item->path),&path);if(s!=PN_OK)return s;
+    pn_book_id_t path;s=pn_cover_path_id(item,&path);if(s!=PN_OK)return s;
     if(view->resolved && view->format==item->format && !memcmp(&view->path,&path,sizeof path))return PN_OK;
     pn_opening_view_close(view);pn_book_preview_t *preview=NULL;pn_status_t lookup=PN_EMPTY;
     for(size_t i=0;covers && i<=PN_COVER_SLOT_LAST;i++){
@@ -27,7 +27,7 @@ pn_status_t pn_opening_view_resolve_resident(pn_opening_view_t *view,pn_pool_t *
 pn_status_t pn_opening_view_resolve(pn_opening_view_t *view,pn_pool_t *pool,pn_media_t *media,const char *directory,const pn_catalog_item_t *item,const pn_shelf_covers_t *covers){
     if(!view || !pool || !media || !item || !memchr(item->path,0,sizeof item->path))return PN_INVALID;
     pn_status_t status=pn_cancel_checkpoint();if(status!=PN_OK)return status;
-    pn_book_id_t path;status=pn_identity_bytes((const uint8_t *)item->path,strlen(item->path),&path);if(status!=PN_OK)return status;
+    pn_book_id_t path;status=pn_cover_path_id(item,&path);if(status!=PN_OK)return status;
     if(view->resolved && view->format==item->format && !memcmp(view->path.sha256,path.sha256,sizeof path.sha256))return PN_OK;
     pn_opening_view_close(view);
     pn_book_preview_t *preview=pn_alloc_optional(pool,PN_MEM_UI,sizeof *preview);

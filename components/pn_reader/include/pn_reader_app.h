@@ -276,6 +276,12 @@ bool pn_reader_app_bars_hidden(const pn_reader_app_t *);
 /// Extract dictionary lookup candidates near screen coordinate (x,y) on the current visible page; returns PN_EMPTY when no text is hit.
 pn_status_t pn_reader_app_word_at(pn_reader_app_t *app,int x,int y,char out[][PN_DICT_WORD_MAX],size_t max_out,size_t *count_out);
 /// 查询屏幕坐标 (x,y) 所在整句是否已高亮摘录。/ Query whether the sentence at screen (x,y) is currently highlighted.
+/// 由可见页的摘录缓存判定选区状态。/ Test the range against highlights loaded for the visible page.
+bool pn_reader_app_selection_highlighted(pn_reader_app_t *app,const pn_highlight_t *range);
+/// 取当前页两触点间的文本和来源范围，可在临时帧标出所选字形。/ Resolve the visible text between two points and optionally mark its glyphs on an overlay.
+pn_status_t pn_reader_app_select_text(pn_reader_app_t *app,int x,int y,int end_x,int end_y,pn_highlight_t *out,pn_frame_t *overlay);
+/// 用已选范围切换摘录。/ Toggle an excerpt using the resolved selection.
+pn_status_t pn_reader_app_toggle_selection(pn_reader_app_t *app,const pn_highlight_t *selection,uint64_t now,pn_reader_present_fn present,void *ctx,bool *added,char *excerpt,size_t excerpt_cap);
 pn_status_t pn_reader_app_highlight_at(pn_reader_app_t *app,int x,int y,bool *highlighted);
 /// 切换屏幕坐标 (x,y) 所在整句的高亮摘录状态；present 非空时立即重绘当前页。
 /// Toggle sentence highlight at screen (x,y); repaints immediately when present != NULL.

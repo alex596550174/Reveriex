@@ -96,7 +96,7 @@ typedef struct {
     size_t bmp_bytes;
     uint32_t bmp_clock; ///< 组内LRU时钟，回绕时清零年龄 / Per-set LRU clock, clearing ages on wrap
     bool warming; ///< 可选光栅预热，禁止触碰呈现帧 / Optional raster warming without touching presentation frames
-    int8_t weight; ///< 合成字重-1..3 / Synthetic weight -1..3
+    int8_t weight; ///< 合成字重-4..12 / Synthetic weight -4..12
     bool deep; ///< CFF轮廓：字形载入须走深栈runner / CFF outlines: glyph loading must go through the deep-stack runner
     int8_t clarity; ///< 清晰度0..3，选择覆盖率曲线 / Sharpness 0..3 selecting the coverage curve
 } engine_t;
@@ -106,7 +106,7 @@ void pn_font_set_deep_runner(pn_font_deep_runner_t runner){deep_runner=runner;}
 typedef struct {FT_Face face;FT_UInt glyph;FT_Int32 flags;FT_Pos strength;bool embolden;FT_Error error;} glyph_job_t;
 static void glyph_job(void *ctx){
     glyph_job_t *j=ctx;j->error=FT_Load_Glyph(j->face,j->glyph,j->flags);
-    // 合成字重：轮廓双向外扩/内缩约每级字号的1/48，再光栅；字宽沿用原值。/ Synthetic weight: grow or shrink the outline by about 1/48 of the size per level before rasterizing; advances keep their original values.
+    // 合成字重：轮廓双向外扩/内缩约每级字号的1/192，再光栅；字宽沿用原值。/ Synthetic weight: grow or shrink the outline by about 1/192 of the size per level before rasterizing; advances keep their original values.
     if(!j->error && j->embolden){FT_GlyphSlot slot=j->face->glyph;
         if(slot->format==FT_GLYPH_FORMAT_OUTLINE)j->error=FT_Outline_EmboldenXY(&slot->outline,j->strength,j->strength);
         if(!j->error)j->error=FT_Render_Glyph(slot,FT_RENDER_MODE_NORMAL);}
@@ -164,7 +164,7 @@ void pn_font_trim(pn_font_t *font){
     glyph_drop(e);
 }
 pn_status_t pn_font_weight(pn_font_t *font,int level){
-    if(!font || !font->impl || level< -1 || level>3)return PN_INVALID;
+    if(!font || !font->impl || level< -4 || level>12)return PN_INVALID;
     engine_t *e=font->impl;if(e->weight==level)return PN_OK;
     e->weight=(int8_t)level;glyph_drop(e);
     return e->ui_fallback.impl?pn_font_weight(&e->ui_fallback,level):PN_OK;
@@ -250,7 +250,7 @@ static pn_status_t load_impl(pn_font_t *font,uint32_t cp,bool render) {
     if(e->source_error!=PN_OK || e->allocation_failed)return result(e,0);
     if(!glyph)return PN_EMPTY;
     bool embolden=render && e->weight;
-    glyph_job_t job={e->face,glyph,FT_LOAD_DEFAULT | (render && !embolden?FT_LOAD_RENDER:0),(FT_Pos)font->pixels*64*e->weight/48,embolden,0};
+    glyph_job_t job={e->face,glyph,FT_LOAD_DEFAULT | (render && !embolden?FT_LOAD_RENDER:0),(FT_Pos)font->pixels*64*e->weight/192,embolden,0};
     return result(e,run_glyph(e,&job));
 }
 /// 轮廓度量/光栅分开累计，诊断端聚合输出，避免逐字串口和缓存遍历扰动。/ Measure outline metrics and rasters separately; diagnostics aggregate them without per-glyph serial output or cache walks.

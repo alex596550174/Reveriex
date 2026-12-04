@@ -23,6 +23,7 @@
 #define PN_SHELF_SCOUNDREL 58 ///< 地牢纸牌入口 / Scoundrel dungeon-card entry
 #define PN_SHELF_SORT 54 ///< 切换书库排列方式 / Cycle library sort order
 #define PN_SHELF_READING_STATS 55 ///< 点击主页阅读节奏进入阅读统计详情 / Tap Home reading rhythm to open statistics details
+#define PN_SHELF_DELETE_FOLDER 60 ///< 长按当前图书目录，进入删除确认 / Hold the current book folder to open deletion confirmation
 #define PN_SHELF_FOLDER 56 ///< 切换书库目录筛选（全部/默认子目录/外部图书目录）/ Cycle library folder filter (All / subfolders / external book dirs)
 #define PN_SHELF_EXCERPTS 57 ///< 点击主页“摘录”进入全局高亮摘录查询 / Tap Home "Excerpts" to open global highlights query
 #define PN_SHELF_SUDOKU 46 ///< 数独入口 / Sudoku entry
@@ -40,17 +41,18 @@ pn_status_t pn_shelf_render_selected(const pn_catalog_page_t *page,pn_font_t *fo
 /// 最近模式标题，绘图不查询存储。/ Recent-mode heading; painting never queries storage.
 pn_status_t pn_shelf_render_mode(const pn_catalog_page_t *page,pn_font_t *font,pn_frame_t *frame,int selected,bool recent);
 
-#define PN_SHELF_TRANSFER 14
-#define PN_SHELF_MENU 15 ///< 点品牌标题打开菜单 / Tap the brand title to open the menu
-#define PN_SHELF_INDEX 16 ///< 点“书架”标题或A-Z打开字母跳转 / Tap the shelf title or A-Z to open the letter index
-#define PN_SHELF_HOME 17 ///< 点底栏“书架” / Tap the bottom-bar Shelf entry
-#define PN_SHELF_TAB_ALL 18 ///< 点“全部” / Tap All
-#define PN_SHELF_TAB_RECENT 19 ///< 点“最近” / Tap Recent
-#define PN_SHELF_SEARCH 20 ///< 点“搜索” / Tap Search
-#define PN_SHELF_TAB_FAVORITES 23 ///< 点“收藏” / Tap Favorites
-#define PN_SHELF_MORE 24 ///< 24+序号：长按该书的操作菜单 / 24+index: long-press book actions
-#define PN_SHELF_IMPORT 22 ///< 点“导入图书”（进入传书）/ Tap "import books" (opens transfer)
-#define PN_SHELF_LAYOUT 21 ///< 点网格/列表切换 / Tap the grid/list toggle
+#define PN_SHELF_TRANSFER 64
+#define PN_SHELF_MENU 65 ///< 点品牌标题打开菜单 / Tap the brand title to open the menu
+#define PN_SHELF_TOOLS 74 ///< 书库标题切换工具可见性 / Library title toggles toolbar visibility
+#define PN_SHELF_INDEX 66 ///< A–Z 打开字母跳转 / A–Z opens the letter index
+#define PN_SHELF_HOME 67 ///< 点底栏“书架” / Tap the bottom-bar Shelf entry
+#define PN_SHELF_TAB_ALL 68 ///< 点“全部” / Tap All
+#define PN_SHELF_TAB_RECENT 69 ///< 点“最近” / Tap Recent
+#define PN_SHELF_SEARCH 70 ///< 点“搜索” / Tap Search
+#define PN_SHELF_TAB_FAVORITES 73 ///< 点“收藏” / Tap Favorites
+#define PN_SHELF_MORE 96 ///< 加书籍序号打开操作菜单 / Add the book index for long-press actions
+#define PN_SHELF_IMPORT 72 ///< 点“导入图书”（进入传书）/ Tap "import books" (opens transfer)
+#define PN_SHELF_LAYOUT 71 ///< 点网格/列表切换 / Tap the grid/list toggle
 /// 内容手势只输出命令，不绘制或访问存储；跨页保持至释放。/ Content gestures emit commands only, without drawing/storage; retain across page changes until release.
 typedef struct {
     int x,y,last_x,last_y,hit; ///< 起点、终点和初始书籍 / Origin, endpoint and original book
@@ -71,6 +73,7 @@ typedef struct {
     pn_reading_summary_t reading; ///< 已加载的统计快照；known只对应继续卡同一本书 / Loaded statistics; known applies only to the Continue book
     int battery_percent; ///< 0–100，<0不显示 / 0–100, hidden when negative
     bool list_mode; ///< 列表模式（每页5行）/ List mode, five rows per page
+    bool tools_hidden; ///< 书库工具栏与目录入口已收起 / Library toolbar and folder picker are collapsed
     uint8_t columns; ///< 网格3或4列，0默认3列 / Grid with three or four columns; zero defaults to three
     uint8_t style; ///< pn_shelf_style_t静态风格 / Static pn_shelf_style_t appearance
     uint8_t sort; ///< pn_shelf_sort_t排列方式 / pn_shelf_sort_t library sort order
@@ -88,6 +91,8 @@ typedef struct {
     bool query; ///< 当前为搜索结果，标题改为“搜索结果”、入口改为“清除” / Showing search results: heading says results and the entry says Clear
 } pn_shelf_options_t;
 /// 同源的可见容量与样式缩略预览，纯绘制。/ Shared visible capacity and miniature style preview; drawing only.
+/// 在分页后选择每层最近读过的书，无记录时使用本次种子，重绘复用结果。/ Pick each tier's latest read or a seeded choice; repaints reuse the page snapshot.
+void pn_shelf_prepare_spines(pn_catalog_page_t *,const pn_recent_snapshot_t *,uint32_t seed);
 size_t pn_shelf_capacity(const pn_shelf_options_t *options);
 void pn_shelf_style_preview(pn_frame_t *frame,unsigned style,unsigned columns,int x,int y,int w,int h);
 /// 带选项的绘制与命中（options可为NULL）。list_mode下每页5行，条目序号按行计。

@@ -23,7 +23,7 @@ enum EpdDrawError epd_hl_update_screen_full(EpdiyHighlevelState *h,enum EpdDrawM
     }
     return result;
 }
-bool pn_device_sleep_until_key(void){
+bool pn_device_sleep_until_key(const pn_device_sleep_touch_t *touch){(void)touch;
     assert(lock_port && atomic_load(&lock_port->paused));pn_device_input_event_t input;
     assert(pn_device_async_take(lock_port,&input)==PN_EMPTY);sleep_calls++;clock_us+=sleep_gap_us;return true;
 }

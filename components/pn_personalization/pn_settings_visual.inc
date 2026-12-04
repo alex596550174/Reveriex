@@ -16,15 +16,15 @@ static const char *const tap_zone_descs[PN_TAP_ZONE_COUNT]={
 static const char *const swipe_turn_names[PN_SWIPE_TURN_COUNT]={"左右滑动","上下滑动","关闭滑动"};
 static const char *const key_map_names[PN_KEY_MAP_COUNT]={"默认","反手","双下页","关闭"};
 static const char *const key_map_notes[PN_KEY_MAP_COUNT]={"1上/3下","1下/3上","1与3皆下","禁1/3翻"};
-static const char *const key2_short_names[6]={"首页","菜单","全刷","书签","自翻","锁屏"};
-static const char *const key2_short_notes[6]={"默认","阅读栏","清残影","加书签","自动翻","休眠"};
+static const char *const key2_short_names[5]={"首页","菜单","全刷","书签","自翻"};
+static const char *const key2_short_notes[5]={"默认","阅读栏","清残影","加书签","自动翻"};
 static const char *const lp_mode_names[PN_LP_COUNT]={"查词","摘录","关闭","双选条"};
 static const char *const lp_mode_notes[PN_LP_COUNT]={"弹窗摘录","直接按句","防误触","摘录/查词"};
 static const uint8_t lp_mode_order[PN_LP_COUNT]={PN_LP_MENU,PN_LP_DICT,PN_LP_HIGHLIGHT,PN_LP_OFF};
 static const char *const lp_disp_names[PN_LP_COUNT]={"双选条","查词","摘录","关闭"};
 static const char *const lp_disp_notes[PN_LP_COUNT]={"摘录/查词","弹窗摘录","直接按句","防误触"};
-static const char *const shake_sens_names[PN_SHAKE_SENS_COUNT]={"低","中","高"};
-static const char *const shake_sens_notes[PN_SHAKE_SENS_COUNT]={"防误触","默认均衡","轻抖即翻"};
+static const char *const shake_sens_names[PN_SHAKE_SENS_COUNT]={"低","中","高","极高"};
+static const char *const shake_sens_notes[PN_SHAKE_SENS_COUNT]={"防误触","均衡","轻晃","轻甩"};
 static int lp_disp_index(uint8_t mode){
     for(int i=0;i<(int)PN_LP_COUNT;i++)if(lp_mode_order[i]==mode)return i;
     return 0;
@@ -110,7 +110,7 @@ static pn_status_t draw_gestures(pn_settings_ui_t *ui,su_t *u){
         s=note(u,u->message,1168);
     }
     if(s==PN_OK && u->gesture_pick_slot>=0 && u->gesture_pick_slot<(int)PN_GSLOT_COUNT){
-        s=draw_picker_modal(font,f,gslot_titles[u->gesture_pick_slot],"仅阅读界面生效",gact_names,PN_GACT_COUNT,(int)g->slots[u->gesture_pick_slot]);
+        s=draw_picker_modal(font,f,gslot_titles[u->gesture_pick_slot],"锁屏与立即全刷也适用于四个主页",gact_names,PN_GACT_COUNT,(int)g->slots[u->gesture_pick_slot]);
     }
     pn_status_t r=pn_font_size(font,orig);return s==PN_OK?r:s;
 }
@@ -216,8 +216,8 @@ static pn_status_t draw_key_highlight(pn_settings_ui_t *ui,su_t *u){
     int orig=font->pixels;
     if(s==PN_OK)s=pn_w_group(font,f,"底部三键（阅读时 KEY1 / KEY3）",176);
     if(s==PN_OK)s=pn_w_segments(font,f,key_map_names,key_map_notes,PN_KEY_MAP_COUNT,(int)g->key_map,194,88);
-    if(s==PN_OK)s=pn_w_group(font,f,"底部中键（KEY2 短按，默认回首页）",332);
-    if(s==PN_OK)s=pn_w_segments(font,f,key2_short_names,key2_short_notes,6,(int)g->key2_short_action,350,78);
+    if(s==PN_OK)s=pn_w_group(font,f,"中键短按动作 · 长按锁屏",332);
+    if(s==PN_OK)s=pn_w_segments(font,f,key2_short_names,key2_short_notes,5,(int)g->key2_short_action,350,78);
     if(s==PN_OK)s=pn_w_group(font,f,"高亮摘录与正文长按",474);
     if(s==PN_OK)s=pn_w_segments(font,f,lp_disp_names,lp_disp_notes,PN_LP_COUNT,lp_disp_index(g->long_press_mode),492,88);
     if(s==PN_OK)s=note(u,"默认「双选条」长按弹出 [摘录 | 查词]，零翻页延迟；也可固定为直接查词、直接摘录或关闭长按。",618);
@@ -255,7 +255,7 @@ static int visual_settings_hit(const su_t *u,const pn_settings_ui_t *ui,int x,in
     }
     if(u->screen==SCREEN_KEY_HIGHLIGHT){
         int c=pn_w_segments_hit(PN_KEY_MAP_COUNT,194,88,x,y);if(c>=0)return PN_SETUI_KEY_MAP+c;
-        c=pn_w_segments_hit(6,350,78,x,y);if(c>=0)return PN_SETUI_KEY2_SHORT+c;
+        c=pn_w_segments_hit(5,350,78,x,y);if(c>=0)return PN_SETUI_KEY2_SHORT+c;
         c=pn_w_segments_hit(PN_LP_COUNT,492,88,x,y);if(c>=0)return PN_SETUI_LP_MODE+(int)lp_mode_order[c];
         if(y>=772 && y<856){if(x>=44 && x<180)return PN_SETUI_AUTO_TURN_DEC;if(x>=504 && x<640)return PN_SETUI_AUTO_TURN_INC;}
         return -1;

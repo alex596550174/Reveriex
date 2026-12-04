@@ -111,7 +111,6 @@ static pn_status_t draw_gstyle_cell(pn_font_t *font,pn_frame_t *f,unsigned index
 }
 pn_status_t pn_typeset_panel_draw(pn_font_t *font,pn_frame_t *f,const pn_style_t *st,const pn_typeset_panel_t *panel){
     static const char *const gpresets[3]={"舒适","紧凑","大字"};
-    static const char *const weights[5]={"细","标准","稍粗","粗","特粗"};
     static const char *const clarities[4]={"标准","清晰","锐利","黑白"};
     static const char *const gstyles[4]={"关闭","虚线","点线","实线"};
     pn_status_t s=pn_w_header(font,f,panel->book_scope?"< 返回":"< 设置",panel->book_scope?"本书排版":"全局排版",NULL);
@@ -168,7 +167,7 @@ pn_status_t pn_typeset_panel_draw(pn_font_t *font,pn_frame_t *f,const pn_style_t
     else snprintf(vals[3],sizeof vals[3],st->margin<=20?"窄":st->margin<=32?"中":"宽");
     snprintf(vals[4],sizeof vals[4],"%u 字",(unsigned)st->indent_em);
     snprintf(vals[5],sizeof vals[5],"%d%%",(int)st->tracking_percent);
-    snprintf(vals[6],sizeof vals[6],"%s",weights[(st->weight+1)>=0 && (st->weight+1)<5?st->weight+1:1]);
+    snprintf(vals[6],sizeof vals[6],"%d",(int)st->weight);
     snprintf(vals[7],sizeof vals[7],"%s",clarities[st->clarity<4?st->clarity:0]);
     char chapter[32];
     if(st->chapter_scale_percent)snprintf(chapter,sizeof chapter,"%u%%%s",(unsigned)st->chapter_scale_percent,st->chapter_bold?"·加粗":"");

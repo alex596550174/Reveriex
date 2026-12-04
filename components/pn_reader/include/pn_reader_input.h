@@ -31,6 +31,15 @@ typedef struct {
     bool long_fired; ///< 本次按压已触发长按查词 / Long-press lookup already fired for this press
     bool last_tap; ///< 最近一次 feed 抬起判定为正文轻点（不含滑动与长按，即使关闭点按翻页也为真）/ True when the latest feed release was a plain body tap (excludes swipes/long-press, even with no_edge_tap)
 } pn_reader_input_t;
+typedef struct {
+    int x,y; ///< 本次接触起点 / Initial contact position
+    unsigned view; ///< 按下时所在一级页 / Root view at press
+    bool down,blocked,claimed; ///< 跟踪、取消与已接管标志 / Tracking, cancelled and claimed state
+} pn_root_swipe_t;
+/// 底栏与已绑定的滑动共用起点时，切页等抬手。/ Defer tab switches to release when a bound swipe can start on the bottom bar.
+bool pn_root_swipe_delays_nav(const pn_gesture_prefs_t *prefs);
+/// 一级页只接管锁屏和全刷，view 为零表示离开一级页。/ Root views claim lock and refresh only. A zero view means the root is inactive.
+bool pn_root_swipe_feed(pn_root_swipe_t *swipe,const pn_gesture_prefs_t *prefs,unsigned view,unsigned count,int x,int y,bool valid,bool ending,pn_reader_action_t *action);
 /// 初始零状态；count为活动触点，invalid或多点必须等全部释放。
 /// Initially zero; count is active contacts; invalid/multitouch requires full release.
 bool pn_reader_input_feed(pn_reader_input_t *input,unsigned count,int x,int y,bool valid,pn_reader_action_t *action);

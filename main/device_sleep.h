@@ -1,8 +1,8 @@
 /*
  * SPDX-FileCopyrightText: 2026 pico_nano contributors
  * SPDX-License-Identifier: Apache-2.0
- * 中文：锁屏后的浅睡，只由电源键（经PMU与IO扩展中断）唤醒。
- * English: light sleep after locking, unlocked only by the PMU-confirmed power key, with IO-expander IRQ and timer checks.
+ * 中文：锁屏后的浅睡，支持电源键与可选的双击唤醒。
+ * English: light sleep after locking, with PMU key wake and optional double-tap wake.
  * 冻结：调用前已保存位置、挂起或关闭正文、锁屏已呈现且显示轨关闭；不写PMU配置、不切EN、不访问TF。
  * Frozen: callers have saved positions, suspended or closed the book, presented the lock page and powered the panel off; no PMU configuration writes, EN changes or TF access.
  */
@@ -22,9 +22,16 @@ typedef struct {
 } pn_device_sleep_stats_t;
 /// 同一product owner读取最近一次完整等待的统计；不写盘、不访问硬件。/ The product owner reads the last completed wait; no disk or hardware access.
 pn_device_sleep_stats_t pn_device_sleep_stats(void);
-/// 等电源键松开后浅睡，IOE_INT唤醒与500ms复核均读取PMU；配置/睡眠失败或按键未空闲时返回false，调用方继续轮询解锁。
-/// Light-sleep after key release, checking the PMU on IOE_INT wake and every 500 ms; return false on setup/sleep failure or a held key so callers keep polling to unlock.
-bool pn_device_sleep_until_key(void);
+/// 锁屏期间独占的触控采样与唤醒中断端口。/ Exclusive touch sampling and IRQ control while locked.
+typedef struct {
+    void *ctx; ///< 已暂停输入任务的触控句柄 / Touch handle borrowed from the paused input task
+    bool double_tap,middle_hold; ///< 独立启用的唤醒手势 / Independently enabled wake gestures
+    int (*sample)(void *ctx,int *x,int *y,bool *ending); ///< 有效触点数，错误返回负值 / Active contacts or a negative error
+    bool (*irq)(bool armed); ///< 临时设置低电平唤醒或恢复正常中断 / Arm level wake or restore the normal IRQ
+    bool (*low)(void); ///< 触控中断线是否有效 / Touch IRQ is asserted
+} pn_device_sleep_touch_t;
+/// touch 为空时仅电源键唤醒。/ A null touch port selects power-key wake only.
+bool pn_device_sleep_until_key(const pn_device_sleep_touch_t *touch);
 /// 输入暂停后、外围停车前观察原始输入；只有读成功且PGOOD低才准许停车，不消费PMU按键。/ Observe raw inputs after input pause and before parking; allow parking only after a valid PGOOD-low read, without consuming PMU keys.
 bool pn_device_sleep_handoff_begin(void);
 /// 外围恢复后、正文恢复前复核卡位/PGOOD/未知IRQ，覆盖触摸复位等待窗口。/ Recheck card/PGOOD/unknown IRQ after peripheral restore and before body resume, covering the touch-reset wait.

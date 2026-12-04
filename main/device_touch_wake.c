@@ -29,3 +29,19 @@ bool pn_device_touch_wake_wait(unsigned timeout_ms){
     if(!wake){vTaskDelay(pdMS_TO_TICKS(timeout_ms));return false;}
     return xSemaphoreTake(wake,pdMS_TO_TICKS(timeout_ms))==pdTRUE;
 }
+
+bool pn_device_touch_lock_low(void){
+    return gpio_get_level((gpio_num_t)READ_PICO_TP_INT_GPIO)==0;
+}
+bool pn_device_touch_lock_irq(bool armed){
+    const gpio_num_t pin=(gpio_num_t)READ_PICO_TP_INT_GPIO;
+    if(armed){
+        // 电平中断只用于浅睡，避免清醒时重复触发原边沿 ISR。/ Reserve level detection for sleep, without repeatedly invoking the awake edge ISR.
+        if(gpio_intr_disable(pin)!=ESP_OK)return false;
+        if(gpio_wakeup_enable(pin,GPIO_INTR_LOW_LEVEL)==ESP_OK)return true;
+    }
+    esp_err_t error=gpio_wakeup_disable(pin);
+    esp_err_t mode=gpio_set_intr_type(pin,wake?GPIO_INTR_ANYEDGE:GPIO_INTR_DISABLE);
+    esp_err_t enabled=wake?gpio_intr_enable(pin):ESP_OK;
+    return !armed && error==ESP_OK && mode==ESP_OK && enabled==ESP_OK;
+}

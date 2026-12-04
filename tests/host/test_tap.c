@@ -9,7 +9,30 @@ static void release(pn_tap_press_t *p,bool owned){
     assert(sample(p,0,-1,true,-1)==owned);assert(sample(p,0,-1,true,-1)==owned);
     assert(!p->down && !p->claimed && !p->blocked);
 }
+static bool wake_release(pn_double_tap_t *t,int x,int y,uint64_t when,unsigned duration){
+    assert(!pn_double_tap_feed(t,1,x,y,false,when));
+    return pn_double_tap_feed(t,0,x,y,true,when+duration);
+}
+static void check_double_tap(void){
+    pn_double_tap_t t={.blocked=true};
+    assert(!wake_release(&t,30,40,0,40)); // 进入锁屏时已按住 / Contact inherited at lock entry
+    assert(!wake_release(&t,30,40,100,50));
+    assert(wake_release(&t,34,43,260,45));
+    assert(!wake_release(&t,30,40,500,40));
+    assert(!wake_release(&t,30,40,1000,40)); // 间隔过长 / Too far apart in time
+    assert(!wake_release(&t,300,400,1200,40)); // 位置太远 / Too far apart in space
+    assert(!wake_release(&t,300,400,1400,400)); // 长按 / Long press
+    assert(!wake_release(&t,300,400,1900,40));
+    assert(!pn_double_tap_feed(&t,1,300,400,false,2100));
+    assert(!pn_double_tap_feed(&t,0,340,450,true,2150)); // 滑动至抬手 / Moved before lifting
+    assert(!wake_release(&t,300,400,2400,40));
+    assert(!pn_double_tap_feed(&t,2,300,400,false,2550));
+    assert(!pn_double_tap_feed(&t,0,0,0,false,2610));
+    assert(!wake_release(&t,300,400,2700,40));
+    assert(!wake_release(&t,300,1340,2850,40)); // 屏下按键 / Off-screen key strip
+}
 int main(void){
+    check_double_tap();
     pn_tap_t t={0};int out=-1;
     assert(!pn_tap_feed(&t,1,7,true,&out));assert(!pn_tap_feed(&t,0,-1,true,&out));assert(pn_tap_feed(&t,0,-1,true,&out) && out==7);
     assert(!pn_tap_feed(&t,0,-1,true,&out));assert(!pn_tap_feed(&t,1,0,true,&out));assert(!pn_tap_feed(&t,1,1,true,&out));assert(!pn_tap_feed(&t,1,0,true,&out));assert(!pn_tap_feed(&t,0,-1,true,&out));assert(!pn_tap_feed(&t,0,-1,true,&out));

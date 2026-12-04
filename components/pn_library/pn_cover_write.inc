@@ -31,7 +31,8 @@ static pn_status_t cover_write_begin(pn_cover_write_t *write,pn_pool_t *pool,pn_
     if(pool->used>pool->limit || sizeof(cover_write_t)+size+128u*1024u+2*pn_alloc_overhead()>pool->limit-pool->used)return PN_NO_MEMORY;
     cover_write_t *w=pn_alloc_optional(pool,PN_MEM_UI,sizeof *w);if(!w)return PN_NO_MEMORY;
     *w=(cover_write_t){.media=media,.size=size,.item=*item,.key=*key,.slot=slot};
-    if(!cache_path(dir,item->path,w->path,"") || !cache_path(dir,item->path,w->temporary,".tmp") || !cache_path(dir,item->path,w->backup,".bak") || strlen(dir)>=sizeof w->directory){pn_free(w);return PN_LIMIT;}
+    bool variant=separate_cover_cache(item,key);
+    if(!cache_path(dir,item,variant,w->path,"") || !cache_path(dir,item,variant,w->temporary,".tmp") || !cache_path(dir,item,variant,w->backup,".bak") || strlen(dir)>=sizeof w->directory){pn_free(w);return PN_LIMIT;}
     strcpy(w->directory,dir);w->data=pn_alloc_optional(pool,PN_MEM_UI,size);if(!w->data){pn_free(w);return PN_NO_MEMORY;}
     pn_status_t s=pn_media_acquire(media,PN_MEDIA_CACHE_WRITE,&w->lease);if(s!=PN_OK){pn_free(w->data);pn_free(w);return s;}
     uint8_t *data=w->data;memcpy(data,"PNCV",4);put(data+4,PN_COVER_CACHE_VERSION,2);put(data+6,PN_COVER_WIDTH,2);put(data+8,PN_COVER_HEIGHT,2);data[10]=(uint8_t)state;data[11]=(uint8_t)reason;
@@ -76,7 +77,7 @@ static pn_status_t cover_write_step_impl(pn_cover_write_t *write){
         else w->phase=CWRITE_SOURCE;
         break;
     case CWRITE_SOURCE:{
-        cover_key_t key;s=cover_key(NULL,&w->item,&key);if(s==PN_OK){uint8_t a[KEY_BYTES],b[KEY_BYTES];encode_key(a,&key);encode_key(b,&w->key);if(memcmp(a,b,sizeof a))s=PN_STALE_JOB;else w->phase=CWRITE_REPLACE;}break;
+        cover_key_t key;s=recheck_cover_key(w->media,&w->item,&key);if(s==PN_OK){uint8_t a[KEY_BYTES],b[KEY_BYTES];encode_key(a,&key);encode_key(b,&w->key);if(memcmp(a,b,sizeof a))s=PN_STALE_JOB;else w->phase=CWRITE_REPLACE;}break;
     }
     case CWRITE_REPLACE:
         if(!rename(w->temporary,w->path)){w->temporary_owned=false;w->committed=true;w->phase=CWRITE_CLEAN;}

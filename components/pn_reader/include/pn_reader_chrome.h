@@ -8,6 +8,7 @@
  */
 #pragma once
 #include "pn_cover.h"
+#include "pn_highlights.h"
 #include "pn_widgets.h"
 #include "pn_input_prefs.h"
 #define PN_READER_TOP 32 ///< 正文区顶部y / Top y of the text area
@@ -105,6 +106,9 @@ typedef enum {
 /// 正文长按双选浮条状态。/ State of the body long-press dual action pill.
 typedef struct {
     bool active; ///< 浮条是否显示 / Whether the floating pill is open
+    bool tracking,dragged; ///< 跟踪原按压及已选范围 / Original press tracking and selected range
+    int end_x,end_y,release_command; ///< 选区终点与松手时的直接操作 / Selection endpoint and optional release action
+    pn_highlight_t selected; ///< 当前页面内已解析的选区 / Resolved selection on the visible page
     int anchor_x,anchor_y; ///< 长按触发坐标 / Long-press anchor coordinates
     bool highlighted; ///< 该句是否已摘录（控制文案「摘录」或「取消摘录」）/ Whether the anchored sentence is already highlighted
 } pn_lp_menu_t;

@@ -13,6 +13,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "pn_catalog.h"
+#include "pn_recent.h"
+#include "pn_favorites.h"
+#include "pn_read_marks.h"
 #include "pn_widgets.h"
 
 #define ROOT_CARD_Y 200
@@ -375,6 +378,89 @@ pn_status_t pn_file_manager_mkdir(const pn_file_manager_t *fm,pn_media_t *media,
     return pn_media_validate(media,lease);
 }
 
+static int entry_stat(const char *path,struct stat *info){
+#ifdef ESP_PLATFORM
+    return stat(path,info);
+#else
+    return lstat(path,info);
+#endif
+}
+void pn_file_manager_edit_name(pn_file_manager_t *fm){
+    snprintf(fm->input,sizeof fm->input,"%s",fm->selected.name);
+    fm->notice[0]=0;fm->renaming=true;pn_keyboard_set_ime(&fm->keyboard,true,false);fm->view=PN_FM_VIEW_MKDIR;
+}
+pn_status_t pn_file_manager_rename(const pn_file_manager_t *fm,pn_media_t *media,const pn_media_lease_t *lease,const char *name,char old_path[PN_FM_PATH_MAX],char new_path[PN_FM_PATH_MAX]){
+    if(!fm || !lease || lease->access!=PN_MEDIA_WRITE || !old_path || !new_path || !safe_leaf(name,PN_FM_NAME_MAX))return PN_INVALID;
+    if(pn_file_manager_is_protected(fm->category,fm->subpath,fm->selected.name) || pn_file_manager_is_protected(fm->category,fm->subpath,name))return PN_UNSUPPORTED;
+    if(name[strlen(name)-1]==' ' || name[strlen(name)-1]=='.')return PN_INVALID;
+    pn_status_t s=pn_media_validate(media,lease);if(s!=PN_OK)return s;
+    char parent[PN_FM_PATH_MAX];struct stat st;
+    if(pn_file_manager_build_path(fm,NULL,parent,sizeof parent)!=PN_OK ||
+       pn_file_manager_build_path(fm,fm->selected.name,old_path,PN_FM_PATH_MAX)!=PN_OK ||
+       pn_file_manager_build_path(fm,name,new_path,PN_FM_PATH_MAX)!=PN_OK)return PN_INVALID;
+    if(entry_stat(fm->cat_dirs[fm->category],&st) || !S_ISDIR(st.st_mode) || entry_stat(parent,&st) || !S_ISDIR(st.st_mode) || entry_stat(old_path,&st) || !S_ISREG(st.st_mode))return PN_IO;
+    if(!strcmp(old_path,new_path))return PN_OK;
+    if(!entry_stat(new_path,&st))return PN_BUSY;
+    if(errno!=ENOENT || rename(old_path,new_path))return PN_IO;
+    return pn_media_validate(media,lease);
+}
+bool pn_file_manager_confirm_folder(pn_file_manager_t *fm,const char *path){
+    if(!fm || !path)return false;
+    size_t base=strlen(fm->cat_dirs[PN_FM_CAT_BOOKS]);
+    if(!base || strncmp(path,fm->cat_dirs[PN_FM_CAT_BOOKS],base) || path[base]!='/')return false;
+    const char *leaf=path+base+1;
+    if(!safe_leaf(leaf,sizeof fm->subpath))return false;
+    strcpy(fm->subpath,leaf);fm->category=PN_FM_CAT_BOOKS;
+    fm->return_to_shelf=true;fm->delete_current_dir=true;fm->view=PN_FM_VIEW_CONFIRM;
+    return true;
+}
+pn_status_t pn_file_manager_repath_book(pn_media_t *media,const char *root,pn_pool_t *pool,const char *old_path,const char *new_path){
+    pn_media_lease_t lease={0};
+    pn_status_t status=pn_media_acquire(media,PN_MEDIA_WRITE,&lease);
+    if(status!=PN_OK)return status;
+    pn_journal_files_t files;pn_journal_io_t io;
+    status=pn_recent_files(&files,media,&lease,root,&io);
+    if(status==PN_OK)status=pn_recent_repath(&io,pool,old_path,new_path);
+    if(status==PN_OK)status=pn_favorites_files(&files,media,&lease,root,&io);
+    if(status==PN_OK)status=pn_favorites_repath(&io,pool,old_path,new_path);
+    if(status==PN_OK)status=pn_read_marks_files(&files,media,&lease,root,&io);
+    if(status==PN_OK)status=pn_read_marks_repath(&io,pool,old_path,new_path);
+    (void)pn_media_release(media,&lease);return status;
+}
+pn_status_t pn_file_manager_delete_folder(const pn_file_manager_t *fm,pn_media_t *media,const pn_media_lease_t *lease,pn_fm_removed_fn removed,void *ctx){
+    if(!fm || !lease || lease->access!=PN_MEDIA_WRITE || fm->category!=PN_FM_CAT_BOOKS || !*fm->subpath)return PN_INVALID;
+    char path[PN_FM_PATH_MAX];struct stat st;
+    pn_status_t s=pn_file_manager_build_path(fm,NULL,path,sizeof path);if(s!=PN_OK)return s;
+    size_t root_len=strlen(path);
+    // 每次只持有一个目录句柄；路径逐级进退，深目录不占递归栈。/ Walk the path in place with one directory handle and no recursive stack.
+    if(entry_stat(fm->cat_dirs[PN_FM_CAT_BOOKS],&st) || !S_ISDIR(st.st_mode))return PN_IO;
+    for(;;){
+        if((s=pn_media_validate(media,lease))!=PN_OK)return s;
+        if(entry_stat(path,&st) || !S_ISDIR(st.st_mode))return PN_IO;
+        DIR *dir=opendir(path);if(!dir)return PN_IO;
+        size_t base=strlen(path);bool descend=false;
+        for(;;){
+            if((s=pn_media_validate(media,lease))!=PN_OK)break;
+            errno=0;struct dirent *ent=readdir(dir);
+            if(!ent){if(errno)s=PN_IO;break;}
+            if(!strcmp(ent->d_name,".") || !strcmp(ent->d_name,".."))continue;
+            if(strchr(ent->d_name,'/') || strchr(ent->d_name,'\\') || base+1+strlen(ent->d_name)>=sizeof path){s=PN_LIMIT;break;}
+            path[base]='/';strcpy(path+base+1,ent->d_name);
+            if(entry_stat(path,&st)){s=PN_IO;break;}
+            if(S_ISDIR(st.st_mode)){descend=true;break;}
+            if(unlink(path)){s=PN_IO;break;}
+            if(removed)removed(ctx,path);
+            path[base]=0;
+        }
+        if(closedir(dir) && s==PN_OK)s=PN_IO;
+        if(s!=PN_OK)return s;
+        if(descend)continue;
+        if((s=pn_media_validate(media,lease))!=PN_OK)return s;
+        if(rmdir(path))return PN_IO;
+        if(base==root_len)return PN_OK;
+        *strrchr(path,'/')=0;
+    }
+}
 pn_status_t pn_file_manager_delete(const pn_file_manager_t *fm,pn_media_t *media,const pn_media_lease_t *lease,const char *name,bool is_dir,char *deleted_path,size_t deleted_cap){
     if(!fm || !media || !lease)return PN_INVALID;
     pn_status_t status=pn_media_validate(media,lease);if(status!=PN_OK)return status;
@@ -526,7 +612,7 @@ static bool ext_browse_can_add(const pn_file_manager_t *fm,const char **reason_o
 static pn_status_t draw_list_backdrop(const pn_file_manager_t *fm,pn_font_t *font,pn_frame_t *frame){
     pn_frame_clear(frame,PN_UI_PAPER);
     const char *title=*fm->subpath?fm->subpath:(fm->category<PN_FM_CAT_COUNT?CAT_TITLES[fm->category]:"存储卡");
-    const char *right=(fm->category==PN_FM_CAT_BOOKS && !*fm->subpath)?"+ 新建":NULL;
+    const char *right=fm->category==PN_FM_CAT_BOOKS?(*fm->subpath?"删除目录":"+ 新建"):NULL;
     pn_status_t s=pn_w_header(font,frame,"< 返回",title,right);
     char rel[256];
     if(*fm->notice)snprintf(rel,sizeof rel,"%s",fm->notice);
@@ -653,8 +739,8 @@ pn_status_t pn_file_manager_render(const pn_file_manager_t *fm,pn_font_t *font,p
                 }
                 if(s==PN_OK)s=pn_w_button(font,frame,"取消",BUTTON_X,1008,BUTTON_W,BUTTON_H,0u);
             }
-            if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,"点上方空白处关闭",PN_UI_MARGIN,PN_UI_HEIGHT-16,620,PN_ALIGN_CENTER,PN_UI_MUTED,false);}
         }
+        if(s==PN_OK && !fm->selected.protected_item)s=pn_w_button(font,frame,"修改文件名",BUTTON_X,1112,BUTTON_W,BUTTON_H,0u);
     }else if(fm->view==PN_FM_VIEW_MOVE){
         pn_frame_clear(frame,PN_UI_PAPER);
         bool img_move=pn_file_manager_is_image_category(fm->category);
@@ -686,7 +772,7 @@ pn_status_t pn_file_manager_render(const pn_file_manager_t *fm,pn_font_t *font,p
         if(s==PN_OK)s=draw_paging(font,frame,fm->move_page,fm->move_total);
     }else if(fm->view==PN_FM_VIEW_MKDIR){
         pn_frame_clear(frame,PN_UI_PAPER);
-        s=pn_w_header(font,frame,"< 返回","新建图书文件夹",NULL);
+        s=pn_w_header(font,frame,"< 返回",fm->renaming?"修改文件名":"新建图书文件夹",NULL);
         pn_w_round_fill(frame,PN_UI_MARGIN,MKDIR_INPUT_Y,620,88,PN_UI_RADIUS,PN_UI_PAPER);
         pn_w_round_stroke(frame,PN_UI_MARGIN,MKDIR_INPUT_Y,620,88,PN_UI_RADIUS,2.5f,PN_UI_INK);
         if(s==PN_OK)s=pn_font_size(font,30);
@@ -694,10 +780,10 @@ pn_status_t pn_file_manager_render(const pn_file_manager_t *fm,pn_font_t *font,p
         if(s==PN_OK)s=pn_font_size(font,28);
         bool has_any=*fm->input || *fm->keyboard.pinyin;
         if(s==PN_OK)s=pn_w_button(font,frame,"清空",32,MKDIR_BTN_Y,196,82,has_any?0u:PN_W_DISABLED);
-        if(s==PN_OK)s=pn_w_button(font,frame,"确认创建",244,MKDIR_BTN_Y,408,82,has_any?PN_W_SELECTED:PN_W_DISABLED);
-        if(s==PN_OK)s=pn_w_group(font,frame,"快捷中文分类（点选直接创建）",MKDIR_PRESET_Y-10);
+        if(s==PN_OK)s=pn_w_button(font,frame,fm->renaming?"保存文件名":"确认创建",244,MKDIR_BTN_Y,408,82,has_any?PN_W_SELECTED:PN_W_DISABLED);
+        if(s==PN_OK && !fm->renaming)s=pn_w_group(font,frame,"快捷中文分类（点选直接创建）",MKDIR_PRESET_Y-10);
         if(s==PN_OK)s=pn_font_size(font,26);
-        for(unsigned i=0;i<PN_FM_PRESET_COUNT && s==PN_OK;i++){
+        for(unsigned i=0;!fm->renaming && i<PN_FM_PRESET_COUNT && s==PN_OK;i++){
             int col=(int)(i%4u),row=(int)(i/4u);
             s=pn_w_button(font,frame,PRESET_DIRS[i],32+col*158,MKDIR_PRESET_Y+row*92,146,78,0u);
         }
@@ -705,13 +791,13 @@ pn_status_t pn_file_manager_render(const pn_file_manager_t *fm,pn_font_t *font,p
         if(s==PN_OK)s=pn_keyboard_render(&fm->keyboard,font,frame,MKDIR_KB_Y);
     }else if(fm->view==PN_FM_VIEW_CONFIRM){
         pn_frame_clear(frame,PN_UI_PAPER);
-        const char *hdr=fm->delete_current_dir?"删除空文件夹":"删除文件";
+        const char *hdr=fm->delete_current_dir?"删除整个文件夹":"删除文件";
         const char *target_name=fm->delete_current_dir?fm->subpath:fm->selected.name;
         s=pn_w_header(font,frame,"",hdr,NULL);
         pn_w_icon(frame,PN_ICON_TRASH,(PN_UI_WIDTH-88)/2,260,88,PN_UI_INK);
         if(s==PN_OK)s=pn_font_size(font,34);
         if(s==PN_OK)s=pn_w_text_lines_ex(font,frame,target_name,PN_UI_MARGIN,430,620,2,46,PN_UI_INK,true);
-        const char *desc=fm->delete_current_dir?"空文件夹将从存储卡移除，无法撤销。"
+        const char *desc=fm->delete_current_dir?"此文件夹及其子文件夹、书籍和其他文件将一起永久删除，无法撤销。"
             :fm->selected.in_use?"该文件当前正在使用。删除后将自动关闭当前阅读或安全切回系统默认设置，且无法撤销。"
             :"文件将从存储卡永久删除，无法撤销。";
         if(s==PN_OK)s=pn_font_size(font,26);
@@ -807,11 +893,11 @@ int pn_file_manager_hit(const pn_file_manager_t *fm,int x,int y){
     }
     if(fm->view==PN_FM_VIEW_LIST){
         bool has_mkdir=(fm->category==PN_FM_CAT_BOOKS && !*fm->subpath);
-        int hdr=pn_w_header_hit(x,y,has_mkdir);
+        int hdr=pn_w_header_hit(x,y,fm->category==PN_FM_CAT_BOOKS);
         if(hdr==1)return PN_FM_BACK;
-        if(hdr==2 && has_mkdir)return PN_FM_MKDIR_OPEN;
+        if(hdr==2)return has_mkdir?PN_FM_MKDIR_OPEN:PN_FM_DELETE_DIR;
         if(fm->count==0 && *fm->subpath){
-            if(x>=172 && x<512 && y>=LIST_CARD_Y+176 && y<LIST_CARD_Y+252)return PN_FM_DELETE_EMPTY_DIR;
+            if(x>=172 && x<512 && y>=LIST_CARD_Y+176 && y<LIST_CARD_Y+252)return PN_FM_DELETE_DIR;
         }else if(x>=PN_UI_MARGIN && x<PN_UI_WIDTH-PN_UI_MARGIN && y>=LIST_CARD_Y && y<LIST_CARD_Y+(int)fm->count*LIST_ROW_H){
             return PN_FM_ITEM_BASE+(y-LIST_CARD_Y)/LIST_ROW_H;
         }
@@ -825,6 +911,7 @@ int pn_file_manager_hit(const pn_file_manager_t *fm,int x,int y){
     if(fm->view==PN_FM_VIEW_ACTIONS){
         if(y<SHEET_Y)return PN_FM_ACT_CANCEL;
         if(x<BUTTON_X || x>=BUTTON_X+BUTTON_W)return -1;
+        if(!fm->selected.protected_item && y>=1112 && y<1112+BUTTON_H)return PN_FM_ACT_RENAME;
         if(fm->selected.protected_item){
             if(y>=980 && y<980+BUTTON_H)return PN_FM_ACT_CANCEL;
             return -1;
@@ -868,7 +955,7 @@ int pn_file_manager_hit(const pn_file_manager_t *fm,int x,int y){
             if(x>=32 && x<228)return has_any?PN_FM_MKDIR_CLEAR:-1;
             if(x>=244 && x<652)return has_any?PN_FM_MKDIR_COMMIT:-1;
         }
-        for(unsigned i=0;i<PN_FM_PRESET_COUNT;i++){
+        for(unsigned i=0;!fm->renaming && i<PN_FM_PRESET_COUNT;i++){
             int col=(int)(i%4u),row=(int)(i/4u);
             int bx=32+col*158,by=MKDIR_PRESET_Y+row*92;
             if(x>=bx && x<bx+146 && y>=by && y<by+78)return PN_FM_PRESET_BASE+(int)i;
@@ -929,7 +1016,7 @@ bool pn_file_manager_apply_kb(pn_file_manager_t *fm,int hit,bool *changed_out){
     else if(hit>PN_FM_KB_IME_BASE && hit<=PN_FM_KB_IME_BASE+60)kb_code=-(hit-PN_FM_KB_IME_BASE);
     else if(hit>=PN_FM_KB_BASE+32 && hit<=PN_FM_KB_BASE+126)kb_code=hit-PN_FM_KB_BASE;
     else return false;
-    bool changed=pn_keyboard_apply(&fm->keyboard,kb_code,fm->input,sizeof fm->input,48u);
+    bool changed=pn_keyboard_apply(&fm->keyboard,kb_code,fm->input,sizeof fm->input,fm->renaming?sizeof fm->input-1:48u);
     if(changed_out)*changed_out=changed;
     return true;
 }

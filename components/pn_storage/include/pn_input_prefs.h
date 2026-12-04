@@ -197,6 +197,7 @@ typedef enum {
     PN_SHAKE_SENS_LOW=0, ///< 低灵敏度（防误触，需明显甩动）/ Low (anti-false-trigger)
     PN_SHAKE_SENS_MED=1, ///< 中灵敏度（默认均衡）/ Medium (balanced default)
     PN_SHAKE_SENS_HIGH=2, ///< 高灵敏度（轻抖即翻）/ High (light flick)
+    PN_SHAKE_SENS_VERY_HIGH, ///< 极高，轻甩手腕 / Very high for gentle wrist flicks
     PN_SHAKE_SENS_COUNT
 } pn_shake_sens_t;
 
@@ -211,10 +212,13 @@ typedef struct {
     uint8_t key_map; ///< pn_key_map_t / Bottom 3-key reading map (0..3)
     uint8_t long_press_mode; ///< pn_long_press_mode_t / Long-press mode (dict / highlight / off / dual menu)
     uint8_t auto_turn_sec; ///< 自动翻页间隔（秒，3..120，默认15）/ Auto page-turn interval in seconds
-    uint8_t key2_short_action; ///< 中键短按动作：0返回首页（默认）、1阅读菜单、2立即全刷、3添加书签、4自动翻页、5锁屏 / KEY2 short action: 0 home (default), 1 menu, 2 refresh, 3 bookmark, 4 auto-turn, 5 lock
+    uint8_t key2_short_action; ///< 中键短按动作：0返回首页（默认）、1阅读菜单、2立即全刷、3添加书签、4自动翻页 / KEY2 short action: 0 home (default), 1 menu, 2 refresh, 3 bookmark, 4 auto-turn
     uint8_t swipe_turn; ///< pn_swipe_turn_t：0左右滑动（默认）、1上下滑动、2关闭滑动 / Swipe page-turn mode (0 LR, 1 TB, 2 off)
     uint8_t shake_turn; ///< 体感晃动翻页开关：0关闭（默认）、1开启 / Shake-to-turn toggle: 0 off (default), 1 on
     uint8_t shake_sensitivity; ///< pn_shake_sens_t：0低、1中（默认）、2高 / Shake sensitivity: 0 low, 1 medium (default), 2 high
+    uint8_t root_ripple; ///< 一级页面柔和切换，默认直接 / Gentle root-tab transition, direct by default
+    uint8_t middle_hold_wake; ///< 锁屏长按中键唤醒，默认关闭 / Hold the middle key to wake, off by default
+    uint8_t double_tap_wake; ///< 锁屏双击唤醒，默认关闭 / Double-tap to wake while locked, off by default
 } pn_gesture_prefs_t;
 
 /// 默认手势与交互配置（屏幕内上滑=目录、下滑=阅读菜单、顶部下拉=阅读菜单，其余边缘关闭；左右两分；默认三键；长按查词；自动翻页15秒）。

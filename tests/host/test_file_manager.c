@@ -6,6 +6,9 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include "pn_file_manager.h"
+#include "pn_recent.h"
+#include "pn_favorites.h"
+#include "pn_read_marks.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -85,6 +88,31 @@ int main(void){
     fm->subpath[0]=0;
     assert(pn_media_release(&media,&wlease)==PN_OK);
 
+    // 中文改名、冲突/越界、只读租约，以及带子目录和外部链接的删除。/ Exercise renames, ownership and bounded subtree deletion.
+    strcpy(fm->selected.name,"alpha.epub");
+    assert(pn_media_acquire(&media,PN_MEDIA_READ,&rlease)==PN_OK);
+    assert(pn_file_manager_rename(fm,&media,&rlease,"新名.epub",old_p,new_p)==PN_INVALID);
+    assert(pn_media_release(&media,&rlease)==PN_OK);
+    assert(pn_media_acquire(&media,PN_MEDIA_WRITE,&wlease)==PN_OK);
+    assert(pn_file_manager_delete_folder(fm,&media,&wlease,NULL,NULL)==PN_INVALID);
+    assert(pn_file_manager_rename(fm,&media,&wlease,"../bad",old_p,new_p)==PN_INVALID);
+    assert(pn_file_manager_rename(fm,&media,&wlease,"beta.txt",old_p,new_p)==PN_BUSY);
+    assert(pn_file_manager_rename(fm,&media,&wlease,"新名.epub",old_p,new_p)==PN_OK);
+    assert(access(book_a,F_OK)!=0 && access(new_p,F_OK)==0);
+    strcpy(fm->selected.name,"新名.epub");
+    assert(pn_file_manager_rename(fm,&media,&wlease,"alpha.epub",old_p,new_p)==PN_OK);
+    assert(pn_file_manager_mkdir(fm,&media,&wlease,"tree")==PN_OK);
+    strcpy(fm->subpath,"tree");
+    assert(pn_file_manager_hit(fm,600,90)==PN_FM_DELETE_DIR);
+    snprintf(p,sizeof p,"%s/%s/tree/nested",root,PN_SD_BOOKS);assert(mkdir(p,0755)==0);
+    snprintf(p,sizeof p,"%s/%s/tree/nested/book.txt",root,PN_SD_BOOKS);write_dummy(p,"text");
+    snprintf(p,sizeof p,"%s/%s/tree/link",root,PN_SD_BOOKS);assert(symlink(book_a,p)==0);
+    assert(pn_file_manager_delete_folder(fm,&media,&wlease,NULL,NULL)==PN_OK);
+    snprintf(p,sizeof p,"%s/%s/tree",root,PN_SD_BOOKS);
+    assert(access(p,F_OK)!=0 && access(book_a,F_OK)==0 && access(book_b,F_OK)==0);
+    fm->subpath[0]=0;
+    assert(pn_media_release(&media,&wlease)==PN_OK);
+
     /* 5. 系统保留字体不可删除，用户字体可删。/ Protected system font rejected; user font deletable. */
     fm->category=PN_FM_CAT_FONTS;
     assert(pn_file_manager_is_protected(PN_FM_CAT_FONTS,"","HarmonyOS_Sans_SC_Regular.ttf"));
@@ -115,6 +143,27 @@ int main(void){
 
     /* 6. 全视图纯绘制与命中，删除进行中遮罩屏蔽一切点击。/ Pure render & hit across all views; deleting overlay blocks all hits. */
     pn_pool_t pool;assert(pn_pool_init(&pool,2u*1024u*1024u,NULL,NULL,NULL)==0);
+    // 改名后从最近、收藏和已读状态仍能找到同一本书；重试保持幂等。/ Retarget all three records and retry safely.
+    pn_journal_files_t journal;pn_journal_io_t io;
+    pn_recent_item_t item={.format=1,.progress=4321,.source_size=4};strcpy(item.path,book_a);
+    bool favorite=false;
+    assert(pn_media_acquire(&media,PN_MEDIA_WRITE,&wlease)==PN_OK);
+    assert(pn_recent_files(&journal,&media,&wlease,root,&io)==PN_OK && pn_recent_touch(&io,&pool,&item)==PN_OK);
+    assert(pn_favorites_files(&journal,&media,&wlease,root,&io)==PN_OK && pn_favorites_toggle(&io,&pool,book_a,&favorite)==PN_OK && favorite);
+    assert(pn_read_marks_files(&journal,&media,&wlease,root,&io)==PN_OK && pn_read_marks_set(&io,&pool,book_a,PN_READ_MARK_READ)==PN_OK);
+    assert(pn_media_release(&media,&wlease)==PN_OK);
+    for(int i=0;i<2;i++)assert(pn_file_manager_repath_book(&media,root,&pool,book_a,"renamed.epub")==PN_OK);
+    assert(pn_media_acquire(&media,PN_MEDIA_READ,&rlease)==PN_OK);
+    pn_recent_snapshot_t recent;pn_favorites_t favorites;pn_read_marks_t marks;
+    assert(pn_recent_files(&journal,&media,&rlease,root,&io)==PN_OK && pn_recent_load(&io,&pool,&recent)==PN_OK);
+    assert(recent.count==1 && !strcmp(recent.items[0].path,"renamed.epub") && recent.items[0].progress==4321);
+    assert(pn_favorites_files(&journal,&media,&rlease,root,&io)==PN_OK && pn_favorites_load(&io,&pool,&favorites)==PN_OK);
+    assert(favorites.count==1 && pn_favorites_contains(&favorites,"renamed.epub") && !pn_favorites_contains(&favorites,book_a));
+    assert(pn_read_marks_files(&journal,&media,&rlease,root,&io)==PN_OK && pn_read_marks_load(&io,&pool,&marks)==PN_OK);
+    assert(pn_read_marks_get(&marks,"renamed.epub")==PN_READ_MARK_READ && pn_read_marks_get(&marks,book_a)==PN_READ_MARK_AUTO);
+    assert(pn_media_release(&media,&rlease)==PN_OK);
+    const char *states[]={"recent.a","recent.b","favorites.a","favorites.b","read_marks.a","read_marks.b"};
+    for(size_t i=0;i<sizeof states/sizeof states[0];i++){snprintf(p,sizeof p,"%s/%s",root,states[i]);assert(unlink(p)==0);}
     pn_font_t font={0};pn_text_source_t src=pn_font_builtin_source();assert(pn_font_open(&font,&pool,&src,24)==PN_OK);
     uint8_t *px=pn_alloc(&pool,684*1216/2);pn_frame_t frame;assert(pn_frame_bind(&frame,px,684*1216/2,684,1216));
     fm->view=PN_FM_VIEW_ROOT;assert(pn_file_manager_render(fm,&font,&frame)==PN_OK && font.pixels==24);

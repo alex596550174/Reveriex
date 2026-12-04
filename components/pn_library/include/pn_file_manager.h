@@ -50,7 +50,7 @@ typedef enum {
 #define PN_FM_MKDIR_OPEN 2 ///< 打开新建文件夹页 / Open create-folder page
 #define PN_FM_PREV 3 ///< 上一页 / Previous page
 #define PN_FM_NEXT 4 ///< 下一页 / Next page
-#define PN_FM_DELETE_EMPTY_DIR 5 ///< 删除当前空子文件夹 / Delete current empty subfolder
+#define PN_FM_DELETE_DIR 5 ///< 确认删除当前图书文件夹和其中内容 / Confirm deletion of the current book folder and its contents
 #define PN_FM_ACT_OPEN 6 ///< 打开图书阅读 / Open book in reader
 #define PN_FM_ACT_MOVE 7 ///< 移动图书到文件夹 / Move book to folder
 #define PN_FM_ACT_DELETE 8 ///< 进入删除确认 / Enter delete confirmation
@@ -62,6 +62,7 @@ typedef enum {
 #define PN_FM_EXT_OPEN 14 ///< 打开外部扫描目录管理页 / Open external scan directories manager
 #define PN_FM_EXT_BROWSE 15 ///< 打开存储卡目录浏览器 / Open TF card folder browser
 #define PN_FM_EXT_PICK 16 ///< 选定当前浏览目录加入扫描 / Add currently browsed folder to scan list
+#define PN_FM_ACT_RENAME 17 ///< 编辑文件名 / Edit the filename
 #define PN_FM_CAT_BASE 20 ///< 顶层目录命中基址（+0..4）/ Root category hit base (+0..4)
 #define PN_FM_ITEM_BASE 40 ///< 列表行命中基址（+0..8）/ List row hit base (+0..8)
 #define PN_FM_MOVE_BASE 60 ///< 移动目标命中基址（+0..8）/ Move target hit base (+0..8)
@@ -110,6 +111,7 @@ typedef struct {
     size_t count; ///< 当前页有效条目数 / Entries loaded on current page
     pn_fm_entry_t items[PN_FM_PAGE_SIZE]; ///< 当前页条目 / Current page entries
     pn_fm_entry_t selected; ///< 当前选中操作的文件或空目录 / Currently selected file or empty folder
+    bool return_to_shelf; ///< 从书库进入目录确认 / Return to the library after folder confirmation
     bool delete_current_dir; ///< 确认页针对当前空子文件夹 / Confirmation targets current empty subfolder
     bool deleting; ///< 正在执行删除/移动，显示 loading 遮罩并屏蔽点击 / Busy state showing loading overlay and blocking taps
     size_t move_page; ///< 移动目标列表页码 / Move destination page
@@ -117,7 +119,8 @@ typedef struct {
     size_t move_count; ///< 当前页移动目标数 / Move destinations on current page
     char move_targets[PN_FM_PAGE_SIZE][PN_FM_SUBPATH_MAX]; ///< 目标子目录名，空串代表 books 根目录 / Target subfolder names; empty string means books root
     pn_keyboard_t keyboard; ///< 新建文件夹屏幕键盘状态 / On-screen keyboard state for mkdir
-    char input[64]; ///< 新建文件夹输入名 / Folder name input buffer
+    bool renaming; ///< 复用名称编辑页重命名文件 / Use the name editor for renaming a file
+    char input[PN_FM_NAME_MAX]; ///< 新建文件夹输入名 / Folder name input buffer
     pn_scan_dirs_t scan_dirs; ///< 当前外部扫描目录快照（由控制层同步）/ Active external scan directories snapshot (synced by controller)
     unsigned ext_cat; ///< 外部目录页当前类别 0..3（pn_scan_cat_t）/ Active category tab in external dir manager
     char browse_rel[PN_SCAN_REL_MAX]; ///< 存储卡浏览器当前相对根路径（空串为TF根目录）/ Current TF browser relative path (empty = TF root)
@@ -159,6 +162,17 @@ pn_status_t pn_file_manager_scan_browse(pn_file_manager_t *fm,pn_media_t *media,
 pn_status_t pn_file_manager_mkdir(const pn_file_manager_t *fm,pn_media_t *media,const pn_media_lease_t *lease,const char *name);
 /// 删除文件或空子文件夹（需持有 WRITE 租约），拒绝系统保留字体与非空目录；成功时可选输出被删路径。
 /// Delete a file or empty subfolder (requires WRITE lease), rejecting protected system font and non-empty directories; optionally outputs deleted path.
+typedef void (*pn_fm_removed_fn)(void *ctx,const char *path); ///< 成功移除单个文件后回调 / Callback after removing each file
+/// 校验完整目录路径并打开所属图书子目录的删除确认。/ Verify the exact folder path before presenting deletion from the shelf.
+bool pn_file_manager_confirm_folder(pn_file_manager_t *fm,const char *path);
+/// 同步改名图书的历史、收藏与读完状态。/ Retarget history, favorites and read marks for a renamed book.
+pn_status_t pn_file_manager_repath_book(pn_media_t *media,const char *root,pn_pool_t *pool,const char *old_path,const char *new_path);
+/// 删除当前图书子目录的内容，逐文件通知，不跨符号链接。/ Remove the current book subfolder, reporting each removed file without following links.
+pn_status_t pn_file_manager_delete_folder(const pn_file_manager_t *fm,pn_media_t *media,const pn_media_lease_t *lease,pn_fm_removed_fn removed,void *ctx);
+/// 预填原文件名并打开名称编辑页。/ Prefill the filename and open the editor.
+void pn_file_manager_edit_name(pn_file_manager_t *fm);
+/// 改名使用同目录且不覆盖已有条目。/ Rename within the directory without replacing an existing entry.
+pn_status_t pn_file_manager_rename(const pn_file_manager_t *fm,pn_media_t *media,const pn_media_lease_t *lease,const char *name,char old_path[PN_FM_PATH_MAX],char new_path[PN_FM_PATH_MAX]);
 pn_status_t pn_file_manager_delete(const pn_file_manager_t *fm,pn_media_t *media,const pn_media_lease_t *lease,const char *name,bool is_dir,char *deleted_path,size_t deleted_cap);
 /// 在 books 目录内移动图书文件到指定子目录（target_subdir 空串表示 books 根目录；需持有 WRITE 租约）；不覆盖同名文件。
 /// Move a book within books to target_subdir (empty string means books root; requires WRITE lease); never overwrites an existing file.

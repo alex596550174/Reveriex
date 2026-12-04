@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0
  * 中文：设备输入/显示端口，产品worker独占池和页面状态。/ English: device input/display port; product worker owns pool and page state. */
 #pragma once
+#include "device_sleep.h"
 #include "pn_async.h"
 #include "pn_reader_app.h"
 #include "pn_input_prefs.h"
@@ -92,3 +93,5 @@ void pn_device_async_wait(pn_device_async_t *port,unsigned timeout_ms);
 bool pn_device_async_off(pn_device_async_t *port);
 /// 输入已暂停时，由显示owner停车/恢复锁屏外设；失败由控制层退避重试。/ With input paused, park/restore lock peripherals on the display owner; the controller retries failures with backoff.
 pn_status_t pn_device_async_peripherals(pn_device_async_t *port,bool suspended);
+/// 输入已暂停且设置开启时取得锁屏触控端口。/ Borrow lock-screen touch input only while paused and opted in.
+bool pn_device_async_lock_touch(pn_device_async_t *port,pn_device_sleep_touch_t *touch);

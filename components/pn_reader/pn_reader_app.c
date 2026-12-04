@@ -398,7 +398,7 @@ static pn_status_t paint_text(app_t *a,pn_frame_t *frame,const pn_page_glyph_t *
         bool bold=g->heading?a->style.chapter_bold:g->quote && (a->style.quote_flags&PN_STYLE_QUOTE_BOLD);
         bool italic=g->heading?a->style.chapter_italic:g->quote && (a->style.quote_flags&PN_STYLE_QUOTE_ITALIC);
         unsigned face=g->heading?a->style.chapter_face:g->quote?a->style.quote_face:PN_FONT_FACE_BODY;
-        int want_w=bold?(a->style.weight<0?1:(a->style.weight<3?a->style.weight+1:3)):a->style.weight;
+        int want_w=bold?(pn_style_bold_weight(a->style.weight)):a->style.weight;
         if(want_px!=cur_px){s=ensure_size(a,want_px);if(s!=PN_OK)break;cur_px=want_px;}
         if(want_w!=cur_w){s=pn_font_weight(body(a),want_w);if(s!=PN_OK)break;cur_w=want_w;}
         uint8_t ink=0;int reverse=0;
@@ -1528,7 +1528,7 @@ static size_t hl_encode_utf8(uint32_t cp,char out[4]){
     if(cp<0x10000u){out[0]=(char)(0xe0u|(cp>>12));out[1]=(char)(0x80u|((cp>>6)&0x3fu));out[2]=(char)(0x80u|(cp&0x3fu));return 3;}
     out[0]=(char)(0xf0u|(cp>>18));out[1]=(char)(0x80u|((cp>>12)&0x3fu));out[2]=(char)(0x80u|((cp>>6)&0x3fu));out[3]=(char)(0x80u|(cp&0x3fu));return 4;
 }
-static pn_status_t txt_sentence_at(app_t *a,int x,int y,pn_highlight_t *cand){
+static pn_status_t txt_glyph_at(app_t *a,int x,int y,size_t *index){
     if(a->media_lost || a->suspended || !a->reader.has_visible)return PN_EMPTY;
     if(!a->reader.page.valid || !a->reader.page.count){
         if(a->reader.preparing)return PN_BUSY;
@@ -1552,14 +1552,31 @@ static pn_status_t txt_sentence_at(app_t *a,int x,int y,pn_highlight_t *cand){
         if(dy<=a->reader.layout.line_height && dx<=px*2 && d<best_dist){best_dist=d;best=i;}
     }
     if(best==SIZE_MAX)return PN_EMPTY;
-    // 向前后扩展至整句起止。/ Expand backward and forward to full sentence boundaries.
+    *index=best;return PN_OK;
+}
+static pn_status_t txt_range(app_t *a,int x,int y,int ex,int ey,bool dragged,pn_highlight_t *cand,pn_frame_t *mark){
+    size_t best,last;pn_status_t status=txt_glyph_at(a,x,y,&best);if(status!=PN_OK)return status;
+    const pn_page_glyph_t *glyphs=a->reader.page.glyphs;size_t total=a->reader.page.count;
     size_t s=best,e=best+1;
-    while(s>0 && !hl_is_sentence_end(glyphs[s-1].source.codepoint))s--;
-    while(s<e && (glyphs[s].source.codepoint==' ' || glyphs[s].source.codepoint==0x3000 || glyphs[s].source.codepoint==10 || glyphs[s].source.codepoint==9))s++;
-    while(e<total && !hl_is_sentence_end(glyphs[e-1].source.codepoint))e++;
-    while(e<total && hl_is_closing_quote(glyphs[e].source.codepoint))e++;
-    while(e>s && (glyphs[e-1].source.codepoint==10 || glyphs[e-1].source.codepoint==9 || glyphs[e-1].source.codepoint==' '))e--;
+    if(dragged){
+        status=txt_glyph_at(a,ex,ey,&last);if(status!=PN_OK)return status;
+        s=best<last?best:last;e=(best>last?best:last)+1;
+    }else{
+        // 向前后扩展至整句起止。/ Expand backward and forward to full sentence boundaries.
+        while(s>0 && !hl_is_sentence_end(glyphs[s-1].source.codepoint))s--;
+        while(s<e && (glyphs[s].source.codepoint==' ' || glyphs[s].source.codepoint==0x3000 || glyphs[s].source.codepoint==10 || glyphs[s].source.codepoint==9))s++;
+        while(e<total && !hl_is_sentence_end(glyphs[e-1].source.codepoint))e++;
+        while(e<total && hl_is_closing_quote(glyphs[e].source.codepoint))e++;
+        while(e>s && (glyphs[e-1].source.codepoint==10 || glyphs[e-1].source.codepoint==9 || glyphs[e-1].source.codepoint==' '))e--;
+    }
     if(s>=e)return PN_EMPTY;
+    if(mark){
+        int left=pn_style_margin_left(&a->style),top=pn_style_body_top(&a->style);
+        for(size_t i=s;i<e;i++){
+            int w=(glyphs[i].advance_64+63)/64;
+            if(w>0)pn_frame_rect(mark,left+glyphs[i].x_64/64,top+glyphs[i].baseline+2,w,2,2);
+        }
+    }
     memset(cand,0,sizeof *cand);
     cand->book=a->book;cand->is_epub=false;
     cand->start=glyphs[s].source.begin;cand->end=glyphs[e-1].source.end;
@@ -1572,20 +1589,25 @@ static pn_status_t txt_sentence_at(app_t *a,int x,int y,pn_highlight_t *cand){
     }
     if(len>=sizeof cand->text)len=sizeof cand->text-1;
     cand->text[len]=0;
-    cand->text_hash=pn_highlight_text_hash(cand->text);
+    cand->text_hash=dragged?0:pn_highlight_text_hash(cand->text);
     return len?PN_OK:PN_EMPTY;
+}
+static pn_status_t txt_sentence_at(app_t *a,int x,int y,pn_highlight_t *cand){return txt_range(a,x,y,x,y,false,cand,NULL);}
+pn_status_t pn_reader_app_select_text(pn_reader_app_t *app,int x,int y,int ex,int ey,pn_highlight_t *out,pn_frame_t *overlay){
+    return app && app->impl && out?txt_range(app->impl,x,y,ex,ey,true,out,overlay):PN_INVALID;
 }
 pn_status_t pn_reader_app_highlight_at(pn_reader_app_t *app,int x,int y,bool *highlighted){
     if(highlighted)*highlighted=false;
     if(!app || !app->impl || !highlighted)return PN_INVALID;
     app_t *a=app->impl;pn_highlight_t cand;
     pn_status_t s=txt_sentence_at(a,x,y,&cand);if(s!=PN_OK)return s;
-    for(size_t i=0;i<a->highlight_count;i++){
-        if(!a->highlights[i].is_epub && ((cand.text_hash && a->highlights[i].text_hash==cand.text_hash) || (a->highlights[i].start<cand.end && cand.start<a->highlights[i].end))){
-            *highlighted=true;break;
-        }
-    }
-    return PN_OK;
+    *highlighted=pn_reader_app_selection_highlighted(app,&cand);return PN_OK;
+}
+bool pn_reader_app_selection_highlighted(pn_reader_app_t *app,const pn_highlight_t *range){
+    if(!app || !app->impl || !range)return false;
+    app_t *a=app->impl;
+    for(size_t i=0;i<a->highlight_count;i++)if(pn_highlight_matches(&a->highlights[i],range))return true;
+    return false;
 }
 pn_status_t pn_reader_app_highlight_toggle(pn_reader_app_t *app,int x,int y,uint64_t now,pn_reader_present_fn present,void *ctx,bool *added,char *excerpt,size_t excerpt_cap){
     if(added)*added=false;
@@ -1593,13 +1615,23 @@ pn_status_t pn_reader_app_highlight_toggle(pn_reader_app_t *app,int x,int y,uint
     if(!app || !app->impl)return PN_INVALID;
     app_t *a=app->impl;if(!a->persistent)return PN_UNSUPPORTED;
     pn_highlight_t cand;pn_status_t s=txt_sentence_at(a,x,y,&cand);if(s!=PN_OK)return s;
+    return pn_reader_app_toggle_selection(app,&cand,now,present,ctx,added,excerpt,excerpt_cap);
+}
+pn_status_t pn_reader_app_toggle_selection(pn_reader_app_t *app,const pn_highlight_t *selection,uint64_t now,pn_reader_present_fn present,void *ctx,bool *added,char *excerpt,size_t excerpt_cap){
+    if(added)*added=false;
+    if(excerpt && excerpt_cap)excerpt[0]=0;
+    if(!app || !app->impl)return PN_INVALID;
+    if(!selection)return PN_INVALID;
+    app_t *a=app->impl;if(!a->persistent)return PN_UNSUPPORTED;
+    if(memcmp(&selection->book,&a->book,sizeof a->book))return PN_STALE_JOB;
+    pn_status_t s;
     pn_highlights_t hl;s=pn_highlights_init(&hl,&a->state_media,&a->state_lease,a->state_directory,&a->book);if(s!=PN_OK)return s;
     bool did_add=false;uint64_t hid=0;
-    s=pn_highlights_toggle(&hl,&cand,&did_add,&hid);if(s!=PN_OK)return s;
+    s=pn_highlights_toggle(&hl,selection,&did_add,&hid);if(s!=PN_OK)return s;
     txt_highlights_reload(a);
     pn_page_bitmap_invalidate(&a->bitmap);a->resume_good=false;a->first_paint.ready=false;a->force_full=true;
     if(added)*added=did_add;
-    if(excerpt && excerpt_cap)snprintf(excerpt,excerpt_cap,"%s",cand.text);
+    if(excerpt && excerpt_cap)snprintf(excerpt,excerpt_cap,"%s",selection->text);
     if(present)s=step_location(app,PN_APP_OPEN,false,0,now,present,ctx,NULL,-1);
     return s;
 }

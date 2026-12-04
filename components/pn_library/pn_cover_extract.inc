@@ -25,9 +25,17 @@ static pn_status_t cover_extract_begin(pn_cover_work_t *work,pn_pool_t *pool,pn_
     const cover_key_t *key,bool keyed,const uint8_t salt[16],size_t budget,size_t slot){
     if(budget<=sizeof(cover_extract_t)+2*pn_alloc_overhead())return PN_NO_MEMORY;
     cover_extract_t *j=pn_alloc_tagged(pool,PN_MEM_IMAGE,sizeof *j);if(!j)return PN_NO_MEMORY;
-    *j=(cover_extract_t){.media=media,.lease=*lease,.item=*item,.slot=slot,.budget=budget,.keyed=keyed,.result=PN_EMPTY};if(keyed){j->key=*key;j->key_known=true;}else j->key_known=cover_key(NULL,item,&j->key)==PN_OK;memcpy(j->salt,salt,16);
+    *j=(cover_extract_t){.media=media,.lease=*lease,.item=*item,.slot=slot,.budget=budget,.keyed=keyed,.result=PN_EMPTY};if(keyed){j->key=*key;j->key_known=true;}else j->key_known=recheck_cover_key(media,item,&j->key)==PN_OK;memcpy(j->salt,salt,16);
     if(cover_pool_init(&j->sub,pool,budget-pn_alloc_size(j),&j->allocator)!=PN_OK){pn_free(j);return PN_INVALID;}
     work->extract=j;pn_profile_file(pool,"cover.job.begin",PN_BUSY,item->path);return PN_BUSY;
+}
+static void cover_extract_finish_or_fallback(cover_extract_t *j,pn_status_t result){
+    j->result=result;j->phase=CEX_FINISH;
+    if(!j->item.prefer_embedded || j->external || !*j->external_path || !can_try_other_cover(result))return;
+    pn_status_t closed=cover_extract_sources_close(j);
+    if(closed!=PN_OK){j->result=closed;return;}
+    pn_free(j->pixels);j->pixels=NULL;j->row=0;
+    j->source=(cover_source_t){0};j->external=true;j->phase=CEX_IMAGE_FILE;
 }
 static void cover_extract_image_done(cover_extract_t *j,pn_status_t s){
     if(s==PN_CANCELLED){
@@ -39,7 +47,8 @@ static void cover_extract_image_done(cover_extract_t *j,pn_status_t s){
     }
     pn_image_job_close(&j->image);source_close(&j->source);pn_free(j->scratch_pixels);j->scratch_pixels=NULL;
     pn_status_t closed=pn_text_file_close(&j->image_file);if(s==PN_OK)s=closed;j->result=s;
-    j->phase=j->external && j->item.format==PN_BOOK_EPUB?CEX_META_FILE:CEX_FINISH;
+    if(j->external && j->item.format==PN_BOOK_EPUB && !j->item.prefer_embedded)j->phase=CEX_META_FILE;
+    else cover_extract_finish_or_fallback(j,s);
 }
 static void cover_extract_metadata_error(cover_extract_t *j,pn_status_t s){
     if(s==PN_CANCELLED){
@@ -48,14 +57,21 @@ static void cover_extract_metadata_error(cover_extract_t *j,pn_status_t s){
         if(j->phase==CEX_META_EPUB)pn_epub_job_close(&j->publication);
         return;
     }
-    if(!j->external || s==PN_CANCELLED || s==PN_STALE_MEDIA)j->result=s;
-    j->phase=CEX_FINISH;
+    if(j->external && s!=PN_STALE_MEDIA)j->phase=CEX_FINISH;
+    else cover_extract_finish_or_fallback(j,s);
 }
 static pn_status_t cover_extract_step(cover_extract_t *j){
     pn_status_t s=pn_cancel_checkpoint();if(s==PN_OK)s=pn_media_validate(j->media,&j->lease);if(s!=PN_OK)return s;
     switch(j->phase){
     case CEX_PICK:
-        for(size_t i=0;i<2*SUFFIXES;i++)if(cover_candidate(j->item.path,i,j->external_path) && regular_file(j->external_path)){j->external=true;break;}
+        // 复用读租约中已验证的旁图位置；结束时仍复核来源。/ Use the sidecar located under the read lease and revalidate the source at completion.
+        if(j->key_known){
+            j->external=j->key.side!=0xff && cover_candidate(j->item.path,j->key.side,j->external_path);
+        }else{
+            for(size_t i=0;i<2*SUFFIXES;i++)if(cover_candidate(j->item.path,i,j->external_path) && regular_file(j->external_path)){j->external=true;break;}
+        }
+        if(!j->external)j->external_path[0]=0;
+        if(j->item.prefer_embedded && j->item.format==PN_BOOK_EPUB)j->external=false;
         j->phase=j->external?CEX_IMAGE_FILE:j->item.format==PN_BOOK_EPUB?CEX_META_FILE:CEX_FINISH;break;
     case CEX_META_FILE:
         s=pn_text_file_open(&j->book_file,j->media,&j->lease,j->item.path,&j->book_source);
@@ -70,7 +86,8 @@ static pn_status_t cover_extract_step(cover_extract_t *j){
     case CEX_META_INFO:
         s=pn_epub_info(&j->epub,&j->info);if(s!=PN_OK){cover_extract_metadata_error(j,s);break;}
         snprintf(j->display.title,sizeof j->display.title,"%s",j->info.title);snprintf(j->display.author,sizeof j->display.author,"%s",j->info.creator);
-        if(j->external || !*j->info.cover_path)j->phase=CEX_FINISH;
+        if(j->external)j->phase=CEX_FINISH;
+        else if(!*j->info.cover_path)cover_extract_finish_or_fallback(j,PN_EMPTY);
         else{j->source=(cover_source_t){.zip=&j->zip,.path=j->info.cover_path};j->phase=CEX_PROBE;}break;
     case CEX_IMAGE_FILE:
         s=pn_text_file_open(&j->image_file,j->media,&j->lease,j->external_path,&j->image_source);
@@ -113,7 +130,7 @@ static pn_status_t cover_extract_step(cover_extract_t *j){
     }
     case CEX_FINISH:{
         pn_status_t closed=cover_extract_sources_close(j);if(j->result==PN_OK && !j->external)j->result=closed;
-        if(j->key_known){cover_key_t now;s=cover_key(NULL,&j->item,&now);if(s==PN_OK){uint8_t a[KEY_BYTES],b[KEY_BYTES];encode_key(a,&now);encode_key(b,&j->key);if(memcmp(a,b,sizeof a))s=PN_STALE_JOB;}if(s!=PN_OK)j->result=s;}
+        if(j->key_known){cover_key_t now;s=recheck_cover_key(j->media,&j->item,&now);if(s==PN_OK){uint8_t a[KEY_BYTES],b[KEY_BYTES];encode_key(a,&now);encode_key(b,&j->key);if(memcmp(a,b,sizeof a))s=PN_STALE_JOB;}if(s!=PN_OK)j->result=s;}
         j->phase=CEX_DONE;break;
     }
     case CEX_DONE:break;

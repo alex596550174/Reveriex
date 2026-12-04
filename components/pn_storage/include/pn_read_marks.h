@@ -23,6 +23,8 @@ typedef struct {
 } pn_read_marks_t;
 /// 绑定root下的read_marks.a/b；不创建目录或挂载。/ Bind read_marks.a/b under an existing root without creating directories or mounting.
 pn_status_t pn_read_marks_files(pn_journal_files_t *files,pn_media_t *media,const pn_media_lease_t *lease,const char *root,pn_journal_io_t *io);
+/// 改名时迁移已有记录并保留顺序。/ Retarget saved paths in place after a rename.
+pn_status_t pn_read_marks_repath(const pn_journal_io_t *io,pn_pool_t *pool,const char *old_path,const char *new_path);
 /// 读取；没有记录返回PN_EMPTY；错误不改输出。/ Load; PN_EMPTY without a record; errors preserve output.
 pn_status_t pn_read_marks_load(const pn_journal_io_t *io,pn_pool_t *pool,pn_read_marks_t *marks);
 /// 查询path的手动覆写状态；无记录或marks为NULL返回PN_READ_MARK_AUTO。/ Query manual override for path; returns PN_READ_MARK_AUTO when absent or NULL.

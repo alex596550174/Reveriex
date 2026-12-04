@@ -19,32 +19,156 @@ int main(void){
      pn_frame_clear(&frame,15);assert(pn_font_size(&outer.resident,24)==PN_OK && pn_font_draw(&outer.resident,&frame,cp,32*64,80,PN_FONT_GRAY)==PN_OK);
      assert(!memcmp(before,bytes,684*1216/2));pn_w_font_scope_end(&outer);pn_w_font_scope_end(&outer);}
     pn_catalog_page_t *p=calloc(1,sizeof *p);pn_shelf_covers_t *covers=calloc(1,sizeof *covers);assert(p && covers);
-    p->count=12;p->total=18;p->more=true;
-    for(size_t i=0;i<12;i++){snprintf(p->items[i].name,sizeof p->items[i].name,"Book %zu.epub",i);snprintf(p->items[i].path,sizeof p->items[i].path,"/books/%zu.epub",i);p->items[i].format=PN_BOOK_EPUB;}
+    p->count=24;p->total=48;p->more=true;
+    for(size_t i=0;i<24;i++){snprintf(p->items[i].name,sizeof p->items[i].name,"Book %zu.epub",i);snprintf(p->items[i].path,sizeof p->items[i].path,"/books/%zu.epub",i);p->items[i].format=PN_BOOK_EPUB;}
     strcpy(p->items[0].name,"一本很长很长很长很长的中文文件名.epub");
     /* 密度与装饰不改变选择身份，也不碰游标文件名。/ Density and decoration preserve selection identity and cursor filenames. */
     for(unsigned cols=3;cols<=4;cols++)for(unsigned style=0;style<PN_SHELF_STYLE_COUNT;style++){
-        pn_shelf_options_t o={.columns=cols,.style=style,.search=true,.layout_toggle=true,.favorites_tab=true};
-        assert(pn_shelf_capacity(&o)==cols*3);
+        pn_shelf_options_t o={.columns=cols,.style=style,.folder_label="小说",.search=true,.layout_toggle=true,.favorites_tab=true};
+        unsigned capacity=style==PN_SHELF_SPINES?24:cols*3;
+        assert(pn_shelf_capacity(&o)==capacity);
         assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&o)==PN_OK && font.pixels==24);
         memcpy(before,bytes,684*1216/2);
         assert(pn_shelf_render_ex(p,&font,&frame,0,false,true,covers,&o)==PN_OK);
         int pitch=cols==4?162:222,w=cols==4?134:152,h=cols==4?186:210,y0=cols==4?278:266;
-        for(unsigned i=0;i<cols*3;i++){
+        for(unsigned i=0;i<capacity;i++){
             int x=32+(cols==3?12:0)+(int)(i%cols)*pitch,y=y0+(int)(i/cols)*262;
+            if(style==PN_SHELF_SPINES){
+                unsigned n=capacity/3;int touches=0;
+                for(int px=16;px<668;px++)if(pn_shelf_hit_ex(p,px,395+(int)(i/n)*264,&o)==(int)i)touches++;
+                assert(touches>=32);continue;
+            }
             assert(pn_shelf_hit_ex(p,x+24,y+100,&o)==(int)i);
             assert(pn_shelf_hit_ex(p,x+w-24,y+24,&o)==(int)i);
             assert(pn_shelf_hit_ex(p,x+w-94,y+94,&o)==(int)i);
             assert(pn_shelf_hit_ex(p,x+w-94,y+98,&o)==(int)i);
         }
         /* 焦点不改变封面像素，避免默认黑框。/ Focus leaves cover pixels untouched, avoiding a default black frame. */
-        for(int y=y0;y<y0+h-12;y++)for(int x=40;x<32+w-10;x++)assert(pn_frame_get(&frame,x,y)==((before[y*342+x/2]>>(x%2?4:0))&15));
+        for(int y=y0;y<(style==PN_SHELF_SPINES?477:y0+h-12);y++)for(int x=40;x<32+w-10;x++)assert(pn_frame_get(&frame,x,y)==((before[y*342+x/2]>>(x%2?4:0))&15));
         assert(pn_shelf_hit_ex(p,600,190,&o)==PN_SHELF_LAYOUT && pn_shelf_hit_ex(p,560,110,&o)==PN_SHELF_SEARCH);
         {pn_shelf_options_t no_search=o;no_search.search=false;assert(pn_shelf_hit_ex(p,560,110,&no_search)==-1);}
         assert(pn_shelf_hit_ex(p,50,190,&o)==PN_SHELF_TAB_ALL && pn_shelf_hit_ex(p,200,190,&o)==PN_SHELF_TAB_RECENT && pn_shelf_hit_ex(p,300,190,&o)==PN_SHELF_TAB_FAVORITES);
         assert(pn_shelf_hit_ex(p,600,1080,&o)==-1 && pn_shelf_hit_ex(p,100,1080,&o)==-1 && pn_shelf_hit_ex(p,460,1080,&o)==PN_SHELF_NEXT);
         assert(pn_shelf_hit_ex(p,170,100,&o)==PN_SHELF_INDEX);
+        assert(pn_shelf_hit_ex(p,72,100,&o)==PN_SHELF_TOOLS);
+        pn_shelf_options_t collapsed=o;collapsed.tools_hidden=true;
+        assert(pn_shelf_hit_ex(p,72,100,&collapsed)==PN_SHELF_TOOLS);
+        assert(pn_shelf_hit_ex(p,170,100,&collapsed)==-1 && pn_shelf_hit_ex(p,580,100,&collapsed)==-1);
+        assert(pn_shelf_render_ex(p,&font,&frame,0,false,true,covers,&collapsed)==PN_OK);
+        // 收展后的排序和总数逐像素相同，中间的目录失去点击和图像。/ Preserve both status labels pixel-for-pixel while removing the folder pixels and hit target.
+        assert(pn_shelf_hit_ex(p,355,242,&o)==PN_SHELF_FOLDER && pn_shelf_hit_ex(p,355,242,&collapsed)==-1);
+        int left_ink=0,right_ink=0;
+        for(int y=226;y<260;y++)for(int x=24;x<654;x++){
+            uint8_t gray=pn_frame_get(&frame,x,y);
+            if(x<252 || x>=504){
+                assert(gray==((before[y*342+x/2]>>((x&1)*4))&15));
+                if(gray<12){if(x<252)left_ink++;else right_ink++;}
+            }else assert(gray==15);
+        }
+        assert(left_ink && right_ink);
+        assert(pn_shelf_render_focus(p,&font,&frame,0,1,covers,&collapsed)==PN_OK);
+        memcpy(before,bytes,684*1216/2);
+        assert(pn_shelf_render_ex(p,&font,&frame,1,false,true,covers,&collapsed)==PN_OK && !memcmp(before,bytes,684*1216/2));
     }
+    // 检查按层优先最近、同名异路径、随机稳定、每本触区和封面槽顺序。/ Verify per-tier recency, path identity, stable random picks, touch widths and cover-slot ordering.
+    pn_shelf_options_t dense={.columns=4,.style=PN_SHELF_SPINES};
+    pn_recent_snapshot_t *history=calloc(1,sizeof *history);assert(history);
+    p->per_page=24;
+    history->count=4;
+    const int recent_indices[]={21,3,7,13};
+    for(unsigned j=0;j<4;j++){
+        strcpy(history->items[j].path,p->items[recent_indices[j]].path);
+        history->items[j].format=PN_BOOK_EPUB;
+    }
+    strcpy(history->items[3].path,"/other/15.epub");
+    for(unsigned pass=0;pass<3;pass++){
+        pn_shelf_prepare_spines(p,pass?history:NULL,1234+pass);
+        assert(p->face_count==3);
+        if(pass)assert(p->face_indices[0]==3 && p->face_indices[2]==21);
+        for(int row=0;row<3;row++){
+            assert(p->face_indices[row]/8==row);
+            covers->state[row]=PN_COVER_READY;
+            memset(covers->pixels[row],0x22*(row+1),PN_COVER_BYTES);
+        }
+        assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&dense)==PN_OK);
+        int previous_center=0;
+        for(int i=0;i<24;i++){
+            int left=-1,width=0,row=i/8,y=395+row*264;
+            for(int x=0;x<684;x++)if(pn_shelf_hit_ex(p,x,y,&dense)==i){if(left<0)left=x;width++;}
+            bool open=i==p->face_indices[row];
+            assert(width>=42 && (width>100)==open);
+            if(open)assert(pn_frame_get(&frame,left+width/2,y)==2*(row+1));
+            // 中间直立书之间的连续白列须保持窄缝，包含封面两侧。/ Check the visible gap between upright books, including gaps beside a cover.
+            int center=left+width/2;
+            if(i%8>=2 && i%8<=6){
+                bool beside_cover=open || i-1==p->face_indices[row];
+                int gap=0,widest=0;
+                for(int x=previous_center;x<=center;x++){
+                    bool white=true;
+                    for(int dy=-5;dy<=5 && white;dy++)white=pn_frame_get(&frame,x,y+dy)==15;
+                    gap=white?gap+1:0;
+                    if(gap>widest)widest=gap;
+                }
+                assert(widest<=(beside_cover?12:8) && (!beside_cover || widest>=9));
+            }
+            previous_center=center;
+        }
+        assert(pn_shelf_render_focus(p,&font,&frame,-1,23,covers,&dense)==PN_OK);
+        memcpy(before,bytes,684*1216/2);
+        assert(pn_shelf_render_ex(p,&font,&frame,23,false,true,covers,&dense)==PN_OK && !memcmp(before,bytes,684*1216/2));
+    }
+    // 缺图、待提取和失败都须在封面上部绘制同一幅插图。/ Missing, pending and failed thumbnails must show the same illustration above the caption.
+    const pn_cover_state_t unavailable[]={PN_COVER_NONE,PN_COVER_PENDING,PN_COVER_FAILED};
+    for(size_t k=0;k<3;k++){
+        covers->state[0]=unavailable[k];
+        assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&dense)==PN_OK);
+        if(k)assert(!memcmp(before,bytes,684*1216/2));
+        else{
+            memcpy(before,bytes,684*1216/2);
+            int left=0;while(left<684 && pn_shelf_hit_ex(p,left,368,&dense)!=p->face_indices[0])left++;
+            assert(left+100<684);unsigned shades=0;
+            for(int y=349;y<407;y++)for(int x=left+20;x<left+98;x++)shades|=1u<<pn_frame_get(&frame,x,y);
+            assert(__builtin_popcount(shades)>=5);
+        }
+    }
+    // 每排最多一册在外缘向内倾斜；中间六册与正面封面上下对齐。/ Only one outer book leans inward per tier; the six interior books and the display cover stay upright.
+    for(unsigned row=0;row<3;row++){
+        unsigned inclined=0;
+        for(unsigned col=0;col<8;col++){
+            int centers[2],index=(int)(8*row+col);
+            for(int pass=0;pass<2;pass++){
+                int y=(pass?478:331)+(int)row*250,first=-1,last=-1;
+                for(int x=0;x<684;x++)if(pn_shelf_hit_ex(p,x,y,&dense)==index){if(first<0)first=x;last=x;}
+                assert(last-first>=42);centers[pass]=(first+last)/2;
+            }
+            int shift=centers[0]-centers[1];
+            // 相邻斜书会分走窄缝的一侧热区，直书热区中心可移动三像素。/ A leaning neighbor can shift the center of the upright book's touch halo by three pixels.
+            if(abs(shift)>3){
+                assert(index!=p->face_indices[row] && ((col==0 && shift>=5) || (col==7 && shift<=-5)));
+                inclined++;
+            }
+        }
+        assert(inclined==1);
+    }
+    strcpy(p->items[1].name,"这是一部长书名需要在装帧边界内省略的作品.epub");
+    assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&dense)==PN_OK);memcpy(before,bytes,684*1216/2);
+    strcpy(p->items[1].name,"02-这是一部长书名需要在装帧边界内省略的作品.epub");
+    assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&dense)==PN_OK && !memcmp(before,bytes,684*1216/2));
+    strcpy(p->items[1].name,"Book 1.epub");
+    // 单层的空书位使用纸白，搁板远端的投影衰减；移动焦点后底图逐像素还原。/ Sparse slots stay paper-white, outer shadows fade and focus restores the exact plate.
+    for(unsigned count=6;count<=8;count+=2){
+        p->count=count;p->more=false;
+        pn_shelf_prepare_spines(p,history,417);
+        assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&dense)==PN_OK);
+        if(count==6)for(int y=340;y<470;y+=9)assert(pn_frame_get(&frame,621,y)==15);
+        for(int x=1;x<684;x+=681)for(int y=514;y<535;y++)assert(pn_frame_get(&frame,x,y)==15);
+        assert(pn_frame_get(&frame,342,529)>=14);
+        memcpy(before,bytes,684*1216/2);
+        assert(pn_shelf_render_focus(p,&font,&frame,-1,4,covers,&dense)==PN_OK);
+        assert(pn_shelf_render_focus(p,&font,&frame,4,-1,covers,&dense)==PN_OK && !memcmp(before,bytes,684*1216/2));
+    }
+    p->more=true;
+    free(history);memset(covers,0,sizeof *covers);p->count=12;p->per_page=0;p->face_count=0;p->total=18;
     /* 娱乐不把旧书籍槽当游戏，纯像素绘制复用原帧；连续进入不增长。/ Entertainment never treats old book slots as games; pixel drawing reuses the frame without repeated growth. */
     {
         pn_shelf_options_t o={.entertainment_tab=true,.favorites_tab=true,.entertainment=1,.layout_toggle=true};
@@ -79,6 +203,28 @@ int main(void){
     pn_shelf_options_t list={.list_mode=true,.search=true};assert(pn_shelf_capacity(&list)==5);
     for(int i=0;i<5;i++){assert(pn_shelf_hit_ex(p,150,300+i*150,&list)==i);assert(pn_shelf_hit_ex(p,600,300+i*150,&list)==i);}
     assert(pn_shelf_hit_ex(p,100,1030,&list)==-1);
+    // 未读、半程、末页和未知进度分别绘制空轨、半轨、满轨和空轨。/ Unread, halfway, finished and unknown progress have empty, half, full and empty rails.
+    p->items[1].has_progress=true;p->items[1].progress=5000;
+    p->items[2].has_progress=true;p->items[2].progress=10000;
+    p->items[3].has_progress=true;p->items[3].progress=UINT16_MAX;
+    assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&list)==PN_OK);
+    for(int row=0;row<4;row++){
+        int cover_end=268+row*150+5+112;
+        int y=cover_end-4;
+        assert(pn_frame_get(&frame,628,cover_end-1)!=PN_UI_PAPER);
+        assert(pn_frame_get(&frame,628,cover_end)==PN_UI_PAPER);
+        assert(pn_frame_get(&frame,156,y)==(row==1 || row==2?PN_UI_INK:PN_UI_SELECT));
+        assert(pn_frame_get(&frame,628,y)==(row==2?PN_UI_INK:PN_UI_SELECT));
+    }
+    // 长书名应与单行省略的参考图相同，包括原本可容纳第二行的留白。/ Match the ellipsized reference, including the blank space below the first line.
+    strcpy(covers->display[0].title,"沿着溪岸穿过旧书铺一直走到群山尽头的那条小路");
+    assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&list)==PN_OK);
+    memcpy(before,bytes,684*1216/2);
+    pn_frame_rect(&frame,132,268,520,64,PN_UI_PAPER);
+    assert(pn_font_size(&font,28)==PN_OK);
+    int title_width=0;assert(pn_w_text_width(&font,covers->display[0].title,&title_width)==PN_OK && title_width>520);
+    assert(pn_w_text_ex(&font,&frame,covers->display[0].title,132,296,520,PN_ALIGN_LEFT,PN_UI_INK,true)==PN_OK);
+    assert(!memcmp(before,bytes,684*1216/2) && pn_font_size(&font,24)==PN_OK);
     /* 元数据改变展示，而原文件名保留。/ Metadata changes presentation while raw filenames remain untouched. */
     strcpy(covers->display[0].title,"真正的作品名");strcpy(covers->display[0].author,"测试作者");
     assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&list)==PN_OK);

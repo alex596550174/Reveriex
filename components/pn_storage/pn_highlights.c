@@ -125,12 +125,20 @@ static bool record_name(const char *name,uint64_t *id){
     if(!value)return false;
     *id=value;return true;
 }
-static bool matches_candidate(const pn_highlight_t *existing,const pn_highlight_t *cand){
-    if(!cand || existing->is_epub!=cand->is_epub)return false;
+static bool epub_start_within_end(uint64_t start,uint32_t start_run,uint64_t end,uint32_t end_run){
+    uint32_t first=pn_highlight_epub_element(start),last=pn_highlight_epub_element(end);
+    if(first!=last)return first<last;
+    if(start_run!=end_run)return start_run<end_run;
+    return pn_highlight_epub_offset(start)<=pn_highlight_epub_offset(end);
+}
+bool pn_highlight_matches(const pn_highlight_t *existing,const pn_highlight_t *cand){
+    if(!existing || !cand || existing->is_epub!=cand->is_epub || memcmp(&existing->book,&cand->book,sizeof cand->book))return false;
     if(existing->is_epub && strcmp(existing->path,cand->path)!=0)return false;
     // 区间重叠或同句哈希一致即视作同一句摘录（便于再次长按取消）。
     // Overlapping span or identical sentence hash counts as the same highlight so repeating toggles it off.
     if(cand->text_hash && existing->text_hash==cand->text_hash)return true;
+    if(cand->is_epub)return epub_start_within_end(existing->start,existing->start_run,cand->end,cand->end_run) &&
+                            epub_start_within_end(cand->start,cand->start_run,existing->end,existing->end_run);
     uint64_t a0=existing->start,a1=existing->end>a0?existing->end:a0+1;
     uint64_t b0=cand->start,b1=cand->end>b0?cand->end:b0+1;
     return a0<b1 && b0<a1;
@@ -156,7 +164,7 @@ static pn_status_t scan(pn_highlights_t *hl,uint64_t after,pn_highlight_t *items
         if(s!=PN_OK){s=PN_OK;continue;} // 单条损坏不阻塞整书高亮加载 / Corrupt entry does not block other highlights
         if(item.deleted)continue;
         if(++summary->active>PN_HIGHLIGHTS_MAX){summary->active=PN_HIGHLIGHTS_MAX;continue;}
-        if(match && !summary->has_dup && matches_candidate(&item,match)){summary->dup=item;summary->has_dup=true;}
+        if(match && !summary->has_dup && pn_highlight_matches(&item,match)){summary->dup=item;summary->has_dup=true;}
         if(id<=after)continue;
         summary->matching++;
         if(!items || !capacity)continue;

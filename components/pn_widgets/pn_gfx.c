@@ -93,6 +93,14 @@ void pn_w_round_stroke(pn_frame_t *frame,int x,int y,int width,int height,int ra
         // 深处覆盖率确定为0，不计算透明描边内部；可见边缘的运算保持不变。
         // Skip the certainly transparent deep interior; preserve all arithmetic along visible edges.
         int first=right,last=right;
+        if(spans && py>=y+inset && py<y+height-inset && thickness==(float)(int)thickness){
+            // 键帽等整数宽直边可整条写入打包像素，圆角仍按覆盖率混合。/ Paint solid straight keycap edges in packed spans, keeping the corner coverage unchanged.
+            int last_y=clipped(y+height-inset,py+1,bottom);
+            int stroke=(int)thickness;if(stroke>width)stroke=width;
+            pn_frame_rect(frame,x,py,stroke,last_y-py,shade);
+            pn_frame_rect(frame,x+width-stroke,py,stroke,last_y-py,shade);
+            py=last_y-1;continue;
+        }
         if(spans && py>=y+inset && py<y+height-inset){
             // 中间行离上下边都超过线宽，只有贴左右边线宽+2内可能有覆盖率，更内侧覆盖率为0。/ Middle rows are farther than the thickness from top/bottom edges, so only pixels within thickness+2 of the side edges can have coverage; further inside is zero.
             int band=(int)thickness+2;
@@ -107,7 +115,8 @@ void pn_w_round_stroke(pn_frame_t *frame,int x,int y,int width,int height,int ra
             if(mid_last>mid_first && qy>=qxl && qy>=qxr){
                 float d=round_distance((float)mid_first+0.5f,(float)py+0.5f,(float)x,(float)y,(float)width,(float)height,r)+half;
                 float cov=clamp01(0.5f-(absf(d)-half));
-                if(cov>0.004f)for(int px=mid_first;px<mid_last;px++)put(frame,px,py,shade,cov);
+                if(cov>=0.996f)pn_frame_rect(frame,mid_first,py,mid_last-mid_first,1,shade);
+                else if(cov>0.004f)for(int px=mid_first;px<mid_last;px++)put(frame,px,py,shade,cov);
                 first=mid_first;last=mid_last;}
         }
         for(int section=0;section<2;section++)for(int px=section?last:left;px<(section?right:first);px++){

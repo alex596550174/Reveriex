@@ -240,9 +240,28 @@ bool pn_device_async_off(pn_device_async_t *p){
     return true;
 }
 #ifdef ESP_PLATFORM
-static pn_status_t peripherals_suspend(void *ctx){pn_device_async_t *p=ctx;if(!pn_device_power_sleep_pins())return PN_IO;return pn_device_sleep_peripherals_suspend(p->hardware->touch_ready?p->hardware->touch:NULL);}
+static int lock_touch_sample(void *ctx,int *x,int *y,bool *ending){
+    cst836u_touch_t raw={0};
+    if(cst836u_read(ctx,&raw)!=ESP_OK || pn_device_touch_normalize(&raw,ending)!=PN_OK)return -1;
+    *x=raw.x;*y=raw.y;return (int)raw.count;
+}
+static pn_status_t peripherals_suspend(void *ctx){pn_device_async_t *p=ctx;if(!pn_device_power_sleep_pins())return PN_IO;return pn_device_sleep_peripherals_suspend(p->hardware->touch_ready && !p->gestures.double_tap_wake && !p->gestures.middle_hold_wake?p->hardware->touch:NULL);}
 static pn_status_t peripherals_resume(void *ctx){(void)ctx;return pn_device_sleep_peripherals_resume();}
 #endif
+bool pn_device_async_lock_touch(pn_device_async_t *p,pn_device_sleep_touch_t *touch){
+#ifdef ESP_PLATFORM
+    if(p && touch && atomic_load(&p->paused) && atomic_load(&p->pause_ack)==atomic_load(&p->pause_request) &&
+       (p->gestures.double_tap_wake || p->gestures.middle_hold_wake) && p->hardware->touch_ready && p->hardware->touch){
+        *touch=(pn_device_sleep_touch_t){.ctx=p->hardware->touch,.sample=lock_touch_sample,
+            .double_tap=p->gestures.double_tap_wake,.middle_hold=p->gestures.middle_hold_wake,
+            .irq=pn_device_touch_lock_irq,.low=pn_device_touch_lock_low};
+        return true;
+    }
+#else
+    (void)p;(void)touch;
+#endif
+    return false;
+}
 pn_status_t pn_device_async_peripherals(pn_device_async_t *p,bool suspended){
     if(!p || !atomic_load(&p->paused) || atomic_load(&p->pause_ack)!=atomic_load(&p->pause_request))return PN_BUSY;
 #ifdef ESP_PLATFORM

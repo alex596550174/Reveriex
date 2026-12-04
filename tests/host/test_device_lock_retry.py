@@ -48,10 +48,11 @@ static void pn_device_power_busy(int owner,bool busy){if(owner==PN_POWER_PRODUCT
 static bool pn_device_async_off(int *p){(void)p;offs++;return !off_failure;}
 static bool pn_device_async_pause(int *p,bool value){(void)p;pauses++;if(value && pause_failure)return false;paused=value;return true;}
 static int pn_device_async_take(int *p,pn_device_input_event_t *event){(void)p;if(!queued)return PN_EMPTY;queued=false;*event=(pn_device_input_event_t){PN_DASYNC_POWER,queued_at};return PN_OK;}
+static bool pn_device_async_lock_touch(int *p,pn_device_sleep_touch_t *touch){(void)p;(void)touch;return false;}
 static int pn_device_async_peripherals(int *p,bool value){(void)p;assert(paused);if(value){suspends++;return suspend_failure?PN_IO:PN_OK;}restores++;return restore_failure?PN_IO:PN_OK;}
 bool pn_device_sleep_handoff_begin(void){return !rails_unquiet;}
 void pn_device_sleep_handoff_end(void){}
-bool pn_device_sleep_until_key(void){assert(!product_held && !session_held && paused);sleeps++;clock_ms+=600;return sleep_key;}
+bool pn_device_sleep_until_key(const pn_device_sleep_touch_t *touch){(void)touch;assert(!product_held && !session_held && paused);sleeps++;clock_ms+=600;return sleep_key;}
 pn_device_sleep_stats_t pn_device_sleep_stats(void){return (pn_device_sleep_stats_t){.elapsed_us=600000,.sleep_call_us=sleep_key?500000:0,.attempts=1,.successes=sleep_key?1:0,.error=sleep_key?0:123};}
 static void resume_reader(void){assert(product_held);resumes++;resumed_continuity=lock_media_unchanged();locked=false;reader_suspended=false;}
 static void pn_cancel_enter(pn_cancel_scope_t *s,void *a,void *b){(void)s;(void)a;(void)b;shields++;}

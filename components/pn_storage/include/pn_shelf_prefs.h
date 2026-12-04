@@ -6,13 +6,16 @@
 #pragma once
 #include "pn_journal.h"
 /// 静态灰阶书架样式。/ Static grayscale shelf styles.
-typedef enum {PN_SHELF_DEFAULT=0,PN_SHELF_MINIMAL,PN_SHELF_WOOD,PN_SHELF_PAPER,PN_SHELF_STYLE_COUNT} pn_shelf_style_t;
+typedef enum {PN_SHELF_DEFAULT=0,PN_SHELF_MINIMAL,PN_SHELF_WOOD,PN_SHELF_SPINES,PN_SHELF_STYLE_COUNT} pn_shelf_style_t;
 /// 书库排列方式。/ Library sort order.
 typedef enum {PN_SHELF_SORT_NAME=0,PN_SHELF_SORT_ADDED,PN_SHELF_SORT_RECENT,PN_SHELF_SORT_COUNT} pn_shelf_sort_t;
 typedef struct {
     uint8_t columns; ///< 每行3或4本 / Three or four books per row
     uint8_t style; ///< pn_shelf_style_t样式 / A pn_shelf_style_t style
+    uint8_t tools_hidden; ///< 书库标题开关，1 收起工具栏与目录入口 / Library title switch: one hides tools and folder picker
 } pn_shelf_prefs_t;
+/// 切换并持久化当前书库工具状态，同时保留已存密度与样式。/ Toggle persisted toolbar visibility, preserving stored density and style.
+pn_status_t pn_shelf_toggle_tools(pn_media_t *,const char *root,pn_shelf_prefs_t *);
 /// 默认3列与默认风格。/ Default three columns and default style.
 pn_shelf_prefs_t pn_shelf_prefs_default(void);
 /// 绑定root下shelf.a/b，不建目录。/ Bind shelf.a/b under root without making directories.

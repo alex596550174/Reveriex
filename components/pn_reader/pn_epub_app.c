@@ -488,7 +488,7 @@ static pn_status_t paint_text_node(app_t *a,pn_frame_t *viewport,const pn_epub_p
     bool italic=n->style.heading?a->style.chapter_italic:quote && (a->style.quote_flags&PN_STYLE_QUOTE_ITALIC);
     bool boost=status==PN_OK && (n->style.heading?a->style.chapter_bold:quote && (a->style.quote_flags&PN_STYLE_QUOTE_BOLD));
     if(boost){
-        int w=a->style.weight<0?1:(a->style.weight<3?a->style.weight+1:3);
+        int w=pn_style_bold_weight(a->style.weight);
         status=pn_font_weight(body(a),w);
     }
     int bl=node_draw_baseline(a,n);
@@ -2363,7 +2363,7 @@ static bool epub_hl_is_end(uint32_t cp){
 static bool epub_hl_is_close_quote(uint32_t cp){
     return cp==0x201du || cp==0x2019u || cp==0x300du || cp==0x300fu || cp==0xff09u || cp=='"' || cp=='\'' || cp==')';
 }
-static pn_status_t epub_sentence_at(app_t *a,int x,int y,pn_highlight_t *cand){
+static pn_status_t epub_glyph_at(app_t *a,int x,int y,size_t *index){
     if(a->lost || a->suspended || !a->has_visible || a->style_preview || a->font_preview)return PN_EMPTY;
     if(!a->page.valid || !a->page.count){
         pn_epub_measure_t measure={a,glyph,image_size,heading_match};
@@ -2387,14 +2387,32 @@ static pn_status_t epub_sentence_at(app_t *a,int x,int y,pn_highlight_t *cand){
         if(dy<=a->layout.line_height && dx<=px*2 && d<best_dist){best_dist=d;best=i;}
     }
     if(best==SIZE_MAX)return PN_EMPTY;
-    uint32_t elem=nodes[best].position.element;
+    *index=best;return PN_OK;
+}
+static pn_status_t epub_range(app_t *a,int x,int y,int ex,int ey,bool dragged,pn_highlight_t *cand,pn_frame_t *mark){
+    size_t best,last;pn_status_t status=epub_glyph_at(a,x,y,&best);if(status!=PN_OK)return status;
+    const pn_epub_page_node_t *nodes=a->page.nodes;size_t total=a->page.count;
     size_t s=best,e=best+1;
-    while(s>0 && nodes[s-1].image_index==UINT_MAX && nodes[s-1].position.element==elem && !epub_hl_is_end(nodes[s-1].codepoint))s--;
-    while(s<e && (nodes[s].codepoint==' ' || nodes[s].codepoint==0x3000 || nodes[s].codepoint==10 || nodes[s].codepoint==9))s++;
-    while(e<total && nodes[e].image_index==UINT_MAX && nodes[e].position.element==elem && !epub_hl_is_end(nodes[e-1].codepoint))e++;
-    while(e<total && nodes[e].image_index==UINT_MAX && nodes[e].position.element==elem && epub_hl_is_close_quote(nodes[e].codepoint))e++;
-    while(e>s && (nodes[e-1].codepoint==10 || nodes[e-1].codepoint==9 || nodes[e-1].codepoint==' '))e--;
+    if(dragged){
+        status=epub_glyph_at(a,ex,ey,&last);if(status!=PN_OK)return status;
+        s=best<last?best:last;e=(best>last?best:last)+1;
+    }else{
+        uint32_t elem=nodes[best].position.element;
+        while(s>0 && nodes[s-1].image_index==UINT_MAX && nodes[s-1].position.element==elem && !epub_hl_is_end(nodes[s-1].codepoint))s--;
+        while(s<e && (nodes[s].codepoint==' ' || nodes[s].codepoint==0x3000 || nodes[s].codepoint==10 || nodes[s].codepoint==9))s++;
+        while(e<total && nodes[e].image_index==UINT_MAX && nodes[e].position.element==elem && !epub_hl_is_end(nodes[e-1].codepoint))e++;
+        while(e<total && nodes[e].image_index==UINT_MAX && nodes[e].position.element==elem && epub_hl_is_close_quote(nodes[e].codepoint))e++;
+        while(e>s && (nodes[e-1].codepoint==10 || nodes[e-1].codepoint==9 || nodes[e-1].codepoint==' '))e--;
+    }
     if(s>=e)return PN_EMPTY;
+    if(mark){
+        int left=pn_style_margin_left(&a->style),top=pn_style_body_top(&a->style);
+        for(size_t i=s;i<e;i++){
+            if(nodes[i].image_index!=UINT_MAX)continue;
+            int w=(nodes[i].metrics.advance_64+63)/64;
+            if(w>0)pn_frame_rect(mark,left+nodes[i].x_64/64,top+nodes[i].baseline+2,w,2,2);
+        }
+    }
     memset(cand,0,sizeof *cand);
     cand->book=a->book;cand->is_epub=true;
     cand->start=pn_highlight_epub_key(nodes[s].position.element,nodes[s].position.offset);
@@ -2404,27 +2422,32 @@ static pn_status_t epub_sentence_at(app_t *a,int x,int y,pn_highlight_t *cand){
     {size_t plen=strnlen(a->visible.location.path,sizeof cand->path-1);memcpy(cand->path,a->visible.location.path,plen);cand->path[plen]=0;}
     size_t len=0;
     for(size_t i=s;i<e && len+5<sizeof cand->text;i++){
-        uint32_t cp=nodes[i].codepoint;if(!cp || cp==10 || cp==9)continue;
+        uint32_t cp=nodes[i].codepoint;if(nodes[i].image_index!=UINT_MAX || !cp || cp==10 || cp==9)continue;
         char u[4];size_t un=encode_utf8_cp(cp,u);
         if(len+un>=sizeof cand->text)break;
         memcpy(cand->text+len,u,un);len+=un;
     }
     if(len>=sizeof cand->text)len=sizeof cand->text-1;
     cand->text[len]=0;
-    cand->text_hash=pn_highlight_text_hash(cand->text);
+    cand->text_hash=dragged?0:pn_highlight_text_hash(cand->text);
     return len?PN_OK:PN_EMPTY;
+}
+static pn_status_t epub_sentence_at(app_t *a,int x,int y,pn_highlight_t *cand){return epub_range(a,x,y,x,y,false,cand,NULL);}
+pn_status_t pn_epub_app_select_text(pn_epub_app_t *app,int x,int y,int ex,int ey,pn_highlight_t *out,pn_frame_t *overlay){
+    return app && app->impl && out?epub_range(app->impl,x,y,ex,ey,true,out,overlay):PN_INVALID;
 }
 pn_status_t pn_epub_app_highlight_at(pn_epub_app_t *app,int x,int y,bool *highlighted){
     if(highlighted)*highlighted=false;
     if(!app || !app->impl || !highlighted)return PN_INVALID;
     app_t *a=app->impl;pn_highlight_t cand;
     pn_status_t s=epub_sentence_at(a,x,y,&cand);if(s!=PN_OK)return s;
-    for(size_t i=0;i<a->highlight_count;i++){
-        if(a->highlights[i].is_epub && !strcmp(a->highlights[i].path,cand.path) && ((cand.text_hash && a->highlights[i].text_hash==cand.text_hash) || (a->highlights[i].start<=cand.end && cand.start<=a->highlights[i].end))){
-            *highlighted=true;break;
-        }
-    }
-    return PN_OK;
+    *highlighted=pn_epub_app_selection_highlighted(app,&cand);return PN_OK;
+}
+bool pn_epub_app_selection_highlighted(pn_epub_app_t *app,const pn_highlight_t *range){
+    if(!app || !app->impl || !range)return false;
+    app_t *a=app->impl;
+    for(size_t i=0;i<a->highlight_count;i++)if(pn_highlight_matches(&a->highlights[i],range))return true;
+    return false;
 }
 pn_status_t pn_epub_app_highlight_toggle(pn_epub_app_t *app,int x,int y,uint64_t now,pn_reader_present_fn present,void *ctx,bool *added,char *excerpt,size_t excerpt_cap){
     if(added)*added=false;
@@ -2432,13 +2455,23 @@ pn_status_t pn_epub_app_highlight_toggle(pn_epub_app_t *app,int x,int y,uint64_t
     if(!app || !app->impl)return PN_INVALID;
     app_t *a=app->impl;if(!a->persistent)return PN_UNSUPPORTED;
     pn_highlight_t cand;pn_status_t s=epub_sentence_at(a,x,y,&cand);if(s!=PN_OK)return s;
+    return pn_epub_app_toggle_selection(app,&cand,now,present,ctx,added,excerpt,excerpt_cap);
+}
+pn_status_t pn_epub_app_toggle_selection(pn_epub_app_t *app,const pn_highlight_t *selection,uint64_t now,pn_reader_present_fn present,void *ctx,bool *added,char *excerpt,size_t excerpt_cap){
+    if(added)*added=false;
+    if(excerpt && excerpt_cap)excerpt[0]=0;
+    if(!app || !app->impl)return PN_INVALID;
+    if(!selection)return PN_INVALID;
+    app_t *a=app->impl;if(!a->persistent)return PN_UNSUPPORTED;
+    if(memcmp(&selection->book,&a->book,sizeof a->book))return PN_STALE_JOB;
+    pn_status_t s;
     pn_highlights_t hl;s=pn_highlights_init(&hl,&a->state,&a->state_lease,a->state_directory,&a->book);if(s!=PN_OK)return s;
     bool did_add=false;uint64_t hid=0;
-    s=pn_highlights_toggle(&hl,&cand,&did_add,&hid);if(s!=PN_OK)return s;
+    s=pn_highlights_toggle(&hl,selection,&did_add,&hid);if(s!=PN_OK)return s;
     epub_highlights_reload(a);
     pn_page_bitmap_invalidate(&a->bitmap);a->first_paint.ready=false;a->force_full=true;
     if(added)*added=did_add;
-    if(excerpt && excerpt_cap)snprintf(excerpt,excerpt_cap,"%s",cand.text);
+    if(excerpt && excerpt_cap)snprintf(excerpt,excerpt_cap,"%s",selection->text);
     if(present)s=pn_epub_app_step(app,PN_APP_OPEN,now,present,ctx);
     return s;
 }

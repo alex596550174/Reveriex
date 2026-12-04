@@ -27,7 +27,12 @@ int main(void){
     strcpy(c.ssid,"家里的WiFi");strcpy(c.password,"secret-pass");assert(pn_network_save(&io,&c)==PN_OK);
     assert(pn_network_load(&io,&out)==PN_OK && !strcmp(out.ssid,c.ssid) && !strcmp(out.password,c.password));
     pn_network_credentials_t open={.ssid="开放网络"};assert(pn_network_save(&io,&open)==PN_OK && pn_network_load(&io,&out)==PN_OK && !strcmp(out.ssid,"开放网络") && !out.password[0]);
-    pn_network_credentials_t forget={0};assert(pn_network_save(&io,&forget)==PN_OK && pn_network_load(&io,&out)==PN_OK && !out.ssid[0] && !out.password[0]);
+    pn_network_names_t names;assert(pn_network_names(&io,&names)==PN_OK && names.count==2 && names.active==1);
+    assert(pn_network_select(&io,c.ssid)==PN_OK && pn_network_load(&io,&out)==PN_OK && !strcmp(out.password,c.password));
+    assert(pn_network_select(&io,open.ssid)==PN_OK);
+    pn_network_credentials_t forget={0};
+    assert(pn_network_save(&io,&forget)==PN_OK && pn_network_load(&io,&out)==PN_OK && !strcmp(out.ssid,c.ssid));
+    assert(pn_network_save(&io,&forget)==PN_OK && pn_network_load(&io,&out)==PN_OK && !out.ssid[0] && !out.password[0]);
     pn_network_credentials_t bad={.ssid="x",.password="short"};assert(pn_network_save(&io,&bad)==PN_INVALID);
     /* 文件内容不含明文以外的数据，口令确实写在内部记录（明文，文档已说明）。/ The password is stored in plaintext inside the internal record, as documented. */
     assert(pn_network_save(&io,&c)==PN_OK);
@@ -38,8 +43,12 @@ int main(void){
     FILE *fa=fopen(a,"rb"),*fb=fopen(b,"rb");assert(fa && fb);fclose(fa);fclose(fb);
     pn_record_t record;assert(pn_journal_load(&io,&record)==PN_OK);
     pn_network_credentials_t v2={.ssid="v"};assert(pn_network_save(&io,&v2)==PN_OK);
-    uint8_t payload[16]={'P','N','W','C',2,0,1,0,'v'};assert(pn_journal_save(&io,payload,9)==PN_OK && pn_network_load(&io,&out)==PN_UNSUPPORTED);
+    uint8_t payload[16]={'P','N','W','C',3,0,1,0,'v'};assert(pn_journal_save(&io,payload,9)==PN_OK && pn_network_load(&io,&out)==PN_UNSUPPORTED);
     uint8_t mismatch[16]={'P','N','W','C',1,0,5,0,'v'};assert(pn_journal_save(&io,mismatch,9)==PN_OK && pn_network_load(&io,&out)==PN_CORRUPT);
+    uint8_t legacy[]={'P','N','W','C',1,0,3,0,'o','l','d'};
+    assert(pn_journal_save(&io,legacy,sizeof legacy)==PN_OK && pn_network_load(&io,&out)==PN_OK && !strcmp(out.ssid,"old"));
+    assert(pn_network_save(&io,&open)==PN_OK && pn_network_names(&io,&names)==PN_OK && names.count==2);
+    assert(pn_network_select(&io,"old")==PN_OK && pn_network_load(&io,&out)==PN_OK && !strcmp(out.ssid,"old"));
     patch(a,0,'X');patch(b,0,'X');assert(pn_network_load(&io,&out)!=PN_OK);
     assert(pn_media_release(&media,&lease)==PN_OK);puts("network store ok");return 0;
 }

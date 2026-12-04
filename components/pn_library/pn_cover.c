@@ -162,6 +162,9 @@ static pn_status_t external_cover(pn_pool_t *pool,pn_media_t *media,const pn_med
     }
     return PN_EMPTY;
 }
+static bool can_try_other_cover(pn_status_t s){
+    return s==PN_EMPTY || s==PN_CORRUPT || s==PN_UNSUPPORTED || s==PN_LIMIT || s==PN_NO_MEMORY || s==PN_IO;
+}
 static pn_status_t cover_render_display(pn_pool_t *pool,pn_media_t *media,const pn_media_lease_t *lease,const pn_catalog_item_t *item,
     const uint8_t salt[16],size_t budget,pn_frame_t *thumb,pn_book_display_t *display){
     if(!pool || !media || !lease || !item || !salt || !budget || !thumb || !thumb->pixels || thumb->width<=0 || thumb->height<=0 || thumb->width>684 || thumb->height>1216)return PN_INVALID;
@@ -172,10 +175,18 @@ static pn_status_t cover_render_display(pn_pool_t *pool,pn_media_t *media,const 
     pn_pool_t sub;cover_allocator_t allocator;if(cover_pool_init(&sub,pool,budget,&allocator)!=PN_OK)return PN_INVALID;
     size_t bytes=((size_t)thumb->width+1)/2*(size_t)thumb->height;uint8_t *pixels=pn_alloc_tagged(&sub,PN_MEM_UI,bytes);if(!pixels)return PN_NO_MEMORY;
     pn_frame_t out;(void)pn_frame_bind(&out,pixels,bytes,thumb->width,thumb->height);
-    status=external_cover(&sub,media,lease,item->path,&out);
-    if(item->format==PN_BOOK_EPUB){
-        if(status==PN_EMPTY)status=epub_cover(&sub,media,lease,item->path,salt,&out,display);
-        else if(display)(void)epub_cover(&sub,media,lease,item->path,salt,NULL,display);
+    if(item->prefer_embedded && item->format==PN_BOOK_EPUB){
+        status=epub_cover(&sub,media,lease,item->path,salt,&out,display);
+        if(can_try_other_cover(status)){
+            pn_status_t external=external_cover(&sub,media,lease,item->path,&out);
+            if(external!=PN_EMPTY)status=external;
+        }
+    }else{
+        status=external_cover(&sub,media,lease,item->path,&out);
+        if(item->format==PN_BOOK_EPUB){
+            if(status==PN_EMPTY)status=epub_cover(&sub,media,lease,item->path,salt,&out,display);
+            else if(display)(void)epub_cover(&sub,media,lease,item->path,salt,NULL,display);
+        }
     }
     pn_status_t cancelled=pn_cancel_checkpoint();if(cancelled!=PN_OK)status=cancelled;
     if(status==PN_OK)for(int y=0;y<out.height;y++)for(int x=0;x<out.width;x++)pn_frame_pixel(thumb,x,y,pn_frame_get(&out,x,y));
@@ -186,9 +197,14 @@ pn_status_t pn_cover_render(pn_pool_t *pool,pn_media_t *media,const pn_media_lea
 }
 static bool coverable(const pn_catalog_item_t *item){return item && (item->format==PN_BOOK_TXT || item->format==PN_BOOK_EPUB);}
 /* 槽对应的书：0..5为本页条目，PN_COVER_SLOT_LAST为继续阅读的书。/ The book behind a slot: 0..5 are page entries, PN_COVER_SLOT_LAST is the continue-reading book. */
+static const pn_catalog_item_t *page_slot_item(const pn_catalog_page_t *page,size_t slot){
+    if(slot>=pn_shelf_page_cover_count(page))return NULL;
+    size_t index=page->per_page==PN_CATALOG_PAGE_MAX?page->face_indices[slot]:slot;
+    return index<page->count?&page->items[index]:NULL;
+}
 static const pn_catalog_item_t *slot_item(const pn_shelf_covers_t *covers,const pn_catalog_page_t *page,size_t slot){
     if(slot==PN_COVER_SLOT_LAST)return covers->has_last?&covers->last:NULL;
-    return page && slot<page->count?&page->items[slot]:NULL;
+    return page_slot_item(page,slot);
 }
 bool pn_shelf_covers_pending(const pn_shelf_covers_t *covers,const pn_catalog_page_t *page){
     if(!covers || !page || page->count>PN_CATALOG_PAGE_MAX)return false;
@@ -260,15 +276,31 @@ static pn_status_t cover_key(const pn_media_t *media,const pn_catalog_item_t *it
     for(size_t i=0;i<2*SUFFIXES;i++){char candidate[PN_CATALOG_PATH_MAX];if(cover_candidate(item->path,i,candidate) && name_may_exist(media,candidate) && file_info(candidate,&info)){key->side=(uint8_t)i;key->side_size=(uint64_t)info.st_size;key->side_mtime=(int64_t)info.st_mtime;break;}}
     return PN_OK;
 }
+/// 真机写租约负责使目录索引失效；主机还需发现外部进程新建的旁图。/ Device write leases invalidate the directory index; hosts must also detect sidecars added by other processes.
+static pn_status_t recheck_cover_key(const pn_media_t *media,const pn_catalog_item_t *item,cover_key_t *key){
+#if defined(ESP_PLATFORM) || defined(PN_TEST_IMMUTABLE_FILE)
+    return cover_key(media,item,key);
+#else
+    (void)media;
+    return cover_key(NULL,item,key);
+#endif
+}
 static void encode_key(uint8_t *p,const cover_key_t *k){put(p,k->size,8);put(p+8,(uint64_t)k->mtime,8);p[16]=k->side;put(p+17,k->side_size,8);put(p+25,(uint64_t)k->side_mtime,8);}
 static cover_key_t decode_key(const uint8_t *p){return (cover_key_t){.size=get(p,8),.mtime=(int64_t)get(p+8,8),.side=p[16],.side_size=get(p+17,8),.side_mtime=(int64_t)get(p+25,8)};}
+pn_status_t pn_cover_path_id(const pn_catalog_item_t *item,pn_book_id_t *id){
+    if(!item || !id)return PN_INVALID;
+    size_t n=strnlen(item->path,sizeof item->path);
+    if(n>=sizeof item->path)return PN_INVALID;
+    // 旧策略保留原哈希；书内优先时将终止符纳入哈希。/ Keep the legacy hash and include the terminator for the embedded-first variant.
+    return pn_identity_bytes((const uint8_t *)item->path,n+(item->prefer_embedded?1u:0u),id);
+}
 /// 只记完整已验证结果；IO/取消/预算失败仍须重试。/ Remember only fully verified results; I/O, cancellation and budget failures remain retryable.
 static void resident_remember(pn_shelf_covers_t *c,pn_media_t *m,const pn_catalog_item_t *item,const cover_key_t *key,size_t slot){
     if(c->resident_media!=m || c->resident_epoch!=m->epoch || c->resident_media_id!=m->media_id)c->resident_valid=c->resident_deferred=0;
     c->resident_media=m;c->resident_epoch=m->epoch;c->resident_media_id=m->media_id;c->resident_valid&=(uint16_t)~(1u<<slot);
     if(c->state[slot]==PN_COVER_PENDING || (c->reason[slot]!=PN_OK && c->reason[slot]!=PN_EMPTY && c->reason[slot]!=PN_UNSUPPORTED && c->reason[slot]!=PN_CORRUPT))return;
     if(item->format==PN_BOOK_EPUB && c->reason[slot]!=PN_OK && !*c->display[slot].title)return;
-    pn_book_id_t path;if(pn_identity_bytes((const uint8_t *)item->path,strlen(item->path),&path)!=PN_OK)return;
+    pn_book_id_t path;if(pn_cover_path_id(item,&path)!=PN_OK)return;
     memcpy(c->resident_path_hash[slot],path.sha256,sizeof path.sha256);c->resident_format[slot]=item->format;encode_key(c->cache_key[slot],key);c->resident_writes[slot]=m->writes;c->resident_valid|=(uint16_t)(1u<<slot);
 }
 /// 小栈块交换，避免另申请整张缩略图。/ Swap with a small stack block instead of allocating another thumbnail.
@@ -283,20 +315,30 @@ static void resident_swap(pn_shelf_covers_t *c,size_t a,size_t b){
     c->resident_valid=resident_swap_bits(c->resident_valid,a,b);c->cache_dirty=resident_swap_bits(c->cache_dirty,a,b);
 }
 /* 路径FNV-1a决定文件名，头部仍存完整路径防碰撞。/ Path FNV-1a picks the filename; the header still stores the full path against collisions. */
-static bool cache_path(const char *dir,const char *book,char out[PN_CATALOG_PATH_MAX],const char *suffix){
-    uint64_t h=1469598103934665603u;for(const unsigned char *c=(const unsigned char *)book;*c;c++){h^=*c;h*=1099511628211u;}
-    int length=snprintf(out,PN_CATALOG_PATH_MAX,"%s/%016llx.pnc%s",dir,(unsigned long long)h,suffix);return length>=0 && (size_t)length<PN_CATALOG_PATH_MAX;
+static bool cache_path(const char *dir,const pn_catalog_item_t *item,bool embedded_variant,char out[PN_CATALOG_PATH_MAX],const char *suffix){
+    uint64_t h=1469598103934665603u;for(const unsigned char *c=(const unsigned char *)item->path;*c;c++){h^=*c;h*=1099511628211u;}
+    int length=snprintf(out,PN_CATALOG_PATH_MAX,"%s/%016llx%s.pnc%s",dir,(unsigned long long)h,embedded_variant?"-book":"",suffix);return length>=0 && (size_t)length<PN_CATALOG_PATH_MAX;
+}
+/// 没有旁图时两种展示读取同一原封面。/ Both presentations use the embedded cover when no sidecar exists.
+static bool separate_cover_cache(const pn_catalog_item_t *item,const cover_key_t *key){
+    return item->prefer_embedded && key->side!=0xff;
 }
 static size_t record_bytes(size_t path_length,pn_cover_state_t state){return HEADER_BYTES+path_length+sizeof(pn_book_display_t)+(state==PN_COVER_READY?PN_COVER_BYTES:0)+4;}
 /* 命中OK；缺失/键或路径不符EMPTY；损坏CORRUPT，调用方重建覆盖。/ Hit OK; missing or key/path mismatch EMPTY; corrupt CORRUPT and the caller rebuilds over it. */
 static pn_status_t cache_load(pn_pool_t *pool,pn_media_t *media,const pn_media_lease_t *lease,const char *dir,const pn_catalog_item_t *item,
     const cover_key_t *key,pn_cover_state_t *state,pn_status_t *reason,uint8_t *pixels,pn_book_display_t *display,size_t budget){
-    char path[PN_CATALOG_PATH_MAX];if(!cache_path(dir,item->path,path,""))return PN_LIMIT;
+    bool variant=separate_cover_cache(item,key);
+    char path[PN_CATALOG_PATH_MAX];if(!cache_path(dir,item,variant,path,""))return PN_LIMIT;
     size_t length=strlen(item->path),capacity=record_bytes(length,PN_COVER_READY);
     uint8_t *data=pn_alloc_tagged(pool,PN_MEM_UI,capacity+1);if(!data)return PN_NO_MEMORY;
     pn_status_t status=pn_media_validate(media,lease);FILE *file=status==PN_OK?fopen(path,"rb"):NULL;size_t n=0;
     // FAT替换中断时只读旧备份；新暂存从不作为有效缓存。/ Read the old backup after an interrupted FAT replacement; staging is never a valid cache.
-    if(status==PN_OK && !file && errno==ENOENT && cache_path(dir,item->path,path,".bak"))file=fopen(path,"rb");
+    if(status==PN_OK && !file && errno==ENOENT && cache_path(dir,item,variant,path,".bak"))file=fopen(path,"rb");
+    // 旧版单独保存了展开位缩略图；升级后继续验证并读取。/ Read and validate legacy face-out thumbnails on upgrade.
+    if(status==PN_OK && !file && errno==ENOENT && item->prefer_embedded && !variant){
+        if(cache_path(dir,item,true,path,""))file=fopen(path,"rb");
+        if(!file && errno==ENOENT && cache_path(dir,item,true,path,".bak"))file=fopen(path,"rb");
+    }
     if(status==PN_OK && !file)status=errno==ENOENT?PN_EMPTY:PN_IO;
     if(file){n=fread(data,1,capacity+1,file);if(ferror(file))status=PN_IO;if(fclose(file))status=PN_IO;}
     if(status==PN_OK)status=pn_media_validate(media,lease);
@@ -398,7 +440,7 @@ pn_status_t pn_cover_preview(pn_pool_t *pool,pn_media_t *media,const char *direc
 #if defined(ESP_PLATFORM) || defined(PN_TEST_IMMUTABLE_FILE)
     if(covers && covers->resident_media==media && covers->resident_epoch==media->epoch && covers->resident_media_id==media->media_id && covers->resident_valid){
         pn_book_id_t resident_path;
-        if(pn_identity_bytes((const uint8_t *)item->path,strlen(item->path),&resident_path)==PN_OK)
+        if(pn_cover_path_id(item,&resident_path)==PN_OK)
             for(size_t i=0;i<=PN_COVER_SLOT_LAST;i++)if((covers->resident_valid&(1u<<i)) && covers->state[i]!=PN_COVER_PENDING && covers->resident_writes[i]==media->writes && covers->resident_format[i]==item->format && !memcmp(covers->resident_path_hash[i],resident_path.sha256,sizeof resident_path.sha256)){
                 s=pn_cancel_checkpoint();if(s==PN_OK){out->ready=covers->state[i]==PN_COVER_READY;out->display=covers->display[i];if(out->ready)memcpy(out->pixels,covers->pixels[i],PN_COVER_BYTES);s=pn_media_validate(media,&lease);}
                 if(s!=PN_OK)memset(out,0,sizeof *out);
@@ -407,7 +449,7 @@ pn_status_t pn_cover_preview(pn_pool_t *pool,pn_media_t *media,const char *direc
     }
 #endif
     cover_key_t key,after;uint8_t encoded[KEY_BYTES],checked[KEY_BYTES];pn_book_id_t path;
-    s=cover_key(media,item,&key);if(s==PN_OK){encode_key(encoded,&key);s=pn_identity_bytes((const uint8_t *)item->path,strlen(item->path),&path);}
+    s=cover_key(media,item,&key);if(s==PN_OK){encode_key(encoded,&key);s=pn_cover_path_id(item,&path);}
     bool found=false;
     if(s==PN_OK && covers && covers->resident_media==media && covers->resident_epoch==media->epoch && covers->resident_media_id==media->media_id){
         for(size_t i=0;i<=PN_COVER_SLOT_LAST;i++)if(resident_match(covers,i,item,encoded,&path)){
@@ -436,16 +478,16 @@ pn_status_t pn_shelf_covers_bind(pn_shelf_covers_t *c,const pn_catalog_page_t *p
     if(!c || !page || page->count>PN_CATALOG_PAGE_MAX || !pool || !media || !changed || (cache_dir && (!*cache_dir || strlen(cache_dir)>=PN_CATALOG_PATH_MAX/2)))return PN_INVALID;
     *changed=false;pn_status_t s=pn_cancel_checkpoint();if(s!=PN_OK)return s;
     pn_media_lease_t lease;s=pn_media_acquire(media,PN_MEDIA_READ,&lease);if(s!=PN_OK)return s;
-    const pn_catalog_item_t *items[PN_CATALOG_PAGE_MAX+1]={0};uint8_t keys[PN_CATALOG_PAGE_MAX+1][KEY_BYTES];pn_book_id_t paths[PN_CATALOG_PAGE_MAX+1];uint16_t keyed=0,kept=0,wanted=0;int duplicate[PN_CATALOG_PAGE_MAX+1];
+    const pn_catalog_item_t *items[PN_COVER_SLOT_LAST+1]={0};uint8_t keys[PN_COVER_SLOT_LAST+1][KEY_BYTES];pn_book_id_t paths[PN_COVER_SLOT_LAST+1];uint16_t keyed=0,kept=0,wanted=0;int duplicate[PN_COVER_SLOT_LAST+1];
     for(size_t i=0;i<=PN_COVER_SLOT_LAST;i++){
-        duplicate[i]=-1;items[i]=i==PN_COVER_SLOT_LAST?last:i<page->count?&page->items[i]:NULL;
+        duplicate[i]=-1;items[i]=i==PN_COVER_SLOT_LAST?last:page_slot_item(page,i);
         if(!coverable(items[i]))continue;
         wanted|=(uint16_t)(1u<<i);cover_key_t key;s=pn_cancel_checkpoint();if(s!=PN_OK)break;
         {
             // 先找可复用的常驻结果：验证后未写过TF就沿用来源键，不再逐书stat；读磁盘缓存时也一样。
             // Look for reusable resident results first: with no TF writes since verification reuse the source key without per-book stats, also when reading the disk cache.
             bool found=false;int fresh=-1;
-            if(c->resident_media==media && c->resident_epoch==media->epoch && c->resident_media_id==media->media_id && c->resident_valid && pn_identity_bytes((const uint8_t *)items[i]->path,strlen(items[i]->path),&paths[i])==PN_OK)
+            if(c->resident_media==media && c->resident_epoch==media->epoch && c->resident_media_id==media->media_id && c->resident_valid && pn_cover_path_id(items[i],&paths[i])==PN_OK)
                 for(size_t other=0;other<=PN_COVER_SLOT_LAST;other++)if((c->resident_valid&(1u<<other)) && c->resident_format[other]==items[i]->format && !memcmp(c->resident_path_hash[other],paths[i].sha256,32)){found=true;if(c->resident_writes[other]==media->writes)fresh=(int)other;break;}
             // 没有可复用像素且不读磁盘缓存时，首帧无需扫描旁图；来源验证随该槽的空闲探测执行。
             // Without reusable pixels and without the disk cache, first paint needs no sidecar scan; validate sources during the slot's idle probe.
@@ -458,7 +500,7 @@ pn_status_t pn_shelf_covers_bind(pn_shelf_covers_t *c,const pn_catalog_page_t *p
             (void)fresh; // PC外部进程不遵守租约，仍stat复核。/ Host external processes ignore leases, so still stat.
 #endif
         }
-        if(cover_key(media,items[i],&key)==PN_OK && pn_identity_bytes((const uint8_t *)items[i]->path,strlen(items[i]->path),&paths[i])==PN_OK){encode_key(keys[i],&key);keyed|=(uint16_t)(1u<<i);}
+        if(cover_key(media,items[i],&key)==PN_OK && pn_cover_path_id(items[i],&paths[i])==PN_OK){encode_key(keys[i],&key);keyed|=(uint16_t)(1u<<i);}
     }
     if(s==PN_OK)s=pn_media_validate(media,&lease);
     if(s!=PN_OK){(void)pn_media_release(media,&lease);return s;}
@@ -511,7 +553,7 @@ static pn_status_t covers_step(pn_cover_write_t *write,pn_cover_work_t *work,pn_
         if(work && keyed){uint8_t encoded[KEY_BYTES];encode_key(encoded,&key);
             for(size_t other=0;other<=PN_COVER_SLOT_LAST;other++)if(other!=i && (covers->cache_dirty&(1u<<other)) && covers->state[other]!=PN_COVER_PENDING){
                 const pn_catalog_item_t *prior=slot_item(covers,page,other);
-                if(!prior || prior->format!=item->format || strcmp(prior->path,item->path) || memcmp(encoded,covers->cache_key[other],KEY_BYTES))continue;
+                if(!prior || prior->format!=item->format || prior->prefer_embedded!=item->prefer_embedded || strcmp(prior->path,item->path) || memcmp(encoded,covers->cache_key[other],KEY_BYTES))continue;
                 if(covers->reason[other]==PN_NO_MEMORY && budget>covers->cache_budget[other])continue;
                 covers->state[i]=covers->state[other];covers->reason[i]=covers->reason[other];covers->display[i]=covers->display[other];
                 if(covers->state[i]==PN_COVER_READY)memcpy(covers->pixels[i],covers->pixels[other],PN_COVER_BYTES);
@@ -546,7 +588,7 @@ static pn_status_t covers_idle(pn_cover_write_t *write,pn_cover_work_t *work,pn_
     pn_status_t cancelled=pn_cancel_checkpoint();if(cancelled!=PN_OK)return cancelled;
     if(work && work->extract){
         cover_extract_t *j=work->extract;const pn_catalog_item_t *item=slot_item(covers,page,j->slot);
-        if(!item || strcmp(item->path,j->item.path) || item->format!=j->item.format || j->allocator.parent!=pool || j->allocator.sub!=&j->sub || j->sub.ctx!=&j->allocator || j->media!=media){cover_extract_close(work);return PN_BUSY;}
+        if(!item || strcmp(item->path,j->item.path) || item->format!=j->item.format || item->prefer_embedded!=j->item.prefer_embedded || j->allocator.parent!=pool || j->allocator.sub!=&j->sub || j->sub.ctx!=&j->allocator || j->media!=media){cover_extract_close(work);return PN_BUSY;}
         static const char *const names[]={"cover.pick","cover.meta-file","cover.meta-zip","cover.meta-epub","cover.meta-info","cover.image-file","cover.probe","cover.image-setup","cover.image-decode","cover.image-down","cover.finish","cover.done"};
         pn_profile_span_t span;pn_profile_begin(&span,pool,names[j->phase]);pn_status_t s=cover_extract_step(j);pn_profile_end(&span,j->phase==CEX_DONE?j->result:s);
         if(s==PN_CANCELLED){pn_profile_file(pool,"cover.job.paused",s,j->item.path);return s;}
@@ -561,7 +603,7 @@ static pn_status_t covers_idle(pn_cover_write_t *write,pn_cover_work_t *work,pn_
     if(pn_cover_write_pending(write)){
         cover_write_t *w=write->impl;size_t slot=w->slot;const pn_catalog_item_t *item=slot<=PN_COVER_SLOT_LAST?slot_item(covers,page,slot):NULL;
         uint8_t key[KEY_BYTES];encode_key(key,&w->key);
-        bool same=item && !strcmp(item->path,w->item.path) && !memcmp(key,covers->cache_key[slot],sizeof key);
+        bool same=item && item->prefer_embedded==w->item.prefer_embedded && !strcmp(item->path,w->item.path) && !memcmp(key,covers->cache_key[slot],sizeof key);
         if(!same || w->media!=media || !cache_dir || strcmp(cache_dir,w->directory)){pn_cover_write_abort(write);return PN_BUSY;}
         pn_status_t s=pn_cover_write_step(write);
         if(s!=PN_CANCELLED && !pn_cover_write_pending(write))covers->cache_dirty&=(uint16_t)~(1u<<slot);

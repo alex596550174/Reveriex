@@ -11,4 +11,9 @@ with tempfile.TemporaryDirectory() as folder:
         z.writestr('META-INF/container.xml','<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
         z.writestr('book.opf','<package xmlns="http://www.idpf.org/2007/opf" xmlns:d="http://purl.org/dc/elements/1.1/" version="3.0" unique-identifier="u"><metadata><d:title>Original job</d:title><d:identifier id="u">job</d:identifier></metadata><manifest><item id="p" href="a.xhtml" media-type="application/xhtml+xml"/><item id="c" href="cover.png" media-type="image/png" properties="cover-image"/></manifest><spine><itemref idref="p"/></spine></package>')
         z.writestr('a.xhtml','<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Original</p></body></html>');z.writestr('cover.png',png)
-    subprocess.run([sys.argv[1],str(book),str(text)],check=True,timeout=90)
+    both=root/'both.epub';both.write_bytes(book.read_bytes())
+    bad=root/'bad.epub'
+    with zipfile.ZipFile(book) as src,zipfile.ZipFile(bad,'w') as dst:
+        for entry in src.infolist():dst.writestr(entry,b'bad png' if entry.filename=='cover.png' else src.read(entry))
+    for b in (both,bad):b.with_suffix('.cover.jpg').write_bytes(text.with_suffix('.cover.jpg').read_bytes())
+    subprocess.run([sys.argv[1],str(book),str(text),str(both),str(bad)],check=True,timeout=90)

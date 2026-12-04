@@ -45,6 +45,8 @@ void pn_keyboard_reset(pn_keyboard_t *kb);
 void pn_keyboard_set_ime(pn_keyboard_t *kb,bool enabled,bool start_chinese);
 /// 在[y, y+PN_KB_HEIGHT)绘制全宽键盘；字体字号临时改变后恢复。/ Draw the full-width keyboard in [y, y+PN_KB_HEIGHT), restoring the font size afterwards.
 pn_status_t pn_keyboard_render(const pn_keyboard_t *kb,pn_font_t *font,pn_frame_t *frame,int y);
+/// 在已显示旧键盘的同一画布上更新变化行；before为空时绘制整个键盘。/ Repaint changed rows on a canvas showing the previous keyboard, or draw all rows when before is null.
+pn_status_t pn_keyboard_render_changed(const pn_keyboard_t *kb,const pn_keyboard_t *before,pn_font_t *font,pn_frame_t *frame,int y);
 /// 命中：字符键返回ASCII，功能/候选/标点键返回PN_KB_*，其余PN_KB_NONE。/ Hit test: characters return ASCII, function/candidate/punctuation keys PN_KB_*, anything else PN_KB_NONE.
 int pn_keyboard_hit(const pn_keyboard_t *kb,int y,int px,int py);
 /// 处理SHIFT/LAYER/IME_TOGGLE并返回true；其他代码不改状态返回false。/ Apply SHIFT/LAYER/IME_TOGGLE and return true; other codes leave state unchanged and return false.

@@ -34,8 +34,8 @@ pn_status_t pn_font_move(pn_font_t *destination,pn_font_t *source,pn_pool_t *poo
 pn_status_t pn_font_source_ready(const pn_font_t *);
 /// 释放可重建的字形/度量缓存，保留字体源、字号和引擎；不访问文件或硬件。/ Free rebuildable glyph/metric caches while retaining the source, size and engine; no file or hardware I/O.
 void pn_font_trim(pn_font_t *font);
-/// 合成字重-1细..3特粗，0原字形；按字号比例加/减描边，字宽不变以保持分页；改变时丢弃本引擎字形缓存。
-/// Synthetic weight from -1 light to 3 heaviest, 0 original; strokes grow/shrink in proportion to size while advances stay to keep pagination; changes drop this engine's glyph cache.
+/// 合成字重-4细..12特粗，0原字形；按字号比例加/减描边，字宽不变以保持分页；改变时丢弃本引擎字形缓存。
+/// Synthetic weight from -4 light to 12 heaviest, 0 original; strokes grow/shrink in proportion to size while advances stay to keep pagination; changes drop this engine's glyph cache.
 pn_status_t pn_font_weight(pn_font_t *font,int level);
 /// 当前合成字重，未打开为0。/ Current synthetic weight, zero when closed.
 int pn_font_weight_level(const pn_font_t *font);

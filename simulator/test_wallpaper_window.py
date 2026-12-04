@@ -16,6 +16,23 @@ with tempfile.TemporaryDirectory() as folder:
         assert 'used=0 live=0' in r.stdout,r.stdout
         return r.stdout
     opts=('--wallpaper-dir',str(images),'--wallpaper-store',str(store))
+    # 默认与重启后的偏好分别走真实锁屏入口，单击和超时不能解锁。/ Test default and persisted preferences through the live lock screen, including solitary and late taps.
+    pair="tap:260:410,wait:90,tap:265:414"
+    def wake_sequence(gestures):
+        output=run("enter,lock,"+gestures+",window-close",*opts)
+        return [line for line in output.splitlines() if "lock_preview wake status=" in line]
+    assert wake_sequence(pair+",enter")==["lock_preview wake status=0 source=key"]
+    enable="settings,tap:100:660,tap:200:1050,back,back,window-close"
+    assert "settings command=609 status=0" in run(enable,*opts)
+    assert wake_sequence("tap:260:410,wait:550,tap:265:414,enter")==["lock_preview wake status=0 source=key"]
+    assert wake_sequence(pair)==["lock_preview wake status=0 source=double-tap"]
+    assert "settings command=609 status=0" in run(enable,*opts)
+    assert wake_sequence(pair+",enter")==["lock_preview wake status=0 source=key"]
+
+    assert wake_sequence("key-middle-long,enter")==["lock_preview wake status=0 source=key"]
+    assert "settings command=610 status=0" in run(enable.replace("200:1050","200:1150"),*opts)
+    assert wake_sequence("key-middle-long")==["lock_preview wake status=0 source=middle-hold"]
+
     # 选图→铺满→Enter应用→Esc返回书架。/ Choose image → cover → Enter apply → Esc back to shelf.
     out=run('wallpaper,tap:100:440,tap:100:800,enter,back,quit',*opts)
     assert 'wallpaper_ui open status=0' in out,out

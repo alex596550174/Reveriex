@@ -1,4 +1,4 @@
-"""书架密度/样式保存、十二本选书与分页回归。 / Shelf density/style persistence, twelve-book selection and pagination regression."""
+"""书架密度/样式保存、二十四本选书与分页回归。 / Shelf density/style persistence, 24-book selection and pagination regression."""
 import os
 import pathlib
 import subprocess
@@ -9,7 +9,7 @@ with tempfile.TemporaryDirectory() as folder:
     root = pathlib.Path(folder)
     books = root / "books"
     books.mkdir()
-    for i in range(18):
+    for i in range(44):
         (books / f"book{i:02}.txt").write_text("Read Pico remembers this book.\n" * 60, encoding="utf8")
     state = root / "state"
     state.mkdir()
@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as folder:
         return result.stdout
 
     # 保存四列拟物，退出设置后立即重分页。/ Save four-column skeuomorphism and re-page on leaving settings.
-    out = run("settings,tap:100:400,tap:550:240,tap:100:780,back,back,tap:580:650,back,library-next,library-previous,quit")
+    out = run("tap:72:100,settings,tap:100:400,tap:550:240,tap:100:780,back,back,tap:580:650,back,library-next,library-previous,quit")
     assert "columns=4 style=2" in out and "library_open name=book07.txt" in out, out
     assert "library_page first=book12.txt" in out and "library_page first=book00.txt" in out, out
     assert (state / "shelf.a").is_file() or (state / "shelf.b").is_file()
@@ -35,12 +35,12 @@ with tempfile.TemporaryDirectory() as folder:
     out = run("tap:420:650,back,tap:580:650,back,library-next,library-next,library-previous,quit")
     assert "library_open name=book06.txt" in out and "library_open name=book07.txt" in out, out
     assert "library_page first=book12.txt" in out and "library_page first=book12.txt" in out, out
-    # 切回三列纸页，同时检查四列书籍菜单与列表仍使用五项分页。/ Return to three-column paper; also verify the fourth-column menu and five-item list paging.
+    # 切回三列书脊，同时检查四列书籍菜单与列表仍使用五项分页。/ Return to three-column spines; also verify the fourth-column menu and five-item list paging.
     out = run("press:600:650,wait:800,release:600:650,back,settings,tap:100:400,tap:100:240,tap:550:780,back,back,library-next,tap:600:190,library-next,quit")
     assert "actions open index=7" in out and "columns=3 style=3" in out, out
-    assert "library_page first=book09.txt" in out and "library_page first=book05.txt" in out, out
+    assert "library_page first=book24.txt" in out and "library_page first=book05.txt" in out, out
     out = run("library-next,quit")
-    assert "library_page first=book09.txt" in out, out
+    assert "library_page first=book24.txt" in out, out
     # 初始无焦点；主动键盘导航才出现书名下划线，返回书架后恢复。/ No initial focus; deliberate keyboard navigation adds a caption underline and returning clears it.
     capture = root / "focus-frames"
     capture.mkdir()
@@ -50,10 +50,23 @@ with tempfile.TemporaryDirectory() as folder:
     assert len(frames) >= 5
     def at(frame, x, y):
         return frame[y * 684 + x]
-    assert at(frames[1], 80, 515) == 255 and at(frames[1], 302, 515) == 255
-    assert at(frames[2], 80, 515) < 255 and at(frames[2], 302, 515) == 255
-    assert at(frames[3], 80, 515) == 255 and at(frames[3], 302, 515) < 255
-    assert at(frames[-1], 80, 515) == 255 and at(frames[-1], 302, 515) == 255
+    def marked(frame):
+        return {x for x in range(684) if at(frame,x,503)==0}
+    first=marked(frames[2])-marked(frames[1])
+    second=marked(frames[3])-marked(frames[1])
+    assert first and second and max(first)<min(second)
+    assert not marked(frames[-1]).intersection(second)
+
+    # 最后一层最右边的第24本仍能点击、长按和翻页。/ The rightmost book on tier three retains tap, hold and paging.
+    out=run("settings,tap:100:400,tap:550:240,back,back,tap:574:920,back,press:574:920,wait:800,release:574:920,back,library-next,library-previous,quit")
+    assert "library_open name=book23.txt" in out and "actions open index=23" in out, out
+    assert "library_page first=book24.txt" in out and "library_page first=book00.txt count=24" in out, out
+
+    # 同一标题反复切换，重启后隐藏工具不接收点击，展开后 A–Z 单独打开索引。/ Toggle via the title; hidden tools ignore taps after restart and expanded A–Z opens the index.
+    out=run("tap:72:100,quit")
+    assert "library tools_hidden=1 status=0" in out, out
+    out=run("tap:170:100,tap:72:100,tap:170:100,back,quit")
+    assert "library tools_hidden=0 status=0" in out and out.count("index open status=0")==1, out
 
 
-print("shelf appearance: persistence, twelve book identities, menus, bidirectional paging and list density passed")
+print("shelf appearance: persistence, dense shelf identities, menus, bidirectional paging and list density passed")

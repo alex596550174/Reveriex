@@ -44,28 +44,23 @@ bool pn_shake_turn_feed(pn_shake_turn_t *s,int16_t x_mg,int16_t y_mg,int16_t z_m
     }
     int64_t dyn2=(int64_t)dx*dx+(int64_t)dy*dy+(int64_t)dz*dz;
     int64_t jerk2=(int64_t)jx*jx+(int64_t)jy*jy+(int64_t)jz*jz;
-    // 三档灵敏度参数（动态加速度阈值、相邻跃变 jerk 阈值、确认窗口 ms、脉冲数、冷却 ms）。
-    // Three sensitivity tiers (dynamic accel threshold, frame-to-frame jerk threshold, window ms, hits, cooldown ms).
-    // 三档均要求 dyn 与 jerk 双达标且至少两次脉冲，避免单次磕碰或静置姿态切换误翻。
-    // All tiers require both dyn and jerk thresholds across 2 impulses so posture shifts or single bumps never false-trigger.
-    static const int64_t dyn_ths[3]={1350LL*1350LL,950LL*950LL,700LL*700LL};
-    static const int64_t jerk_ths[3]={650LL*650LL,500LL*500LL,420LL*420LL};
-    static const uint32_t win_ms[3]={280u,240u,240u};
-    static const uint8_t need_hits[3]={2u,2u,2u};
-    static const uint32_t cool_ms[3]={1200u,950u,800u};
-    if(dyn2>=dyn_ths[sensitivity] && jerk2>=jerk_ths[sensitivity]){
-        if(!s->burst_hits || now_ms>s->burst_at+win_ms[sensitivity]){
+    // 各档均需两次脉冲；极高档沿用高档冷却。/ All tiers require two impulses; very high retains the high-tier cooldown.
+    static const struct {int32_t dynamic,jerk;unsigned window,cooldown;} levels[PN_SHAKE_SENS_COUNT]={
+        {1350,650,280,1200},{850,450,240,950},{610,360,240,800},{500,300,240,800}
+    };
+    if(dyn2>=levels[sensitivity].dynamic*levels[sensitivity].dynamic && jerk2>=levels[sensitivity].jerk*levels[sensitivity].jerk){
+        if(!s->burst_hits || now_ms>s->burst_at+levels[sensitivity].window){
             s->burst_at=now_ms;
             s->burst_hits=1u;
         }else{
             s->burst_hits++;
         }
-        if(s->burst_hits>=need_hits[sensitivity]){
+        if(s->burst_hits>=2u){
             s->burst_hits=0;
-            s->cooldown_until=now_ms+cool_ms[sensitivity];
+            s->cooldown_until=now_ms+levels[sensitivity].cooldown;
             return true;
         }
-    }else if(s->burst_hits && now_ms>s->burst_at+win_ms[sensitivity]){
+    }else if(s->burst_hits && now_ms>s->burst_at+levels[sensitivity].window){
         s->burst_hits=0;
     }
     return false;

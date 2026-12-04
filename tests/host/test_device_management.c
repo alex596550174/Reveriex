@@ -214,7 +214,13 @@ int main(void){
     focus_rescan();bool found=false;for(size_t i=0;i<focus_nav.count;i++)found|=focus_nav.items[i].code==PN_SETUI_FONTS;assert(found);
     settings_ui.flags=PN_INPUT_LEFT_HAND;
     handle_key(PN_KEY_3,PN_KEY_SHORT);assert(settings_ui.active && pn_focus_current(&focus_nav)!=NULL);
-    handle_key(PN_KEY_2,PN_KEY_LONG);assert(!settings_ui.impl && home_mode && input_flags==PN_INPUT_LEFT_HAND);
+    bool mounted_before_lock=data_ready;uint64_t before_lock_us=clock_us;
+    wake_idle=true;unsigned locks=sleep_calls;handle_key(PN_KEY_2,PN_KEY_LONG);wake_idle=false;
+    assert(sleep_calls==locks+1 && !locked && settings_ui.active && pn_settings_ui_screen(&settings_ui)==0);
+    apply_selection(PN_SETUI_HOME);assert(!settings_ui.impl && home_mode && input_flags==PN_INPUT_LEFT_HAND);
+    // 唤醒打开设置会挂载内部存储，后续离线测试恢复原先的无存储条件。/ Reopening Settings mounts internal storage; restore the offline fixture.
+    clock_us=before_lock_us;
+    if(!mounted_before_lock){assert(!pn_media_active(&data_media));(void)pn_media_detach(&data_media);data_ready=false;recent_loaded=false;}
     // 操作面板只改下半屏；右键明确确认弹窗，左键取消保留面板。/ The sheet preserves the upper frame; dialog Back cancels and keeps the sheet.
     shelf_page= shelf_page?shelf_page:pn_alloc(&pool,sizeof *shelf_page);assert(shelf_page);memset(shelf_page,0,sizeof *shelf_page);shelf_page->count=1;
     strcpy(shelf_page->items[0].name,"Original.txt");strcpy(shelf_page->items[0].path,"/original.txt");shelf_page->items[0].format=PN_BOOK_TXT;
@@ -374,7 +380,7 @@ int main(void){
     assert(fixture_reader_step(PN_APP_OPEN,now_ms())==PN_OK);
     // 长按只打开阅读设置，短按关闭工具回正文；之后短按正文才返回首页。
     // Long opens reading settings only, short closes tools into the body, and a subsequent body short goes Home.
-    void *key_reader=reader.impl;handle_key(PN_KEY_2,PN_KEY_LONG);assert(toolbar_open && reader.impl==key_reader && !home_mode && !shelf_mode);
+    void *key_reader=reader.impl;toolbar_show();assert(toolbar_open && reader.impl==key_reader && !home_mode && !shelf_mode);
     handle_key(PN_KEY_2,PN_KEY_SHORT);assert(!toolbar_open && reader.impl==key_reader && !home_mode);
     // 真正工具栏入口尚带管理用途；用活动阅读对象验证清屏与失败后用途、波形和画布归还。/ The toolbar still carries a management purpose; use a live reader to verify clean/failure restore the purpose, waveform and canvas.
     const void *toolbar_wave=hardware.hl.waveform;uint8_t *toolbar_page=page_copy;size_t toolbar_used=pool.used,toolbar_live=pool.live;
@@ -401,6 +407,21 @@ int main(void){
     handle_key(PN_KEY_2,PN_KEY_SHORT);assert(!reader_active() && home_mode && !*selected_path);
     assert(screen_full_calls==exit_calls+1 && clear_calls==exit_clears && last_screen_wave==&E0470_WAVEFORM && last_screen_mode==MODE_GC16);
     assert(stop_reader());
+    // 连续两次从锁屏回到首页，每次只清一次并从白场绘制完整首页。/ Two consecutive unlocks clear once each and draw the complete home frame from white.
+    bool saved_async=sd_async,saved_probing=sd_probing,saved_data_ready=data_ready,saved_wallpaper_ready=wallpaper_ready;
+    unsigned saved_polls=sd_polls;
+    sd_async=sd_probing=data_ready=wallpaper_ready=true;sd_polls=3;
+    for(unsigned cycle=0;cycle<2;cycle++){
+        assert(prepare_lock());locked=true;show_lock("");
+        unsigned lock_clears=clear_calls,lock_shown=presents;
+        resume_reader();
+        assert(!locked && home_mode && shelf_mode && shelf_draw_valid);
+        assert(clear_calls==lock_clears+1 && presents==lock_shown+1);
+        assert(last_update_wave==&E0470_FULL_WAVEFORM && last_update_mode==MODE_GC16);
+        assert(!atomic_load(&deep_clean_pending) && panel_known);
+        assert(draw_shelf(PN_REFRESH_GL16)==PN_OK && clear_calls==lock_clears+1);
+    }
+    sd_async=saved_async;sd_probing=saved_probing;sd_polls=saved_polls;data_ready=saved_data_ready;wallpaper_ready=saved_wallpaper_ready;
     // 真实main返回/重开路径保持对象；强制停止归还热会话READ租约。
     // Actual main return/reopen preserves the object; forced stop returns the warm READ lease.
     strcpy(selected_path,book);selected_format=PN_BOOK_TXT;selected_identified=false;
@@ -730,7 +751,7 @@ int main(void){
     handle_key(PN_KEY_2,PN_KEY_SHORT);assert(shelf_focus==0);
     handle_key(PN_KEY_3,PN_KEY_SHORT);assert(shelf_focus==1);
     handle_key(PN_KEY_1,PN_KEY_SHORT);assert(shelf_focus==0);
-    handle_key(PN_KEY_2,PN_KEY_LONG);assert(shelf_focus==-1);
+    wake_idle=true;locks=sleep_calls;handle_key(PN_KEY_2,PN_KEY_LONG);wake_idle=false;assert(sleep_calls==locks+1);
     // 四列后两项不被旧阅读书签快捷码10/11截走；不支持格式仍应到达开书提示路由。
     // The last two four-column slots must bypass legacy reader bookmark codes 10/11 and reach the unsupported-format opening notice.
     home_mode=false;shelf_page->count=12;

@@ -42,6 +42,8 @@
 #define PN_SETUI_UPDATE_REBOOT 35 ///< 校验成功后确认提交启动及重启 / Confirm boot commit/restart after verification
 #define PN_SETUI_UPDATE_CANCEL 36 ///< 取消并等待完整停止 / Cancel and await complete shutdown
 #define PN_SETUI_WIFI 37 ///< 打开“WiFi 网络”子页 / Open the WiFi network page
+#define PN_SETUI_WIFI_ADD 944 ///< 添加新网络 / Add a network
+#define PN_SETUI_WIFI_SELECT 945 ///< 加保存列表索引切换网络 / Plus saved index to select a network
 #define PN_SETUI_WIFI_EDIT 38 ///< 开始输入网络名称与密码 / Start entering a network name and password
 #define PN_SETUI_WIFI_FORGET 39 ///< 忘记网络，需再点一次确认 / Forget the network after a second confirming tap
 #define PN_SETUI_WIFI_NEXT 40 ///< 名称页下一步，密码页保存 / Next on the name step, save on the password step
@@ -109,8 +111,11 @@
 #define PN_SETUI_KEY2_SHORT 470 ///< 470..474中键短按快捷动作（0首页默认/1菜单/2全刷/3书签/4自翻）/ 470..474 KEY2 short shortcut (0 home default .. 4 auto-turn)
 #define PN_SETUI_LP_MODE 490 ///< 490..493正文长按行为（查词/摘录/关闭/双选浮条）/ 490..493 long-press mode
 #define PN_SETUI_SWIPE_TURN 496 ///< 496..498滑动翻页方向（左右/上下/关闭）/ 496..498 swipe page-turn mode (LR/TB/off)
+#define PN_SETUI_MIDDLE_HOLD_WAKE 610 ///< 长按中键唤醒 / Hold middle key to wake
+#define PN_SETUI_DOUBLE_TAP_WAKE 609 ///< 锁屏双击唤醒开关 / Double-tap wake toggle
 #define PN_SETUI_SHAKE_TOGGLE 500 ///< 体感晃动翻页开关（默认关闭）/ Shake-to-turn toggle (default off)
-#define PN_SETUI_SHAKE_SENS 501 ///< 501..503体感灵敏度（低/中/高）/ 501..503 shake sensitivity (low/med/high)
+#define PN_SETUI_ROOT_EFFECT 674 ///< 674..675 一级页直接/水波纹 / Root tabs direct or ripple
+#define PN_SETUI_SHAKE_SENS 670 ///< 670..673体感灵敏度（低/中/高/极高）/ 670..673 shake sensitivity (low/med/high)
 #define PN_SETUI_GSTYLE_GUIDE 504 ///< 打开全局半屏“阅读线微调”子页 / Open global half-screen reading-line micro-editor
 #define PN_SETUI_GSTYLE_GUIDE_STYLE 505 ///< 505..508全局阅读线样式（0关闭/1虚线/2点线/3实线）/ 505..508 global guide style (off/dash/dot/solid)
 #define PN_SETUI_GSTYLE_GUIDE_ADJ 510 ///< 510..521全局阅读线6项微调减加（粗细/深浅/长度/间隔/偏移/对齐）/ 510..521 global guide 6-control steppers

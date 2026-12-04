@@ -53,6 +53,36 @@ bool pn_read_marks_is_read(const pn_read_marks_t *marks,const char *path,bool ha
     if(mark==PN_READ_MARK_UNREAD)return false;
     return has_progress && progress==10000u;
 }
+static pn_status_t save_paths(const pn_journal_io_t *io,pn_pool_t *pool,const pn_read_marks_t *list){
+    size_t size=8;for(size_t i=0;i<list->count;i++)size+=3+strlen(list->paths[i]);
+    uint8_t *bytes=pn_alloc(pool,size);if(!bytes)return PN_NO_MEMORY;
+    memcpy(bytes,"PNRM",4);put(bytes+4,1,2);put(bytes+6,list->count,2);
+    size_t at=8;for(size_t i=0;i<list->count;i++){size_t n=strlen(list->paths[i]);bytes[at]=list->states[i];put(bytes+at+1,n,2);memcpy(bytes+at+3,list->paths[i],n);at+=3+n;}
+    pn_status_t status=pn_blob_save(io,pool,bytes,size);
+    pn_free(bytes);return status;
+}
+pn_status_t pn_read_marks_repath(const pn_journal_io_t *io,pn_pool_t *pool,const char *old_path,const char *new_path){
+    if(!io || !pool || !old_path || !new_path || !valid_path(new_path,strlen(new_path)))return PN_INVALID;
+    pn_read_marks_t *list=pn_alloc(pool,sizeof *list);if(!list)return PN_NO_MEMORY;
+    pn_status_t status=pn_read_marks_load(io,pool,list);
+    if(status==PN_OK){
+        size_t from=list->count,to=list->count;
+        for(size_t i=0;i<list->count;i++){
+            if(!strcmp(list->paths[i],old_path))from=i;
+            if(!strcmp(list->paths[i],new_path))to=i;
+        }
+        if(from<list->count && from!=to){
+            strcpy(list->paths[from],new_path);
+            if(to<list->count){
+                memmove(list->paths+to,list->paths+to+1,(list->count-to-1)*sizeof list->paths[0]);
+                memmove(list->states+to,list->states+to+1,(list->count-to-1)*sizeof list->states[0]);
+                list->count--;
+            }
+            status=save_paths(io,pool,list);
+        }
+    }
+    pn_free(list);return status==PN_EMPTY?PN_OK:status;
+}
 pn_status_t pn_read_marks_set(const pn_journal_io_t *io,pn_pool_t *pool,const char *path,pn_read_mark_t state){
     if(!io || !pool || !path || (unsigned)state>PN_READ_MARK_UNREAD)return PN_INVALID;
     size_t length=strlen(path);if(!valid_path(path,length))return PN_INVALID;
@@ -74,10 +104,6 @@ pn_status_t pn_read_marks_set(const pn_journal_io_t *io,pn_pool_t *pool,const ch
         memmove(list->paths[1],list->paths[0],list->count*sizeof list->paths[0]);
         list->states[0]=(uint8_t)state;memcpy(list->paths[0],path,length+1);list->count++;
     }
-    size_t size=8;for(size_t i=0;i<list->count;i++)size+=3+strlen(list->paths[i]);
-    uint8_t *bytes=pn_alloc(pool,size);if(!bytes){pn_free(list);return PN_NO_MEMORY;}
-    memcpy(bytes,"PNRM",4);put(bytes+4,1,2);put(bytes+6,list->count,2);
-    size_t at=8;for(size_t i=0;i<list->count;i++){size_t n=strlen(list->paths[i]);bytes[at]=list->states[i];put(bytes+at+1,n,2);memcpy(bytes+at+3,list->paths[i],n);at+=3+n;}
-    status=pn_blob_save(io,pool,bytes,size);
-    pn_free(bytes);pn_free(list);return status;
+    status=save_paths(io,pool,list);
+    pn_free(list);return status;
 }

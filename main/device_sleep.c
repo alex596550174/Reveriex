@@ -1,11 +1,13 @@
 /*
  * SPDX-FileCopyrightText: 2026 pico_nano contributors
  * SPDX-License-Identifier: Apache-2.0
- * 中文：等按键空闲，使用IOE_INT与定时复核浅睡，只有PMU确认的新按键才解锁。
- * English: wait for key idle, light-sleep with IOE_INT and timer checks, and unlock only for a new PMU-confirmed key.
+ * 中文：等按键空闲，使用IOE_INT与定时复核浅睡，由 PMU 电源键或启用的屏幕双击解锁。
+ * English: wait for key idle, light-sleep with IOE_INT and timer checks, and accept a new PMU key or an enabled double tap.
  * 冻结：不支持拿起唤醒；不改变PMU设置。/ Frozen: no pickup wake; PMU settings untouched.
  */
 #include "device_sleep.h"
+#include "pn_key.h"
+#include "pn_tap.h"
 #ifdef ESP_PLATFORM
 #include "sdkconfig.h"
 #endif
@@ -99,7 +101,25 @@ void pn_device_sleep_handoff_end(void){
     if(low && changed!=CW_INT)inputs_uncertain(&handoff_inputs,"restore-irq",handoff_inputs.before,handoff_inputs.previous);
     handoff_started=false;
 }
-static bool sleep_until_key(void){
+typedef struct {
+    const pn_device_sleep_touch_t *port;
+    pn_double_tap_t taps;
+    pn_key_t middle;
+    bool armed,poll_only;
+    const char *accepted;
+} lock_touch_t;
+
+// 空闲时用触控中断唤醒；接触或中断不可用时才缩短采样周期。/ Use the touch IRQ at idle; sample faster during contacts or without a working wake IRQ.
+static unsigned touch_wait_ms(lock_touch_t *t,bool gpio_enabled){
+    if(!t->port)return 500;
+    bool arm=PN_LOCK_SLEEP && gpio_enabled && !t->poll_only && !t->middle.down && !t->taps.down && !t->taps.pending && !t->taps.blocked && !t->port->low();
+    if(arm!=t->armed){
+        if(t->port->irq(arm))t->armed=arm;
+        else{t->poll_only=true;t->armed=false;}
+    }
+    return t->armed?500u:20u;
+}
+static bool sleep_until_key(lock_touch_t *touch){
     if(!handoff_started)pn_device_sleep_handoff_begin();
     handoff_started=false;
     bool early_key=false;
@@ -126,6 +146,7 @@ static bool sleep_until_key(void){
     for(;;){
         // 先保留原始输入再消费PMU；读清扩展器不代表PMU队列为空，首次入睡前的新按键也有效。
         // Capture raw handoff_inputs before draining the PMU: reading the expander does not empty the PMU queue, and a new key before the first sleep is valid too.
+        bool touch_low=touch->port && touch->port->low();
         bool low=gpio_get_level((gpio_num_t)READ_PICO_IOE_INT_GPIO)==0;
         uint8_t changed=sample_inputs(&handoff_inputs);
         bool key=read_pico_pmu_take_key_wakeup();
@@ -136,6 +157,24 @@ static bool sleep_until_key(void){
         if(key || (valid && (read_pico_pmu_get()->key_state&1u)))break;
         poll_failures=valid?0:poll_failures+1;
         if(poll_failures>=3){media_uncertain("pmu-status");wake_sources_close();ESP_LOGW(TAG,"PMU status unavailable; returning to awake key polling");return false;}
+        if(touch->port){
+            int x=0,y=0;bool ending=false;
+            int count=touch->port->sample(touch->port->ctx,&x,&y,&ending);
+            uint64_t at=(uint64_t)now_ms();
+            if(touch->port->double_tap && pn_double_tap_feed(&touch->taps,count,x,y,ending,at))touch->accepted="double-tap";
+            if(touch->port->middle_hold){
+                int key=-1;
+                if(ending && count==0)(void)pn_key_feed(&touch->middle,1,x,y,true,at,&key);
+                bool held=touch->middle.fired && !touch->middle.cancelled && touch->middle.key==PN_KEY_2;
+                if(count>0 && pn_key_hit(x,y)!=PN_KEY_2)pn_key_cancel(&touch->middle);
+                if(ending && pn_key_hit(x,y)!=PN_KEY_2)pn_key_cancel(&touch->middle);
+                (void)pn_key_feed(&touch->middle,count<0?0u:(unsigned)count,x,y,count>=0,at,&key);
+                // 确认抬手后交还输入，避免同一次长按再次锁屏。/ Return input only after release so the same hold cannot relock.
+                if(held && !touch->middle.down && count==0)touch->accepted="middle-hold";
+            }
+            // 扩展器中断仍有独立锁存；触控线单独唤醒时保留卡连续性。/ The expander latches its own IRQ; a touch-only wake preserves card continuity.
+            if(woke && cause==ESP_SLEEP_WAKEUP_GPIO && touch->armed && !low && !changed && (touch_low || count>0))woke=false;
+        }
         if(low)pending++;
         // 只有原始输入证明仅PMU线变化才归因；单看“有卡”或PMU快照有效不够。/ Attribute only a raw PMU-only transition; present-card or valid-PMU snapshots alone are insufficient.
         if(low || (woke && cause==ESP_SLEEP_WAKEUP_GPIO)){
@@ -143,6 +182,7 @@ static bool sleep_until_key(void){
             else inputs_uncertain(&handoff_inputs,woke && cause!=ESP_SLEEP_WAKEUP_TIMER?"nonkey-wake":"pending-irq",handoff_inputs.before,handoff_inputs.previous);
         }else if(woke && cause!=ESP_SLEEP_WAKEUP_TIMER)inputs_uncertain(&handoff_inputs,"nonkey-wake",handoff_inputs.before,handoff_inputs.previous);
         woke=false;
+        if(touch->accepted)break;
         // 持续低电平改用500ms定时浅睡，避免20ms清醒轮询；仍复核PMU按键。/ A held-low IRQ uses 500 ms timer-only sleep instead of awake 20 ms polling; PMU keys remain checked.
         bool held_low=gpio_get_level((gpio_num_t)READ_PICO_IOE_INT_GPIO)==0;
         // 已观测到仅CW_INT变化时，PMU确认事件可再次触发扩展器；仅低电平时重读一次，仍检查卡位/PGOOD与读错。
@@ -162,24 +202,28 @@ static bool sleep_until_key(void){
             if(error!=ESP_OK){last.error=error;media_uncertain("gpio-wake-setup");wake_sources_close();return false;}
             gpio_enabled=true;
         }
+        unsigned wait_ms=touch_wait_ms(touch,gpio_enabled);
 #if PN_LOCK_SLEEP
         if(!gpio_enabled)last.timer_only++;
-        // 自动浅睡也使用全局唤醒定时器；每次显式睡眠前重新声明500ms。/ Automatic sleep shares the global wake timer; rearm 500 ms before each explicit sleep.
-        error=esp_sleep_enable_timer_wakeup(500000);
+        // 每次显式睡眠前重设唤醒定时器。/ Restore the wake timer before every explicit sleep.
+        error=esp_sleep_enable_timer_wakeup(wait_ms*1000u);
         if(error!=ESP_OK){last.error=error;media_uncertain("timer-setup");wake_sources_close();return false;}
         int64_t sleep_at=esp_timer_get_time();last.attempts++;
         error=esp_light_sleep_start();
+#ifdef ESP_ERR_SLEEP_REJECT
+        if(error==ESP_ERR_SLEEP_REJECT && touch->armed && touch->port->low())continue;
+#endif
         if(error!=ESP_OK){last.error=error;media_uncertain("sleep-failed");wake_sources_close();ESP_LOGW(TAG,"Light sleep failed code=%d; caller retries while locked",(int)error);return false;}
         int64_t returned_at=esp_timer_get_time();last.successes++;
         if(returned_at>=sleep_at)last.sleep_call_us+=(uint64_t)(returned_at-sleep_at);
         cause=esp_sleep_get_wakeup_cause();
         // 连续4次不足20ms的GPIO唤醒，冷却1秒；电源键仍每500ms复核。/ Four GPIO wakes shorter than 20 ms trigger a one-second cooldown; power keys remain checked every 500 ms.
-        if(cause==ESP_SLEEP_WAKEUP_GPIO && returned_at>=sleep_at && returned_at-sleep_at<20000){
+        if(cause==ESP_SLEEP_WAKEUP_GPIO && !(touch->armed && touch->port->low()) && returned_at>=sleep_at && returned_at-sleep_at<20000){
             if(++short_wakes>=4){short_wakes=0;gpio_retry_at=now_ms()+1000;last.irq_cooldowns++;media_uncertain("irq-storm");}
         }else short_wakes=0;
 #else
         // 诊断：以同周期延时代替浅睡，保留PMU复核与按键空闲判定。/ Diagnostic: a delay of the same period replaces light sleep, keeping PMU checks and key-idle rules.
-        vTaskDelay(pdMS_TO_TICKS(500));cause=ESP_SLEEP_WAKEUP_TIMER;
+        vTaskDelay(pdMS_TO_TICKS(wait_ms));cause=ESP_SLEEP_WAKEUP_TIMER;
 #endif
         if(cause==ESP_SLEEP_WAKEUP_TIMER)timers++;else if(cause==ESP_SLEEP_WAKEUP_GPIO)gpios++;else other++;
         last.timer=timers;last.gpio=gpios;last.other=other;last.pending=pending;last.held=held;
@@ -191,9 +235,9 @@ static bool sleep_until_key(void){
     if(!wait_key_idle(800,false,NULL,&handoff_inputs)){ESP_LOGW(TAG,"Wake key not idle; staying locked until release");return false;}
     // 汇总只在退出睡眠时输出，不在500ms复核中增加日志或磁盘写入。/ Summarize only on leaving sleep, without logging or disk writes on the 500 ms checks.
     (void)timers;(void)gpios;(void)other;(void)pending;(void)held;
-    ESP_LOGI(TAG,"Woken by power key light_sleep=%u timer=%u gpio=%u other=%u pending=%u held=%u pmu_irq=%u continuity=%s ioe_sample=%u ioe_before=%02x ioe_after=%02x",(unsigned)PN_LOCK_SLEEP,timers,gpios,other,pending,held,handoff_inputs.pmu_irqs,pn_device_sleep_media_reason(),(unsigned)handoff_inputs.failure_sample,(unsigned)handoff_inputs.failed_before,(unsigned)handoff_inputs.failed_after);return true;
+    ESP_LOGI(TAG,"Woken by %s light_sleep=%u timer=%u gpio=%u other=%u pending=%u held=%u pmu_irq=%u continuity=%s ioe_sample=%u ioe_before=%02x ioe_after=%02x",touch->accepted?touch->accepted:"power key",(unsigned)PN_LOCK_SLEEP,timers,gpios,other,pending,held,handoff_inputs.pmu_irqs,pn_device_sleep_media_reason(),(unsigned)handoff_inputs.failure_sample,(unsigned)handoff_inputs.failed_before,(unsigned)handoff_inputs.failed_after);return true;
 }
-bool pn_device_sleep_until_key(void){
+bool pn_device_sleep_until_key(const pn_device_sleep_touch_t *source){
     last=(pn_device_sleep_stats_t){0};int64_t start=esp_timer_get_time();
 #if defined(CONFIG_PM_ENABLE) && CONFIG_PM_ENABLE
     // 此锁只禁止SDK自动浅睡；显式esp_light_sleep_start仍可睡，避免两个owner覆盖同一唤醒源。/ This lock blocks only automatic sleep; explicit sleep remains available, preventing two owners from rewriting shared wake sources.
@@ -202,13 +246,17 @@ bool pn_device_sleep_until_key(void){
     if(guard_error==ESP_OK)guard_error=esp_pm_lock_acquire(sleep_guard);
     if(guard_error!=ESP_OK){last.error=guard_error;last.outcome="sleep-guard";media_reason="sleep-guard";return false;}
 #endif
-    bool key=sleep_until_key();int64_t end=esp_timer_get_time();
+    lock_touch_t touch={.port=source,.taps={.blocked=source && source->double_tap},
+        .middle={.down=source && source->middle_hold,.cancelled=true,.key=-1}};
+    bool key=sleep_until_key(&touch);
+    if((touch.armed || touch.poll_only) && !source->irq(false))ESP_LOGW(TAG,"Touch wake IRQ restore failed");
+    int64_t end=esp_timer_get_time();
 #if defined(CONFIG_PM_ENABLE) && CONFIG_PM_ENABLE
     guard_error=esp_pm_lock_release(sleep_guard);
     if(guard_error!=ESP_OK){last.error=guard_error;ESP_LOGE(TAG,"Sleep guard release failed code=%d",(int)guard_error);}
 #endif
     if(end>=start)last.elapsed_us=(uint64_t)(end-start);
-    last.outcome=key?(last.successes?"key-after-sleep":"key-without-sleep"):pn_device_sleep_media_reason();
+    last.outcome=touch.accepted && key?touch.accepted:key?(last.successes?"key-after-sleep":"key-without-sleep"):pn_device_sleep_media_reason();
     ESP_LOGI(TAG,"Sleep result key=%u attempts=%u success=%u call_us=%llu elapsed_us=%llu timer_only=%u irq_cooldowns=%u error=%d outcome=%s",(unsigned)key,last.attempts,last.successes,(unsigned long long)last.sleep_call_us,(unsigned long long)last.elapsed_us,last.timer_only,last.irq_cooldowns,last.error,last.outcome);
     return key;
 }

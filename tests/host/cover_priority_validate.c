@@ -51,7 +51,7 @@ int __wrap_fsync(int fd){if(watching){assert(!pn_shelf_covers_pending(active,pag
 static uint64_t clock_us(void *ctx){(void)ctx;return 1;}
 static void emit(void *ctx,const pn_profile_event_t *e){(void)ctx;if(!strcmp(e->phase,"cover.meta-file"))extracts++;if(!strcmp(e->phase,"cover.pick"))picks++;}
 int main(int argc,char **argv){
-    if(argc<4 || argc>3+PN_CATALOG_PAGE_MAX)return 2;
+    if(argc<4 || argc>3+PN_COVER_SLOT_LAST)return 2;
     pn_pool_t pool;assert(!pn_pool_init(&pool,6u*1024u*1024u,NULL,NULL,NULL));pn_media_t media;pn_media_init(&media);assert(pn_media_attach(&media,1)==PN_OK);
     page=calloc(1,sizeof *page);pn_shelf_covers_t *oracle=calloc(1,sizeof *oracle);active=calloc(1,sizeof *active);assert(page && oracle && active);
     page->count=page->total=(size_t)argc-3;unsigned epubs=0;

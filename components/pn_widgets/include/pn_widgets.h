@@ -172,6 +172,12 @@ pn_status_t pn_w_section(pn_font_t *font,pn_frame_t *frame,const char *title,int
 #define PN_ROW_CHEVRON 1u ///< 行尾画箭头 / Chevron at the end of the row
 #define PN_ROW_ON 2u ///< 行尾画“开”的开关 / A toggle in the on position
 #define PN_ROW_OFF 4u ///< 行尾画“关”的开关 / A toggle in the off position
+#define PN_ROW_ROOT_TEXT 8u ///< 一级设置与传书行使用同一字号 / Shared label and subtitle sizes on Settings and Transfer
+#define PN_W_ROOT_LABEL_PX 28 ///< 一级菜单主文字 / Root menu label size
+#define PN_W_ROOT_NOTE_PX 21 ///< 一级菜单副文字 / Root menu subtitle size
+#define PN_W_ROOT_CARD_Y 182 ///< 首个菜单卡片顶边 / Top of the first root menu card
+/// 绘制设置或传书一级页的大标题。/ Draw the title of the Settings or Transfer root tab.
+pn_status_t pn_w_root_title(pn_font_t *font,pn_frame_t *frame,const char *title);
 /// 带前置图标（icon<0则无）与行尾开关/箭头的列表行；value为空则不画值。/ List row with an optional leading icon (none when icon<0) and a trailing toggle or chevron; no value is drawn when value is empty.
 pn_status_t pn_w_row_icon(pn_font_t *font,pn_frame_t *frame,const char *label,const char *value,int icon,unsigned flags,int y);
 /// 开关控件，64×36，(x,y)为左上角。/ Toggle control, 64×36 with (x,y) its top-left corner.

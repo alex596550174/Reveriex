@@ -50,7 +50,7 @@ static bool sd_async,sd_probing;
 static unsigned sd_remounts,sd_polls;
 bool pn_device_sleep_handoff_begin(void){return true;}
 void pn_device_sleep_handoff_end(void){}
-bool pn_device_sleep_until_key(void){assert(wake_idle);sleep_calls++;clock_us+=1000000;return true;}
+bool pn_device_sleep_until_key(const pn_device_sleep_touch_t *touch){(void)touch;assert(wake_idle);sleep_calls++;clock_us+=1000000;return true;}
 pn_device_sleep_stats_t pn_device_sleep_stats(void){return (pn_device_sleep_stats_t){.elapsed_us=1000000,.sleep_call_us=1000000,.attempts=1,.successes=1};}
 static bool stub_media_unchanged=true; ///< 睡眠适配器的介质结论，锁屏用例可改 / Sleep-adapter media verdict, adjustable by lock cases
 bool pn_device_sleep_media_unchanged(void){return stub_media_unchanged;}

@@ -89,6 +89,19 @@ int main(void){
         }
         assert(inked>8000);
     }
+    // 逐键比较局部重画与整幅键盘，包含换层和候选状态。/ Compare incremental and complete pixels on each key.
+    uint8_t *expected=malloc(342u*1216u);assert(expected);pn_frame_t reference;
+    assert(pn_frame_bind(&reference,expected,342u*1216u,684,1216));
+    field[0]=0;pn_keyboard_set_ime(&kb,true,false);pn_frame_clear(&frame,15);
+    assert(pn_keyboard_render(&kb,&font,&frame,kby)==PN_OK);
+    const int keys[]={'a',PN_KB_SHIFT,PN_KB_LAYER,PN_KB_IME_TOGGLE,'n','i',PN_KB_CAND_BASE,PN_KB_DELETE};
+    for(size_t i=0;i<sizeof keys/sizeof keys[0];i++){
+        pn_keyboard_t before=kb;assert(pn_keyboard_apply(&kb,keys[i],field,sizeof field,sizeof field-1));
+        assert(pn_keyboard_render_changed(&kb,&before,&font,&frame,kby)==PN_OK);
+        pn_frame_clear(&reference,15);assert(pn_keyboard_render(&kb,&font,&reference,kby)==PN_OK);
+        assert(!memcmp(pixels,expected,342u*1216u));
+    }
+    free(expected);
     // 验证中文候选栏命中码。/ Verify Chinese candidate bar hit codes.
     pn_keyboard_set_ime(&kb,true,true);
     assert(pn_keyboard_hit(&kb,kby,170,kby+40)==PN_KB_PUNCT_BASE-3);

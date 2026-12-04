@@ -22,11 +22,13 @@ static atomic_uint count,x,y,touch_reads,off_calls;
 static atomic_bool touch_ending;
 static unsigned sleep_direction[49],sleep_pull[49],sleep_select[49];
 static int sleep_pin_failure=-1;
+static int touch_device;
+static atomic_bool touch_parked;
 static atomic_uint peripheral_parks,peripheral_restores;
 esp_err_t gpio_sleep_set_direction(gpio_num_t pin,int mode){assert(pin>=0 && pin<49 && mode==GPIO_MODE_INPUT);sleep_direction[pin]++;return pin==sleep_pin_failure?ESP_FAIL:ESP_OK;}
 esp_err_t gpio_sleep_set_pull_mode(gpio_num_t pin,gpio_pull_mode_t mode){assert(pin>=0 && pin<49);sleep_pull[pin]=mode;return ESP_OK;}
 esp_err_t gpio_sleep_sel_en(gpio_num_t pin){assert(pin>=0 && pin<49);sleep_select[pin]++;return ESP_OK;}
-pn_status_t pn_device_sleep_peripherals_suspend(void *touch){(void)touch;assert(pn_device_power_held(PN_POWER_DISPLAY));atomic_fetch_add(&peripheral_parks,1);return PN_OK;}
+pn_status_t pn_device_sleep_peripherals_suspend(void *touch){atomic_store(&touch_parked,touch==&touch_device);assert(pn_device_power_held(PN_POWER_DISPLAY));atomic_fetch_add(&peripheral_parks,1);return PN_OK;}
 pn_status_t pn_device_sleep_peripherals_resume(void){assert(pn_device_power_held(PN_POWER_DISPLAY));atomic_fetch_add(&peripheral_restores,1);return PN_OK;}
 int64_t esp_timer_get_time(void){struct timespec t;timespec_get(&t,TIME_UTC);return (int64_t)t.tv_sec*1000000+t.tv_nsec/1000;}
 static uint64_t ms(void){return (uint64_t)esp_timer_get_time()/1000;}
@@ -51,6 +53,8 @@ esp_err_t cst836u_read(void *ctx,cst836u_touch_t *touch){(void)ctx;atomic_fetch_
  touch->touched=touch->count && !up;return ESP_OK;}
 // 触摸INT不可用：输入任务回到10ms轮询；通知替身记录投递。/ Touch INT unavailable: the input task falls back to 10 ms polling; the notification double counts submissions.
 static atomic_uint notified;
+bool pn_device_touch_lock_low(void){return false;}
+bool pn_device_touch_lock_irq(bool armed){(void)armed;return true;}
 bool pn_device_touch_wake_init(void){return false;}
 bool pn_device_touch_wake_wait(unsigned timeout_ms){vTaskDelay(timeout_ms);return false;}
 void xTaskNotifyGive(TaskHandle_t task){(void)task;atomic_fetch_add(&notified,1);}
@@ -89,7 +93,7 @@ int main(void){
  raw=(cst836u_touch_t){.count=1,.points={{.id=15,.event=3}}};assert(pn_device_touch_normalize(&raw,&ending)==PN_OK && !raw.count && !ending);
  raw=(cst836u_touch_t){.count=2,.points={{.id=15,.event=3},{.id=1,.event=2,.active=true,.x=400,.y=600}}};assert(pn_device_touch_normalize(&raw,&ending)==PN_OK && raw.count==1 && raw.x==400 && raw.y==600);
  raw=(cst836u_touch_t){.count=1,.points={{.id=15,.event=3,.active=true}}};assert(pn_device_touch_normalize(&raw,&ending)==PN_INVALID);
- read_pico_handle_t hw={.touch_ready=true};pn_device_async_t p;atomic_store(&reject,true);pn_device_async_start(&p,&hw,panel,idle,off);assert(!p.input_active && !p.display_active && !objects && !task_count);
+ read_pico_handle_t hw={.touch_ready=true,.touch=&touch_device};pn_device_async_t p;atomic_store(&reject,true);pn_device_async_start(&p,&hw,panel,idle,off);assert(!p.input_active && !p.display_active && !objects && !task_count);
  atomic_store(&reject,false);pn_device_async_start(&p,&hw,panel,idle,off);assert(p.input_active && p.display_active && objects==2 && task_count==2 && !p.touch_wake);pn_device_async_bind_product(&p);assert(p.product_task);pn_device_async_view(&p,15,true,0);vTaskDelay(35);
  p.overlap=count_overlap;thrd_t foreground;assert(thrd_create(&foreground,present,&p)==thrd_success);wait_entered();atomic_store(&x,342);atomic_store(&y,500);atomic_store(&count,1);vTaskDelay(35);atomic_store(&count,0);
  pn_device_input_event_t e;bool action=false;uint64_t end=ms()+1000;while(ms()<end && !action){if(pn_device_async_take(&p,&e)==PN_OK && e.kind==PN_DASYNC_ACTION){assert(e.action==PN_APP_NEXT);action=true;}else vTaskDelay(1);}assert(action && atomic_load(&entered) && !atomic_load(&release_panel) && atomic_load(&notified)>0); // 输入投递通知产品任务 / Input submissions notify the product task
@@ -118,14 +122,23 @@ int main(void){
  {pn_gesture_prefs_t def_k=pn_gesture_prefs_default();pn_device_async_gestures(&p,&def_k);}
  assert(pn_device_async_peripherals(&p,true)==PN_BUSY);
  assert(pn_device_async_pause(&p,true));unsigned reads=atomic_load(&touch_reads);vTaskDelay(25);assert(atomic_load(&touch_reads)==reads);
- assert(pn_device_async_peripherals(&p,true)==PN_OK && atomic_load(&peripheral_parks)==1);
+ pn_device_sleep_touch_t wake_touch;
+ assert(!pn_device_async_lock_touch(&p,&wake_touch));
+ assert(pn_device_async_peripherals(&p,true)==PN_OK && atomic_load(&peripheral_parks)==1 && atomic_load(&touch_parked));
  assert(pn_device_async_peripherals(&p,false)==PN_OK && atomic_load(&peripheral_restores)==1 && atomic_load(&touch_reads)==reads);
  const unsigned down[]={2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,21,38,45,46,47,48},up[]={39,40,41,42,43,44};
  for(unsigned i=0;i<sizeof down/sizeof *down;i++)assert(sleep_direction[down[i]] && sleep_select[down[i]] && sleep_pull[down[i]]==GPIO_PULLDOWN_ONLY);
  for(unsigned i=0;i<sizeof up/sizeof *up;i++)assert(sleep_direction[up[i]] && sleep_select[up[i]] && sleep_pull[up[i]]==GPIO_PULLUP_ONLY);
  for(unsigned pin=0;pin<49;pin++)if(!sleep_pull[pin])assert(!sleep_direction[pin] && !sleep_select[pin]);
  sleep_pin_failure=38;assert(pn_device_async_peripherals(&p,true)==PN_IO && atomic_load(&peripheral_parks)==1);sleep_pin_failure=-1;
+ // 开关仅决定是否停车触控。硬件采样须在输入任务交接后进行。/ The switch controls touch parking; only sample hardware after the input handoff.
+ pn_gesture_prefs_t opted=pn_gesture_prefs_default();opted.double_tap_wake=1;
+ pn_device_async_gestures(&p,&opted);
+ assert(pn_device_async_lock_touch(&p,&wake_touch) && wake_touch.ctx==hw.touch);
+ assert(pn_device_async_peripherals(&p,true)==PN_OK && !atomic_load(&touch_parked));
+ assert(pn_device_async_peripherals(&p,false)==PN_OK);
  assert(pn_device_async_pause(&p,false));vTaskDelay(25);assert(atomic_load(&touch_reads)>reads);
+ assert(!pn_device_async_lock_touch(&p,&wake_touch));
  // 不留恢复间隔地反复交接，旧代次确认不能充当新暂停成功。/ Repeat handoffs without a resume gap; old acknowledgements cannot satisfy a new pause.
  for(unsigned i=0;i<64;i++){assert(pn_device_async_pause(&p,true));assert(atomic_load(&p.pause_ack)==atomic_load(&p.pause_request));reads=atomic_load(&touch_reads);vTaskDelay(2);assert(atomic_load(&touch_reads)==reads);assert(pn_device_async_pause(&p,false));assert(atomic_load(&p.pause_ack)==atomic_load(&p.pause_request));}
  pn_device_async_t stale_port={.input_active=true};atomic_init(&stale_port.pause_ack,1);assert(!pn_device_async_pause(&stale_port,true));

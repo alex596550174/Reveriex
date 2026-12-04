@@ -21,7 +21,7 @@ static void reset(pn_shelf_covers_t *covers,pn_catalog_page_t *page){pn_shelf_co
 int main(int argc,char **argv){
     assert(!pn_cover_refresh_due(false,1000,0) && pn_cover_refresh_due(true,1000,0));
     assert(!pn_cover_refresh_due(true,1999,1000) && pn_cover_refresh_due(true,2000,1000) && !pn_cover_refresh_due(true,999,1000));
-    assert(argc==3);pn_pool_t pool;assert(!pn_pool_init(&pool,6u*1024u*1024u,NULL,NULL,NULL));pn_media_t media;pn_media_init(&media);assert(pn_media_attach(&media,1)==PN_OK);
+    assert(argc==5);pn_pool_t pool;assert(!pn_pool_init(&pool,6u*1024u*1024u,NULL,NULL,NULL));pn_media_t media;pn_media_init(&media);assert(pn_media_attach(&media,1)==PN_OK);
     pn_catalog_page_t *page=calloc(1,sizeof *page);pn_shelf_covers_t *covers=calloc(1,sizeof *covers);uint8_t *oracle=malloc(PN_COVER_BYTES),*marker=malloc(PN_COVER_BYTES);assert(page && covers && oracle && marker);memset(marker,0x5a,PN_COVER_BYTES);
     for(unsigned book=1;book<3;book++){
         page->count=page->total=1;snprintf(page->items[0].path,sizeof page->items[0].path,"%s",argv[book]);page->items[0].format=book==1?PN_BOOK_EPUB:PN_BOOK_TXT;
@@ -64,6 +64,44 @@ int main(int argc,char **argv){
         reset(covers,page);assert(pn_media_acquire(&media,PN_MEDIA_READ,&lease)==PN_OK);assert(step(&work,covers,page,&pool,&media,&changed)==PN_BUSY);assert(pn_media_detach(&media)==PN_OK);
         assert(step(&work,covers,page,&pool,&media,&changed)==PN_STALE_MEDIA && !changed && !memcmp(marker,covers->pixels[0],PN_COVER_BYTES));pn_cover_work_abort(&work);assert(pn_media_active(&media)==1 && pn_media_release(&media,&lease)==PN_OK && !pool.used && !pool.live && pn_media_attach(&media,book+2)==PN_OK);
         printf("cover work book=%u phases=%zu complete_steps=%zu\n",book,count,completed);
+    }
+    // 同时存在内封和侧车时按策略选择；损坏内封允许回退。/ Resolve conflicting covers by preference and recover from a damaged embedded image.
+    for(int pass=0;pass<4;pass++){
+        bool embedded=pass!=1;
+        pn_catalog_item_t *item=&page->items[0];pn_media_lease_t lease;pn_frame_t thumb;
+        assert(pn_frame_bind(&thumb,oracle,PN_COVER_BYTES,PN_COVER_WIDTH,PN_COVER_HEIGHT));
+        assert(pn_media_acquire(&media,PN_MEDIA_READ,&lease)==PN_OK);
+        snprintf(item->path,sizeof item->path,"%s",argv[pass==0 || pass==3?1:2]);item->format=pass==0 || pass==3?PN_BOOK_EPUB:PN_BOOK_TXT;
+        assert(pn_cover_render(&pool,&media,&lease,item,salt,2u*1024u*1024u,&thumb)==PN_OK);
+        snprintf(item->path,sizeof item->path,"%s",argv[pass==2?4:3]);item->format=PN_BOOK_EPUB;item->prefer_embedded=embedded;
+        assert(pn_frame_bind(&thumb,marker,PN_COVER_BYTES,PN_COVER_WIDTH,PN_COVER_HEIGHT));
+        assert(pn_cover_render(&pool,&media,&lease,item,salt,2u*1024u*1024u,&thumb)==PN_OK && !memcmp(marker,oracle,PN_COVER_BYTES));
+        assert(pn_media_release(&media,&lease)==PN_OK);
+        char directory[PN_CATALOG_PATH_MAX];snprintf(directory,sizeof directory,"%s",argv[3]);*strrchr(directory,'/')=0;
+        pn_cover_work_t work={0};pn_status_t s;bool changed;current=0;
+        assert(pn_shelf_covers_bind(covers,page,NULL,&pool,&media,directory,&changed)==PN_OK);
+        do{s=pn_shelf_covers_work(&work,covers,page,&pool,&media,directory,salt,2u*1024u*1024u,&changed);assert(++current<8192);}while(s==PN_BUSY || s==PN_OK);
+        assert(s==PN_EMPTY && covers->state[0]==PN_COVER_READY && !memcmp(covers->pixels[0],oracle,PN_COVER_BYTES));
+        pn_book_display_t display={0};
+        assert(pn_cover_cached_one(&pool,&media,directory,item,&thumb,&display)==PN_OK && !memcmp(marker,oracle,PN_COVER_BYTES));
+        pn_cover_work_abort(&work);assert(!pool.used && !pool.live);
+    }
+    // 核对两个展示方向都能首帧读回原封面，清空内存排除常驻命中。/ Check first-paint disk reuse in both directions with no resident pixels.
+    char cache_root[PN_CATALOG_PATH_MAX];snprintf(cache_root,sizeof cache_root,"%s",argv[1]);*strrchr(cache_root,'/')=0;
+    pn_catalog_item_t *original=&page->items[0];
+    snprintf(original->path,sizeof original->path,"%s",argv[1]);original->format=PN_BOOK_EPUB;
+    for(unsigned pass=0;pass<2;pass++){
+        char dir[PN_CATALOG_PATH_MAX+3];snprintf(dir,sizeof dir,"%s/%u",cache_root,pass);
+        pn_cover_work_t work={0};bool changed=false;pn_status_t status;
+        original->prefer_embedded=pass!=0;memset(covers,0,sizeof *covers);
+        assert(pn_shelf_covers_bind(covers,page,NULL,&pool,&media,dir,&changed)==PN_OK && covers->state[0]==PN_COVER_PENDING);
+        do{status=pn_shelf_covers_work(&work,covers,page,&pool,&media,dir,salt,2u*1024u*1024u,&changed);}while(status==PN_BUSY || status==PN_OK);
+        assert(status==PN_EMPTY && covers->state[0]==PN_COVER_READY);
+        memcpy(oracle,covers->pixels[0],PN_COVER_BYTES);pn_cover_work_abort(&work);
+        original->prefer_embedded=!original->prefer_embedded;memset(covers,0,sizeof *covers);
+        assert(pn_shelf_covers_bind(covers,page,NULL,&pool,&media,dir,&changed)==PN_OK && changed);
+        assert(covers->state[0]==PN_COVER_READY && !memcmp(oracle,covers->pixels[0],PN_COVER_BYTES));
+        assert(!pool.used && !pn_media_active(&media));
     }
     free(marker);free(oracle);free(covers);free(page);puts("cover work: independent full-image oracle, no provisional slots, per-phase cancel/USB cleanup and media-epoch barriers passed");return 0;
 }

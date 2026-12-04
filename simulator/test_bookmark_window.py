@@ -51,5 +51,11 @@ with tempfile.TemporaryDirectory() as directory:
         assert 'bookmark_ui command=4 status=0 mode=1 count=1' in r.stdout and 'bookmark_label value=第一章' in r.stdout and 'bookmark_ui command=6 status=0 mode=0 count=1' in r.stdout,r.stdout
         r=run('bookmarks,mark-select,mark-delete,mark-back,mark-delete,mark-confirm,mark-back,')
         assert 'bookmark_ui command=1 status=0 mode=2 count=1' in r.stdout and 'bookmark_ui command=9 status=0 mode=1 count=0' in r.stdout,r.stdout
+        if mode=='--library':
+            # 同一次按住、跨行拖动、松手后选摘录，再反向拖选查词。/ Hold and drag across lines for an excerpt, then reverse the drag for a lookup.
+            r=run('press:260:340,wait:750,move:370:390,release:370:390,tap:200:260,')
+            assert 'lp_menu drag start=' in r.stdout and 'lp_menu excerpt added=1 status=0' in r.stdout,r.stdout
+            r=run('press:370:390,wait:750,move:260:340,release:260:340,tap:445:310,back,')
+            assert 'lp_menu drag start=' in r.stdout and 'dict_ui open status=0' in r.stdout and 'cands=1' in r.stdout,r.stdout
         r=run('bookmarks,mark-back,');assert 'bookmark_ui open status=0 mode=1 count=0' in r.stdout,r.stdout
 print('EPUB bookmark windows: touch entry, ignored release, Chinese rename, jump/return, deletion cancellation/confirmation and reopen passed')

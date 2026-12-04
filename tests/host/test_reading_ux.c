@@ -267,7 +267,6 @@ int main(void) {
     assert(pn_settings_ui_event(&set, PN_SETUI_KEY_HIGHLIGHT, present, scr) == PN_OK);
     assert(set.gestures.key2_short_action == 0); // 默认返回首页 / Default: Home
     assert(pn_settings_ui_event(&set, PN_SETUI_KEY_MAP + PN_KEY_MAP_SWAP_LR, present, scr) == PN_OK);
-    assert(pn_settings_ui_event(&set, PN_SETUI_KEY2_SHORT + 5, present, scr) == PN_OK && set.gestures.key2_short_action==5);
     assert(pn_settings_ui_event(&set, PN_SETUI_KEY2_SHORT + 4, present, scr) == PN_OK); // 切到自动翻页 / Switch to auto-turn
     assert(set.gestures.key2_short_action == 4);
     assert(pn_settings_ui_event(&set, PN_SETUI_KEY2_SHORT + 0, present, scr) == PN_OK); // 可设回默认返回首页 / Can restore default Home
@@ -347,6 +346,13 @@ int main(void) {
 
     /* 4. 按句高亮摘录 + 词典弹窗「摘录」联动 + 书签/高亮摘录双页签。
      * 4. Sentence highlight excerpts + dictionary "摘录" toggle + bookmark/excerpts tabs. */
+    pn_highlight_t forward,reverse;
+    assert(pn_reader_app_select_text(&app,260,180,320,238,&forward,NULL)==PN_OK);
+    assert(pn_reader_app_select_text(&app,320,238,260,180,&reverse,NULL)==PN_OK);
+    assert(forward.start<forward.end && forward.start==reverse.start && forward.end==reverse.end && !strcmp(forward.text,reverse.text));
+    bool selected=false;
+    assert(pn_reader_app_toggle_selection(&app,&forward,36,present,scr,&selected,NULL,0)==PN_OK && selected);
+    assert(pn_reader_app_toggle_selection(&app,&reverse,37,present,scr,&selected,NULL,0)==PN_OK && !selected);
     bool is_hl = false;
     assert(pn_reader_app_highlight_at(&app, 260, 180, &is_hl) == PN_OK && !is_hl);
     bool added = false;
@@ -711,20 +717,30 @@ int main(void) {
         pn_gesture_prefs_t g1 = {0};
         assert(pn_gesture_prefs_load(&gio, &g1) == PN_OK);
         assert(g1.tap_zone == PN_TAP_ZONE_THREE_COL && g1.key_map == PN_KEY_MAP_SWAP_LR && g1.key2_short_action == 2 && g1.long_press_mode == PN_LP_DICT && g1.auto_turn_sec == 30);
-        assert(g1.swipe_turn == PN_SWIPE_TURN_LR && g1.shake_turn == 0 && g1.shake_sensitivity == PN_SHAKE_SENS_MED);
+        assert(g1.double_tap_wake == 0 && g1.swipe_turn == PN_SWIPE_TURN_LR && g1.shake_turn == 0 && g1.shake_sensitivity == PN_SHAKE_SENS_MED);
         g1.tap_zone = PN_TAP_ZONE_ONE_HAND_L;
         g1.swipe_turn = PN_SWIPE_TURN_TB;
         g1.key_map = PN_KEY_MAP_OFF;
         g1.long_press_mode = PN_LP_MENU;
+        uint8_t v2[24]={0};memcpy(v2,v1,sizeof v1);v2[4]=2;v2[19]=5;
+        pn_gesture_prefs_t legacy;
+        assert(pn_journal_save(&gio,v2,sizeof v2)==PN_OK && pn_gesture_prefs_load(&gio,&legacy)==PN_OK && !legacy.double_tap_wake && !legacy.middle_hold_wake && !legacy.key2_short_action);
+        g1.double_tap_wake = 1;g1.middle_hold_wake=1;
         g1.shake_turn = 1;
         g1.shake_sensitivity = PN_SHAKE_SENS_HIGH;
         assert(pn_gesture_prefs_save(&gio, &g1) == PN_OK);
         pn_gesture_prefs_t g2 = {0};
         assert(pn_gesture_prefs_load(&gio, &g2) == PN_OK);
-        assert(g2.tap_zone == PN_TAP_ZONE_ONE_HAND_L && g2.swipe_turn == PN_SWIPE_TURN_TB && g2.key_map == PN_KEY_MAP_OFF && g2.long_press_mode == PN_LP_MENU && g2.shake_turn == 1 && g2.shake_sensitivity == PN_SHAKE_SENS_HIGH);
+        assert(g2.tap_zone == PN_TAP_ZONE_ONE_HAND_L && g2.swipe_turn == PN_SWIPE_TURN_TB && g2.key_map == PN_KEY_MAP_OFF && g2.long_press_mode == PN_LP_MENU && g2.double_tap_wake == 1 && g2.middle_hold_wake && g2.shake_turn == 1 && g2.shake_sensitivity == PN_SHAKE_SENS_HIGH);
         assert(pn_media_release(&state_media, &gl) == PN_OK);
 
         // 7e. 体感翻页检测器：重力姿态免疫、300ms 唤醒稳定期、单脉冲抗干扰、三档灵敏度触发与冷却防连翻。
+        for(unsigned level=0;level<PN_SHAKE_SENS_COUNT;level++){
+            pn_shake_turn_t probe={0};pn_shake_turn_reset(&probe,1000);
+            assert(!pn_shake_turn_feed(&probe,0,0,1000,level,1000));
+            assert(!pn_shake_turn_feed(&probe,520,0,1000,level,1450));
+            assert(pn_shake_turn_feed(&probe,-520,0,1000,level,1470)==(level==PN_SHAKE_SENS_VERY_HIGH));
+        }
         pn_shake_turn_t sh = {0};
         pn_shake_turn_reset(&sh, 1000);
         // 300ms 稳定期内剧烈抖动不得触发。

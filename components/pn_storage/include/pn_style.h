@@ -15,6 +15,14 @@
 #include <string.h>
 
 #define PN_STYLE_VERTICAL_MARGIN_MAX 400 ///< 正文和背景上下边距上限 / Maximum vertical text and paper margins
+#define PN_WEIGHT_MIN (-4) ///< 最细字重 / Lightest weight
+#define PN_WEIGHT_MAX 12 ///< 最粗字重 / Heaviest weight
+#define PN_WEIGHT_COARSE_STEP 4 ///< 每个旧档位的微调步数 / Fine steps in one legacy level
+/// 标题或强调字沿用旧粗体相对正文的增量。/ Preserve the legacy bold increment for chapters and emphasis.
+static inline int pn_style_bold_weight(int base){
+    if(base<0)return PN_WEIGHT_COARSE_STEP;
+    return base+PN_WEIGHT_COARSE_STEP>PN_WEIGHT_MAX?PN_WEIGHT_MAX:base+PN_WEIGHT_COARSE_STEP;
+}
 #define PN_STYLE_MIN_BODY_HEIGHT 200 ///< 阅读区最小高度 / Minimum reading viewport height
 typedef struct {
     uint16_t pixels; ///< 正文28..72px / Body 28..72 px
@@ -27,7 +35,7 @@ typedef struct {
     uint16_t reading_line; ///< 阅读线：0关闭、1虚线、2点线、3实线 / Reading guide: off, dashed, dotted or solid
     int16_t reading_line_offset; ///< 阅读线上下位置-8..8px，2px一步 / Guide vertical offset -8..8 px in 2 px steps
     uint16_t reading_line_shade; ///< 阅读线深浅：0浅、1中、2深、3黑；旧记录为0 / Guide darkness: light, medium, dark or black; legacy records load as light
-    int16_t weight; ///< 字重-1细、0标准、1..3加粗；只改字形笔画不改字宽与分页，旧记录为0 / Weight: -1 light, 0 regular, 1..3 bolder; changes strokes only, never advances or pagination; legacy records load as 0
+    int16_t weight; ///< 数值字重 -4..12，0 为字体原笔画 / Numeric weight -4..12, zero for the original outline
     uint16_t clarity; ///< 清晰度0标准、1清晰、2锐利、3黑白；只改字形边缘灰阶，不改分页，旧记录为0 / Sharpness: standard, clear, sharp or black-and-white; changes glyph edge grays only, never pagination; legacy records load as 0
     uint16_t background; ///< 持久背景ID：0无、4竹影、7纯色中；旧1..8读取时仅移除款回退无，不改变分页 / Persistent paper ID: None 0, bamboo 4, texture 7; retired legacy IDs 1..8 load as None without changing pagination
     char background_name[PN_BACKGROUND_NAME_MAX]; ///< 外部背景单文件名，内置时全零 / External paper basename, all zero for built-ins

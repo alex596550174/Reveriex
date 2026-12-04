@@ -6,8 +6,8 @@
 #include "pn_shelf_prefs.h"
 #include <stdio.h>
 #include <string.h>
-pn_shelf_prefs_t pn_shelf_prefs_default(void){return (pn_shelf_prefs_t){3,PN_SHELF_DEFAULT};}
-static bool valid(const pn_shelf_prefs_t *p){return p && (p->columns==3 || p->columns==4) && p->style<PN_SHELF_STYLE_COUNT;}
+pn_shelf_prefs_t pn_shelf_prefs_default(void){return (pn_shelf_prefs_t){3,PN_SHELF_DEFAULT,1};}
+static bool valid(const pn_shelf_prefs_t *p){return p && (p->columns==3 || p->columns==4) && p->style<PN_SHELF_STYLE_COUNT && p->tools_hidden<=1;}
 pn_status_t pn_shelf_prefs_files(pn_journal_files_t *f,pn_media_t *m,const pn_media_lease_t *l,const char *root,pn_journal_io_t *io){
     if(!root || !*root)return PN_INVALID;
     char a[PN_JOURNAL_PATH_MAX],b[PN_JOURNAL_PATH_MAX];int n=snprintf(a,sizeof a,"%s/shelf.a",root);
@@ -19,13 +19,29 @@ pn_status_t pn_shelf_prefs_load(const pn_journal_io_t *io,pn_shelf_prefs_t *out)
     if(!io || !out)return PN_INVALID;
     pn_record_t r;pn_status_t s=pn_journal_load(io,&r);if(s!=PN_OK)return s;
     if(r.size!=8 || memcmp(r.payload,"PNSH",4))return PN_CORRUPT;
-    if(r.payload[4]!=1 || r.payload[7])return PN_UNSUPPORTED;
-    pn_shelf_prefs_t p={r.payload[5],r.payload[6]};if(!valid(&p))return PN_CORRUPT;
+    if(r.payload[4]!=1 && r.payload[4]!=2)return PN_UNSUPPORTED;
+    if(r.payload[4]==1 && r.payload[7])return PN_UNSUPPORTED;
+    pn_shelf_prefs_t p={r.payload[5],r.payload[6],r.payload[7]};if(!valid(&p))return PN_CORRUPT;
     *out=p;return PN_OK;
 }
 pn_status_t pn_shelf_prefs_save(const pn_journal_io_t *io,const pn_shelf_prefs_t *p){
     if(!io || !valid(p))return PN_INVALID;
-    uint8_t data[8]={'P','N','S','H',1,p->columns,p->style,0};return pn_journal_save(io,data,sizeof data);
+    uint8_t data[8]={'P','N','S','H',2,p->columns,p->style,p->tools_hidden};return pn_journal_save(io,data,sizeof data);
+}
+pn_status_t pn_shelf_toggle_tools(pn_media_t *media,const char *root,pn_shelf_prefs_t *prefs){
+    if(!media || !root || !prefs)return PN_INVALID;
+    pn_media_lease_t lease;pn_status_t status=pn_media_acquire(media,PN_MEDIA_WRITE,&lease);
+    if(status!=PN_OK)return status;
+    pn_shelf_prefs_t next=*prefs;pn_journal_files_t files;pn_journal_io_t io;
+    status=pn_shelf_prefs_files(&files,media,&lease,root,&io);
+    if(status==PN_OK){
+        status=pn_shelf_prefs_load(&io,&next);
+        if(status==PN_EMPTY)status=PN_OK;
+    }
+    if(status==PN_OK){next.tools_hidden=!prefs->tools_hidden;status=pn_shelf_prefs_save(&io,&next);}
+    (void)pn_media_release(media,&lease);
+    if(status==PN_OK)*prefs=next;
+    return status;
 }
 pn_status_t pn_shelf_sort_files(pn_journal_files_t *f,pn_media_t *m,const pn_media_lease_t *l,const char *root,pn_journal_io_t *io){
     if(!root || !*root)return PN_INVALID;

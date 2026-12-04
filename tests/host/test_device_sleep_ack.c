@@ -112,7 +112,7 @@ int main(int argc,char **argv){
         fail_next=true;assert(!pn_device_sleep_handoff_begin() && !strcmp(pn_device_sleep_media_reason(),"ioe-read"));
         assert(pn_device_sleep_handoff_begin());
     }
-    bool ok=pn_device_sleep_until_key();pn_device_sleep_stats_t stats=pn_device_sleep_stats();
+    bool ok=pn_device_sleep_until_key(NULL);pn_device_sleep_stats_t stats=pn_device_sleep_stats();
     assert(ok && sleeps==planned_sleeps && presses==1 && released && !key_down && !event && !key_event && !short_event);
     assert(!timer_armed && !gpio_armed && clock_ms>=release_at+150 && delays<=40);
 #if defined(CONFIG_PM_ENABLE) && CONFIG_PM_ENABLE

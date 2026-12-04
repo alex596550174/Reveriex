@@ -44,4 +44,11 @@ with tempfile.TemporaryDirectory() as folder:
     r=subprocess.run([sys.argv[1],'--library',str(books),'--state-dir',str(state),'--font-dir',str(fonts)],env=dict(os.environ,SDL_VIDEODRIVER='dummy',PN_SIM_LIBRARY_SCRIPT='library,'+','.join((COVER,DELETE,CONFIRM,'quit'))),capture_output=True,text=True,timeout=60)
     assert r.returncode==0 and 'used=0 live=0' in r.stdout,(r.stdout,r.stderr)
     assert not (books/'b.txt').exists() and (books/'c.txt').exists() and 'actions command=5 status=0 active=0' in r.stdout,r.stdout
+    nested=books/'待删目录'/'嵌套';nested.mkdir(parents=True)
+    sample=nested/'示例.txt';sample.write_text('仅用于删除回归。',encoding='utf-8')
+    folder_hold='tap:340:242,press:340:242,wait:720,release:340:242'
+    run(folder_hold+',tap:150:940,window-close')
+    assert sample.exists() and (books/'c.txt').exists()
+    out=run(folder_hold+',tap:500:940,window-close')
+    assert not nested.parent.exists() and (books/'c.txt').exists(),out
 print('actions window: long press sheet, favorites toggle and page, confirmed delete (with and without system font) and unobstructed cover passed')

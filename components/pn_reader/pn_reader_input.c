@@ -33,35 +33,53 @@ static bool map_gesture_action(uint8_t gact,pn_reader_action_t *out){
 }
 /// 识别 9 方位屏幕手势（优先检测边沿手势，未绑定时平滑退回常规翻页）。
 /// Recognize the 9 visual screen gestures (edge gestures first; unbound slots fall through to normal page turns).
-static bool match_custom_gesture(const pn_reader_input_t *i,int dx,int dy,pn_reader_action_t *out){
-    if(!i->config.use_gestures)return false;
-    const pn_gesture_prefs_t *g=&i->config.gestures;
+static bool global_binding(uint8_t action){return action==PN_GACT_LOCK || action==PN_GACT_REFRESH;}
+static bool swipe_binding(bool root,uint8_t action,pn_reader_action_t *out){
+    return (!root || global_binding(action)) && map_gesture_action(action,out);
+}
+static bool swipe_action(const pn_gesture_prefs_t *g,int x,int y,int dx,int dy,bool root,pn_reader_action_t *out){
     bool horiz=abs(dx)>=64 && 2*abs(dx)>=3*abs(dy);
     bool vert=abs(dy)>=64 && 2*abs(dy)>=3*abs(dx);
     // 顶部下拉 / Top edge swipe down.
-    if(vert && dy>0 && i->start_y<112 && map_gesture_action(g->slots[PN_GSLOT_TOP_DOWN],out))return true;
+    if(vert && dy>0 && y<112 && swipe_binding(root,g->slots[PN_GSLOT_TOP_DOWN],out))return true;
     // 左下/右下边缘上滑 / Bottom-left & bottom-right edge swipe up.
-    if(vert && dy<0 && i->start_y>=1040){
-        uint8_t act=i->start_x<342?g->slots[PN_GSLOT_BOT_LEFT_UP]:g->slots[PN_GSLOT_BOT_RIGHT_UP];
-        if(map_gesture_action(act,out))return true;
+    if(vert && dy<0 && y>=1040){
+        uint8_t act=x<342?g->slots[PN_GSLOT_BOT_LEFT_UP]:g->slots[PN_GSLOT_BOT_RIGHT_UP];
+        if(swipe_binding(root,act,out))return true;
     }
     // 左上/右上边缘内滑 / Left & right upper edge inward swipes.
-    if(horiz && i->start_y<420){
-        if(dx>0 && i->start_x<84 && map_gesture_action(g->slots[PN_GSLOT_LEFT_EDGE_IN],out))return true;
-        if(dx<0 && i->start_x>=600 && map_gesture_action(g->slots[PN_GSLOT_RIGHT_EDGE_IN],out))return true;
+    if(horiz && y<420){
+        if(dx>0 && x<84 && swipe_binding(root,g->slots[PN_GSLOT_LEFT_EDGE_IN],out))return true;
+        if(dx<0 && x>=600 && swipe_binding(root,g->slots[PN_GSLOT_RIGHT_EDGE_IN],out))return true;
     }
     // 左/右边缘垂直滑 / Left & right edge vertical swipes.
-    if(vert && i->start_y>=260 && i->start_y<1040){
-        if(i->start_x<84 && map_gesture_action(g->slots[PN_GSLOT_LEFT_EDGE_VERT],out))return true;
-        if(i->start_x>=600 && map_gesture_action(g->slots[PN_GSLOT_RIGHT_EDGE_VERT],out))return true;
+    if(vert && y>=260 && y<1040){
+        if(x<84 && swipe_binding(root,g->slots[PN_GSLOT_LEFT_EDGE_VERT],out))return true;
+        if(x>=600 && swipe_binding(root,g->slots[PN_GSLOT_RIGHT_EDGE_VERT],out))return true;
     }
     // 屏幕内上滑/下滑（非上下滑动翻页模式下生效）/ Center up/down swipes (active when swipe-turn is not vertical).
-    bool vert_swipe=i->config.use_gestures?(g->swipe_turn==PN_SWIPE_TURN_TB):i->config.vertical_turn;
+    bool vert_swipe=!root && g->swipe_turn==PN_SWIPE_TURN_TB;
     if(vert && !vert_swipe){
         uint8_t act=dy<0?g->slots[PN_GSLOT_SWIPE_UP]:g->slots[PN_GSLOT_SWIPE_DOWN];
-        if(map_gesture_action(act,out))return true;
+        if(swipe_binding(root,act,out))return true;
     }
     return false;
+}
+bool pn_root_swipe_delays_nav(const pn_gesture_prefs_t *g){
+    return global_binding(g->slots[PN_GSLOT_BOT_LEFT_UP]) || global_binding(g->slots[PN_GSLOT_BOT_RIGHT_UP]) ||
+           global_binding(g->slots[PN_GSLOT_SWIPE_UP]) || global_binding(g->slots[PN_GSLOT_SWIPE_DOWN]);
+}
+bool pn_root_swipe_feed(pn_root_swipe_t *s,const pn_gesture_prefs_t *g,unsigned view,unsigned count,int x,int y,bool valid,bool ending,pn_reader_action_t *action){
+    *action=PN_APP_OPEN;
+    if(!view && !s->down && !s->blocked)return false;
+    if(!valid || count>1 || (s->down && s->view!=view))s->blocked=true;
+    if(!s->blocked && !s->claimed && view && (count || ending) && x>=0 && x<684 && y>=0 && y<1216){
+        if(!s->down && count){s->down=true;s->view=view;s->x=x;s->y=y;}
+        else if(s->down && swipe_action(g,s->x,s->y,x-s->x,y-s->y,true,action))s->claimed=true;
+    }
+    bool consumed=s->claimed;
+    if(valid && !count)*s=(pn_root_swipe_t){0};
+    return consumed;
 }
 void pn_reader_input_cancel(pn_reader_input_t *i){if(i){i->cancelled=true;i->blocked=true;i->long_fired=false;i->last_tap=false;i->empty_samples=0;}}
 static bool feed_impl(pn_reader_input_t *i,unsigned count,int x,int y,bool valid,bool timed,uint64_t now_ms,pn_reader_action_t *out){
@@ -74,7 +92,7 @@ static bool feed_impl(pn_reader_input_t *i,unsigned count,int x,int y,bool valid
         bool submit=i->down && !i->cancelled && !i->blocked && !i->long_fired;pn_reader_action_t action=PN_APP_OPEN;bool tap=false;
         if(submit){
             if(i->region==4){int dx=i->last_x-i->start_x,dy=i->last_y-i->start_y;
-                if(match_custom_gesture(i,dx,dy,&action)){
+                if(i->config.use_gestures && swipe_action(&i->config.gestures,i->start_x,i->start_y,dx,dy,false,&action)){
                     // 自定义屏幕手势已命中 / Custom screen gesture matched.
                 }else if(abs(dx)<=24 && abs(dy)<=24){
                     // 仅正文内部轻点触发阅读区点按（边沿栏留给状态栏命中）/ Plain body tap honors active tap-zone layout.

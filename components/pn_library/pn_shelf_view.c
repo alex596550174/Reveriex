@@ -31,12 +31,14 @@ bool pn_shelf_gesture_feed(pn_shelf_gesture_t *g,bool active,bool swipe,unsigned
     }
     g->empty=0;if(g->blocked)return owned;
     if(!g->down){g->down=true;g->x=g->last_x=x;g->y=g->last_y=y;g->began=now;g->hit=book;g->swipe=swipe;
-        if(!active || y<266 || y>=1104){g->blocked=true;return false;}}
+        if(!active || (y<266 && book!=PN_SHELF_FOLDER) || y>=1104){g->blocked=true;return false;}}
     if(!active){g->blocked=true;return owned;}
     g->last_x=x;g->last_y=y;
     if(abs(y-g->y)>80 && abs(y-g->y)>=abs(x-g->x))g->swipe=false;
     if(abs(x-g->x)>20 || abs(y-g->y)>20){g->moved=true;g->claimed=true;}
-    if(!g->moved && !g->claimed && g->hit>=0 && g->hit<PN_CATALOG_PAGE_MAX && now>=g->began && now-g->began>=600){g->claimed=true;*command=PN_SHELF_MORE+g->hit;}
+    if(!g->moved && !g->claimed && (g->hit==PN_SHELF_FOLDER || (g->hit>=0 && g->hit<PN_CATALOG_PAGE_MAX)) && now>=g->began && now-g->began>=600){
+        g->claimed=true;*command=g->hit==PN_SHELF_FOLDER?PN_SHELF_DELETE_FOLDER:PN_SHELF_MORE+g->hit;
+    }
     return g->claimed;
 }
 static pn_status_t rd(void *ctx,uint64_t off,uint8_t *out,size_t cap,size_t *n){const char *s=ctx;size_t size=strlen(s);if(off>size)return PN_INVALID;size_t take=size-(size_t)off;if(take>cap)take=cap;memcpy(out,s+off,take);*n=take;return PN_OK;}
@@ -53,6 +55,7 @@ static const char *kind(pn_book_format_t f){switch(f){case PN_BOOK_TXT:return "T
 #define LIST_Y 268
 #define ROW_PITCH 262
 #define LIST_ROW_PITCH 150
+#define PROGRESS_H 8
 #define LIST_ROWS 5
 #define TAB_Y 1104
 #define TAB_H 112
@@ -67,8 +70,11 @@ static const char *kind(pn_book_format_t f){switch(f){case PN_BOOK_TXT:return "T
 #define SORT_BASE 252
 static const pn_shelf_options_t default_options={.battery_percent=-1};
 static unsigned columns_of(const pn_shelf_options_t *o){return o && o->columns==4?4u:3u;}
-size_t pn_shelf_capacity(const pn_shelf_options_t *o){return o && o->list_mode?LIST_ROWS:columns_of(o)*3u;}
+size_t pn_shelf_capacity(const pn_shelf_options_t *o){if(o && o->list_mode)return LIST_ROWS;
+    if(o && o->style==PN_SHELF_SPINES)return PN_CATALOG_PAGE_MAX;
+    return columns_of(o)*3u;}
 typedef struct {int x,y,w,h;} grid_box_t;
+static void binding_preview(pn_frame_t *frame,unsigned columns,int x,int y,int w,int h);
 /* 两种密度共用几何，绘制与命中不分叉。/ Both densities share geometry for drawing and hit testing. */
 static grid_box_t grid_box(size_t i,const pn_shelf_options_t *o){
     unsigned cols=columns_of(o);int pitch=cols==4?162:CELL_PITCH,w=cols==4?134:COVER_W,h=cols==4?186:COVER_H;
@@ -82,10 +88,10 @@ static void ledge(pn_frame_t *f,int x,int y,int w){
 }
 static void style_cover(pn_frame_t *f,unsigned style,int x,int y,int w,int h){
     if(style==PN_SHELF_WOOD){pn_frame_rect(f,x+4,y+8,2,h-16,10);pn_frame_rect(f,x+7,y+8,1,h-16,13);pn_frame_rect(f,x+w-5,y+8,1,h-16,13);}
-    if(style==PN_SHELF_PAPER){pn_frame_rect(f,x+w,y+8,5,h-8,13);pn_frame_rect(f,x+8,y+h,w,5,13);pn_frame_rect(f,x+w+2,y+12,1,h-12,9);}
 }
 void pn_shelf_style_preview(pn_frame_t *f,unsigned style,unsigned columns,int x,int y,int w,int h){
     if(!f || !f->pixels || w<64 || h<40)return;
+    if(style==PN_SHELF_SPINES){binding_preview(f,columns,x,y,w,h);return;}
     unsigned cols=columns==4?4u:3u;int pitch=w/(int)cols,bw=pitch-14,bh=h-28;
     for(unsigned i=0;i<cols;i++){int bx=x+6+(int)i*pitch;pn_w_round_fill(f,bx,y,bw,bh,style==PN_SHELF_DEFAULT?8:2,PN_UI_PAPER);
         pn_w_round_stroke(f,bx,y,bw,bh,style==PN_SHELF_DEFAULT?8:2,2,PN_UI_MUTED);
@@ -93,7 +99,6 @@ void pn_shelf_style_preview(pn_frame_t *f,unsigned style,unsigned columns,int x,
         style_cover(f,style,bx,y,bw,bh);
     }
     if(style==PN_SHELF_WOOD)ledge(f,x,y+bh+2,w);
-    else if(style==PN_SHELF_PAPER)pn_frame_rect(f,x,y+h-6,w,2,PN_UI_INK);
 }
 /* 书名：去掉已识别的扩展名。/ Title: strip a recognised extension. */
 static void title_of(const pn_catalog_item_t *item,const pn_shelf_covers_t *covers,size_t slot,char *out,size_t cap){
@@ -152,24 +157,15 @@ static void blit_scaled(pn_frame_t *frame,const pn_frame_t *cover,int x,int y,in
     }
 }
 /* 进度条：圆头浅灰轨加深色进度。/ Progress bar: a rounded light rail with a dark fill. */
-static void progress_bar(pn_frame_t *frame,int x,int y,int w,unsigned basis){
-    int fill=(int)((unsigned long)w*basis/10000u);pn_w_round_fill(frame,x,y,w,8,4,PN_UI_STROKE);
-    if(fill>=8)pn_w_round_fill(frame,x,y,fill,8,4,PN_UI_INK);else if(fill>0)pn_w_round_fill(frame,x,y,8,8,4,PN_UI_INK);
+static void progress_bar(pn_frame_t *frame,int x,int y,int w,unsigned basis,uint8_t rail){
+    int fill=(int)((unsigned long)w*basis/10000u);pn_w_round_fill(frame,x,y,w,PROGRESS_H,PROGRESS_H/2,rail);
+    if(fill>0)pn_w_round_fill(frame,x,y,fill<PROGRESS_H?PROGRESS_H:fill,PROGRESS_H,PROGRESS_H/2,PN_UI_INK);
 }
 /* 封面加圆角、细边与下沿浅影。/ Give a cover rounded corners, a hairline and a light under-edge shade. */
 static void frame_cover(pn_frame_t *frame,int x,int y,int w,int h,int radius){
     pn_w_mask_corners(frame,x,y,w,h,radius,PN_UI_PAPER);pn_w_round_stroke(frame,x,y,w,h,radius,2.0f,PN_UI_STROKE);
 }
 static pn_status_t monogram_cover(pn_font_t *font,pn_frame_t *frame,int x,int y,int w,int h,const char *title,unsigned style);
-/// 格式标签独立于封面缓存，真实图片与占位图均放在右下角。/ Format badges are independent of cached pixels and sit bottom-right on real and placeholder covers.
-static pn_status_t format_badge(pn_font_t *font,pn_frame_t *frame,pn_book_format_t format,int x,int y,int w,int h){
-    int original=font->pixels;pn_status_t s=pn_font_size(font,18);int width=0;
-    if(s==PN_OK)s=pn_w_text_width(font,kind(format),&width);
-    int box=width+14;if(box>w-8)box=w-8;
-    pn_w_round_fill(frame,x+w-box-5,y+h-37,box,26,4,PN_UI_PAPER);pn_w_round_stroke(frame,x+w-box-5,y+h-37,box,26,4,1,PN_UI_MUTED);
-    if(s==PN_OK)s=pn_w_text(font,frame,kind(format),x+w-box-4,y+h-17,box-2,PN_ALIGN_CENTER);
-    pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;
-}
 static pn_status_t cover_or_placeholder(pn_font_t *font,pn_frame_t *frame,const pn_shelf_covers_t *covers,size_t slot,const pn_catalog_item_t *item,int x,int y,int w,int h,bool large,int radius){
     pn_frame_t cover;pn_status_t s=PN_OK;char title[PN_CATALOG_NAME_MAX];title_of(item,covers,slot,title,sizeof title);
     pn_profile_span_t span;pn_profile_begin(&span,NULL,"ui.cover.shade");
@@ -180,8 +176,6 @@ static pn_status_t cover_or_placeholder(pn_font_t *font,pn_frame_t *frame,const 
     (void)large;
     pn_profile_end(&span,s);pn_profile_begin(&span,NULL,"ui.cover.frame");
     if(s==PN_OK)frame_cover(frame,x,y,w,h,radius);
-    pn_profile_end(&span,s);pn_profile_begin(&span,NULL,"ui.cover.badge");
-    if(s==PN_OK)s=format_badge(font,frame,item->format,x,y,w,h);
     pn_profile_end(&span,s);
     return s;
 }
@@ -245,7 +239,7 @@ static pn_status_t continue_card(const pn_shelf_covers_t *covers,const pn_shelf_
         if(s==PN_OK)s=pn_font_size(font,20);
         if(s==PN_OK)s=pn_w_text_ex(font,frame,"阅读进度",242,398,300,PN_ALIGN_LEFT,PN_UI_MUTED,false);
         unsigned basis=(last->identified || last->has_progress) && last->progress<=10000?last->progress:0;
-        progress_bar(frame,242,416,308,basis);snprintf(meta,sizeof meta,"%u%%",basis/100u);
+        progress_bar(frame,242,416,308,basis,PN_UI_STROKE);snprintf(meta,sizeof meta,"%u%%",basis/100u);
         if(s==PN_OK){s=pn_font_size(font,25);if(s==PN_OK)s=pn_w_text_ex(font,frame,meta,556,428,68,PN_ALIGN_RIGHT,PN_UI_INK,false);}
         char dur[40];format_duration_zh(options->reading.known?options->reading.total_ms/60000u:0u,dur,sizeof dur);
         snprintf(meta,sizeof meta,"本书已读 %s",dur);
@@ -322,17 +316,16 @@ static pn_status_t monogram_cover(pn_font_t *font,pn_frame_t *frame,int x,int y,
     if(s!=PN_OK)return s;
     pn_frame_t v=view_of(frame,x,y,w,h);pn_frame_rect(&v,0,0,w,h,style==PN_SHELF_DEFAULT || style==PN_SHELF_WOOD?PN_UI_SURFACE:PN_UI_PAPER);
     if(style==PN_SHELF_DEFAULT){for(int i=0;i<4;i++)pn_w_line(&v,12.0f+(float)i*24.0f,(float)h-62.0f,44.0f+(float)i*24.0f,(float)h-88.0f,2.0f,12);}
-    if(style==PN_SHELF_PAPER){pn_frame_rect(&v,14,24,w-64,2,PN_UI_MUTED);pn_frame_rect(&v,14,h-60,w-28,1,PN_UI_RULE);}
     s=pn_font_size(font,w>=160?52:w>=120?40:24);
     if(s==PN_OK)s=pn_w_text_ex(font,&v,*mark?mark:"书",12,h/2+12,w-24,PN_ALIGN_CENTER,PN_UI_MUTED,false);
     return s;
 }
 /* 网格书名使用完整列宽和单行省略，操作入口不挤占书名。/ Grid titles use the full column width and one-line elision; actions never squeeze titles. */
+#include "pn_shelf_bindings.inc"
 static pn_status_t grid_item(const pn_catalog_item_t *item,const pn_shelf_covers_t *covers,size_t i,pn_font_t *font,pn_frame_t *frame,bool selected,bool favorite,const pn_shelf_options_t *o){
     grid_box_t b=grid_box(i,o);int x=b.x,y=b.y,w=b.w,h=b.h;char title[PN_CATALOG_NAME_MAX];title_of(item,covers,i,title,sizeof title);
     unsigned style=o->style<PN_SHELF_STYLE_COUNT?o->style:PN_SHELF_DEFAULT;
     int radius=style==PN_SHELF_DEFAULT?10:3;
-    // 占位图与真实图共用独立右下角格式标签。/ Placeholder and real covers share the separate bottom-right format badge.
     pn_frame_t cover;pn_status_t s=PN_OK;
     if(style==PN_SHELF_DEFAULT)pn_w_round_fill(frame,x+2,y+5,w-4,h,radius,PN_UI_SELECT);
     pn_profile_span_t span;pn_profile_begin(&span,NULL,"ui.grid.blit");
@@ -342,8 +335,6 @@ static pn_status_t grid_item(const pn_catalog_item_t *item,const pn_shelf_covers
     frame_cover(frame,x,y,w,h,radius);style_cover(frame,style,x,y,w,h);pn_profile_end(&span,PN_OK);
     if(s==PN_OK && favorite)favorite_badge(frame,x+10,y+10,28);
     if(s==PN_OK && pn_read_marks_is_read(o->read_marks,item->path,item->identified || item->has_progress,item->progress))s=read_badge(font,frame,x,y,w);
-    // 书籍操作由长按打开，封面保持完整。/ Long press opens book actions, leaving covers unobstructed.
-    if(s==PN_OK)s=format_badge(font,frame,item->format,x,y,w,h);
     bool started=item->identified || item->has_progress;
     if(started && item->progress<=10000){pn_frame_rect(frame,x+8,y+h-9,w-16,4,PN_UI_PAPER);pn_frame_rect(frame,x+8,y+h-9,(int)((unsigned)(w-16)*item->progress/10000u),4,PN_UI_INK);}
     int inset=style==PN_SHELF_WOOD?4:0,cx=x-inset,cw=w+inset*2,baseline=y+h+(inset?46:34);
@@ -353,19 +344,24 @@ static pn_status_t grid_item(const pn_catalog_item_t *item,const pn_shelf_covers
     if(selected)pn_frame_rect(frame,cx+24,show_title?baseline+5:y+h+(inset?20:10),cw-48,show_title?2:3,show_title?PN_UI_MUTED:PN_UI_INK);
     return s;
 }
-/* 列表：80×112封面、全名最多两行、“进度 · 格式 · 大小”，整行可点。/ List: 80×112 cover, full name up to two lines, "progress · format · size"; the whole row is tappable. */
+/* 列表：80×112封面、书名单行省略、“进度 · 格式 · 大小”，整行可点。/ List: 80×112 cover, single-line ellipsized title, "progress · format · size"; the whole row is tappable. */
 static pn_status_t list_item(const pn_catalog_item_t *item,const pn_shelf_covers_t *covers,size_t i,pn_font_t *font,pn_frame_t *frame,bool selected,bool favorite,bool read_done){
     int y=LIST_Y+(int)i*LIST_ROW_PITCH;char title[PN_CATALOG_NAME_MAX],meta[128],base[64];title_of(item,covers,i,title,sizeof title);meta_of(item,base,sizeof base);
     snprintf(meta,sizeof meta,"%s%s%s · %llu KB",read_done?"已读 · ":"",favorite?"已收藏 · ":"",base,(unsigned long long)(item->size/1024+(item->size%1024!=0)));
-    pn_status_t s=cover_or_placeholder(font,frame,covers,i,item,32,y+5,80,112,false,10);
+    const int cover_top=y+5,cover_height=112;
+    const int bar_y=cover_top+cover_height-PROGRESS_H;
+    pn_status_t s=cover_or_placeholder(font,frame,covers,i,item,32,cover_top,80,cover_height,false,10);
     if(s==PN_OK && favorite)favorite_badge(frame,76,y+11,30);
     if(s==PN_OK)s=pn_font_size(font,28);
-    if(s==PN_OK)s=pn_w_text_lines_ex(font,frame,title,132,y+42,480,2,36,PN_UI_INK,true);
-    if(s==PN_OK && covers && *covers->display[i].author){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,pn_brand_label(covers->display[i].author),132,y+106,480,PN_ALIGN_LEFT,PN_UI_MUTED,false);}
-    if(s==PN_OK)s=pn_font_size(font,22);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,meta,132,y+138,480,PN_ALIGN_LEFT,PN_UI_MUTED,false);
+    if(s==PN_OK)s=pn_w_text_lines_ex(font,frame,title,132,y+28,520,1,30,PN_UI_INK,true);
+    if(s==PN_OK && covers && *covers->display[i].author){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,frame,pn_brand_label(covers->display[i].author),132,bar_y-28,520,PN_ALIGN_LEFT,PN_UI_MUTED,false);}
+    if(s==PN_OK)s=pn_font_size(font,20);
+    if(s==PN_OK)s=pn_w_text_ex(font,frame,meta,132,bar_y-6,520,PN_ALIGN_LEFT,PN_UI_MUTED,false);
     if(selected)pn_w_round_fill(frame,20,y+12,6,98,3,PN_UI_INK);
-    if(s==PN_OK)pn_frame_rect(frame,132,y+LIST_ROW_PITCH-2,520,1,PN_UI_SELECT);
+    if(s==PN_OK){
+        unsigned basis=(item->identified || item->has_progress) && item->progress<=10000?item->progress:0;
+        progress_bar(frame,132,bar_y,520,basis,PN_UI_SELECT);
+    }
     return s;
 }
 /* “导入图书”卡所在格；没有则-1。/ The grid slot of the import tile, or -1. */
@@ -461,7 +457,11 @@ pn_status_t pn_shelf_render_ex(const pn_catalog_page_t *page,pn_font_t *font,pn_
     // Title row: Library heading + four uniform-height (44 px) soft fog pills: A–Z, Sort, Excerpts, Search.
     if(s==PN_OK)s=pn_font_size(font,40);
     if(s==PN_OK)s=pn_w_text_ex(font,frame,options->query && !options->entertainment?"搜索结果":"书库",32,120,260,PN_ALIGN_LEFT,PN_UI_INK,true);
-    if(s==PN_OK && !options->entertainment && !recent && !options->favorites && !options->query){
+    if(s==PN_OK && !options->entertainment){
+        int caret=options->query?203:115;
+        for(int k=0;k<4;k++)pn_frame_rect(frame,caret+k,options->tools_hidden?101+k:104-k,8-2*k,1,6);
+    }
+    if(s==PN_OK && !options->tools_hidden && !options->entertainment && !recent && !options->favorites && !options->query){
         pn_w_round_fill(frame,130,80,84,44,14,PN_UI_SURFACE);
         pn_w_round_stroke(frame,130,80,84,44,14,1.25f,9);
         s=pn_font_size(font,22);
@@ -474,13 +474,13 @@ pn_status_t pn_shelf_render_ex(const pn_catalog_page_t *page,pn_font_t *font,pn_
         for(int d=0;d<5;d++)pn_frame_rect(frame,338+d,100+d,10-2*d,1,4);
     }
     // 标题行「摘录」与「搜索」入口按钮，与前两枚胶囊完全同高同字号。/ Library header "Excerpts" & "Search" pills matching height and font size with A–Z / Sort.
-    if(s==PN_OK && !options->entertainment){
+    if(s==PN_OK && !options->tools_hidden && !options->entertainment){
         pn_w_round_fill(frame,376,80,132,44,14,PN_UI_SURFACE);
         pn_w_round_stroke(frame,376,80,132,44,14,1.25f,9);
         pn_w_icon(frame,PN_ICON_LIST,392,91,22,PN_UI_INK);
         s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,"摘录",420,110,76,PN_ALIGN_CENTER,PN_UI_INK,true);
     }
-    if(s==PN_OK && !options->entertainment && options->search){
+    if(s==PN_OK && !options->tools_hidden && !options->entertainment && options->search){
         pn_w_round_fill(frame,520,80,132,44,14,PN_UI_SURFACE);
         pn_w_round_stroke(frame,520,80,132,44,14,1.25f,9);
         pn_w_icon(frame,PN_ICON_SEARCH,536,90,24,PN_UI_INK);
@@ -506,7 +506,7 @@ pn_status_t pn_shelf_render_ex(const pn_catalog_page_t *page,pn_font_t *font,pn_
         const char *sort_label=options->favorites?"按收藏时间":recent?"按最近打开":options->query?"按匹配书名":options->sort==PN_SHELF_SORT_ADDED?"当前：按添加时间":options->sort==PN_SHELF_SORT_RECENT?"当前：按最近阅读":"当前：按书名排序";
         s=pn_w_text_ex(font,frame,sort_label,32,SORT_BASE,220,PN_ALIGN_LEFT,5,false);
     }
-    if(s==PN_OK && !options->favorites && !recent && !options->query && options->folder_label && *options->folder_label){
+    if(s==PN_OK && !options->tools_hidden && !options->favorites && !recent && !options->query && options->folder_label && *options->folder_label){
         int py=SORT_BASE-26;
         bool filtered=strcmp(options->folder_label,"全部")!=0;
         pn_w_round_fill(frame,256,py,240,34,12,filtered?PN_UI_INK:PN_UI_SURFACE);
@@ -518,18 +518,29 @@ pn_status_t pn_shelf_render_ex(const pn_catalog_page_t *page,pn_font_t *font,pn_
         for(int d=0;d<5;d++)pn_frame_rect(frame,474+d,py+15+d,10-2*d,1,caret_ink);
         if(s==PN_OK)s=pn_font_size(font,22);
     }
-    if(s==PN_OK && page->total){char total[32];snprintf(total,sizeof total,"共 %zu 本",page->total);s=pn_w_text_ex(font,frame,total,504,SORT_BASE,148,PN_ALIGN_RIGHT,5,false);}
-    // 拟物搁板在书名前留空间；纸页用横线分组。/ Ledges leave room before titles; paper rows use a grouping rule.
-    if(!list && page->count){for(size_t row=0;row<3;row++){grid_box_t b=grid_box(row*columns_of(options),options);
-        if(options->style==PN_SHELF_WOOD)ledge(frame,24,b.y+b.h+1,636);
-    }}
+    if(s==PN_OK && (page->total || !page->count)){char total[32];snprintf(total,sizeof total,"共 %zu 本",page->total);s=pn_w_text_ex(font,frame,total,504,SORT_BASE,148,PN_ALIGN_RIGHT,5,false);}
+    size_t count=page->count<visible?page->count:visible;
+    bool bindings=!list && options->style==PN_SHELF_SPINES && count;
+    binding_t books[PN_CATALOG_PAGE_MAX];
+    if(bindings){
+        binding_layout(page->face_indices,page->face_count,books,count);
+        for(unsigned row=0;row<BINDING_ROWS && binding_first(count,row)<count;row++)binding_background(frame,row);
+    }else if(!list && options->style==PN_SHELF_WOOD){
+        for(size_t first=0;first<count;first+=columns_of(options)){grid_box_t b=grid_box(first,options);ledge(frame,24,b.y+b.h+1,636);}
+    }
     // 书目：网格或列表。/ Books: grid or list.
     for(size_t i=0;i<page->count && i<visible && s==PN_OK;i++){
         const pn_catalog_item_t *item=&page->items[i];if(strnlen(item->name,sizeof item->name)>=sizeof item->name)return PN_INVALID;
-        s=list?list_item(item,covers,i,font,frame,(int)i==selected,pn_favorites_contains(options->favorite_items,item->path),pn_read_marks_is_read(options->read_marks,item->path,item->identified || item->has_progress,item->progress)):grid_item(item,covers,i,font,frame,(int)i==selected,pn_favorites_contains(options->favorite_items,item->path),options);
+        bool favorite=pn_favorites_contains(options->favorite_items,item->path);
+        if(bindings)s=binding_item(item,covers,&books[i],pn_shelf_item_cover_slot(page,i),font,frame,(int)i==selected,favorite,options);
+        else if(list)s=list_item(item,covers,i,font,frame,(int)i==selected,favorite,pn_read_marks_is_read(options->read_marks,item->path,item->identified || item->has_progress,item->progress));
+        else s=grid_item(item,covers,i,font,frame,(int)i==selected,favorite,options);
     }
     // 最后一页网格还有空位时放虚线“导入图书”卡（需要传书能力）。/ A dashed "import books" tile fills a free grid slot on the last page (needs transfer).
-    if(s==PN_OK && import_slot(page,options,transfer)>=0){
+    if(s==PN_OK && bindings && import_slot(page,options,transfer)>=0){
+        s=pn_font_size(font,22);
+        if(s==PN_OK)s=pn_w_button(font,frame,"导入图书",522,1052,132,46,0);
+    }else if(s==PN_OK && import_slot(page,options,transfer)>=0){
         grid_box_t b=grid_box((size_t)import_slot(page,options,transfer),options);int x=b.x,y=b.y;
         dashed_frame(frame,x,y,b.w,b.h,PN_UI_RADIUS);
         pn_w_icon(frame,PN_ICON_PLUS,x+(b.w-48)/2,y+b.h/3,48,PN_UI_INK);
@@ -577,6 +588,15 @@ pn_status_t pn_shelf_render_focus(const pn_catalog_page_t *page,pn_font_t *font,
     if(before>=(int)visible || (options->home && before==0))before=-1;
     if(after>=(int)visible || (options->home && after==0))after=-1;
     if(before==after)return PN_EMPTY;
+    if(!options->home && !options->list_mode && options->style==PN_SHELF_SPINES){
+        // 选中标记只占搁板表面三行像素。/ Focus occupies only three scanlines on the ledge.
+        if(before>=0)binding_clear_focus(frame,(unsigned)before/PN_SPINES_PER_ROW);
+        if(after>=0){
+            binding_t books[PN_CATALOG_PAGE_MAX];binding_layout(page->face_indices,page->face_count,books,visible);
+            binding_focus(frame,&books[after]);
+        }
+        return PN_OK;
+    }
     if(!options->home && !options->list_mode){int slot=import_slot(page,options,true);unsigned cols=columns_of(options);if(slot>=0 && ((before>=0 && (unsigned)before/cols==(unsigned)slot/cols) || (after>=0 && (unsigned)after/cols==(unsigned)slot/cols)))return PN_UNSUPPORTED;}
     int original=font->pixels;pn_status_t s=PN_OK;
     if(options->home){
@@ -588,8 +608,8 @@ pn_status_t pn_shelf_render_focus(const pn_catalog_page_t *page,pn_font_t *font,
     }else{
         // 按整条网格行清理，覆盖字形边界和书架装饰，不碰另一行、题头或导航。
         // Restore whole grid bands including glyph edges and shelf decoration, preserving other rows, headings and navigation.
-        unsigned cols=columns_of(options);for(unsigned row=0;row<3 && s==PN_OK;row++)if((before>=0 && (unsigned)before/cols==row) || (after>=0 && (unsigned)after/cols==row)){
-            pn_frame_rect(frame,0,GRID_Y+(int)row*ROW_PITCH,684,ROW_PITCH,PN_UI_PAPER);
+        unsigned cols=columns_of(options);int pitch=ROW_PITCH;for(unsigned row=0;row*cols<visible && s==PN_OK;row++)if((before>=0 && (unsigned)before/cols==row) || (after>=0 && (unsigned)after/cols==row)){
+            pn_frame_rect(frame,0,GRID_Y+(int)row*pitch,684,pitch,PN_UI_PAPER);
             grid_box_t b=grid_box((size_t)row*cols,options);if(options->style==PN_SHELF_WOOD)ledge(frame,24,b.y+b.h+1,636);
             for(size_t i=(size_t)row*cols;i<visible && i<(size_t)(row+1)*cols && s==PN_OK;i++)s=grid_item(&page->items[i],covers,i,font,frame,(int)i==after,pn_favorites_contains(options->favorite_items,page->items[i].path),options);
         }
@@ -610,10 +630,12 @@ int pn_shelf_hit_ex(const pn_catalog_page_t *page,int x,int y,const pn_shelf_opt
     if(y<56)return -1;
     if(y<CHIP_Y-10){
         if(options->entertainment)return -1;
+        if(x>=24 && x<(options->query?220:128))return PN_SHELF_TOOLS;
+        if(options->tools_hidden)return -1;
         if(options->search && x>=514 && x<664)return PN_SHELF_SEARCH;
         if(x>=370 && x<514)return PN_SHELF_EXCERPTS;
         if(!options->favorites && !options->query && x>=220 && x<366)return PN_SHELF_SORT;
-        return x>=32 && x<220?PN_SHELF_INDEX:-1;
+        return !options->query && !options->favorites && x>=130 && x<214?PN_SHELF_INDEX:-1;
     }
     if(y<CHIP_Y+CHIP_H+6){
         if(y<CHIP_Y-10)return -1;
@@ -624,7 +646,7 @@ int pn_shelf_hit_ex(const pn_catalog_page_t *page,int x,int y,const pn_shelf_opt
     }
     if(y<LIST_Y && !options->entertainment && !options->favorites && !options->query){
         if(x>=24 && x<240)return PN_SHELF_SORT;
-        if(options->folder_label && *options->folder_label && x>=250 && x<504)return PN_SHELF_FOLDER;
+        if(!options->tools_hidden && options->folder_label && *options->folder_label && x>=250 && x<504)return PN_SHELF_FOLDER;
     }
     if(options->entertainment){
         if(options->entertainment==1)for(unsigned i=0;i<sizeof game_entry_commands/sizeof game_entry_commands[0];i++){grid_box_t b=game_entry_box(i);if(x>=b.x && x<b.x+b.w && y>=b.y && y<b.y+b.h)return game_entry_commands[i];}
@@ -632,8 +654,12 @@ int pn_shelf_hit_ex(const pn_catalog_page_t *page,int x,int y,const pn_shelf_opt
         return -1;
     }
     if(!page->count && y>=776 && y<864 && x>=212 && x<472){if(options->query)return PN_SHELF_SEARCH;if(options->import_tile && !options->list_mode && !options->favorites)return PN_SHELF_IMPORT;}
+    if(!options->list_mode && options->style==PN_SHELF_SPINES && import_slot(page,options,true)>=0 && x>=522 && x<654 && y>=1052 && y<1098)return PN_SHELF_IMPORT;
     if(y<INFO_Y){
         if(y<LIST_Y)return -1;
+        if(!options->list_mode && options->style==PN_SHELF_SPINES){
+            return binding_hit(page,options,x,y);
+        }
         {int slot=import_slot(page,options,true);if(slot>=0){grid_box_t b=grid_box((size_t)slot,options);if(x>=b.x && x<b.x+b.w && y>=b.y && y<b.y+b.h)return PN_SHELF_IMPORT;}}
         if(options->list_mode){
             if(x<32 || x>=652)return -1;

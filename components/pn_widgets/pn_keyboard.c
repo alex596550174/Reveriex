@@ -163,11 +163,21 @@ static int hit_cn_bar(const pn_keyboard_t *kb,int px){
 }
 
 pn_status_t pn_keyboard_render(const pn_keyboard_t *kb,pn_font_t *font,pn_frame_t *frame,int y){
+    return pn_keyboard_render_changed(kb,NULL,font,frame,y);
+}
+pn_status_t pn_keyboard_render_changed(const pn_keyboard_t *kb,const pn_keyboard_t *before,pn_font_t *font,pn_frame_t *frame,int y){
     if(!kb || !font || !font->impl || !frame || !frame->pixels || y<0 || y+PN_KB_HEIGHT>frame->height)return PN_INVALID;
     int original=font->pixels;pn_status_t s=PN_OK;
     bool cn=is_cn_mode(kb);
     for(int r=0;r<PN_KB_ROWS && s==PN_OK;r++){
         int top=y+r*PN_KB_ROW_H;
+        if(before){
+            bool layer=kb->symbols!=before->symbols || kb->ime_enabled!=before->ime_enabled || kb->chinese!=before->chinese || kb->caps!=before->caps;
+            bool composing=(*kb->pinyin!=0)!=(*before->pinyin!=0);
+            bool candidates=cn && (strcmp(kb->pinyin,before->pinyin) || kb->cand_page!=before->cand_page);
+            if(!layer && !(r==0 && candidates) && !(cn && r>=3 && composing))continue;
+            pn_frame_rect(frame,0,top,frame->width,PN_KB_ROW_H,PN_UI_PAPER);
+        }
         if(r==0 && cn){s=render_cn_bar(kb,font,frame,top);continue;}
         unsigned unit=0;
         for(const kb_key_t *k=row_keys(kb,r);k->span && s==PN_OK;k++){

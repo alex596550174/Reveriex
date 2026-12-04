@@ -313,6 +313,12 @@ pn_status_t pn_epub_app_footnote_at(pn_epub_app_t *app,int x,int y,pn_epub_footn
 /// Jump to a footnote target while saving the current page as a return anchor (reusing bookmark return).
 pn_status_t pn_epub_app_footnote_jump(pn_epub_app_t *app,const pn_epub_footnote_t *note,uint64_t now,pn_reader_present_fn present,void *ctx);
 /// 查询 EPUB 当前页屏幕坐标 (x,y) 所在整句是否已高亮摘录。/ Query whether the sentence at screen (x,y) on the EPUB page is highlighted.
+/// 由可见页的摘录缓存判定选区状态。/ Test the range against highlights loaded for the visible page.
+bool pn_epub_app_selection_highlighted(pn_epub_app_t *app,const pn_highlight_t *range);
+/// 取当前页两触点间的文本和来源范围，可在临时帧标出所选字形。/ Resolve the visible text between two points and optionally mark its glyphs on an overlay.
+pn_status_t pn_epub_app_select_text(pn_epub_app_t *app,int x,int y,int end_x,int end_y,pn_highlight_t *out,pn_frame_t *overlay);
+/// 用已选范围切换摘录。/ Toggle an excerpt using the resolved selection.
+pn_status_t pn_epub_app_toggle_selection(pn_epub_app_t *app,const pn_highlight_t *selection,uint64_t now,pn_reader_present_fn present,void *ctx,bool *added,char *excerpt,size_t excerpt_cap);
 pn_status_t pn_epub_app_highlight_at(pn_epub_app_t *app,int x,int y,bool *highlighted);
 /// 切换 EPUB 屏幕坐标 (x,y) 所在整句的高亮摘录状态；present 非空时立即重绘当前页。
 /// Toggle sentence highlight at screen (x,y) on EPUB; repaints immediately when present != NULL.

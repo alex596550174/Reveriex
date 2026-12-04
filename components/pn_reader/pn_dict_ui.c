@@ -43,6 +43,7 @@ typedef struct {
     bool top_docked;
     int anchor_x, anchor_y;
     bool has_anchor, sentence_highlighted, highlight_changed;
+    pn_highlight_t selection; ///< 拖选范围，含正文摘要 / Dragged range and preview text
     char cands[PN_DICT_UI_CAND_MAX][PN_DICT_WORD_MAX];
     size_t cand_count;
     int cand_selected;
@@ -851,6 +852,10 @@ pn_status_t pn_dict_ui_open_ex(pn_dict_ui_t *ui, pn_pool_t *pool, pn_reader_app_
             if (hs == PN_OK) {
                 d->anchor_x = options->anchor_x;
                 d->anchor_y = options->anchor_y;
+                if(options->selection){
+                    d->selection=*options->selection;
+                    is_hl=epub && epub->impl?pn_epub_app_selection_highlighted(epub,&d->selection):pn_reader_app_selection_highlighted(reader,&d->selection);
+                }
                 d->has_anchor = true;
                 d->sentence_highlighted = is_hl;
             }
@@ -1096,7 +1101,12 @@ pn_status_t pn_dict_ui_event(pn_dict_ui_t *ui, int command, uint64_t now_ms, pn_
     if (ui->mode == PN_DUI_RESULT) {
         if (command == PN_DUI_TOGGLE_HIGHLIGHT && d->has_anchor) {
             bool added = false;
-            pn_status_t hs = (d->epub && d->epub->impl)
+            pn_status_t hs;
+            if(d->selection.text[0]){
+                hs=d->epub && d->epub->impl
+                    ? pn_epub_app_toggle_selection(d->epub,&d->selection,now_ms,NULL,NULL,&added,NULL,0)
+                    : pn_reader_app_toggle_selection(d->reader,&d->selection,now_ms,NULL,NULL,&added,NULL,0);
+            }else hs = (d->epub && d->epub->impl)
                 ? pn_epub_app_highlight_toggle(d->epub, d->anchor_x, d->anchor_y, now_ms, NULL, NULL, &added, NULL, 0)
                 : (d->reader && d->reader->impl)
                     ? pn_reader_app_highlight_toggle(d->reader, d->anchor_x, d->anchor_y, now_ms, NULL, NULL, &added, NULL, 0)

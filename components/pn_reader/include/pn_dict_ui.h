@@ -56,6 +56,7 @@ enum {
 /// 词典弹窗可选配置：触控锚点、底层阅读页帧与词典勾选持久化位置。
 /// Optional dictionary popup configuration: tap anchor Y, backing reading frame, and preference storage.
 typedef struct {
+    const pn_highlight_t *selection; ///< 调用期间借用的正文选区 / Body range borrowed only while opening
     int anchor_x;           ///< 触控锚点横坐标（>0 且 anchor_y>0 时启用整句摘录联动）/ Tap anchor X (>0 with anchor_y>0 enables sentence highlight toggle)
     int anchor_y;           ///< 触控锚点纵坐标（弹窗统一居底显示，此坐标用于定位长按句摘录）/ Tap anchor Y (card always docks bottom; used for sentence highlight lookup)
     pn_frame_t *page_frame; ///< 当前阅读页帧副本（传入后浮层局部叠加且关闭快速恢复）/ Backing reading page frame for overlay & instant restore

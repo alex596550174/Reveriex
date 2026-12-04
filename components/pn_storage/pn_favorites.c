@@ -48,6 +48,35 @@ bool pn_favorites_contains(const pn_favorites_t *favorites,const char *path){
     for(size_t i=0;i<favorites->count && i<PN_FAVORITES_MAX;i++)if(!strcmp(favorites->paths[i],path))return true;
     return false;
 }
+static pn_status_t save_paths(const pn_journal_io_t *io,pn_pool_t *pool,const pn_favorites_t *list){
+    size_t size=8;for(size_t i=0;i<list->count;i++)size+=2+strlen(list->paths[i]);
+    uint8_t *bytes=pn_alloc(pool,size);if(!bytes)return PN_NO_MEMORY;
+    memcpy(bytes,"PNFV",4);put(bytes+4,1,2);put(bytes+6,list->count,2);
+    size_t at=8;for(size_t i=0;i<list->count;i++){size_t n=strlen(list->paths[i]);put(bytes+at,n,2);memcpy(bytes+at+2,list->paths[i],n);at+=2+n;}
+    pn_status_t status=pn_blob_save(io,pool,bytes,size);
+    pn_free(bytes);return status;
+}
+pn_status_t pn_favorites_repath(const pn_journal_io_t *io,pn_pool_t *pool,const char *old_path,const char *new_path){
+    if(!io || !pool || !old_path || !new_path || !valid_path(new_path,strlen(new_path)))return PN_INVALID;
+    pn_favorites_t *list=pn_alloc(pool,sizeof *list);if(!list)return PN_NO_MEMORY;
+    pn_status_t status=pn_favorites_load(io,pool,list);
+    if(status==PN_OK){
+        size_t from=list->count,to=list->count;
+        for(size_t i=0;i<list->count;i++){
+            if(!strcmp(list->paths[i],old_path))from=i;
+            if(!strcmp(list->paths[i],new_path))to=i;
+        }
+        if(from<list->count && from!=to){
+            strcpy(list->paths[from],new_path);
+            if(to<list->count){
+                memmove(list->paths+to,list->paths+to+1,(list->count-to-1)*sizeof list->paths[0]);
+                list->count--;
+            }
+            status=save_paths(io,pool,list);
+        }
+    }
+    pn_free(list);return status==PN_EMPTY?PN_OK:status;
+}
 pn_status_t pn_favorites_toggle(const pn_journal_io_t *io,pn_pool_t *pool,const char *path,bool *favorite){
     if(!io || !pool || !path || !favorite)return PN_INVALID;
     size_t length=strlen(path);if(!valid_path(path,length))return PN_INVALID;
@@ -60,11 +89,7 @@ pn_status_t pn_favorites_toggle(const pn_journal_io_t *io,pn_pool_t *pool,const 
         if(list->count>=PN_FAVORITES_MAX){pn_free(list);return PN_LIMIT;}
         memmove(list->paths[1],list->paths[0],list->count*sizeof list->paths[0]);memcpy(list->paths[0],path,length+1);list->count++;
     }else{memmove(list->paths[found],list->paths[found+1],(list->count-found-1)*sizeof list->paths[0]);list->count--;}
-    size_t size=8;for(size_t i=0;i<list->count;i++)size+=2+strlen(list->paths[i]);
-    uint8_t *bytes=pn_alloc(pool,size);if(!bytes){pn_free(list);return PN_NO_MEMORY;}
-    memcpy(bytes,"PNFV",4);put(bytes+4,1,2);put(bytes+6,list->count,2);
-    size_t at=8;for(size_t i=0;i<list->count;i++){size_t n=strlen(list->paths[i]);put(bytes+at,n,2);memcpy(bytes+at+2,list->paths[i],n);at+=2+n;}
-    status=pn_blob_save(io,pool,bytes,size);
+    status=save_paths(io,pool,list);
     if(status==PN_OK)*favorite=added;
-    pn_free(bytes);pn_free(list);return status;
+    pn_free(list);return status;
 }

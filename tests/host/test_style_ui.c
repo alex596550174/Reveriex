@@ -43,7 +43,7 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
      * Option fields wrap: sharpness steps right from black-and-white back to standard and left again to black-and-white; weight steps left from light to heaviest; numeric size still stops at its limit. */
     {pn_style_t keep=ui.draft;ui.draft.clarity=3;assert(pn_style_ui_event(&ui,PN_SUI_FIELD+10*2+1,2,present,&screen)==PN_OK && ui.draft.clarity==0);
      assert(pn_style_ui_event(&ui,PN_SUI_FIELD+10*2,2,present,&screen)==PN_OK && ui.draft.clarity==3);
-     ui.draft.weight=-1;assert(pn_style_ui_event(&ui,PN_SUI_FIELD+9*2,2,present,&screen)==PN_OK && ui.draft.weight==3);
+     ui.draft.weight=-1;assert(pn_style_ui_event(&ui,PN_SUI_FIELD+9*2,2,present,&screen)==PN_OK && ui.draft.weight==-2);
      ui.draft.reading_line=2;assert(pn_style_ui_event(&ui,PN_SUI_FIELD+6*2+1,2,present,&screen)==PN_OK && ui.draft.reading_line==3);
      assert(pn_style_ui_event(&ui,PN_SUI_FIELD+6*2+1,2,present,&screen)==PN_OK && ui.draft.reading_line==0);
      ui.draft.margin=20;assert(pn_style_ui_event(&ui,PN_SUI_FIELD+5*2,2,present,&screen)==PN_OK && ui.draft.margin==48);

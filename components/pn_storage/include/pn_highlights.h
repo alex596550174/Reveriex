@@ -38,6 +38,8 @@ typedef struct {
     char directory[PN_JOURNAL_PATH_MAX]; ///< 独立摘录目录 / Separate highlight directory
 } pn_highlights_t;
 
+/// 同一书籍摘录的匹配规则，EPUB 锚点包含文本 run。/ Match saved highlights including EPUB text runs.
+bool pn_highlight_matches(const pn_highlight_t *existing,const pn_highlight_t *candidate);
 /// 打包 EPUB (element, offset) 为 64 位可比较键。/ Pack EPUB (element, offset) into a comparable 64-bit key.
 static inline uint64_t pn_highlight_epub_key(uint32_t element,uint32_t offset){
     return ((uint64_t)element<<32)|offset;

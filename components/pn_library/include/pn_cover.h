@@ -12,8 +12,10 @@
 #define PN_COVER_WIDTH 184 ///< 网格封面宽，见UI_UX书架布局 / Grid cover width, see the shelf layout in UI_UX
 #define PN_COVER_HEIGHT 256 ///< 网格封面高 / Grid cover height
 #define PN_COVER_BYTES (PN_COVER_WIDTH*PN_COVER_HEIGHT/2)
+/// 区分同一路径的封面优先级，用于像素缓存和开书预览。/ Distinguish source preferences for cached pixels and opening previews.
+pn_status_t pn_cover_path_id(const pn_catalog_item_t *item,pn_book_id_t *id);
 #define PN_COVER_CACHE_VERSION 6 ///< ZIP兼容及提取修正后重建失败记录 / Rebuild failure records after ZIP compatibility and extraction fixes
-#define PN_COVER_SLOT_LAST PN_CATALOG_PAGE_MAX ///< 最近阅读卡使用的额外槽 / Extra slot used by the continue-reading card
+#define PN_COVER_SLOT_LAST 12 ///< 最近阅读卡使用的额外槽 / Extra slot used by the continue-reading card
 
 /// 单书封面状态。/ Per-book cover state.
 typedef enum {
@@ -33,23 +35,43 @@ typedef struct {
 /// Read one existing PNCV cache only; publish outputs after complete CRC/source checks; misses never decode or write, using about 48 KiB temporary memory.
 pn_status_t pn_cover_cached_one(pn_pool_t *pool,pn_media_t *media,const char *cache_dir,const pn_catalog_item_t *item,pn_frame_t *thumb,pn_book_display_t *display);
 
+/// 展开封面在输入松开后尽早启动；其他页面沿用原等待时间。/ Start face-out covers soon after release and keep the normal delay on other pages.
+static inline unsigned pn_cover_idle_delay_ms(const pn_catalog_page_t *page){
+    return page && page->face_count ? 80u : 250u;
+}
+/// 密排页仅加载每层朝前的书，其他页面依书目顺序加载。/ Dense pages load only face-out books; other pages use catalog order.
+static inline size_t pn_shelf_page_cover_count(const pn_catalog_page_t *page){
+    if(!page)return 0;
+    if(page->per_page==PN_CATALOG_PAGE_MAX)return page->face_count<=PN_SPINE_ROWS?page->face_count:0;
+    return page->count<PN_COVER_SLOT_LAST?page->count:PN_COVER_SLOT_LAST;
+}
+/// 查找该书当前绑定的封面槽，未展开的书返回 SIZE_MAX。/ Find the current cover slot; an unexposed spine returns SIZE_MAX.
+static inline size_t pn_shelf_item_cover_slot(const pn_catalog_page_t *page,size_t index){
+    size_t slots=pn_shelf_page_cover_count(page);
+    if(page && page->per_page==PN_CATALOG_PAGE_MAX){
+        for(size_t i=0;i<slots;i++)if(page->face_indices[i]==index)return i;
+        return SIZE_MAX;
+    }
+    return index<slots?index:SIZE_MAX;
+}
+
 /// 当前书目页最多十二条封面槽外加一个“继续阅读”槽，调用方拥有，可放pool或静态区。
 /// Up to twelve cover slots for the current catalog page plus one continue-reading slot, caller-owned in pool or static storage.
 typedef struct {
-    uint8_t pixels[PN_CATALOG_PAGE_MAX+1][PN_COVER_BYTES]; ///< 4bpp行内低半字节在左 / 4bpp rows, left pixel in low nibble
-    pn_cover_state_t state[PN_CATALOG_PAGE_MAX+1]; ///< 每槽状态 / Per-slot state
-    pn_status_t reason[PN_CATALOG_PAGE_MAX+1]; ///< 最后一次提取结果 / Last extraction status
-    pn_book_display_t display[PN_CATALOG_PAGE_MAX+1]; ///< 当前槽展示快照 / Current slot display snapshots
+    uint8_t pixels[PN_COVER_SLOT_LAST+1][PN_COVER_BYTES]; ///< 4bpp行内低半字节在左 / 4bpp rows, left pixel in low nibble
+    pn_cover_state_t state[PN_COVER_SLOT_LAST+1]; ///< 每槽状态 / Per-slot state
+    pn_status_t reason[PN_COVER_SLOT_LAST+1]; ///< 最后一次提取结果 / Last extraction status
+    pn_book_display_t display[PN_COVER_SLOT_LAST+1]; ///< 当前槽展示快照 / Current slot display snapshots
     bool has_last; ///< last有效 / last is valid
     pn_catalog_item_t last; ///< 继续阅读的书（路径、名称、进度） / The continue-reading book (path, name, progress)
     uint16_t cache_dirty; ///< 已验证待写槽，重绑随来源移动，离页不继续写 / Verified pending writes move with their sources on rebind; off-page writes stop
-    uint8_t cache_key[PN_CATALOG_PAGE_MAX+1][33]; ///< 重试与内存复用的来源快照，不是书籍身份 / Source snapshots for retries and resident reuse, never book identity
-    size_t cache_budget[PN_CATALOG_PAGE_MAX+1]; ///< 失败结论的原解码预算 / Original decode budget for failure outcomes
-    uint8_t resident_path_hash[PN_CATALOG_PAGE_MAX+1][32]; ///< 完整路径字符串的SHA，仅匹配封面来源，不是书籍内容身份 / SHA of the full path string for cover-source matching, never book content identity
-    pn_book_format_t resident_format[PN_CATALOG_PAGE_MAX+1]; ///< 已验证槽的格式 / Format of each verified slot
+    uint8_t cache_key[PN_COVER_SLOT_LAST+1][33]; ///< 重试与内存复用的来源快照，不是书籍身份 / Source snapshots for retries and resident reuse, never book identity
+    size_t cache_budget[PN_COVER_SLOT_LAST+1]; ///< 失败结论的原解码预算 / Original decode budget for failure outcomes
+    uint8_t resident_path_hash[PN_COVER_SLOT_LAST+1][32]; ///< 完整路径字符串的SHA，仅匹配封面来源，不是书籍内容身份 / SHA of the full path string for cover-source matching, never book content identity
+    pn_book_format_t resident_format[PN_COVER_SLOT_LAST+1]; ///< 已验证槽的格式 / Format of each verified slot
     pn_media_t *resident_media; ///< 可重用像素所属介质对象 / Media object owning reusable pixels
     uint64_t resident_epoch,resident_media_id; ///< 像素所属介质代次与实例号 / Media generation and instance ID owning the pixels
-    uint64_t resident_writes[PN_CATALOG_PAGE_MAX+1]; ///< 各槽来源键验证时介质的替换租约计数；未变则书与旁图不可能变化 / Per-slot media replacing-lease count when its source key was verified; unchanged means the book and sidecars cannot have changed
+    uint64_t resident_writes[PN_COVER_SLOT_LAST+1]; ///< 各槽来源键验证时介质的替换租约计数；未变则书与旁图不可能变化 / Per-slot media replacing-lease count when its source key was verified; unchanged means the book and sidecars cannot have changed
     uint16_t resident_valid; ///< 路径、来源键和当前像素/结论一致的槽 / Slots whose path, source key and current pixels/outcome agree
     uint16_t resident_deferred; ///< 离页暂停的待写资格，重绑回来再写 / Pending persistence paused off-page, resumed when rebound
 } pn_shelf_covers_t;

@@ -465,6 +465,12 @@ void pn_w_icon_search(pn_frame_t *frame,int x,int y,int size){pn_w_icon(frame,PN
 void pn_w_icon_grid(pn_frame_t *frame,int x,int y,int size){pn_w_icon(frame,PN_ICON_GRID,x,y,size,PN_UI_INK);}
 void pn_w_icon_list(pn_frame_t *frame,int x,int y,int size){pn_w_icon(frame,PN_ICON_LIST,x,y,size,PN_UI_INK);}
 /* 分组标题：柔和次要灰阶、加粗，置于卡片上方。/ Group title: calm muted gray and bold, above a card. */
+pn_status_t pn_w_root_title(pn_font_t *font,pn_frame_t *frame,const char *title){
+    if(!font || !frame || !title)return PN_INVALID;
+    int original=font->pixels;pn_status_t s=pn_font_size(font,42);
+    if(s==PN_OK)s=pn_w_text_ex(font,frame,title,PN_UI_MARGIN,124,400,PN_ALIGN_LEFT,PN_UI_INK,true);
+    pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;
+}
 pn_status_t pn_w_group(pn_font_t *font,pn_frame_t *frame,const char *title,int baseline){
     if(!font || !font->impl || !frame || !title)return PN_INVALID;
     int original=font->pixels;pn_status_t status=pn_font_size(font,24);
@@ -494,9 +500,9 @@ pn_status_t pn_w_card_row(pn_font_t *font,pn_frame_t *frame,const char *label,co
     pn_status_t status=PN_OK;
     if(value && *value){status=pn_font_size(font,26);if(status==PN_OK)status=pn_w_text_width(font,value,&value_width);}
     int room=PN_UI_WIDTH-PN_UI_MARGIN-tail-text_x-(value_width?value_width+16:0);
-    if(status==PN_OK)status=pn_font_size(font,32);
+    if(status==PN_OK)status=pn_font_size(font,flags&PN_ROW_ROOT_TEXT?PN_W_ROOT_LABEL_PX:32);
     if(status==PN_OK)status=pn_w_text(font,frame,label,text_x,y+(subtitle&&*subtitle?44:62),room,PN_ALIGN_LEFT);
-    if(status==PN_OK && subtitle && *subtitle){status=pn_font_size(font,23);if(status==PN_OK)status=pn_w_text_ex(font,frame,subtitle,text_x,y+78,room,PN_ALIGN_LEFT,5,false);}
+    if(status==PN_OK && subtitle && *subtitle){status=pn_font_size(font,flags&PN_ROW_ROOT_TEXT?PN_W_ROOT_NOTE_PX:23);if(status==PN_OK)status=pn_w_text_ex(font,frame,subtitle,text_x,y+78,room,PN_ALIGN_LEFT,5,false);}
     if(status==PN_OK && value && *value){status=pn_font_size(font,26);if(status==PN_OK)status=pn_w_text_ex(font,frame,value,PN_UI_WIDTH-PN_UI_MARGIN-tail-value_width,y+60,value_width,PN_ALIGN_RIGHT,4,false);}
     if(flags&PN_ROW_CHEVRON)pn_w_icon(frame,PN_ICON_CHEVRON,PN_UI_WIDTH-PN_UI_MARGIN-18-24,y+38,24,6);
     if(flags&(PN_ROW_ON|PN_ROW_OFF))pn_w_toggle(frame,PN_UI_WIDTH-PN_UI_MARGIN-16-64,y+32,(flags&PN_ROW_ON)!=0);

@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert original!=pressed
     for y in range(1216):
         for x in range(684):
-            if not (32<=x<652 and 618<=y<704):assert original[y*684+x]==pressed[y*684+x]
+            if not (32<=x<652 and 640<=y<722):assert original[y*684+x]==pressed[y*684+x]
     lines=[line for line in out.splitlines() if line.startswith('feedback ')]
     assert lines[0].split('revision=')[1].split()[0]==lines[1].split('revision=')[1].split()[0],out
     out,cap=run('press:100:746,wait:60,release:100:746,tap:120:240,tap:340:240,back,back,quit','commit')

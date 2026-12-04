@@ -12,7 +12,9 @@
 #include "pn_shelf_prefs.h"
 #include "pn_storage.h"
 #include "pn_recent.h"
-#define PN_CATALOG_PAGE_MAX 12
+#define PN_SPINE_ROWS 3
+#define PN_SPINES_PER_ROW 8
+#define PN_CATALOG_PAGE_MAX (PN_SPINE_ROWS*PN_SPINES_PER_ROW)
 #define PN_CATALOG_PAGE_DEFAULT 6 ///< 旧目录入口仍返回6项 / Legacy catalog entries still return six items
 #define PN_CATALOG_NAME_MAX 768
 #define PN_CATALOG_PATH_MAX 1024
@@ -28,15 +30,17 @@ typedef struct {
     pn_book_id_t expected; ///< 最近记录的预期身份 / Expected identity for recent records
     uint16_t progress; ///< 最近预览百分比万分数 / Recent preview in basis points
     bool identified; ///< 打开前必须核对expected / Must check expected before presenting
+    bool prefer_embedded; ///< 展开封面的 EPUB 优先读取书内图 / Face-out EPUBs prefer the embedded image
     bool has_progress; ///< progress来自阅读记录（不要求核对身份）/ progress comes from a reading record (no identity check implied)
 } pn_catalog_item_t;
 typedef struct {
-    pn_catalog_item_t items[PN_CATALOG_PAGE_MAX]; ///< 最多十二条 / At most twelve entries
+    pn_catalog_item_t items[PN_CATALOG_PAGE_MAX]; ///< 最多二十四条 / At most twenty-four entries
     size_t count; ///< 本页数量 / Page count
+    uint8_t face_count,face_indices[PN_SPINE_ROWS]; ///< 本页每层朝前书籍的序号 / Face-out book index for each occupied shelf
     size_t skipped; ///< 非法/过长等跳过数量 / Invalid/overlong entries skipped
     bool more; ///< 此游标后还有条目 / More entries after this cursor
     size_t index; ///< 本页首项在整个排序列表中的序号（从0起）/ Zero-based position of the first entry in the whole sorted list
-    size_t per_page; ///< 输出：本页容量（1至12），列表模式为5 / Output: this page's capacity (1 to 12), 5 in list mode
+    size_t per_page; ///< 输出：本页容量（1至24），列表模式为5 / Output: this page's capacity (1 to 24), 5 in list mode
     size_t total; ///< 排序列表条目总数（同一次扫描得到）/ Total entries in the sorted list, from the same scan
 } pn_catalog_page_t;
 /// after为空从头，其他用前页末尾完整name；不分配整库，扫描后按UTF8字节顺序取六条。
@@ -48,6 +52,8 @@ pn_status_t pn_catalog_page(pn_media_t *media,const pn_media_lease_t *lease,cons
 /// Get nearest six entries before the cursor in ascending order, without whole-library or cursor-history storage.
 pn_status_t pn_catalog_page_before(pn_media_t *media,const pn_media_lease_t *lease,const char *directory,
     const char *before,pn_catalog_page_t *page);
+/// 将单条阅读记录映射到书目，不分配整页。/ Map one reading record to a catalog entry without allocating a page.
+pn_status_t pn_catalog_recent_item(const pn_recent_item_t *,pn_catalog_item_t *);
 /// 最近快照映射为六行，路径完整，过长显示名按字符边界省略。
 /// Map a recent snapshot into six rows, preserving paths and eliding long display names at character boundaries.
 pn_status_t pn_catalog_recent_page(const pn_recent_snapshot_t *snapshot,size_t start,pn_catalog_page_t *page);
@@ -84,8 +90,8 @@ bool pn_catalog_match(const char *name,const char *query);
 pn_status_t pn_catalog_search_page(pn_media_t *media,const pn_media_lease_t *lease,const char *directory,const char *query,const char *after,pn_catalog_page_t *page);
 pn_status_t pn_catalog_search_page_before(pn_media_t *media,const pn_media_lease_t *lease,const char *directory,const char *query,const char *after,pn_catalog_page_t *page);
 
-/// 指定每页条数limit（1至12，0表示6）的取页函数，其余语义同无后缀版本；列表模式每页5本。
-/// Paging functions with an explicit entries-per-page limit (1 to 12, 0 means 6), otherwise like the unsuffixed versions; list mode uses 5.
+/// 指定每页条数limit（1至24，0表示6）的取页函数，其余语义同无后缀版本；列表模式每页5本。
+/// Paging functions with an explicit entries-per-page limit (1 to 24, 0 means 6), otherwise like the unsuffixed versions; list mode uses 5.
 pn_status_t pn_catalog_page_n(pn_media_t *media,const pn_media_lease_t *lease,const char *directory,const char *after,size_t limit,pn_catalog_page_t *page);
 pn_status_t pn_catalog_page_before_n(pn_media_t *media,const pn_media_lease_t *lease,const char *directory,const char *before,size_t limit,pn_catalog_page_t *page);
 pn_status_t pn_catalog_page_from_n(pn_media_t *media,const pn_media_lease_t *lease,const char *directory,char letter,size_t limit,pn_catalog_page_t *page);

@@ -32,9 +32,9 @@ typedef struct {
     char selected[PN_CATALOG_PATH_MAX],name[PN_CATALOG_NAME_MAX],message[128];
     bool busy; ///< 等待画面期间屏蔽重复输入 / Block repeated input while busy
     bool system_changed; ///< 本次打开改过系统字体，关闭后调用方重载 / The system font changed during this session; callers reload after closing
-    uint8_t samples[PN_CATALOG_PAGE_MAX][46*46/2]; ///< 有界原生字体小样槽，约8KiB / Bounded native font tile slots, about 8 KiB
-    bool sample_ready[PN_CATALOG_PAGE_MAX]; ///< 已生成可显示样例 / Generated displayable samples
-    bool sample_checked[PN_CATALOG_PAGE_MAX]; ///< 本页已确认成功或损坏，瞬态失败仍可重试 / Success or corrupt input confirmed for this page; transient failures remain retryable
+    uint8_t samples[PN_CATALOG_PAGE_DEFAULT][46*46/2]; ///< 有界原生字体小样槽，约8KiB / Bounded native font tile slots, about 8 KiB
+    bool sample_ready[PN_CATALOG_PAGE_DEFAULT]; ///< 已生成可显示样例 / Generated displayable samples
+    bool sample_checked[PN_CATALOG_PAGE_DEFAULT]; ///< 本页已确认成功或损坏，瞬态失败仍可重试 / Success or corrupt input confirmed for this page; transient failures remain retryable
     size_t sample_next;uint64_t sample_retry_at;bool samples_dirty; ///< 控制层逐字库准备与合并呈现，瞬态错误限频 / Controller prepares one face per step and batches presentation, rate-limiting transient retries
     pn_list_motion_t motion;pn_catalog_page_t neighbors[2]; ///< 同源滚动与两份邻页元数据 / Shared motion and two neighboring metadata pages
     pn_cache_owner_t row_owner;row_t *rows;uint64_t row_age;int render_offset; ///< 可回收灰阶行，渲染时借用保护 / Reclaimable gray rows pinned while rendering
@@ -71,7 +71,7 @@ static pn_status_t build_sample(fm_t *f,const char *path,pn_frame_t *tile){
 }
 /* 每页缓存原生“阅”字，非中文字体使用Aa；重绘不重复打开字体。/ Cache a native Chinese reading glyph per page, using Aa for non-CJK fonts; repaints do not reopen fonts. */
 static void sample_tile(fm_t *f,size_t index,int y){
-    if(index>=PN_CATALOG_PAGE_MAX)return;
+    if(index>=PN_CATALOG_PAGE_DEFAULT)return;
     if(f->sample_ready[index]){pn_frame_t tile;pn_frame_bind(&tile,f->samples[index],sizeof f->samples[index],46,46);
         for(int row=0;row<46;row++)for(int x=0;x<46;x++)pn_frame_pixel(&f->canvas,53+x,y+27+row,pn_frame_get(&tile,x,row));
         return;}

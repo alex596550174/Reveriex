@@ -53,8 +53,13 @@ size_t pn_pinyin_ime_lookup(const char *pinyin,size_t offset,char out[][5],size_
         return avail;
     }
     // 未拼完时展示所有前缀匹配音节的高频首字。/ While typing a partial prefix, surface top chars from matching syllables.
-    size_t hi=lo;
-    while(hi<PN_IME_SYLLABLE_COUNT && strncmp(pn_ime_entries[hi].py,pinyin,len)==0)hi++;
+    // 用二分定位前缀上界。/ Find the end of the prefix range without scanning every matching syllable.
+    size_t hi=lo+1,limit=PN_IME_SYLLABLE_COUNT;
+    while(hi<limit){
+        size_t mid=hi+(limit-hi)/2;
+        if(strncmp(pn_ime_entries[mid].py,pinyin,len)==0)hi=mid+1;
+        else limit=mid;
+    }
     size_t matches=hi-lo;
     size_t per_syl=matches==1u?pn_ime_entries[lo].count:(matches<=3u?6u:2u);
     size_t total=0,written=0;
@@ -65,6 +70,7 @@ size_t pn_pinyin_ime_lookup(const char *pinyin,size_t offset,char out[][5],size_
             for(size_t i=start;i<take && written<cap;i++)copy_hanzi(&pn_ime_entries[k],i,out[written++]);
         }
         total+=take;
+        if(!total_out && written==cap)break;
     }
     if(total_out)*total_out=total;
     return written;
