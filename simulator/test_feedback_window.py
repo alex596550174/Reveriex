@@ -31,6 +31,6 @@ with tempfile.TemporaryDirectory() as folder:
     assert 'settings command=5 ' not in out and 'feedback pressed=0 hit=5 ' in out,out
     out,cap=run('tap:100:746,tap:340:240,back,back,quit','same')
     assert 'settings command=12 status=0' in out and 'feedback pressed=0 hit=12' in out,out
-    out,cap=run('tap:100:360,press:550:560,wait:60,release:550:560,back,back,quit','tile')
-    assert 'settings command=22 status=0' in out and 'box=350,460,302,210' in out,out
+    out,cap=run('tap:100:360,press:342:574,wait:60,release:342:574,back,back,quit','tile')
+    assert 'settings command=22 status=0' in out and 'box=244,500,196,148' in out,out
 print('feedback window: press-only, release once, leave/focus cancellation, exact restoration/outer pixels, no-op restoration and unchanged feedback revision passed')
