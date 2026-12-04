@@ -29,6 +29,10 @@ static bool entertainment,home_mode=true,locked,reading,pending=true,cancelled,p
 static uint64_t last_input,us;static unsigned identity_calls,checkpoint_calls,advances;
 static pn_hot_session_t hot_session;static int pool;
 static int *shelf_covers,*shelf_page;static bool visible;static unsigned cover_calls;
+// 书架调度时阅读器未打开，章页任务为空。/ No chapter work is pending when the shelf has no open reader.
+static struct {void *impl;} epub;
+#define pn_epub_app_chapter_tick(...) PN_EMPTY
+#define pn_reader_app_chapter_tick(...) PN_EMPTY
 static bool pn_shelf_covers_pending(int *c,int *p){(void)c;(void)p;return visible;}
 #define PN_POWER_PRODUCT 0
 #define ESP_LOGW(...) ((void)0)

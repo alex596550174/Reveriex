@@ -23,6 +23,9 @@ typedef struct {void *impl;} app_t;
 typedef struct {unsigned pages;} pn_book_index_state_t;
 typedef int pn_profile_span_t;
 static app_t reader,epub;
+static pn_status_t chapter_result=PN_EMPTY;
+#define pn_epub_app_chapter_tick(...) chapter_result
+#define pn_reader_app_chapter_tick(...) chapter_result
 static bool reader_turn_pending,opening,reader_prefetch_batch,product_held=true,cancelled;
 static unsigned burst,work_calls,power_idle;
 static uint64_t us,last_input;
@@ -79,6 +82,10 @@ int main(void){
     for(unsigned i=0;i<POWER_IDLE_ROUNDS;i++){owner_round();}
     assert(!product_held);
     for(unsigned i=0;i<1000;i++){owner_round();assert(!product_held);}
+    // 章页计算占用一轮，完成后继续普通预排。/ Chapter work takes a round before ordinary prefetch resumes.
+    chapter_result=PN_BUSY;burst=1;owner_round();assert(product_held && burst==1);
+    chapter_result=PN_OK;owner_round();assert(burst==1);
+    chapter_result=PN_EMPTY;burst=0;
     // 同一合批先有真实进展、末尾EMPTY，不能丢失已完成工作的保活意图。/ A batch ending EMPTY after real progress must retain the earlier work's activity intent.
     burst=2;unsigned before=work_calls;
     for(unsigned i=0;i<6 && work_calls==before;i++){owner_round();}
