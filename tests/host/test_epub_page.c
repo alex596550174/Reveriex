@@ -134,8 +134,12 @@ int main(void){
     assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&layout,&measures,&page)==PN_LIMIT && !page.valid && !page.count);
     page.capacity=1;assert(run(&pool,xml,NULL,&page,40)==PN_LIMIT && !page.valid && !page.count);page.capacity=100;
     const char *punct="<html xmlns='http://www.w3.org/1999/xhtml'><body><p>ABCDE，FG</p></body></html>";
+    // 一整行恰好放下英文单词时，禁则不能从词尾拆一个字母。/ Never split off the final letter of a word that exactly fills the row.
+    assert(run(&pool,punct,NULL,&page,20)==PN_OK && page.count==5 && page.has_next && page.next.offset==5);
+    next=page.next;assert(run(&pool,punct,&next,&page,20)==PN_OK && page.count==3 && nodes[0].codepoint==0xff0c);
+    punct="<html xmlns='http://www.w3.org/1999/xhtml'><body><p>ABCD中，FG</p></body></html>";
     assert(run(&pool,punct,NULL,&page,20)==PN_OK && page.count==4 && page.has_next && page.next.offset==4);
-    next=page.next;assert(run(&pool,punct,&next,&page,20)==PN_OK && page.count==4 && nodes[0].codepoint=='E' && nodes[1].codepoint==0xff0c);
+    next=page.next;assert(run(&pool,punct,&next,&page,20)==PN_OK && page.count==4 && nodes[0].codepoint==0x4e2d && nodes[1].codepoint==0xff0c);
     const char *later_bad="<html xmlns='http://www.w3.org/1999/xhtml'><body><p>ABCDEFGHIJKLMN</p><p>broken</body></html>";
     assert(run(&pool,later_bad,NULL,&page,20)==PN_CORRUPT && !page.valid && !page.count);
     pn_pool_t baseline;assert(!pn_pool_init(&baseline,1024*1024,NULL,NULL,NULL));assert(run(&baseline,xml,NULL,&page,40)==PN_OK);size_t attempts=baseline.attempts;

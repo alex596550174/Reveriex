@@ -6,7 +6,7 @@
 #pragma once
 #include "pn_journal.h"
 /// 静态灰阶书架样式。/ Static grayscale shelf styles.
-typedef enum {PN_SHELF_DEFAULT=0,PN_SHELF_MINIMAL,PN_SHELF_WOOD,PN_SHELF_SPINES,PN_SHELF_STYLE_COUNT} pn_shelf_style_t;
+typedef enum {PN_SHELF_DEFAULT=0,PN_SHELF_MINIMAL,PN_SHELF_WOOD,PN_SHELF_SPINES,PN_SHELF_PAPER,PN_SHELF_STYLE_COUNT} pn_shelf_style_t;
 /// 书库排列方式。/ Library sort order.
 typedef enum {PN_SHELF_SORT_NAME=0,PN_SHELF_SORT_ADDED,PN_SHELF_SORT_RECENT,PN_SHELF_SORT_COUNT} pn_shelf_sort_t;
 typedef struct {

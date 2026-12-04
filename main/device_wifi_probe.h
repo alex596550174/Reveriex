@@ -4,6 +4,8 @@
 #pragma once
 #include "device_wifi.h"
 typedef struct {
+ bool scan; ///< 本次操作枚举网络 / This session enumerates networks
+ pn_network_scan_t nearby; ///< 已完成扫描的网络 / Completed scan results
  bool released; ///< 无线已完整退出，结果可用 / Radio fully stopped and the result is final
  pn_status_t result; ///< OK已取得IP；EMPTY找不到网络；INVALID认证失败；IO超时/其他；CANCELLED取消 / OK got an IP; EMPTY no network; INVALID authentication; IO timeout/other; CANCELLED
  unsigned reason; ///< 最近SDK断开原因，0为无 / Latest SDK disconnect reason, zero when none

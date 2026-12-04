@@ -87,6 +87,7 @@ static void ledge(pn_frame_t *f,int x,int y,int w){
     pn_frame_rect(f,x,y,w,2,4);pn_frame_rect(f,x+2,y+2,w-4,6,8);pn_frame_rect(f,x+8,y+8,w-16,2,5);
 }
 static void style_cover(pn_frame_t *f,unsigned style,int x,int y,int w,int h){
+    if(style==PN_SHELF_PAPER){pn_frame_rect(f,x+w,y+8,5,h-8,13);pn_frame_rect(f,x+8,y+h,w,5,13);pn_frame_rect(f,x+w+2,y+12,1,h-12,9);}
     if(style==PN_SHELF_WOOD){pn_frame_rect(f,x+4,y+8,2,h-16,10);pn_frame_rect(f,x+7,y+8,1,h-16,13);pn_frame_rect(f,x+w-5,y+8,1,h-16,13);}
 }
 void pn_shelf_style_preview(pn_frame_t *f,unsigned style,unsigned columns,int x,int y,int w,int h){
@@ -99,6 +100,7 @@ void pn_shelf_style_preview(pn_frame_t *f,unsigned style,unsigned columns,int x,
         style_cover(f,style,bx,y,bw,bh);
     }
     if(style==PN_SHELF_WOOD)ledge(f,x,y+bh+2,w);
+    else if(style==PN_SHELF_PAPER)pn_frame_rect(f,x,y+h-6,w,2,PN_UI_INK);
 }
 /* 书名：去掉已识别的扩展名。/ Title: strip a recognised extension. */
 static void title_of(const pn_catalog_item_t *item,const pn_shelf_covers_t *covers,size_t slot,char *out,size_t cap){
@@ -290,7 +292,7 @@ static pn_status_t home_row(const pn_catalog_page_t *page,pn_font_t *font,pn_fra
     return s;
 }
 static pn_status_t home_render(const pn_catalog_page_t *page,pn_font_t *font,pn_frame_t *frame,const pn_shelf_covers_t *covers,const pn_shelf_options_t *options,int selected){
-    int original=font->pixels;pn_frame_clear(frame,PN_UI_PAPER);if(options->home_banner && options->home_banner->pixels && options->home_banner->width==684 && options->home_banner->height==146)blit(frame,options->home_banner,0,40);else home_ornament(frame);pn_status_t s=pn_w_status_named(font,frame,options->home_header);
+    int original=font->pixels;pn_frame_clear(frame,PN_UI_PAPER);if(options->home_banner && options->home_banner->pixels && options->home_banner->width==684 && options->home_banner->height==146)blit(frame,options->home_banner,0,50);else home_ornament(frame);pn_status_t s=pn_w_status_named(font,frame,options->home_header);
     if(s==PN_OK)s=pn_font_size(font,46);
     if(s==PN_OK)s=pn_w_text_ex(font,frame,"读书",32,122,300,PN_ALIGN_LEFT,PN_UI_INK,true);
     if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,"拾起上次的阅读",32,162,300,PN_ALIGN_LEFT,PN_UI_MUTED,false);}
@@ -316,6 +318,7 @@ static pn_status_t monogram_cover(pn_font_t *font,pn_frame_t *frame,int x,int y,
     if(s!=PN_OK)return s;
     pn_frame_t v=view_of(frame,x,y,w,h);pn_frame_rect(&v,0,0,w,h,style==PN_SHELF_DEFAULT || style==PN_SHELF_WOOD?PN_UI_SURFACE:PN_UI_PAPER);
     if(style==PN_SHELF_DEFAULT){for(int i=0;i<4;i++)pn_w_line(&v,12.0f+(float)i*24.0f,(float)h-62.0f,44.0f+(float)i*24.0f,(float)h-88.0f,2.0f,12);}
+    if(style==PN_SHELF_PAPER){pn_frame_rect(&v,14,24,w-64,2,PN_UI_MUTED);pn_frame_rect(&v,14,h-60,w-28,1,PN_UI_RULE);}
     s=pn_font_size(font,w>=160?52:w>=120?40:24);
     if(s==PN_OK)s=pn_w_text_ex(font,&v,*mark?mark:"书",12,h/2+12,w-24,PN_ALIGN_CENTER,PN_UI_MUTED,false);
     return s;

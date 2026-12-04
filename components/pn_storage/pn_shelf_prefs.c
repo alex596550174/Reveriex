@@ -21,7 +21,12 @@ pn_status_t pn_shelf_prefs_load(const pn_journal_io_t *io,pn_shelf_prefs_t *out)
     if(r.size!=8 || memcmp(r.payload,"PNSH",4))return PN_CORRUPT;
     if(r.payload[4]!=1 && r.payload[4]!=2)return PN_UNSUPPORTED;
     if(r.payload[4]==1 && r.payload[7])return PN_UNSUPPORTED;
-    pn_shelf_prefs_t p={r.payload[5],r.payload[6],r.payload[7]};if(!valid(&p))return PN_CORRUPT;
+    pn_shelf_prefs_t p={r.payload[5],r.payload[6],r.payload[7]};if(r.payload[4]==1){
+        // 第 1 版的编号 3 属于纸页，第 2 版的编号 3 属于书脊。/ Style 3 means paper in v1 and spines in v2.
+        if(p.style>3)return PN_CORRUPT;
+        if(p.style==3)p.style=PN_SHELF_PAPER;
+    }
+    if(!valid(&p))return PN_CORRUPT;
     *out=p;return PN_OK;
 }
 pn_status_t pn_shelf_prefs_save(const pn_journal_io_t *io,const pn_shelf_prefs_t *p){

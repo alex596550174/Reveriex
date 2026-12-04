@@ -42,9 +42,10 @@ int main(int argc,char **argv){
      assert(pn_shelf_prefs_load(&sio,&out)==PN_OK && out.columns==3 && out.style==PN_SHELF_DEFAULT);
      uint8_t unknown[8]={'P','N','S','H',3,4,0,0};assert(pn_journal_save(&sio,unknown,8)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_UNSUPPORTED && out.columns==3);
      unknown[4]=1;unknown[5]=7;assert(pn_journal_save(&sio,unknown,8)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_CORRUPT && out.columns==3);
-     uint8_t legacy[8]={'P','N','S','H',1,4,PN_SHELF_SPINES,0};
+     uint8_t legacy[8]={'P','N','S','H',1,4,3,0};
      assert(pn_journal_save(&sio,legacy,sizeof legacy)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_OK);
-     assert(out.columns==4 && out.style==PN_SHELF_SPINES && !out.tools_hidden);
+     assert(out.columns==4 && out.style==PN_SHELF_PAPER && !out.tools_hidden);
+     legacy[4]=2;assert(pn_journal_save(&sio,legacy,sizeof legacy)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_OK && out.style==PN_SHELF_SPINES);
      prefs=pn_shelf_prefs_default();assert(prefs.tools_hidden && pn_shelf_prefs_save(&sio,&prefs)==PN_OK);
     }
     assert(pn_input_prefs_save(&io,0)==PN_OK);assert(pn_media_release(&media,&lease)==PN_OK);
@@ -262,20 +263,26 @@ int main(int argc,char **argv){
     // The SSID row moved out of Settings; updating its compatibility snapshot must not submit an identical frame.
     unsigned shown=presents;assert(pn_settings_ui_set_lan(&ui,"家里的WiFi",present,NULL)==PN_OK && presents==shown && ui.presented && pn_settings_ui_hit(&ui,100,850)==PN_SETUI_WIFI && pn_settings_ui_hit(&ui,100,950)==PN_SETUI_ABOUT && pn_settings_ui_hit(&ui,100,1050)==-1);
     assert(pn_settings_ui_event(&ui,PN_SETUI_LAN,present,NULL)==PN_EMPTY && !ui.request);
-    /* 外观独立保存：密度、四种预览、占用失败与重开；不改翻页标志。/ Appearance saves separately: density, four previews, busy failure and reopen without changing page-turn flags. */
+    /* 外观独立保存：密度、五种预览、占用失败与重开；不改翻页标志。/ Appearance saves separately: density, five previews, busy failure and reopen without changing page-turn flags. */
     assert(ui.shelf.columns==3 && ui.shelf.style==PN_SHELF_DEFAULT);
     assert(pn_settings_ui_event(&ui,PN_SETUI_APPEARANCE,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==4);
-    assert(pn_settings_ui_hit(&ui,100,240)==PN_SETUI_COLUMNS && pn_settings_ui_hit(&ui,550,240)==PN_SETUI_COLUMNS+1);
-    assert(pn_settings_ui_hit(&ui,100,560)==PN_SETUI_STYLE && pn_settings_ui_hit(&ui,550,560)==PN_SETUI_STYLE+1 && pn_settings_ui_hit(&ui,100,780)==PN_SETUI_STYLE+2 && pn_settings_ui_hit(&ui,550,780)==PN_SETUI_STYLE+3);
+    assert(pn_settings_ui_hit(&ui,590,205)==PN_SETUI_SYSTEM_SIZE+2);
+    assert(pn_settings_ui_hit(&ui,590,276)==PN_SETUI_SYSTEM_DEPTH+2);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_SYSTEM_DEPTH+2,present,NULL)==PN_OK);
+    pn_home_prefs_t appearance;
+    assert(pn_home_prefs_load_dir(&media,root,&appearance)==PN_OK && appearance.ui_depth==2 && appearance.ui_size==0);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_SYSTEM_DEPTH+1,present,NULL)==PN_OK);
+    assert(pn_settings_ui_hit(&ui,310,400)==PN_SETUI_COLUMNS && pn_settings_ui_hit(&ui,550,400)==PN_SETUI_COLUMNS+1);
+    assert(pn_settings_ui_hit(&ui,100,560)==PN_SETUI_STYLE && pn_settings_ui_hit(&ui,330,560)==PN_SETUI_STYLE+1 && pn_settings_ui_hit(&ui,550,560)==PN_SETUI_STYLE+2 && pn_settings_ui_hit(&ui,100,740)==PN_SETUI_STYLE+3 && pn_settings_ui_hit(&ui,550,740)==PN_SETUI_STYLE_PAPER);
     assert(pn_settings_ui_hit(&ui,340,680)==-1 && pn_settings_ui_event(&ui,PN_SETUI_COLUMNS+1,present,NULL)==PN_OK && ui.shelf.columns==4);
-    for(int i=0;i<PN_SHELF_STYLE_COUNT;i++)assert(pn_settings_ui_event(&ui,PN_SETUI_STYLE+i,present,NULL)==PN_OK && ui.shelf.style==i);
-    pn_shelf_prefs_t prefs;assert(pn_settings_load_shelf(&media,root,&prefs)==PN_OK && prefs.columns==4 && prefs.style==PN_SHELF_SPINES);
+    for(int i=0;i<PN_SHELF_STYLE_COUNT;i++)assert(pn_settings_ui_event(&ui,i==PN_SHELF_PAPER?PN_SETUI_STYLE_PAPER:PN_SETUI_STYLE+i,present,NULL)==PN_OK && ui.shelf.style==i);
+    pn_shelf_prefs_t prefs;assert(pn_settings_load_shelf(&media,root,&prefs)==PN_OK && prefs.columns==4 && prefs.style==PN_SHELF_PAPER);
     assert(pn_media_acquire(&media,PN_MEDIA_WRITE,&writer)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_COLUMNS,present,NULL)==PN_BUSY && ui.shelf.columns==4);
     assert(pn_media_release(&media,&writer)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && ui.active);
     assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && !ui.active);pn_settings_ui_close(&ui);pn_settings_ui_close(&ui);assert(!pool.used && !pool.live);
-    assert(pn_settings_ui_open(&ui,&pool,&media,root,present,NULL)==PN_OK && ui.shelf.columns==4 && ui.shelf.style==PN_SHELF_SPINES && ui.vertical_turn && ui.auto_lock_minutes==10u);pn_settings_ui_close(&ui);
+    assert(pn_settings_ui_open(&ui,&pool,&media,root,present,NULL)==PN_OK && ui.shelf.columns==4 && ui.shelf.style==PN_SHELF_PAPER && ui.vertical_turn && ui.auto_lock_minutes==10u);pn_settings_ui_close(&ui);
     assert(pn_settings_load_flags(&media,root,&flags)==PN_OK && flags==(PN_INPUT_LEFT_HAND|PN_INPUT_NO_SWIPE|PN_INPUT_NO_EDGE_TAP));
     /* 无存储：显示默认、不能保存。/ No storage: defaults shown, nothing saved. */
     assert(pn_settings_ui_open(&ui,&pool,NULL,NULL,present,NULL)==PN_OK && ui.flags==0 && ui.auto_lock_minutes==PN_AUTO_LOCK_DEFAULT_MIN && pn_settings_ui_event(&ui,PN_SETUI_TOGGLE,present,NULL)==PN_UNSUPPORTED && ui.flags==0);

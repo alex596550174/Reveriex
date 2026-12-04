@@ -90,6 +90,7 @@ add_library(pn_core STATIC ${ui_font_c} ${reading_font_c} ${harmony_font_c} ${ar
     ${PN_ROOT}/components/pn_personalization/pn_font_manage.c
     ${PN_ROOT}/components/pn_personalization/pn_status_bar_ui.c
     ${PN_ROOT}/components/pn_personalization/pn_settings_ui.c
+    ${PN_ROOT}/components/pn_personalization/pn_layout_picker.c
     ${PN_ROOT}/components/pn_personalization/pn_typeset_panel.c
     ${PN_ROOT}/components/pn_personalization/pn_chapter_graphic.c
     ${PN_ROOT}/components/pn_personalization/pn_chapter_press.c
@@ -173,6 +174,7 @@ add_library(pn_core STATIC ${ui_font_c} ${reading_font_c} ${harmony_font_c} ${ar
     ${PN_ROOT}/components/pn_storage/pn_progress.c
     ${PN_ROOT}/components/pn_storage/pn_epub_progress.c
     ${PN_ROOT}/components/pn_storage/pn_epub_save.c
+    ${PN_ROOT}/components/pn_storage/pn_layout_profiles.c
     ${PN_ROOT}/components/pn_storage/pn_style.c
     ${PN_ROOT}/components/pn_storage/pn_font_preferences.c
     ${PN_ROOT}/components/pn_storage/pn_save_policy.c

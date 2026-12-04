@@ -52,7 +52,8 @@ void pn_w_loading_panda(pn_frame_t *f,int x,int y,unsigned phase){
 }
 void pn_w_loading_pose(pn_frame_t *f,int y,unsigned phase){
     if(!f || !f->pixels)return;
-    if(y<0)y=(f->height-300)/2;
+    if(y<0)y=(f->height-PN_UI_LOADING_HEIGHT)/2;
+    y+=20;
     int x=f->width/2-128;
     // 只清除插画实际边界，保留嵌入式卡片上沿；四姿态共用该范围。/ Clear only the shared artwork bounds, retaining the embedded card's top border across all four poses.
     pn_frame_rect(f,x+8,y+4,240,136,15);pn_w_loading_panda(f,x,y,phase);

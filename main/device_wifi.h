@@ -7,8 +7,9 @@
  */
 #pragma once
 #include "pn_types.h"
+#include "pn_network_store.h"
 #include <stdbool.h>
-typedef enum {PN_WIFI_AP=1,PN_WIFI_STA} pn_device_wifi_mode_t; ///< 显式网络模式 / Explicit network mode
+typedef enum {PN_WIFI_AP=1,PN_WIFI_STA,PN_WIFI_SCAN} pn_device_wifi_mode_t; ///< 显式网络模式 / Explicit network mode
 typedef enum {PN_WIFI_STARTING,PN_WIFI_CONNECTING,PN_WIFI_READY,PN_WIFI_FAILED,PN_WIFI_STOPPING} pn_device_wifi_phase_t; ///< 会话阶段 / Session phase
 typedef struct {
  pn_device_wifi_mode_t mode; ///< 显式选择的模式 / Explicitly selected mode
@@ -35,6 +36,8 @@ pn_status_t pn_device_wifi_open(pn_device_wifi_t *,const pn_device_wifi_config_t
 /// 与open相同，失败清理后仍返回本次SDK错误；不含凭据。/ Same as open, retaining this attempt's SDK error after cleanup; no credentials.
 pn_status_t pn_device_wifi_open_detailed(pn_device_wifi_t *,const pn_device_wifi_config_t *,int *error);
 /// owner驱动连接/地址确认，回调只更新锁保护状态。/ Owner drives connection/address confirmation; callbacks update locked state only.
+/// 读取扫描结果；完成后由会话 owner 归还无线 / Collect finished scan results before releasing the radio.
+pn_status_t pn_device_wifi_scan_results(pn_device_wifi_t *,pn_network_scan_t *);
 pn_status_t pn_device_wifi_poll(pn_device_wifi_t *);
 /// 锁保护只读快照，不暴露STA口令。/ Locked read-only snapshot without exposing STA passwords.
 pn_status_t pn_device_wifi_state(pn_device_wifi_t *,pn_device_wifi_state_t *);

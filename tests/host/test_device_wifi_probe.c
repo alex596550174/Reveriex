@@ -41,5 +41,14 @@ int main(void){
  assert(pn_device_wifi_probe_open(&p,&c)==PN_OK && pn_device_wifi_probe_poll(&p,now)==PN_OK);fail_stop=true;assert(pn_device_wifi_probe_stop(&p)==PN_OK && pn_device_wifi_probe_poll(&p,++now)==PN_OK && !snapshot(&p).released && pn_device_wifi_probe_close(&p)==PN_BUSY);
  fail_stop=false;assert(pn_device_wifi_probe_poll(&p,++now)==PN_OK && snapshot(&p).released && pn_device_wifi_probe_close(&p)==PN_OK && !allocations && usb_suspend==usb_restore);
  assert(pn_device_wifi_probe_classify(WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY)==PN_EMPTY && pn_device_wifi_probe_classify(WIFI_REASON_CONNECTION_FAIL)==PN_IO && pn_device_wifi_probe_classify(0)==PN_IO);
+ pn_device_wifi_config_t scan={.mode=PN_WIFI_SCAN};
+ assert(pn_device_wifi_probe_open(&p,&scan)==PN_OK && pn_device_wifi_probe_poll(&p,++now)==PN_OK);
+ wifi_event_sta_scan_done_t done={0};
+ wifi_handler(wifi_context,WIFI_EVENT,WIFI_EVENT_SCAN_DONE,&done);
+ assert(pn_device_wifi_probe_poll(&p,++now)==PN_OK);
+ pn_device_wifi_probe_state_t seen=snapshot(&p);
+ assert(seen.scan && seen.released && seen.result==PN_OK && seen.nearby.count==2);
+ assert(!strcmp(seen.nearby.names[0],"中文网络") && !strcmp(seen.nearby.names[1],"Guest"));
+ assert(!initialized && usb_pad && pn_device_wifi_probe_close(&p)==PN_OK && !allocations);
  puts("WiFi probe: IP success, auth/missing/handshake classification, timeout, cancel before/during connect, close retry and USB restore passed");return 0;
 }

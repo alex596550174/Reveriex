@@ -107,6 +107,15 @@ int main(int argc,char **argv){
         assert(!pn_epub_reader_progress(&owned_reader,&after) && same(confirmed.location,after.location));
         size_t cap=pool.limit;pool.limit=pool.used+128;assert(prefetch_done(&owned_reader)==PN_NO_MEMORY && owned.nodes==first && owned.valid);pool.limit=cap;
         assert(!pn_epub_reader_prepare(&owned_reader,PN_READ_NEXT,NULL,&owned_receipt) && owned.nodes[0].codepoint=='C');assert(!pn_epub_reader_complete(&owned_reader,&owned_receipt,true,4));
+        // 书首多次回翻后，下一页仍须从 C 开始。/ Extra previous presses at book start must still advance to C.
+        assert(pn_epub_reader_prepare(&owned_reader,PN_READ_PREVIOUS,NULL,&owned_receipt)==PN_OK);
+        assert(pn_epub_reader_complete(&owned_reader,&owned_receipt,true,5)==PN_OK);
+        if(!pn_epub_reader_next_ready(&owned_reader))assert(prefetch_done(&owned_reader)==PN_OK);
+        for(int i=0;i<2;i++)
+            assert(pn_epub_reader_prepare(&owned_reader,PN_READ_PREVIOUS,NULL,&owned_receipt)==PN_EMPTY);
+        assert(pn_epub_reader_prepare(&owned_reader,PN_READ_NEXT,NULL,&owned_receipt)==PN_OK);
+        assert(owned.nodes[0].codepoint=='C');
+        assert(pn_epub_reader_complete(&owned_reader,&owned_receipt,true,6)==PN_OK);
         pn_epub_reader_close(&owned_reader);pn_epub_page_release(&owned);
     }
     assert(pn_epub_reader_init(&reader,&pool,&epub,&book,salt,&layout,&measure,&page,(pn_job_token_t){77,1},saved,&save)==PN_OK);

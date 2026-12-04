@@ -25,10 +25,14 @@
 #define PN_SETUI_FULL_REFRESH 15 ///< 立即整屏刷新本页 / Fully refresh this page now
 #define PN_SETUI_SHELF 16 ///< 底栏“书架”（request）/ Bottom-bar Shelf (request)
 #define PN_SETUI_TRANSFER 17 ///< 底栏“传书”（request）/ Bottom-bar Transfer (request)
+#define PN_SETUI_SYSTEM_DEPTH 903 ///< 903..905 系统文字深浅 / Interface darkness presets
+#define PN_SETUI_CHAPTER_PERCENT 906 ///< 本章百分比 / Chapter percentage
+#define PN_SETUI_CHAPTER_PAGES 907 ///< 本章页码 / Chapter pages
 #define PN_SETUI_SYSTEM_SIZE 900 ///< 900..902 系统字号 / System text size presets
 #define PN_SETUI_APPEARANCE 18 ///< 打开书架外观 / Open shelf appearance
 #define PN_SETUI_COLUMNS 19 ///< 加0或1选择3或4列 / Plus zero or one for three or four columns
 #define PN_SETUI_HOME 25 ///< 底栏首页请求 / Bottom-bar home request
+#define PN_SETUI_STYLE_PAPER 980 ///< 纸页书架 / Paper shelf
 #define PN_SETUI_STYLE 21 ///< 加0至3选择书架样式 / Plus zero through three for a shelf style
 #define PN_SETUI_TURN 26 ///< 加0直接（优化消残影）、加1水波纹翻页 / Plus 0 direct (anti-ghost), plus 1 ripple turns
 #define PN_SETUI_TURN_CRISP 122 ///< 高清无闪翻页（完整48相GL16+静默白推）/ Flash-free crisp turns (full 48-phase GL16 + white-push)
@@ -42,6 +46,8 @@
 #define PN_SETUI_UPDATE_REBOOT 35 ///< 校验成功后确认提交启动及重启 / Confirm boot commit/restart after verification
 #define PN_SETUI_UPDATE_CANCEL 36 ///< 取消并等待完整停止 / Cancel and await complete shutdown
 #define PN_SETUI_WIFI 37 ///< 打开“WiFi 网络”子页 / Open the WiFi network page
+#define PN_SETUI_WIFI_SCAN 960 ///< 枚举附近网络 / Scan for nearby networks
+#define PN_SETUI_WIFI_SCAN_PICK 961 ///< 加结果行号 / Add scan result row index
 #define PN_SETUI_WIFI_ADD 944 ///< 添加新网络 / Add a network
 #define PN_SETUI_WIFI_SELECT 945 ///< 加保存列表索引切换网络 / Plus saved index to select a network
 #define PN_SETUI_WIFI_EDIT 38 ///< 开始输入网络名称与密码 / Start entering a network name and password
@@ -230,6 +236,7 @@ void pn_settings_ui_set_update(pn_settings_ui_t *,const pn_settings_update_t *);
 pn_status_t pn_settings_ui_wifi_candidate(const pn_settings_ui_t *,pn_network_credentials_t *);
 /// 交回连接测试结果：OK则保存并回网络页；EMPTY找不到网络、INVALID认证失败、IO超时、BUSY无线占用、UNSUPPORTED不能测试、CANCELLED已取消，均保留输入，除取消外可选择仍然保存。
 /// Report the connection test: OK saves and returns to the network page; EMPTY no network, INVALID authentication, IO timeout, BUSY radio in use, UNSUPPORTED untestable, CANCELLED; all keep the input and, except cancellation, offer saving anyway.
+pn_status_t pn_settings_ui_scan_result(pn_settings_ui_t *,pn_status_t,const pn_network_scan_t *,pn_settings_present_fn,void *); ///< 交付扫描结果 / Deliver a completed scan
 pn_status_t pn_settings_ui_wifi_result(pn_settings_ui_t *,pn_status_t result,pn_settings_present_fn present,void *ctx);
 /// 当前子页：0首页，1按键，2刷新，3关于，4书架外观，5日期时间。/ Current screen: root, keys, refresh, about, appearance, date/time.
 int pn_settings_ui_screen(const pn_settings_ui_t *ui);

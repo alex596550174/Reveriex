@@ -7,6 +7,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include "pn_font_preferences.h"
+#include "pn_layout_profiles.h"
 #include "pn_scan_dirs.h"
 #include <string.h>
 #include <stdio.h>
@@ -75,11 +76,7 @@ pn_status_t pn_font_preferences_resolve(const pn_journal_io_t *global,const pn_j
     status=pn_font_preferences_load(global,pool,NULL,&p);if(status==PN_OK){*out=p;*from_book=false;}return status;
 }
 pn_status_t pn_font_preferences_files(pn_journal_files_t *files,pn_media_t *media,const pn_media_lease_t *lease,const char *root,const pn_book_id_t *book,pn_journal_io_t *io){
-    if(!root || !*root)return PN_INVALID;
-    char name[80]="fonts",a[PN_JOURNAL_PATH_MAX],b[PN_JOURNAL_PATH_MAX];if(book){for(unsigned i=0;i<32;i++)snprintf(name+i*2,3,"%02x",book->sha256[i]);memcpy(name+64,".fonts",7);}
-    int n=snprintf(a,sizeof a,"%s/%s.a",root,name);if(n<0 || (size_t)n>=sizeof a)return PN_LIMIT;
-    n=snprintf(b,sizeof b,"%s/%s.b",root,name);if(n<0 || (size_t)n>=sizeof b)return PN_LIMIT;
-    return pn_journal_files_init(files,media,lease,a,b,io);
+    return pn_layout_part_files(files,media,lease,root,book,PN_LAYOUT_FONTS,io);
 }
 pn_status_t pn_font_preferences_system_files(pn_journal_files_t *files,pn_media_t *media,const pn_media_lease_t *lease,const char *root,pn_journal_io_t *io){
     if(!root || !*root)return PN_INVALID;

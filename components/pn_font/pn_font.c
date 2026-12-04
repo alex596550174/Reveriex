@@ -323,6 +323,15 @@ static pn_status_t advance_impl(void *ctx,uint32_t cp,int32_t *advance) {
     if(set)advance_promote(set,ADV_WAYS-1,(adv_t){cp,(uint16_t)font->pixels,1,(int32_t)value});
     *advance=(int32_t)value;return PN_OK;
 }
+pn_status_t pn_font_center_offset(pn_font_t *font,uint32_t cp,int *offset){
+    if(!offset)return PN_INVALID;
+    pn_status_t s=load(font,cp,false);
+    if(s!=PN_OK)return s;
+    engine_t *e=font->impl;
+    FT_Glyph_Metrics m=e->face->glyph->metrics;
+    *offset=(int)((2*m.horiBearingY-m.height+64)/128);
+    return PN_OK;
+}
 pn_status_t pn_font_vertical(pn_font_t *font,int *ascent,int *descent) {
     if(!font || !font->impl || !ascent || !descent)return PN_INVALID;
     engine_t *e=font->impl;pn_status_t s=ready(e);if(s!=PN_OK)return s;

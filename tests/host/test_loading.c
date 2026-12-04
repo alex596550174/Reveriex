@@ -44,18 +44,24 @@ int main(void){
     pn_font_t font={0};pn_text_source_t source=pn_font_builtin_source();assert(pn_font_open(&font,&pool,&source,28)==PN_OK);
     pn_frame_clear(&frame,15);const char *detail="A quiet moment while the next chapter is getting ready";
     assert(pn_w_loading_phase(&font,&frame,"Opening your book",detail,-1,-1,1)==PN_OK && font.pixels==28);
-    int top=(1216-300)/2;centered(&frame,top,top+144);centered(&frame,top+150,top+188);centered(&frame,top+202,top+229);centered(&frame,top+234,top+261);
+    int top=(1216-PN_UI_LOADING_HEIGHT)/2;centered(&frame,top+20,top+164);centered(&frame,top+173,top+208);centered(&frame,top+218,top+244);centered(&frame,top+250,top+277);
     // 只换插画与完整重绘逐像素一致，包括旧姿态擦除和文字/边框保留。/ Artwork-only updates equal full redraws pixel for pixel, including old-pose erasure and retained text/borders.
     pn_frame_t full;assert(pn_frame_bind(&full,previous,684*1216/2,684,1216));
     for(int y=-1;y<=600;y+=601){
         pn_frame_clear(&frame,15);assert(pn_w_loading_phase(&font,&frame,"Opening your book",detail,-1,y,0)==PN_OK);memcpy(previous,bytes,684*1216/2);
         for(unsigned phase=1;phase<8;phase++){
             size_t before=pool.used;pn_w_loading_pose(&frame,y,phase);assert(pool.used==before);
+            // 排除细边框后，上下各留出整条白边。/ Both white insets must survive every pose, inside the outline.
+            int panel_y=y<0?top:y;
+            for(int dy=2;dy<24;dy++)for(int x=64;x<620;x++){
+                assert(pn_frame_get(&frame,x,panel_y+dy)==15);
+                assert(pn_frame_get(&frame,x,panel_y+PN_UI_LOADING_HEIGHT-1-dy)==15);
+            }
             pn_frame_clear(&full,15);assert(pn_w_loading_phase(&font,&full,"Opening your book",detail,-1,y,phase)==PN_OK);assert(!memcmp(previous,bytes,684*1216/2));
         }
     }
     pn_free(previous);pn_frame_clear(&frame,15);assert(pn_w_loading_phase(&font,&frame,"Opening your book",detail,-1,-1,0)==PN_OK);
-    for(int y=0;y<1216;y++)for(int x=0;x<684;x++)if(y<top || y>=top+300 || x<32 || x>=652)assert(pn_frame_get(&frame,x,y)==15);
+    for(int y=0;y<1216;y++)for(int x=0;x<684;x++)if(y<top || y>=top+PN_UI_LOADING_HEIGHT || x<32 || x>=652)assert(pn_frame_get(&frame,x,y)==15);
     assert(pn_w_loading(&font,&frame,"Working",detail,0,600)==PN_OK);assert(pn_w_loading(&font,&frame,"Working",detail,100,600)==PN_OK);
     assert(pn_w_loading(&font,&frame,"Working",detail,101,600)==PN_INVALID);
     // 开书反馈静态，原生封面逐像素一致，缺封面与长元数据也可绘制。/ Opening feedback is static; native covers match every pixel, with missing-cover and long-metadata fallbacks.

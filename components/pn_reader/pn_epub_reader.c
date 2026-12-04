@@ -15,6 +15,7 @@ typedef struct {
     pn_page_index_t *index;
     pn_pool_t *pool;pn_epub_t *epub;pn_book_id_t book;uint8_t salt[16];pn_layout_t layout;pn_epub_measure_t measure;pn_epub_page_t *page;
     pn_job_token_t token;uint64_t next_ticket,last_now;pn_epub_reader_receipt_t pending;pn_epub_reader_anchor_t visible;
+    pn_epub_location_t reflow_origin;uint64_t reflow_order; ///< 冷回翻的排版起点 / Reflow origin for cold reverse navigation
     pn_epub_location_t history[PN_READER_HISTORY];size_t history_count,spine_count;bool preparing,has_visible;
     bool pending_resume; ///< 仅完整续读锚点可在无节点时持有候选回执 / Only fully verified resume anchors may retain a candidate receipt without nodes
     pn_epub_confirm_fn confirm;void *ctx;
@@ -115,8 +116,11 @@ static pn_status_t previous(reader_t *r,pn_epub_location_t *at){
         status=pn_epub_spine_find(r->epub,at->path,&section);if(status!=PN_OK)return status;
         status=pn_xhtml_window_start(r->pool,r->epub,at->path,&r->visible.begin.position,r->salt,&order,&start_order,&start);if(status!=PN_OK)return status;
         pn_page_index_entry_t e;
-        if(pn_page_index_near(r->index,(uint32_t)section,order,true,&e) && (e.end==order || e.begin>=start_order) && !same_position(e.first,r->visible.begin.position)){
+        bool aligned=r->reflow_origin.path[0] && !strcmp(r->reflow_origin.path,at->path) && order>r->reflow_order;
+        if(pn_page_index_near(r->index,(uint32_t)section,order,true,&e) && (aligned?(e.end==order && e.begin>=r->reflow_order):(e.end==order || e.begin>=start_order)) && !same_position(e.first,r->visible.begin.position)){
             location(at,at->path,&e.first);used_hint=true;
+        }else if(aligned){
+            *at=r->reflow_origin;used_hint=!at->chapter_start;
         }else if(start.element && !same_position(start,r->visible.begin.position)){
             location(at,at->path,&start);used_hint=true;
         }
@@ -257,7 +261,18 @@ static pn_status_t prepare_impl(pn_epub_reader_t *handle,pn_read_intent_t intent
             if(!pn_cache_allow(r->pool,PN_CACHE_NEIGHBOR,1))neighbor_drop(r);
             r->pending.owner=handle;r->pending.token=r->token;r->pending.ticket=r->next_ticket++;r->pending.intent=intent;r->preparing=true;r->pending_resume=false;*out=r->pending;return PN_OK;
         }
-        if((intent==PN_READ_NEXT || intent==PN_READ_PREVIOUS) && r->page->valid && r->has_visible && same_position(r->page->begin,r->visible.begin.position)){pn_epub_page_t *slot=intent==PN_READ_PREVIOUS?&r->ahead:&r->behind;if(slot!=cached && cached_store(r,slot,r->page)){if(slot==&r->ahead){r->ahead_anchor=r->visible;saved_forward=true;}else r->behind_anchor=r->visible;}}
+        if((intent==PN_READ_NEXT || intent==PN_READ_PREVIOUS) && r->page->valid && r->has_visible && same_position(r->page->begin,r->visible.begin.position)){
+            pn_epub_page_t *slot=intent==PN_READ_PREVIOUS?&r->ahead:&r->behind;
+            if(slot!=cached && cached_store(r,slot,r->page)){
+                if(slot==&r->ahead){
+                    // 回翻可能在书首停止，缓存目标必须始终指向所存的页。/ Even if reverse stops at book start, the cache key must identify its saved page.
+                    r->ahead_anchor=r->visible;
+                    r->ahead_target=r->visible.begin;
+                    r->ahead_warm=0;
+                    saved_forward=true;
+                }else r->behind_anchor=r->visible;
+            }
+        }
     }
     if(intent!=PN_READ_NEXT && intent!=PN_READ_PREVIOUS){cached_free(&r->ahead);cached_free(&r->behind);}
     if(cached && cached->count<=r->page->capacity && cached->image_count<=r->page->image_capacity){
@@ -338,12 +353,17 @@ static pn_status_t complete_impl(pn_epub_reader_t *handle,const pn_epub_reader_r
     if(receipt->intent==PN_READ_NEXT && r->has_visible){if(r->history_count==PN_READER_HISTORY){memmove(r->history,r->history+1,(PN_READER_HISTORY-1)*sizeof r->history[0]);r->history_count--;}
         r->history[r->history_count++]=r->visible.begin;}
     else if(receipt->intent==PN_READ_PREVIOUS){if(r->history_count)r->history_count--;}
-    else if(receipt->intent==PN_READ_FIRST || receipt->intent==PN_READ_JUMP)r->history_count=0;
+    else if(receipt->intent==PN_READ_FIRST || receipt->intent==PN_READ_JUMP){r->history_count=0;r->reflow_origin.path[0]=0;}
     r->visible=receipt->anchor;r->has_visible=true;
     // 只有成功呈现才能改变模型首选槽，缓存缺失/忙不改变阅读回执。/ Only successful presentation changes the preferred model slot; missing/busy caches never alter reading receipts.
     (void)pn_xhtml_cache_select(r->epub,r->visible.begin.path,r->salt);
     if(r->confirm){pn_epub_progress_t progress={r->book,r->visible.begin};return r->confirm(r->ctx,&progress,receipt->intent==PN_READ_NEXT || receipt->intent==PN_READ_PREVIOUS,now);}
     return PN_OK;
+}
+void pn_epub_reader_set_reverse_origin(pn_epub_reader_t *handle,const char *path,const pn_xhtml_position_t *start,uint64_t order){
+    if(handle && handle->impl && path){
+        reader_t *r=handle->impl;location(&r->reflow_origin,path,start);r->reflow_order=order;
+    }
 }
 pn_status_t pn_epub_reader_reflow(pn_epub_reader_t *handle,const pn_layout_t *layout){
     pn_epub_reader_index_abort(handle);
@@ -351,7 +371,7 @@ pn_status_t pn_epub_reader_reflow(pn_epub_reader_t *handle,const pn_layout_t *la
     reader_t *r=handle->impl;
     if(r->token.generation==UINT32_MAX)return PN_LIMIT;
     prefetch_abort(r);r->prefetch_failed=false;memset(&r->candidate_target,0,sizeof r->candidate_target);
-    r->layout=*layout;r->token.generation++;r->index=NULL;r->preparing=false;r->page->valid=false;r->history_count=0;cached_free(&r->ahead);cached_free(&r->behind);return PN_OK;
+    r->layout=*layout;r->token.generation++;r->index=NULL;r->preparing=false;r->page->valid=false;r->history_count=0;r->reflow_origin.path[0]=0;cached_free(&r->ahead);cached_free(&r->behind);return PN_OK;
 }
 pn_status_t pn_epub_reader_complete(pn_epub_reader_t *handle,const pn_epub_reader_receipt_t *receipt,bool success,uint64_t now){
     // 显示回执提交屏障不接受输入取消，仍验证实际介质。/ The display-receipt commit barrier ignores input cancellation but validates actual media.

@@ -52,6 +52,7 @@ pn_status_t pn_epub_reader_complete(pn_epub_reader_t *,const pn_epub_reader_rece
 /// Borrow a valid prepared page until next prepare/reflow/close; it does not prove images were decoded.
 pn_status_t pn_epub_reader_page(pn_epub_reader_t *,const pn_epub_page_t **);
 /// 更新布局、推进代次、丢pending/history并保留visible；随后CURRENT。/ Update layout/generation, discard pending/history and retain visible; then CURRENT.
+void pn_epub_reader_set_reverse_origin(pn_epub_reader_t *,const char *,const pn_xhtml_position_t *,uint64_t); ///< 为新排版冷回翻指定同一章首页 / Use the same chapter origin for cold reverse after reflow
 pn_status_t pn_epub_reader_reflow(pn_epub_reader_t *,const pn_layout_t *);
 /// 仅已确认位置；无显示EMPTY、错误不改输出。/ Confirmed position only; EMPTY before presentation, preserving output on errors.
 pn_status_t pn_epub_reader_progress(pn_epub_reader_t *,pn_epub_progress_t *);

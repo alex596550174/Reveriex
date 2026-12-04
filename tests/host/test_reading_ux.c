@@ -693,6 +693,20 @@ int main(void) {
         pn_reader_highlight_span(&hframe, 100, 260, 300, 44, false);
         assert(pn_frame_get(&hframe, 120, 280) == 13);
 
+        // 两段摘录共用一行：只遮住各自范围，段间虚线相位必须与未摘录时一致。/ Two excerpts on one line mask only their spans, preserving dash phase between them.
+        for(unsigned style=1;style<=3;style++)for(int bg=0;bg<=1;bg++){
+            pn_frame_clear(&hframe,14);
+            pn_reader_excerpt_mask_t mask={0};
+            pn_reader_highlight_mark(&hframe,37,106,300,44,bg!=0,&mask);
+            pn_reader_highlight_mark(&hframe,203,257,300,44,bg!=0,&mask);
+            pn_reader_guide_row_custom(&hframe,style,3,16,360,350,2,14,9,44,true);
+            pn_reader_guide_row_masked(&hframe,style,3,16,360,307,2,14,9,44,true,&mask);
+            for(int x=16;x<360;x++){
+                bool marked=(x>=37 && x<106) || (x>=203 && x<257);
+                assert(pn_frame_get(&hframe,x,307)==(marked?(bg?4:5):pn_frame_get(&hframe,x,350)));
+            }
+        }
+
         // 7c. 长按双选浮条绘制与命中（正常/已摘录/贴顶自动翻至下方）。
         pn_lp_menu_t lpm = {.active = true, .anchor_x = 340, .anchor_y = 400, .highlighted = false};
         assert(pn_lp_menu_render(&lpm, &nl_font, &hframe) == PN_OK);

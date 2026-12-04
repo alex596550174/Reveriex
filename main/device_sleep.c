@@ -164,10 +164,11 @@ static bool sleep_until_key(lock_touch_t *touch){
             if(touch->port->double_tap && pn_double_tap_feed(&touch->taps,count,x,y,ending,at))touch->accepted="double-tap";
             if(touch->port->middle_hold){
                 int key=-1;
-                if(ending && count==0)(void)pn_key_feed(&touch->middle,1,x,y,true,at,&key);
+                // 仅用首次 UP 的坐标补齐长按时长，重复的 UP 继续计入松手消抖。/ Use the first UP to finish timing an active hold; repeated UP reports count toward release debounce.
+                if(ending && count==0 && touch->middle.down && touch->middle.empty==0)
+                    (void)pn_key_feed(&touch->middle,1,x,y,true,at,&key);
+                if((count>0 || ending) && pn_key_hit(x,y)!=PN_KEY_2)pn_key_cancel(&touch->middle);
                 bool held=touch->middle.fired && !touch->middle.cancelled && touch->middle.key==PN_KEY_2;
-                if(count>0 && pn_key_hit(x,y)!=PN_KEY_2)pn_key_cancel(&touch->middle);
-                if(ending && pn_key_hit(x,y)!=PN_KEY_2)pn_key_cancel(&touch->middle);
                 (void)pn_key_feed(&touch->middle,count<0?0u:(unsigned)count,x,y,count>=0,at,&key);
                 // 确认抬手后交还输入，避免同一次长按再次锁屏。/ Return input only after release so the same hold cannot relock.
                 if(held && !touch->middle.down && count==0)touch->accepted="middle-hold";

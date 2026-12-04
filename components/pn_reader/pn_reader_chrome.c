@@ -84,7 +84,12 @@ static pn_status_t draw_sbar_slot(pn_font_t *ui,pn_frame_t *frame,uint8_t slot_k
         case PN_SBAR_SLOT_TIME:snprintf(buf,sizeof buf,"%s",*st->clock?st->clock:"--:--");break;
         case PN_SBAR_SLOT_CHAPTER:snprintf(buf,sizeof buf,"%s",(info->chapter && *info->chapter)?info->chapter:(info->book && *info->book)?info->book:"");break;
         case PN_SBAR_SLOT_BOOK:snprintf(buf,sizeof buf,"%s",(info->book && *info->book)?info->book:"");break;
-        case PN_SBAR_SLOT_PROGRESS:if(info->book_basis>=0 && info->book_basis<=10000)snprintf(buf,sizeof buf,"%d%%",info->book_basis/100);break;
+        case PN_SBAR_SLOT_PROGRESS:if(info->book_basis>=0 && info->book_basis<=10000)snprintf(buf,sizeof buf,"书%d%%",info->book_basis/100);break;
+        case PN_SBAR_SLOT_CHAPTER_PERCENT:if(info->chapter_basis>=0)snprintf(buf,sizeof buf,"章%d%%",info->chapter_basis/100);break;
+        case PN_SBAR_SLOT_CHAPTER_PAGES:
+            if(info->chapter_page && info->chapter_pages)snprintf(buf,sizeof buf,"%u/%u",info->chapter_page,info->chapter_pages);
+            else snprintf(buf,sizeof buf,"…");
+            break;
         case PN_SBAR_SLOT_SECTION:if(info->section && *info->section)snprintf(buf,sizeof buf,"%s",info->section);break;
         default:return PN_OK;
     }
@@ -331,7 +336,18 @@ pn_status_t pn_reader_jump_loading_render(void *ctx,pn_font_t *font,pn_font_t *m
     pn_status_t s=pn_w_header(font,frame,"","阅读",NULL);
     return s==PN_OK?pn_w_loading(font,frame,"正在跳转书页","正在准备目标页面，请稍候",-1,-1):s;
 }
-void pn_reader_guide_row_custom(pn_frame_t *frame,unsigned style,unsigned shade,int x0,int x1,int y,int thickness,int dash_len,int dash_gap,int font_pixels,bool follow_font){
+static void guide_run(pn_frame_t *frame,int begin,int end,int y,int h,uint8_t ink,const pn_reader_excerpt_mask_t *mask){
+    if(!mask){pn_frame_rect(frame,begin,y,end-begin,h,ink);return;}
+    int start=begin;
+    for(int x=begin;x<end;x++){
+        if(x<PN_UI_WIDTH && (mask->bits[x/8]&(1u<<(x%8)))){
+            if(start<x)pn_frame_rect(frame,start,y,x-start,h,ink);
+            start=x+1;
+        }
+    }
+    if(start<end)pn_frame_rect(frame,start,y,end-start,h,ink);
+}
+void pn_reader_guide_row_masked(pn_frame_t *frame,unsigned style,unsigned shade,int x0,int x1,int y,int thickness,int dash_len,int dash_gap,int font_pixels,bool follow_font,const pn_reader_excerpt_mask_t *mask){
     if(!frame || !frame->pixels || style<1 || style>3 || frame->width<1 || frame->height<1)return;
     if(thickness<1)thickness=1;
     if(thickness>3)thickness=3;
@@ -344,7 +360,7 @@ void pn_reader_guide_row_custom(pn_frame_t *frame,unsigned style,unsigned shade,
     if(h<=0)return;
     // 浅档保留原灰阶10；越界深浅按浅处理。/ The light level keeps the original gray 10; out-of-range shades fall back to light.
     static const uint8_t inks[4]={10,7,4,0};uint8_t ink=inks[shade<4?shade:0];
-    if(style==3u){pn_frame_rect(frame,x0,y0,x1-x0,h,ink);return;}
+    if(style==3u){guide_run(frame,x0,x1,y0,h,ink,mask);return;}
     int dash=style==1?19:2,period=style==1?31:13;
     if(follow_font){
         int px=(font_pixels>=20 && font_pixels<=96)?font_pixels:44;
@@ -364,7 +380,10 @@ void pn_reader_guide_row_custom(pn_frame_t *frame,unsigned style,unsigned shade,
         period=dash+dash_gap;
     }
     if(period<=dash)period=dash+4;
-    for(int x=x0;x<x1;x+=period){int width=x1-x;if(width>dash)width=dash;pn_frame_rect(frame,x,y0,width,h,ink);}
+    for(int x=x0;x<x1;x+=period){int width=x1-x;if(width>dash)width=dash;guide_run(frame,x,x+width,y0,h,ink,mask);}
+}
+void pn_reader_guide_row_custom(pn_frame_t *frame,unsigned style,unsigned shade,int x0,int x1,int y,int thickness,int dash_len,int dash_gap,int font_pixels,bool follow_font){
+    pn_reader_guide_row_masked(frame,style,shade,x0,x1,y,thickness,dash_len,dash_gap,font_pixels,follow_font,NULL);
 }
 void pn_reader_guide_row_ex(pn_frame_t *frame,unsigned style,unsigned shade,int x0,int x1,int y,int thickness,int font_pixels,bool follow_font){
     pn_reader_guide_row_custom(frame,style,shade,x0,x1,y,thickness,0,0,font_pixels,follow_font);
@@ -374,11 +393,15 @@ void pn_reader_guide_row(pn_frame_t *frame,unsigned style,unsigned shade,int y){
     pn_reader_guide_row_ex(frame,style,shade,0,frame->width,y,1,44,false);
 }
 void pn_reader_highlight_span(pn_frame_t *viewport,int x0,int x1,int baseline,int pixels,bool has_bg){
+    pn_reader_highlight_mark(viewport,x0,x1,baseline,pixels,has_bg,NULL);
+}
+void pn_reader_highlight_mark(pn_frame_t *viewport,int x0,int x1,int baseline,int pixels,bool has_bg,pn_reader_excerpt_mask_t *mask){
     if(!viewport || !viewport->pixels || pixels<=0)return;
     if(x0<0)x0=0;
     if(x1>viewport->width)x1=viewport->width;
     int w=x1-x0;
     if(w<=0)return;
+    if(mask)for(int x=x0;x<x1 && x<PN_UI_WIDTH;x++)mask->bits[x/8]|=(uint8_t)(1u<<(x%8));
     int top=baseline-pixels*88/100;
     int h=pixels+pixels/8;
     if(has_bg){

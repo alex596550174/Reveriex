@@ -50,6 +50,13 @@ esp_err_t esp_wifi_connect(void){
  connection_calls++;ip_event_got_ip_t got={0};uint8_t *ip=(uint8_t *)&got.ip_info.ip.addr;ip[0]=192;ip[1]=168;ip[2]=4;ip[3]=1;
  ip_callback(ip_ctx,IP_EVENT,IP_EVENT_STA_GOT_IP,&got);return ESP_OK;
 }
+static unsigned scanned;
+esp_err_t esp_wifi_scan_start(const void *cfg,bool block){(void)cfg;assert(!block);scanned=0;return ESP_OK;}
+esp_err_t esp_wifi_scan_get_ap_num(uint16_t *out){*out=3;return ESP_OK;}
+esp_err_t esp_wifi_scan_get_ap_record(wifi_ap_record_t *out){
+ memset(out,0,sizeof *out);strcpy((char *)out->ssid,scanned++<2?"中文网络":"Guest");return ESP_OK;
+}
+esp_err_t esp_wifi_clear_ap_list(void){return ESP_OK;}
 esp_err_t esp_wifi_sta_get_ap_info(wifi_ap_record_t *out){out->rssi=-61;return ESP_OK;}
 esp_err_t esp_wifi_stop(void){return ESP_OK;}
 esp_err_t esp_wifi_deinit(void){radio=false;return ESP_OK;}

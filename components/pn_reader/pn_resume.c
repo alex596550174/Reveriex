@@ -114,6 +114,8 @@ static void page_put(uint8_t *h, const pn_resume_page_t *p) {
         h[104] = p->text.paragraph;
         h[105] = p->text.next_paragraph;
     } else {
+        put(h+2184,p->epub_end_order,8);
+        put(h+2192,p->epub_events,8);
         h[84] = p->epub.has_next;
         location_put(h + 88, &p->epub.begin);
         if (p->epub.has_next)
@@ -131,6 +133,9 @@ static bool page_get(resume_t *r, pn_resume_page_t *p) {
     }
     if (p->format != 2 || h[84] > 1)
         return false;
+    p->epub_end_order=get(h+2184,8);
+    p->epub_events=get(h+2192,8);
+    if(p->epub_end_order>p->epub_events)return false;
     p->epub.has_next = h[84] != 0;
     return location_get(h + 88, &p->epub.begin, &r->book) &&
            (!p->epub.has_next || location_get(h + 1136, &p->epub.next, &r->book));

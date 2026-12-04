@@ -53,6 +53,8 @@ pn_status_t pn_font_advance(void *font,uint32_t codepoint,int32_t *advance);
 /// 当前ascender/descender，错误不更改输出。
 /// Current ascender/descender; errors preserve output.
 pn_status_t pn_font_vertical(pn_font_t *font,int *ascent,int *descent);
+/// 将指定字形的墨迹垂直居中时所需基线偏移 / Baseline offset for vertically centering a glyph's ink.
+pn_status_t pn_font_center_offset(pn_font_t *font,uint32_t cp,int *offset);
 /// x使用26.6，baseline为像素；裁切写入，灰阶覆盖或DU二值阈值。
 /// x uses 26.6 and baseline uses pixels; clipped coverage drawing or binary DU threshold.
 pn_status_t pn_font_draw(pn_font_t *font,pn_frame_t *frame,uint32_t codepoint,int32_t x_64,int baseline,pn_font_render_t mode);

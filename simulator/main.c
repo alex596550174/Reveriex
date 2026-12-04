@@ -16,7 +16,7 @@
 #include "pn_reader_app.h"
 #include "pn_epub_app.h"
 #ifdef PN_SIM_SDL
-int pn_sim_epub_window(pn_epub_app_t *,pn_pool_t *);
+int pn_sim_epub_window(pn_epub_app_t *,pn_pool_t *,const char *book,const char *primary,const char *state,int pixels);
 #endif
 #include <errno.h>
 #include <stdio.h>
@@ -24,7 +24,7 @@ int pn_sim_epub_window(pn_epub_app_t *,pn_pool_t *);
 #include <string.h>
 #ifdef PN_SIM_SDL
 int pn_sim_window(const pn_frame_t *frame);
-int pn_sim_reader_window(pn_reader_app_t *app,pn_pool_t *pool);
+int pn_sim_reader_window(pn_reader_app_t *app,pn_pool_t *pool,const char *book,const char *primary,const char *state,int pixels);
 int pn_sim_library_window(pn_pool_t *pool,const char *directory,const char *font,const char *fallback,const char *state,const char *cover_cache,const char *wallpaper_dir,const char *wallpaper_store,const char *font_dir);
 #endif
 
@@ -134,13 +134,13 @@ int main(int argc, char **argv) {
         if(book_page!=1 || capture)return 2;
         if(epub_book){pn_epub_app_t app={0};pn_status_t opened=pn_epub_app_open(&app,&pool,book,font_path,state_dir?state_dir:"sim-data",font_pixels,0);
             if(opened==PN_OK && fallback_path)opened=pn_epub_app_fallback_font(&app,fallback_path);
-            int result=opened==PN_OK?pn_sim_epub_window(&app,&pool):1;if(opened!=PN_OK)fprintf(stderr,"EPUB open status=%d\n",(int)opened);
+            int result=opened==PN_OK?pn_sim_epub_window(&app,&pool,book,font_path,state_dir?state_dir:"sim-data",font_pixels):1;if(opened!=PN_OK)fprintf(stderr,"EPUB open status=%d\n",(int)opened);
             if(app.impl && pn_epub_app_close(&app,UINT64_MAX)!=PN_OK)result=1;
             printf("epub_window pool_peak=%zu used=%zu live=%zu\n",pool.peak,pool.used,pool.live);return result;
         }
         pn_reader_app_t app={0};pn_status_t opened=pn_reader_app_open(&app,&pool,book,font_path,state_dir?state_dir:"sim-data",font_pixels,0);
         if(opened==PN_OK && fallback_path)opened=pn_reader_app_fallback_font(&app,fallback_path);
-        int result=opened==PN_OK?pn_sim_reader_window(&app,&pool):1;
+        int result=opened==PN_OK?pn_sim_reader_window(&app,&pool,book,font_path,state_dir?state_dir:"sim-data",font_pixels):1;
         if(opened!=PN_OK)fprintf(stderr,"Reader open failed: %d\n",(int)opened);
         if(app.impl){pn_status_t closed=pn_reader_app_close(&app,UINT64_MAX);if(closed!=PN_OK)result=1;}
         printf("reader_window pool_peak=%zu used=%zu live=%zu\n",pool.peak,pool.used,pool.live);return result;

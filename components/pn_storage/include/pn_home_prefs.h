@@ -10,6 +10,7 @@
 #define PN_HOME_BANNER_MAX 148
 typedef struct {
     char header[PN_HOME_HEADER_MAX]; ///< 主页左上角自定义文案，空串回退“PicoNano” / Custom Home top-left text; empty falls back to "PicoNano"
+    uint8_t ui_depth; ///< 0 标准、1 淡、2 深 / Standard, light or dark UI ink
     uint8_t ui_size; ///< 0 标准、1 小、2 大 / Standard, small, or large interface text
     char banner[PN_HOME_BANNER_MAX]; ///< 正在阅读上方自定义背景图文件名（位于wallpapers目录），空串使用默认山水 / Custom Home top banner filename in wallpapers dir; empty uses default mountains
 } pn_home_prefs_t;

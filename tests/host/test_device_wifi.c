@@ -59,6 +59,13 @@ esp_err_t esp_wifi_set_bandwidth(wifi_interface_t iface,wifi_bandwidth_t bw){ass
 esp_err_t esp_wifi_start(void){started=true;wifi_handler(wifi_context,WIFI_EVENT,mode==WIFI_MODE_AP?WIFI_EVENT_AP_START:WIFI_EVENT_STA_START,NULL);return fail_start?ESP_FAIL:ESP_OK;}
 esp_err_t esp_wifi_set_ps(wifi_ps_type_t ps){assert(started && mode==WIFI_MODE_STA && ps==WIFI_PS_NONE);power_save_disabled++;return ESP_OK;}
 esp_err_t esp_wifi_connect(void){connections++;return ESP_OK;}
+static unsigned scanned;
+esp_err_t esp_wifi_scan_start(const void *cfg,bool block){(void)cfg;assert(!block);scanned=0;return ESP_OK;}
+esp_err_t esp_wifi_scan_get_ap_num(uint16_t *out){*out=3;return ESP_OK;}
+esp_err_t esp_wifi_scan_get_ap_record(wifi_ap_record_t *out){
+ memset(out,0,sizeof *out);strcpy((char *)out->ssid,scanned++<2?"中文网络":"Guest");return ESP_OK;
+}
+esp_err_t esp_wifi_clear_ap_list(void){return ESP_OK;}
 esp_err_t esp_wifi_sta_get_ap_info(wifi_ap_record_t *out){out->rssi=-61;return ESP_OK;}
 esp_err_t esp_wifi_stop(void){if(fail_stop)return ESP_FAIL;started=false;return ESP_OK;}
 esp_err_t esp_wifi_deinit(void){assert(!started);initialized=false;return ESP_OK;}

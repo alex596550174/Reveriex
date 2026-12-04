@@ -17,7 +17,7 @@ def main():
             state=root/f'state-{cols}';state.mkdir();cache=root/f'cache-{cols}';cache.mkdir();per=cols*3
             for warm in (False,True):
                 name=f'{cols}-'+('warm' if warm else 'cold');wait=1800 if warm else 6500
-                appearance='settings,tap:100:450,tap:550:240,back,back,' if cols==4 and not warm else ''
+                appearance='settings,tap:100:380,tap:550:382,back,back,' if cols==4 and not warm else ''
                 script='library,'+appearance+f'wait:{wait},press:550:650,move:150:650,release:150:650,wait:{wait},press:150:650,move:550:650,release:550:650,tap:600:1150,tap:80:1150,tap:250:1150,wait:{wait},close-window'
                 frames=args.output/(name+'-frames');frames.mkdir(exist_ok=True)
                 result=subprocess.run([str(args.sim.resolve()),'--library',str(library),'--font',str(font),'--font-dir',str(fontdir),'--state-dir',str(state),'--cover-cache',str(cache)],env=dict(os.environ,SDL_VIDEODRIVER='dummy',PN_SIM_LIBRARY_SCRIPT=script,PN_SIM_CLOCK='12:34',PN_SIM_FRAME_DIR=str(frames.resolve())),capture_output=True,text=True,timeout=120)

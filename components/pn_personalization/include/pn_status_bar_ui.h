@@ -13,7 +13,7 @@
 #define PN_SBAR_UI_BACK 0 ///< 返回上级页面 / Return to previous page
 #define PN_SBAR_UI_SLOT_BASE 1 ///< 1..5：顶栏（或单栏）5个预览格子 / 1..5: top (or single) bar 5 preview slots
 #define PN_SBAR_UI_BSLOT_BASE 6 ///< 6..10：双栏底栏5个预览格子 / 6..10: dual bottom-bar 5 preview slots
-#define PN_SBAR_UI_PICK_BASE 11 ///< 11..17：弹窗内选择插槽内容 0..6 / 11..17: modal slot content choice 0..6
+#define PN_SBAR_UI_PICK_BASE 35 ///< 弹窗内的内容选项 / Content picker choices
 #define PN_SBAR_UI_POS_TOP 18 ///< 布局：顶部单栏 / Layout: single top bar
 #define PN_SBAR_UI_POS_BOTTOM 19 ///< 布局：底部单栏 / Layout: single bottom bar
 #define PN_SBAR_UI_POS_OFF 20 ///< 布局：关闭状态栏 / Layout: status bar off
@@ -28,7 +28,7 @@
 #define PN_SBAR_UI_USE_GLOBAL 31 ///< 清除本书独立状态栏并恢复跟随全局设置 / Clear per-book status bar override and follow global
 
 #define PN_SBAR_UI_STEP_BASE 32 ///< 32..34：间距步进 ×1 / ×5 / ×10 / Edge spacing multipliers
-#define PN_SBAR_UI_LAST (PN_SBAR_UI_STEP_BASE+2) ///< 最后一个有效动作 / Last valid editor action
+#define PN_SBAR_UI_LAST (PN_SBAR_UI_PICK_BASE+PN_SBAR_SLOT_COUNT-1) ///< 最后一个有效动作 / Last valid editor action
 
 /// 状态栏设置页作用域 / Scope mode for the shared visual status-bar settings UI
 typedef enum {

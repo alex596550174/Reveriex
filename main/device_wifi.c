@@ -57,7 +57,12 @@ static void disconnected(wifi_t *s){
 static void event(void *ctx,esp_event_base_t base,int32_t id,void *data){
  wifi_t *s=ctx;lock(s);if(s->closing || s->state.phase==PN_WIFI_FAILED){unlock(s);return;}
  if(base==WIFI_EVENT){
-  if(s->state.mode==PN_WIFI_AP){
+  if(s->state.mode==PN_WIFI_SCAN){
+   if(id==WIFI_EVENT_SCAN_DONE){
+    const wifi_event_sta_scan_done_t *done=data;
+    s->state.phase=done && !done->status?PN_WIFI_READY:PN_WIFI_FAILED;
+   }
+  }else if(s->state.mode==PN_WIFI_AP){
    if(id==WIFI_EVENT_AP_START)s->ap_ready=true;
    else if(id==WIFI_EVENT_AP_STOP){s->state.phase=PN_WIFI_FAILED;s->state.address[0]=0;s->state.clients=0;s->state.error=ESP_FAIL;(void)changed(s);}
    else if(id==WIFI_EVENT_AP_STACONNECTED && s->state.clients<2)s->state.clients++;
@@ -90,7 +95,7 @@ pn_status_t pn_device_wifi_close(pn_device_wifi_t *out){
 }
 pn_status_t pn_device_wifi_open_detailed(pn_device_wifi_t *out,const pn_device_wifi_config_t *config,int *error){
  if(error)*error=0;
- if(!out || !config || (config->mode!=PN_WIFI_AP && config->mode!=PN_WIFI_STA))return PN_INVALID;
+ if(!out || !config || (config->mode!=PN_WIFI_AP && config->mode!=PN_WIFI_STA && config->mode!=PN_WIFI_SCAN))return PN_INVALID;
  if(out->impl || active)return PN_BUSY;
  if(config->mode==PN_WIFI_STA){
   if(!memchr(config->ssid,0,sizeof config->ssid) || !memchr(config->password,0,sizeof config->password))return PN_INVALID;
@@ -113,14 +118,14 @@ pn_status_t pn_device_wifi_open_detailed(pn_device_wifi_t *out,const pn_device_w
   clear_secret(random,sizeof random);
   result=esp_read_mac(mac,ESP_MAC_WIFI_SOFTAP);
   if(result==ESP_OK){snprintf(s->state.ssid,sizeof s->state.ssid,PN_BRAND_NAME "-%02X%02X",mac[4],mac[5]);memcpy(settings.ap.ssid,s->state.ssid,strlen(s->state.ssid));memcpy(settings.ap.password,s->state.ap_password,12);settings.ap.ssid_len=(uint8_t)strlen(s->state.ssid);settings.ap.channel=6;settings.ap.beacon_interval=100;settings.ap.max_connection=2;settings.ap.authmode=WIFI_AUTH_WPA2_PSK;settings.ap.pairwise_cipher=WIFI_CIPHER_TYPE_CCMP;settings.ap.pmf_cfg.capable=true;settings.ap.pmf_cfg.required=false;}
- }else{
+ }else if(config->mode==PN_WIFI_STA){
   strcpy(s->state.ssid,config->ssid);memcpy(settings.sta.ssid,config->ssid,strlen(config->ssid));memcpy(settings.sta.password,config->password,strlen(config->password));settings.sta.scan_method=WIFI_ALL_CHANNEL_SCAN;settings.sta.sort_method=WIFI_CONNECT_AP_BY_SIGNAL;settings.sta.threshold.authmode=config->password[0]?WIFI_AUTH_WPA2_PSK:WIFI_AUTH_OPEN;settings.sta.pmf_cfg.capable=true;settings.sta.sae_pwe_h2e=WPA3_SAE_PWE_BOTH;
  }
  if(result==ESP_OK)result=esp_netif_init();
  if(result==ESP_OK){result=esp_event_loop_create_default();if(result==ESP_OK)s->loop_owned=true;else if(result==ESP_ERR_INVALID_STATE)result=ESP_OK;}
  if(result==ESP_OK){
   esp_netif_config_t net=ESP_NETIF_DEFAULT_WIFI_AP();
-  if(config->mode==PN_WIFI_STA){esp_netif_config_t station=ESP_NETIF_DEFAULT_WIFI_STA();net=station;}
+  if(config->mode!=PN_WIFI_AP){esp_netif_config_t station=ESP_NETIF_DEFAULT_WIFI_STA();net=station;}
   s->netif=esp_netif_new(&net);if(!s->netif)result=ESP_FAIL;
   if(result==ESP_OK)result=config->mode==PN_WIFI_AP?esp_netif_attach_wifi_ap(s->netif):esp_netif_attach_wifi_station(s->netif);
   if(result==ESP_OK)result=config->mode==PN_WIFI_AP?esp_wifi_set_default_wifi_ap_handlers():esp_wifi_set_default_wifi_sta_handlers();
@@ -132,7 +137,7 @@ pn_status_t pn_device_wifi_open_detailed(pn_device_wifi_t *out,const pn_device_w
   result=esp_wifi_init(&init);if(result==ESP_OK)s->initialized=true;}
  if(result==ESP_OK)result=esp_wifi_set_storage(WIFI_STORAGE_RAM);
  if(result==ESP_OK)result=esp_wifi_set_mode(config->mode==PN_WIFI_AP?WIFI_MODE_AP:WIFI_MODE_STA);
- if(result==ESP_OK)result=esp_wifi_set_config(config->mode==PN_WIFI_AP?WIFI_IF_AP:WIFI_IF_STA,&settings);
+ if(result==ESP_OK && config->mode!=PN_WIFI_SCAN)result=esp_wifi_set_config(config->mode==PN_WIFI_AP?WIFI_IF_AP:WIFI_IF_STA,&settings);
  // 2.4GHz下强制20MHz窄带，降低拥挤信道同频干扰与SoftAP断流。/ Force 20 MHz bandwidth on 2.4 GHz to reduce co-channel interference and SoftAP drops.
  if(result==ESP_OK)result=esp_wifi_set_bandwidth(config->mode==PN_WIFI_AP?WIFI_IF_AP:WIFI_IF_STA,WIFI_BW20);
  clear_secret(&settings,sizeof settings);
@@ -140,6 +145,7 @@ pn_status_t pn_device_wifi_open_detailed(pn_device_wifi_t *out,const pn_device_w
  if(result==ESP_OK && config->mode==PN_WIFI_STA)result=esp_event_handler_instance_register(IP_EVENT,ESP_EVENT_ANY_ID,event,s,&s->ip_events);
  if(result==ESP_OK){s->start_attempted=true;result=esp_wifi_start();if(result==ESP_OK)s->started=true;}
  // 仅联网会话关闭STA modem sleep，停止后驱动销毁，不改变离线阅读功耗。 / Disable STA modem sleep only for network sessions; driver teardown leaves offline reading power unchanged.
+ if(result==ESP_OK && config->mode==PN_WIFI_SCAN)result=esp_wifi_scan_start(NULL,false);
  if(result==ESP_OK && config->mode==PN_WIFI_STA)result=esp_wifi_set_ps(WIFI_PS_NONE);
  if(result!=ESP_OK){if(error)*error=result;lock(s);s->state.phase=PN_WIFI_FAILED;s->state.error=result;unlock(s);(void)pn_device_wifi_close(out);return PN_IO;}
  return PN_OK;
@@ -165,3 +171,25 @@ pn_status_t pn_device_wifi_poll(pn_device_wifi_t *out){
  return PN_OK;
 }
 pn_status_t pn_device_wifi_state(pn_device_wifi_t *out,pn_device_wifi_state_t *state){if(!out || !out->impl || !state)return PN_INVALID;wifi_t *s=out->impl;lock(s);*state=s->state;unlock(s);return PN_OK;}
+
+pn_status_t pn_device_wifi_scan_results(pn_device_wifi_t *handle,pn_network_scan_t *out){
+ if(!handle || !handle->impl || !out)return PN_INVALID;
+ pn_device_wifi_state_t state;
+ if(pn_device_wifi_state(handle,&state)!=PN_OK || state.mode!=PN_WIFI_SCAN || state.phase!=PN_WIFI_READY)return PN_BUSY;
+ uint16_t count=0;
+ out->count=0;
+ esp_err_t result=esp_wifi_scan_get_ap_num(&count);
+ for(unsigned i=0;result==ESP_OK && i<count && out->count<PN_NETWORK_SCAN_MAX;i++){
+  wifi_ap_record_t ap;
+  result=esp_wifi_scan_get_ap_record(&ap);
+  if(result!=ESP_OK)break;
+  pn_network_credentials_t candidate={0};
+  memcpy(candidate.ssid,ap.ssid,PN_NETWORK_SSID_MAX);
+  if(pn_network_validate(&candidate,false)!=PN_OK)continue;
+  unsigned j=0;
+  while(j<out->count && strcmp(candidate.ssid,out->names[j]))j++;
+  if(j==out->count)strcpy(out->names[out->count++],candidate.ssid);
+ }
+ esp_wifi_clear_ap_list();
+ return result==ESP_OK?PN_OK:PN_IO;
+}

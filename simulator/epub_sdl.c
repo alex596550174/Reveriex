@@ -28,14 +28,25 @@ static void cancel_menu_tap(pn_tap_t *tap){
     if(!(SDL_GetMouseState(NULL,NULL)&SDL_BUTTON_LMASK)){(void)pn_tap_feed(tap,0,-1,true,&ignored);(void)pn_tap_feed(tap,0,-1,true,&ignored);}
 }
 static void report(pn_epub_app_t *app,const char *name,pn_status_t status){pn_epub_progress_t p;if(pn_epub_app_progress(app,&p)==PN_OK)printf("epub_event action=%s status=%d path=%s element=%llu run=%u offset=%llu\n",name,(int)status,p.location.path,(unsigned long long)p.location.position.element,p.location.position.run,(unsigned long long)p.location.position.offset);}
-int pn_sim_epub_window(pn_epub_app_t *app,pn_pool_t *pool){
+int pn_sim_epub_window(pn_epub_app_t *app,pn_pool_t *pool,const char *book,const char *primary,const char *state,int pixels){
     if(SDL_Init(SDL_INIT_VIDEO))return 1;
     surface_t s={0};s.window=SDL_CreateWindow(PN_BRAND_NAME,SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,342,608,SDL_WINDOW_RESIZABLE);
     s.renderer=s.window?SDL_CreateRenderer(s.window,-1,SDL_RENDERER_SOFTWARE):NULL;s.texture=s.renderer?SDL_CreateTexture(s.renderer,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STATIC,684,1216):NULL;if(s.texture)(void)SDL_SetTextureScaleMode(s.texture,SDL_ScaleModeLinear); /* 半尺寸窗口用线性缩放 / Linear scaling for the half-size window */s.argb=s.texture?malloc(684u*1216u*4u):NULL;
     bool running=s.argb!=NULL;int result=0;sim_script_t script={0};pn_toc_ui_t toc={0};pn_style_ui_t styles={0};pn_font_ui_t fonts={0};bool font_pointer=false;pn_bookmark_ui_t bookmarks={0};pn_tap_t tap={0};uint64_t retry=0;bool menu_pointer=false,header_pointer=false,pointer=false;int pressed=-1;
     if(!running || SDL_RenderSetLogicalSize(s.renderer,684,1216)){running=false;result=1;}
     if(running){pn_status_t status=pn_epub_app_step(app,PN_APP_OPEN,SDL_GetTicks64(),present,&s);report(app,"open",status);if(status!=PN_OK){running=false;result=1;}else script_init(&script,"PN_SIM_INPUT_SCRIPT");}
+    pn_media_t profile_media;pn_media_init(&profile_media);(void)pn_media_attach(&profile_media,1);
     while(running){
+        if(styles.active && !styles.font_picker.pool)
+            pn_style_ui_set_font_catalog(&styles,pool,&profile_media,NULL,&profile_media,state);
+        if(styles.profile_reload){
+            uint64_t at=SDL_GetTicks64();
+            pn_status_t reloaded=pn_epub_app_close(app,at);
+            if(reloaded==PN_OK)reloaded=pn_epub_app_open(app,pool,book,primary,state,pixels,at);
+            if(reloaded==PN_OK)reloaded=pn_epub_app_step(app,PN_APP_OPEN,at,present,&s);
+            pn_style_ui_close(&styles);
+            if(reloaded!=PN_OK){result=1;break;}
+        }
         script_queue(&script);SDL_Event event;bool got=SDL_WaitEventTimeout(&event,100)!=0;uint64_t now=SDL_GetTicks64();pn_status_t tick=pn_epub_app_tick(app,now);
         if(tick!=PN_OK && tick!=PN_BUSY)SDL_SetWindowTitle(s.window,PN_BRAND_NAME " - 保存失败，关闭前请重试");
         // 页面请求不等待下一次输入，空闲轮询也完成导航。/ Navigation requests complete during idle polling without waiting for another input.

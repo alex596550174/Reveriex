@@ -5,6 +5,7 @@
  * English: PNIP v1/v2/v3 payload: magic, version and flags, six bytes total; v3 is used only for turn style 3 (ripple), which older firmware reads as defaults.
  */
 #include "pn_input_prefs.h"
+#include "pn_layout_profiles.h"
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
@@ -120,18 +121,10 @@ pn_status_t pn_status_bar_prefs_validate(const pn_status_bar_prefs_t *p){
     return PN_OK;
 }
 pn_status_t pn_status_bar_prefs_files(pn_journal_files_t *files,pn_media_t *media,const pn_media_lease_t *lease,const char *root,pn_journal_io_t *io){
-    if(!root || !*root)return PN_INVALID;
-    char a[PN_JOURNAL_PATH_MAX],b[PN_JOURNAL_PATH_MAX];int n=snprintf(a,sizeof a,"%s/status_bar.a",root),m=snprintf(b,sizeof b,"%s/status_bar.b",root);
-    if(n<0 || m<0 || (size_t)n>=sizeof a || (size_t)m>=sizeof b)return PN_LIMIT;
-    return pn_journal_files_init(files,media,lease,a,b,io);
+    return pn_layout_part_files(files,media,lease,root,NULL,PN_LAYOUT_BARS,io);
 }
 pn_status_t pn_status_bar_book_files(pn_journal_files_t *files,pn_media_t *media,const pn_media_lease_t *lease,const char *root,const pn_book_id_t *book,pn_journal_io_t *io){
-    if(!files || !media || !lease || !root || !*root || !book || !io)return PN_INVALID;
-    char hash[65],a[PN_JOURNAL_PATH_MAX],b[PN_JOURNAL_PATH_MAX];
-    for(unsigned i=0;i<32;i++)snprintf(hash+i*2,3,"%02x",book->sha256[i]);
-    int n=snprintf(a,sizeof a,"%s/%s.sbar.a",root,hash),m=snprintf(b,sizeof b,"%s/%s.sbar.b",root,hash);
-    if(n<0 || m<0 || (size_t)n>=sizeof a || (size_t)m>=sizeof b)return PN_LIMIT;
-    return pn_journal_files_init(files,media,lease,a,b,io);
+    return book?pn_layout_part_files(files,media,lease,root,book,PN_LAYOUT_BARS,io):PN_INVALID;
 }
 pn_status_t pn_status_bar_clear_files(const pn_journal_files_t *files){
     if(!files || !files->media)return PN_INVALID;

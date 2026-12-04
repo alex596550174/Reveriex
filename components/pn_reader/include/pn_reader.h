@@ -54,6 +54,8 @@ struct pn_reader {
     pn_reader_receipt_t pending; ///< 等待呈现结果 / Awaiting presentation result
     pn_reader_anchor_t visible; ///< 成功显示页 / Successfully displayed page
     pn_reader_anchor_t history[PN_READER_HISTORY]; ///< 最近上一页锚点 / Recent previous-page anchors
+    bool reflow_paragraph; ///< 冷回翻起点是否段首 / Paragraph state at the cold-reverse origin
+    uint64_t reflow_origin; ///< 新排版冷回翻的可信段首页首 / Trusted chapter start for cold reverse after reflow
     size_t history_count; ///< 缓存锚点数量 / Cached anchor count
     pn_save_policy_t *save; ///< 可选、寿命稳定的保存策略 / Optional stable save policy
     bool has_visible; ///< 已确认过显示 / Has a confirmed presentation

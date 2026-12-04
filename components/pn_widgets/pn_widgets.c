@@ -17,6 +17,7 @@ static pn_font_t *system_font,*reading_fallback;
 pn_font_t *pn_w_reading_fallback(pn_font_t *font){pn_font_t *prior=reading_fallback;reading_fallback=font;return prior;}
 /* 文字样式：墨色灰阶与是否加粗（加粗=右移1px整像素再画一遍，命中同一零相位字形缓存）。只在_ex调用期间生效。
  * Text style: ink gray and bold (bold draws again 1 integer px to the right, reusing the same zero-phase glyph cache); active only during an _ex call. */
+static bool deepen_edges;
 static uint8_t text_ink;static bool text_bold;
 #define BOLD_SHIFT 64
 void pn_w_set_fallback(pn_font_t *font){fallback_font=font;}
@@ -95,6 +96,7 @@ static void handoff_draw(const ui_tile_t *tile,pn_font_t *font,pn_frame_t *frame
         int sx=dx*TILE_EM/em,sy=y*TILE_EM/em;
         uint8_t v=tile->pixels[sy*TILE_WIDTH/2+sx/2];
         int cover=15-((sx&1)?v>>4:v&15);
+        if(deepen_edges)cover=15-(15-cover)*(15-cover)/15;
         if(!cover)continue;
         for(int b=0;b<=(text_bold?1:0);b++){
             int px=left+dx+b,py=top+y;
@@ -129,6 +131,8 @@ static pn_status_t decode(pn_font_t *font,const char *s,uint32_t *cp,int32_t *ad
     }
     *count=n;return status==PN_EMPTY || n==MAX_CHARS?PN_OK:status;
 }
+static uint8_t interface_depth;
+void pn_w_set_system_depth(uint8_t depth){interface_depth=depth;}
 static bool preview_slant;
 static pn_status_t draw_styled(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32_t x_64,int baseline){
     // 管理界面文字对齐到整像素（delta=0），在墨水屏上笔画更利落且普通/加粗/居中全部命中同一份位图缓存。
@@ -136,6 +140,7 @@ static pn_status_t draw_styled(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int
     int32_t snapped=(x_64>=0)?((x_64+32)&~63):(-(((-x_64)+32)&~63));
     uint8_t saved=font->ink;font->ink=text_ink;
     pn_status_t status=preview_slant?pn_font_draw_slanted(font,frame,cp,snapped,baseline,PN_FONT_GRAY,false):pn_font_draw(font,frame,cp,snapped,baseline,PN_FONT_GRAY);
+    if(status==PN_OK && deepen_edges)status=preview_slant?pn_font_draw_slanted(font,frame,cp,snapped,baseline,PN_FONT_GRAY,false):pn_font_draw(font,frame,cp,snapped,baseline,PN_FONT_GRAY);
     if(status==PN_OK && text_bold)status=preview_slant?pn_font_draw_slanted(font,frame,cp,snapped+BOLD_SHIFT,baseline,PN_FONT_GRAY,false):pn_font_draw(font,frame,cp,snapped+BOLD_SHIFT,baseline,PN_FONT_GRAY);
     font->ink=saved;return status;
 }
@@ -241,10 +246,14 @@ static pn_status_t text_lines_impl(pn_font_t *font,pn_frame_t *frame,const char 
  * Borrowing the fallback font changes its size; callers (e.g. the reading page's body font) depend on the original size, so it is restored after every drawing call. */
 static int interface_percent=100;
 void pn_w_set_system_size(uint8_t preset){interface_percent=preset==1?90:preset==2?112:100;}
-typedef struct {int external,system,original;pn_font_t *primary;} fallback_sizes_t;
+typedef struct {int external,system,original;uint8_t ink;bool deepen;pn_font_t *primary;} fallback_sizes_t;
 static fallback_sizes_t fallback_saved(pn_font_t *font){
     fallback_sizes_t s={.external=fallback_font && fallback_font->impl?fallback_font->pixels:0,
-        .system=system_font && system_font->impl?system_font->pixels:0};
+        .system=system_font && system_font->impl?system_font->pixels:0,.ink=text_ink,.deepen=deepen_edges};
+    if(font && font->interface_text && text_ink<10){
+        if(interface_depth==1)text_ink+=2;
+        if(interface_depth==2){text_ink=text_ink>2?text_ink-2:0;deepen_edges=true;}
+    }
     if(font && font->interface_text && interface_percent!=100){
         int px=(font->pixels*interface_percent+50)/100;
         if(px<8)px=8;
@@ -254,6 +263,7 @@ static fallback_sizes_t fallback_saved(pn_font_t *font){
     return s;
 }
 static pn_status_t fallback_restore(fallback_sizes_t saved,pn_status_t status){
+    text_ink=saved.ink;deepen_edges=saved.deepen;
     if(saved.primary){pn_status_t r=pn_font_size(saved.primary,saved.original);if(status==PN_OK)status=r;}
     if(saved.external>0 && fallback_font && fallback_font->pixels!=saved.external){pn_status_t restored=pn_font_size(fallback_font,saved.external);if(status==PN_OK)status=restored;}
     if(saved.system>0 && system_font && system_font->pixels!=saved.system){pn_status_t restored=pn_font_size(system_font,saved.system);if(status==PN_OK)status=restored;}
@@ -324,25 +334,25 @@ pn_status_t pn_w_loading(pn_font_t *font,pn_frame_t *frame,const char *title,con
 pn_status_t pn_w_loading_phase(pn_font_t *font,pn_frame_t *frame,const char *title,const char *detail,int percent,int y,unsigned phase){
     if(!font || !font->impl || !frame || !frame->pixels || !title || percent < -1 || percent>100)return PN_INVALID;
     int saved=font->pixels;bool centered=y<0;
-    if(centered)y=(frame->height-300)/2;
+    if(centered)y=(frame->height-PN_UI_LOADING_HEIGHT)/2;
     int width=frame->width-2*PN_UI_MARGIN,x=PN_UI_MARGIN,cx=frame->width/2;
     // 大面积灰底改为纸白；全屏只留插画，嵌入式等待保留细框与现有按钮区域。/ Replace the broad gray fill with paper white; full-screen waits keep just the illustration, while embedded waits retain a hairline and existing button regions.
-    pn_w_round_fill(frame,x,y,width,300,PN_UI_CARD_RADIUS,PN_UI_PAPER);
-    if(!centered)pn_w_round_stroke(frame,x,y,width,300,PN_UI_CARD_RADIUS,1,PN_UI_STROKE);
+    pn_w_round_fill(frame,x,y,width,PN_UI_LOADING_HEIGHT,PN_UI_CARD_RADIUS,PN_UI_PAPER);
+    if(!centered)pn_w_round_stroke(frame,x,y,width,PN_UI_LOADING_HEIGHT,PN_UI_CARD_RADIUS,1,PN_UI_STROKE);
     pn_w_loading_pose(frame,y,phase);
     pn_status_t s=pn_font_size(font,34);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,title,x+24,y+184,width-48,PN_ALIGN_CENTER,PN_UI_INK,true);
+    if(s==PN_OK)s=pn_w_text_ex(font,frame,title,x+24,y+204,width-48,PN_ALIGN_CENTER,PN_UI_INK,true);
     if(s==PN_OK)s=pn_font_size(font,26);
     if(s==PN_OK && detail){
         fallback_sizes_t fallback=fallback_saved(font);uint8_t ink_saved=text_ink;bool bold_saved=text_bold;text_ink=PN_UI_MUTED;text_bold=false;
-        s=text_lines_impl(font,frame,detail,x+32,y+226,width-64,2,32,0,0,true,NULL);
+        s=text_lines_impl(font,frame,detail,x+32,y+240,width-64,2,32,0,0,true,NULL);
         text_ink=ink_saved;text_bold=bold_saved;s=fallback_restore(fallback,s);
     }
-    if(percent>=0){int track=width-160;pn_w_round_fill(frame,x+40,y+282,track,6,3,PN_UI_SELECT);if(percent)pn_w_round_fill(frame,x+40,y+282,track*percent/100,6,3,PN_UI_INK);
-        char value[8];snprintf(value,sizeof value,"%d%%",percent);if(s==PN_OK)s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text(font,frame,value,x+width-100,y+292,60,PN_ALIGN_RIGHT);
+    if(percent>=0){int track=width-160;pn_w_round_fill(frame,x+40,y+288,track,6,3,PN_UI_SELECT);if(percent)pn_w_round_fill(frame,x+40,y+288,track*percent/100,6,3,PN_UI_INK);
+        char value[8];snprintf(value,sizeof value,"%d%%",percent);if(s==PN_OK)s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text(font,frame,value,x+width-100,y+299,60,PN_ALIGN_RIGHT);
     }else{
         // 三个等重小点表示未知等待，不映射为完成比例。/ Three equally weighted dots denote an unknown wait, never a completion ratio.
-        for(int i=0;i<3;i++)pn_frame_rect(frame,cx-18+i*14,y+284,8,4,PN_UI_STROKE);
+        for(int i=0;i<3;i++)pn_frame_rect(frame,cx-18+i*14,y+292,8,4,PN_UI_STROKE);
     }
     pn_status_t restored=pn_font_size(font,saved);return s==PN_OK?restored:s;
 }
@@ -389,16 +399,26 @@ pn_status_t pn_w_status_named(pn_font_t *font,pn_frame_t *frame,const char *left
     int original=font->pixels;pn_status_t status=pn_font_size(font,24);
     const char *brand=(left_text && *left_text)?left_text:(*status_brand?status_brand:PN_BRAND_NAME);
     // 左：全局自定义文案或产品名；右：时间（已知时）、无线（已连接时）、电量。都只显示真实读到的值。/ Left: global custom label or product name; right: clock (when known), wireless (when connected) and battery, all only when actually read.
-    if(status==PN_OK)status=pn_w_text_ex(font,frame,brand,PN_UI_MARGIN,30,360,PN_ALIGN_LEFT,PN_UI_INK,true);
+    const int center=30;
+    int em=font->interface_text?(24*interface_percent+50)/100:24;
+    int digit=(em*3+4)/8,label=digit;
+    if(pn_font_size(font,em)==PN_OK){
+        (void)pn_font_center_offset(font,'0',&digit);
+        label=digit;
+        if((unsigned char)brand[0]>=128)(void)pn_font_center_offset(font,0x4e2d,&label);
+        status=pn_font_size(font,24);
+    }
+    int baseline=center+digit;
+    if(status==PN_OK)status=pn_w_text_ex(font,frame,brand,PN_UI_MARGIN,center+label,360,PN_ALIGN_LEFT,PN_UI_INK,true);
     int right=PN_UI_WIDTH-PN_UI_MARGIN;
     if(status==PN_OK && status_battery>=0){
         char text[8];int n=status_battery;char *p=text;if(n>=100){*p++='1';*p++='0';*p++='0';}else{if(n>=10)*p++=(char)('0'+n/10);*p++=(char)('0'+n%10);}*p++='%';*p=0;
-        pn_w_battery_status(frame,right-44,12,44,22,status_battery,status_charging,PN_UI_INK);right-=54;
+        pn_w_battery_status(frame,right-44,center-11,44,22,status_battery,status_charging,PN_UI_INK);right-=54;
         int w=0;if(pn_w_text_width(font,text,&w)!=PN_OK)w=60;
-        status=pn_w_text(font,frame,text,right-w,30,w+2,PN_ALIGN_RIGHT);right-=w+16;
+        status=pn_w_text(font,frame,text,right-w,baseline,w+2,PN_ALIGN_RIGHT);right-=w+16;
     }
-    if(status_wifi){pn_w_icon(frame,PN_ICON_WIFI,right-30,6,30,PN_UI_INK);right-=42;}
-    if(status==PN_OK && status_clock[0])status=pn_w_text(font,frame,status_clock,right-100,30,100,PN_ALIGN_RIGHT);
+    if(status_wifi){pn_w_icon(frame,PN_ICON_WIFI,right-30,center-15,30,PN_UI_INK);right-=42;}
+    if(status==PN_OK && status_clock[0])status=pn_w_text(font,frame,status_clock,right-100,baseline,100,PN_ALIGN_RIGHT);
     pn_status_t restored=pn_font_size(font,original);return status==PN_OK?restored:status;
 }
 pn_status_t pn_w_status(pn_font_t *font,pn_frame_t *frame){return pn_w_status_named(font,frame,NULL);}

@@ -286,6 +286,7 @@ static pn_status_t paint_backgrounds(pn_style_ui_t *u,pn_font_t *font,pn_frame_t
 pn_status_t pn_style_ui_render(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_t *frame){
     (void)metadata;pn_style_ui_t *u=ctx;if(!live(u) || !u->active || !font || !font->impl || !frame || !frame->pixels)return PN_INVALID;pn_frame_clear(frame,PN_UI_PAPER);
     int original=font->pixels;
+    if(u->profiles.active)return pn_layout_picker_draw(&u->profiles,font,frame,true);
     if(u->status_bar_page){
         pn_status_bar_prefs_t sb=pn_status_bar_active();
         pn_sbar_ui_scope_t scope=status_bar_is_inherited(u)?PN_SBAR_SCOPE_BOOK_GLOBAL:PN_SBAR_SCOPE_BOOK_CUSTOM;
@@ -409,9 +410,26 @@ static pn_status_t busy_paint(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_f
     pn_status_t s=pn_w_header(font,frame,"","排版设置",NULL);
     return s==PN_OK?pn_w_loading(font,frame,"正在重新排版","正在准备阅读页面，请稍候",-1,-1):s;
 }
+static pn_status_t capture_book_layout(void *ctx,pn_layout_profile_t *v){
+    pn_style_ui_t *u=ctx;
+    v->style=u->draft;v->bars=pn_status_bar_active();
+    char directory[PN_FONT_REFERENCE_PATH_MAX];
+    return u->epub?pn_epub_app_fonts_get(u->epub,&v->fonts,directory,sizeof directory):
+        pn_reader_app_fonts_get(u->reader,&v->fonts,directory,sizeof directory);
+}
 pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reader_present_fn present,void *ctx){
     if(!u || !u->active || !live(u))return PN_INVALID;
     if(!u->presented && command!=PN_SUI_RETRY)return PN_BUSY;
+    if(u->profiles.active || command==PN_LPICK_OPEN){
+        pn_book_id_t book;
+        pn_status_t s=u->epub?pn_epub_app_identity(u->epub,&book):pn_reader_app_identity(u->reader,&book);
+        if(s!=PN_OK)return s;
+        pn_style_font_picker_t *p=&u->font_picker;
+        s=pn_layout_picker_event(&u->profiles,command==PN_SUI_CANCEL?PN_LPICK_BACK:command,
+            p->pool,p->state,p->root,p->images,&book,capture_book_layout,u,&u->profile_reload);
+        if(u->profile_reload)return PN_OK;
+        pn_status_t shown=pn_style_ui_present(u,present,ctx);return shown!=PN_OK?shown:s;
+    }
     if(command==PN_SUI_FORM)u->more=false;
     if(command==PN_SUI_RETRY || command==PN_SUI_FORM)return u->guide_sheet?present_guide_sheet(u,now,present,ctx):pn_style_ui_present(u,present,ctx);
     pn_status_t status=PN_OK;u->notice=NULL;
@@ -754,6 +772,12 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
     }else if(command==PN_SUI_BACK_MAIN){u->more=false;u->selected=0;
     }else if(command==PN_SUI_RESET){u->draft=pn_style_default(PN_STYLE_DEFAULT_PIXELS);
     }else if(command==PN_SUI_USE_GLOBAL){
+        if(u->font_picker.state && u->font_picker.root){
+            pn_book_id_t book;status=u->epub?pn_epub_app_identity(u->epub,&book):pn_reader_app_identity(u->reader,&book);
+            if(status==PN_OK)status=pn_layout_follow_global(u->font_picker.state,u->font_picker.root,&book);
+            if(status==PN_OK){u->profile_reload=true;return PN_OK;}
+            if(status!=PN_EMPTY){u->notice="恢复全局排版失败，请重试";(void)pn_style_ui_present(u,present,ctx);return status;}
+        }
         status=u->epub?pn_epub_app_style_use_global(u->epub,now,present,ctx):pn_reader_app_style_use_global(u->reader,now,present,ctx);
         if(status==PN_OK){u->active=false;return status;}
         u->application_failed=confirmed(u);
@@ -778,6 +802,7 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
 }
 int pn_style_ui_hit(const pn_style_ui_t *u,int x,int y){
     if(!u || !u->active || x<0 || x>=684 || y<0 || y>=1216)return -1;
+    if(u->profiles.active)return pn_layout_picker_hit(&u->profiles,x,y);
     if(u->preview)return PN_SUI_FORM;
     if(u->guide_sheet){
         if(y<GSHEET_Y)return -1;
@@ -900,6 +925,7 @@ int pn_style_ui_hit(const pn_style_ui_t *u,int x,int y){
     }
     if(hit>=PN_SETUI_GSTYLE_PRESET && hit<PN_SETUI_GSTYLE_PRESET+3)return PN_SUI_PRESET+(hit-PN_SETUI_GSTYLE_PRESET);
     switch(hit){
+        case PN_LPICK_OPEN:return PN_LPICK_OPEN;
         case PN_SETUI_GSTYLE_PREVIEW:return PN_SUI_PREVIEW;
         case PN_SETUI_GSTYLE_MARGINS:return PN_SUI_MARGINS;
         case PN_SETUI_GSTYLE_GUIDE:return PN_SUI_GUIDE;

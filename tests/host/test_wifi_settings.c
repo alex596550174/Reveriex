@@ -79,6 +79,14 @@ int main(int argc,char **argv){
     capture_name="settings-main";assert(pn_settings_ui_present(&ui,present,NULL)==PN_OK);
     assert(pn_settings_ui_hit(&ui,100,850)==PN_SETUI_WIFI && press(&ui,PN_SETUI_WIFI)==PN_OK && pn_settings_ui_screen(&ui)==7);
     assert(pn_settings_ui_event(&ui,PN_SETUI_WIFI_FORGET,present,NULL)==PN_EMPTY); // 未保存时没有忘记按钮 / No forget button before saving
+    assert(pn_settings_ui_hit(&ui,130,565)==PN_SETUI_WIFI_SCAN && press(&ui,PN_SETUI_WIFI_SCAN)==PN_OK);
+    assert(ui.request==PN_SETUI_WIFI_SCAN);
+    ui.request=0;
+    pn_network_scan_t nearby={.count=1,.names={"中文网络"}};
+    assert(pn_settings_ui_scan_result(&ui,PN_OK,&nearby,present,NULL)==PN_OK);
+    assert(pn_settings_ui_hit(&ui,170,210)==PN_SETUI_WIFI_SCAN_PICK);
+    assert(press(&ui,PN_SETUI_WIFI_SCAN_PICK)==PN_OK && pn_settings_ui_screen(&ui)==8);
+    assert(press(&ui,PN_SETUI_BACK)==PN_OK && press(&ui,PN_SETUI_BACK)==PN_OK && pn_settings_ui_screen(&ui)==7);
     assert(press(&ui,PN_SETUI_WIFI_EDIT)==PN_OK && pn_settings_ui_screen(&ui)==8);
     unsigned before=presents;assert(pn_settings_ui_event(&ui,PN_SETUI_WIFI_NEXT,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==8 && presents==before+1); // 空名提示 / Empty-name notice
     assert(pn_settings_ui_hit(&ui,100,630)<0);
@@ -136,6 +144,14 @@ int main(int argc,char **argv){
     assert(press(&ui,PN_SETUI_WIFI_FORGET)==PN_OK && ui.network_changed);
     assert(load(&media,root,&c)==PN_OK && !*c.ssid);
     assert(pn_settings_ui_event(&ui,PN_SETUI_WIFI_FORGET,present,NULL)==PN_EMPTY);
+    // 忘记后从扫描列表重新添加。/ Add a scanned network in the same session after forgetting one.
+    assert(press(&ui,PN_SETUI_WIFI_SCAN)==PN_OK);ui.request=0;
+    assert(pn_settings_ui_scan_result(&ui,PN_OK,&nearby,present,NULL)==PN_OK);
+    assert(press(&ui,PN_SETUI_WIFI_SCAN_PICK)==PN_OK);
+    type(&ui,"test1234");confirm(&ui,PN_OK);
+    assert(load(&media,root,&c)==PN_OK && !strcmp(c.ssid,nearby.names[0]) && !strcmp(c.password,"test1234"));
+    pn_network_wipe(&c);
+    assert(press(&ui,PN_SETUI_WIFI_FORGET)==PN_OK && press(&ui,PN_SETUI_WIFI_FORGET)==PN_OK);
     // 从触控键盘选择汉字，混合名称经保存再读回。/ Select a Han character on the touch keyboard and read back the saved mixed SSID.
     assert(press(&ui,PN_SETUI_WIFI_EDIT)==PN_OK);type(&ui,"AP");
     assert(press(&ui,PN_SETUI_KB_IME_BASE-PN_KB_IME_TOGGLE)==PN_OK);

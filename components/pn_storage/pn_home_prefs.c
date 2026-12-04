@@ -35,21 +35,23 @@ pn_status_t pn_home_prefs_load(const pn_journal_io_t *io,pn_home_prefs_t *out){
     if(!io || !out)return PN_INVALID;
     pn_record_t r;pn_status_t s=pn_journal_load(io,&r);if(s!=PN_OK)return s;
     if(r.size!=PAYLOAD_SIZE || memcmp(r.payload,"PNHM",4))return PN_CORRUPT;
-    if((r.payload[4]!=1 && r.payload[4]!=2) || (r.payload[4]==1 && r.payload[7]) || r.payload[7]>2)return PN_UNSUPPORTED;
+    uint8_t version=r.payload[4],size=r.payload[7],depth=0;
+    if(version==3){depth=size>>4;size&=15;}
+    if(version<1 || version>3 || (version==1 && size) || size>2 || depth>2)return PN_UNSUPPORTED;
     size_t hlen=r.payload[5],blen=r.payload[6];
     if(!valid_header((const char *)r.payload+8,hlen) || !valid_banner((const char *)r.payload+8+PN_HOME_HEADER_MAX,blen))return PN_CORRUPT;
-    pn_home_prefs_t v={.ui_size=r.payload[7]};
+    pn_home_prefs_t v={.ui_size=size,.ui_depth=depth};
     if(hlen)memcpy(v.header,r.payload+8,hlen);
     if(blen)memcpy(v.banner,r.payload+8+PN_HOME_HEADER_MAX,blen);
     *out=v;return PN_OK;
 }
 static size_t bounded_len(const char *s,size_t limit){size_t n=0;while(n<limit && s[n])n++;return n;}
 pn_status_t pn_home_prefs_save(const pn_journal_io_t *io,const pn_home_prefs_t *prefs){
-    if(!io || !prefs || prefs->ui_size>2)return PN_INVALID;
+    if(!io || !prefs || prefs->ui_size>2 || prefs->ui_depth>2)return PN_INVALID;
     size_t hlen=bounded_len(prefs->header,PN_HOME_HEADER_MAX),blen=bounded_len(prefs->banner,PN_HOME_BANNER_MAX);
     if(!valid_header(prefs->header,hlen) || !valid_banner(prefs->banner,blen))return PN_INVALID;
     uint8_t data[PAYLOAD_SIZE]={0};
-    memcpy(data,"PNHM",4);data[4]=prefs->ui_size?2:1;data[7]=prefs->ui_size;data[5]=(uint8_t)hlen;data[6]=(uint8_t)blen;
+    memcpy(data,"PNHM",4);data[4]=prefs->ui_depth?3:prefs->ui_size?2:1;data[7]=(uint8_t)(prefs->ui_depth<<4|prefs->ui_size);data[5]=(uint8_t)hlen;data[6]=(uint8_t)blen;
     if(hlen)memcpy(data+8,prefs->header,hlen);
     if(blen)memcpy(data+8+PN_HOME_HEADER_MAX,prefs->banner,blen);
     return pn_journal_save(io,data,sizeof data);

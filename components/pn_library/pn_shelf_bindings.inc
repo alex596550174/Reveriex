@@ -203,7 +203,10 @@ static void binding_preview(pn_frame_t *frame,unsigned columns,int x,int y,int w
     const uint8_t faces[]={3};binding_t books[PN_SPINES_PER_ROW];
     binding_layout(faces,1,books,PN_SPINES_PER_ROW);
     int foot=native_y(tiers[0].foot),height=w*(foot+48)/ART_W;
-    if(height>h){w=w*h/height;height=h;}
+    if(height>h){
+        int fitted=w*h/height;
+        x+=(w-fitted)/2;w=fitted;height=h;
+    }
     y+=(h-height)/2;
     pn_frame_t plate={.width=ART_W,.height=PLATE_H,.stride=ART_W/2,.pixels=(uint8_t *)binding_plate(0)};
     blit_scaled(frame,&plate,x,y+(foot-PLATE_HEAD)*w/ART_W,w,PLATE_H*w/ART_W);

@@ -9,6 +9,7 @@ typedef struct {
 } pn_resume_t; ///< 单owner，零初始化，不复制活动对象 / Single owner, zero initialize, never copy live objects
 typedef struct {
     unsigned format, missing, pixels; ///< 1 TXT / 2 EPUB，缺字及末字字号 / TXT or EPUB, missing glyphs and final font size
+    uint64_t epub_end_order,epub_events; ///< 页末及 spine 总事件数，旧缓存为零 / End order and spine event count, zero in old packets
     pn_reader_anchor_t text;          ///< TXT原页边界 / Original TXT page boundaries
     pn_epub_reader_anchor_t epub;     ///< EPUB原页边界 / Original EPUB page boundaries
 } pn_resume_page_t;

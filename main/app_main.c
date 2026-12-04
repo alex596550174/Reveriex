@@ -1373,7 +1373,7 @@ static void home_prefs_ensure(void){
     if(home_prefs_loaded || !data_ready)return;
     home_prefs_loaded=true;
     (void)pn_home_prefs_load_dir(&data_media,"/data/progress",&home_prefs);
-    pn_w_set_brand(home_prefs.header);pn_w_set_system_size(home_prefs.ui_size);
+    pn_w_set_brand(home_prefs.header);pn_w_set_system_size(home_prefs.ui_size);pn_w_set_system_depth(home_prefs.ui_depth);
 }
 static void home_banner_ensure(void){
     home_prefs_ensure();
@@ -1468,7 +1468,7 @@ static uint64_t shelf_render_key(void){
     uint64_t h=0x504e4d454e5531ull; // "PNMENU1"
     h=menu_hash(h,home_mode);h=menu_hash(h,entertainment);h=menu_hash(h,recent_mode);h=menu_hash(h,fav_mode);h=menu_hash(h,list_mode);h=menu_hash(h,search_mode);
     h=menu_hash(h,shelf_prefs.tools_hidden);h=menu_hash(h,shelf_prefs.columns);h=menu_hash(h,shelf_prefs.style);h=menu_hash(h,(uint64_t)shelf_sort);h=menu_hash(h,(uint64_t)(shelf_focus+1));
-    h=menu_hash_text(h,search_query);h=menu_hash(h,menu_font_epoch);h=menu_hash(h,home_prefs.ui_size);h=menu_hash_text(h,home_prefs.header);
+    h=menu_hash_text(h,search_query);h=menu_hash(h,menu_font_epoch);h=menu_hash(h,home_prefs.ui_depth);h=menu_hash(h,home_prefs.ui_size);h=menu_hash_text(h,home_prefs.header);
     if(shelf_page && shelf_page->face_count){
         for(size_t slot=0;slot<shelf_page->face_count;slot++){
             h=menu_hash(h,shelf_page->face_indices[slot]);
@@ -1533,7 +1533,7 @@ static pn_status_t draw_shelf(pn_refresh_t profile){
             if(status==PN_OK && hit){
                 if(!same_status){
                     status=management_font_begin(&font,24);
-                    if(status==PN_OK){pn_frame_rect(&frame,0,0,684,40,PN_UI_PAPER);status=pn_w_status(&font,&frame);management_font_end(&font);}
+                    if(status==PN_OK){pn_frame_rect(&frame,0,0,684,50,PN_UI_PAPER);status=pn_w_status(&font,&frame);management_font_end(&font);}
                 }
             }else if(status==PN_OK){
                 status=management_font_begin(&font,24);
@@ -2489,6 +2489,8 @@ static bool tick_shelf_background(uint64_t now){
     if(pn_hot_session_checkpoint_pending(&hot_session) && tick_hot_deferred(now))return true;
     // 可见封面先于未来书的身份/续读预热；保留封面自己的输入安静门。/ Visible covers precede future-book verification/warming, retaining their input quiet gate.
     if(shelf_covers && shelf_page && pn_shelf_covers_pending(shelf_covers,shelf_page) && tick_covers())return true;
+    pn_status_t numbering=epub.impl?pn_epub_app_chapter_tick(&epub,present,NULL):pn_reader_app_chapter_tick(&reader,present,NULL);
+    if(numbering==PN_BUSY || numbering==PN_OK)return true;
     static unsigned cursor;int64_t started=esp_timer_get_time();
     for(unsigned probe=0;probe<4;probe++){
         if(pn_cancel_checkpoint()!=PN_OK)return false;
@@ -2508,6 +2510,8 @@ static bool tick_shelf_background(uint64_t now){
 /// 预热/校验立即轮转；可选落盘等5秒安静，避免卷容量遍历和同步阻塞连续翻页；退出保存另有屏障。/ Rotate warming/verification immediately; wait five quiet seconds before optional writes so volume scans/sync do not block rapid turns; exit saves use a separate barrier.
 static bool tick_reader_background(uint64_t now){
     if(reader_turn_pending){pn_status_t status=active_step(PN_APP_NEXT,now);if(status!=PN_BUSY)report_reader_result(status);return true;}
+    pn_status_t numbering=epub.impl?pn_epub_app_chapter_tick(&epub,present,NULL):pn_reader_app_chapter_tick(&reader,present,NULL);
+    if(numbering==PN_BUSY || numbering==PN_OK)return true;
     static unsigned cursor;int64_t started=esp_timer_get_time();
     bool quiet=now>=last_input && now-last_input>=5000u;
     for(unsigned probe=0;probe<5;probe++){
@@ -2663,15 +2667,16 @@ static void retry_settings_ui(uint64_t now,uint64_t *last_retry){
 static bool ota_busy(void){pn_device_ota_state_t state={0};return ota.impl && (pn_device_ota_state(&ota,&state)!=PN_OK || !state.radio_released);}
 static void refresh_network_name(void);
 /// 设置页请求测试候选凭据；只借用无线，结果交回设置页决定是否保存。/ Settings ask to test candidate credentials; borrow only the radio and hand the result back to settings to decide on saving.
-static void begin_wifi_probe(void){
+static void begin_wifi_probe(bool scan){
     pn_status_t status=PN_BUSY;
-    if(!wifi_probe.impl && !time_sync.impl && !ota.impl && !transfer.impl && !usb.open){
-        pn_network_credentials_t c={0};pn_device_wifi_config_t config={.mode=PN_WIFI_STA};status=pn_settings_ui_wifi_candidate(&settings_ui,&c);
+    if(!wifi_probe.impl && !time_sync.impl && !ota.impl && !transfer.impl && !online_assets.impl && !usb.open){
+        pn_network_credentials_t c={0};pn_device_wifi_config_t config={.mode=scan?PN_WIFI_SCAN:PN_WIFI_STA};status=scan?PN_OK:pn_settings_ui_wifi_candidate(&settings_ui,&c);
         if(status==PN_OK){memcpy(config.ssid,c.ssid,sizeof config.ssid);memcpy(config.password,c.password,sizeof config.password);status=pn_device_wifi_probe_open(&wifi_probe,&config);}
         pn_network_wipe(&c);volatile uint8_t *bytes=(volatile uint8_t *)&config;for(size_t i=0;i<sizeof config;i++)bytes[i]=0;
         if(status==PN_OK){probe_poll_at=0;return;}
     }
-    (void)pn_settings_ui_wifi_result(&settings_ui,status,present,NULL);
+    if(scan)(void)pn_settings_ui_scan_result(&settings_ui,status,NULL,present,NULL);
+    else (void)pn_settings_ui_wifi_result(&settings_ui,status,present,NULL);
 }
 static void tick_wifi_probe(uint64_t now){
     if(!wifi_probe.impl || (probe_poll_at && now<probe_poll_at))return;
@@ -2682,7 +2687,8 @@ static void tick_wifi_probe(uint64_t now){
     pn_device_wifi_probe_state_t state={0};
     if(pn_device_wifi_probe_state(&wifi_probe,&state)!=PN_OK || !state.released || pn_device_wifi_probe_close(&wifi_probe)!=PN_OK)return;
     ESP_LOGI(TAG,"WiFi test result=%d reason=%u",(int)state.result,state.reason);
-    if(settings_ui.impl){(void)pn_settings_ui_wifi_result(&settings_ui,state.result,present,NULL);
+    if(settings_ui.impl){if(state.scan)(void)pn_settings_ui_scan_result(&settings_ui,state.result,&state.nearby,present,NULL);
+        else (void)pn_settings_ui_wifi_result(&settings_ui,state.result,present,NULL);
         if(settings_ui.network_changed){settings_ui.network_changed=false;refresh_network_name();update_time_ui(false);update_ota_ui(false);}}
     if(probe_lock_pending){probe_lock_pending=false;if(prepare_lock())lock_and_sleep("");}
 }
@@ -2811,7 +2817,7 @@ static void sync_settings_prefs(void){
     gesture_prefs=settings_ui.gestures;gesture_prefs_loaded=true;pn_device_async_gestures(&async_port,&gesture_prefs);
     index_wait=settings_ui.index_wait;index_wait_loaded=true;
     shelf_prefs=settings_ui.shelf;shelf_prefs_loaded=true;
-    home_prefs=settings_ui.home;home_prefs_loaded=true;pn_w_set_brand(home_prefs.header);pn_w_set_system_size(home_prefs.ui_size);
+    home_prefs=settings_ui.home;home_prefs_loaded=true;pn_w_set_brand(home_prefs.header);pn_w_set_system_size(home_prefs.ui_size);pn_w_set_system_depth(home_prefs.ui_depth);
     if(pn_settings_ui_global_style(&settings_ui,&global_style_cache))global_style_loaded=true;
 }
 static void end_settings(void){sync_settings_prefs();pn_settings_ui_close(&settings_ui);atomic_store(&mgmt_root_switch,true);if(*selected_path)start_reader();else show_shelf("",false);}
@@ -4039,7 +4045,7 @@ static pn_status_t battery_status_present(bool reader_body){
     uint8_t *pixels=pn_alloc_tagged(&pool,PN_MEM_FRAME,415872);pn_frame_t frame;pn_font_t font={0};
     pn_status_t status=pn_frame_bind(&frame,pixels,415872,684,1216)?pn_device_frame_restore(hardware.hl.back_fb,415872,&frame):PN_NO_MEMORY;
     if(status==PN_OK)status=management_font_begin(&font,24);
-    if(status==PN_OK){pn_frame_rect(&frame,0,0,684,40,PN_UI_PAPER);status=pn_w_status(&font,&frame);}
+    if(status==PN_OK){pn_frame_rect(&frame,0,0,684,50,PN_UI_PAPER);status=pn_w_status(&font,&frame);}
     if(status==PN_OK)status=present(NULL,&frame,PN_REFRESH_GL16);
     if(status==PN_OK && shelf_mode && !focus_page() && shelf_draw_valid){shelf_draw_revision=async_port.revision;shelf_draw_status=pn_w_status_snapshot();}
     management_font_end(&font);pn_free(pixels);return status;
@@ -4511,8 +4517,8 @@ static void apply_selection_inner(int selection){
         sync_settings_prefs();
         // 设置页自行保存/忘记WiFi后，刷新对时、更新与传书使用的网络名快照。/ After settings save or forget WiFi, refresh the network-name snapshot used by time sync, updates and transfer.
         if(settings_ui.network_changed){settings_ui.network_changed=false;refresh_network_name();update_time_ui(false);update_ota_ui(false);}
-        if(settings_ui.request==PN_SETUI_WIFI_TEST || settings_ui.request==PN_SETUI_WIFI_TEST_CANCEL){int request=settings_ui.request;settings_ui.request=0;
-            if(request==PN_SETUI_WIFI_TEST)begin_wifi_probe();else if(wifi_probe.impl)(void)pn_device_wifi_probe_stop(&wifi_probe);else (void)pn_settings_ui_wifi_result(&settings_ui,PN_CANCELLED,present,NULL);}
+        if(settings_ui.request==PN_SETUI_WIFI_SCAN || settings_ui.request==PN_SETUI_WIFI_TEST || settings_ui.request==PN_SETUI_WIFI_TEST_CANCEL){int request=settings_ui.request;settings_ui.request=0;
+            if(request!=PN_SETUI_WIFI_TEST_CANCEL)begin_wifi_probe(request==PN_SETUI_WIFI_SCAN);else if(wifi_probe.impl)(void)pn_device_wifi_probe_stop(&wifi_probe);else (void)pn_settings_ui_wifi_result(&settings_ui,PN_CANCELLED,present,NULL);}
         else if(settings_ui.request>=PN_SETUI_UPDATE_CHECK && settings_ui.request<=PN_SETUI_UPDATE_CANCEL){int request=settings_ui.request;settings_ui.request=0;update_command(request);}
         else if(settings_ui.request==PN_SETUI_TIME_SYNC || settings_ui.request==PN_SETUI_TIME_CANCEL){int request=settings_ui.request;settings_ui.request=0;if(request==PN_SETUI_TIME_SYNC)begin_time_sync();else{(void)pn_device_time_request_stop(&time_sync);snprintf(time_notice,sizeof time_notice,"正在结束对时…");update_time_ui(true);}}
         else if(settings_ui.request){int request=settings_ui.request;sync_settings_prefs();pn_settings_ui_close(&settings_ui);settings_parent=request==PN_SETUI_GSTYLE_FONTS?PN_SETUI_GLOBAL_STYLE:(request==PN_SETUI_WALLPAPER || request==PN_SETUI_FONTS)?PN_SETUI_BACK:0;if(request==PN_SETUI_WALLPAPER)begin_wallpaper();else if(request==PN_SETUI_LAN)begin_transfer(true);else if(request==PN_SETUI_SHELF || request==PN_SETUI_HOME){home_mode=request==PN_SETUI_HOME;selected_path[0]=0;atomic_store(&mgmt_root_switch,true);show_shelf("",false);}else if(request==PN_SETUI_TRANSFER){atomic_store(&mgmt_root_switch,true);show_hub();}else begin_fonts();}
@@ -4591,7 +4597,9 @@ static void apply_selection_inner(int selection){
     else if(toc.active){(void)pn_toc_ui_event(&toc,selection,now_ms(),present,NULL);}
     else if(selection==14 && reader_active() && !shelf_mode && !status_page && bookmarks.mode==PN_BUI_CLOSED && !styles.active && !toc.active && !fonts.active){pn_status_t status=epub.impl?pn_jump_ui_open_epub(&jump_ui,&epub,present,NULL):pn_jump_ui_open(&jump_ui,&reader,present,NULL);if(status!=PN_OK)ESP_LOGW(TAG,"Jump UI open: %d",(int)status);}
     else if(selection==13 && !shelf_mode && epub.impl && bookmarks.mode==PN_BUI_CLOSED && !styles.active){(void)begin_toc();}
-    else if(styles.active){pn_status_t status=pn_style_ui_event(&styles,selection,now_ms(),present,NULL);if(!styles.active)global_style_loaded=false;if(status!=PN_OK && status!=PN_EMPTY && status!=PN_BUSY)ESP_LOGW(TAG,"Style UI: %d",(int)status);}
+    else if(styles.active){pn_status_t status=pn_style_ui_event(&styles,selection,now_ms(),present,NULL);if(styles.profile_reload && stop_reader()){global_style_loaded=false;start_reader();}
+        if(!styles.active)global_style_loaded=false;
+        if(status!=PN_OK && status!=PN_EMPTY && status!=PN_BUSY)ESP_LOGW(TAG,"Style UI: %d",(int)status);}
     else if(selection==12 && reader_active() && bookmarks.mode==PN_BUI_CLOSED && !shelf_mode && !status_page){open_reading_style();}
     else if(bookmarks.mode!=PN_BUI_CLOSED){pn_status_t status=pn_bookmark_ui_event(&bookmarks,selection,NULL,now_ms(),present,NULL);if(status!=PN_OK && status!=PN_EMPTY && status!=PN_BUSY)ESP_LOGW(TAG,"Bookmark UI: %d",(int)status);}
     else if(dict_ui.mode!=PN_DUI_CLOSED){pn_status_t status=pn_dict_ui_event(&dict_ui,selection,now_ms(),present,NULL);if(status!=PN_OK && status!=PN_EMPTY && status!=PN_BUSY)ESP_LOGW(TAG,"Dict UI: %d",(int)status);}

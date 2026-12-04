@@ -64,6 +64,8 @@ typedef enum {
     PN_SBAR_SLOT_PROGRESS, ///< 阅读进度百分比 / Progress percent
     PN_SBAR_SLOT_SECTION, ///< 章节节号 / Section index
     PN_SBAR_SLOT_BATTERY, ///< 电量图标与百分比 / Battery icon and percent
+    PN_SBAR_SLOT_CHAPTER_PERCENT, ///< 本章百分比 / Current chapter percent
+    PN_SBAR_SLOT_CHAPTER_PAGES, ///< 本章页码 / Page within chapter
     PN_SBAR_SLOT_COUNT
 } pn_sbar_slot_t;
 

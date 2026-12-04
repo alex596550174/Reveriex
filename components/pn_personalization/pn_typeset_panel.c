@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "pn_typeset_panel.h"
+#include "pn_layout_picker.h"
 #include "pn_builtin_art.h"
 #include "pn_settings_ui.h"
 #include "pn_widgets.h"
@@ -110,7 +111,7 @@ static pn_status_t draw_gstyle_cell(pn_font_t *font,pn_frame_t *f,unsigned index
     return s;
 }
 pn_status_t pn_typeset_panel_draw(pn_font_t *font,pn_frame_t *f,const pn_style_t *st,const pn_typeset_panel_t *panel){
-    static const char *const gpresets[3]={"舒适","紧凑","大字"};
+    static const char *const gpresets[4]={"舒适","紧凑","大字","我的方案"};
     static const char *const clarities[4]={"标准","清晰","锐利","黑白"};
     static const char *const gstyles[4]={"关闭","虚线","点线","实线"};
     pn_status_t s=pn_w_header(font,f,panel->book_scope?"< 返回":"< 设置",panel->book_scope?"本书排版":"全局排版",NULL);
@@ -158,7 +159,7 @@ pn_status_t pn_typeset_panel_draw(pn_font_t *font,pn_frame_t *f,const pn_style_t
     }
     int chosen=st->pixels==44 && st->line_percent==145 && st->gap_percent==40 && st->margin==32?0:st->pixels==36 && st->line_percent==125 && st->gap_percent==20 && st->margin==24?1:st->pixels==56 && st->line_percent==160 && st->gap_percent==40 && st->margin==32?2:-1;
     if(st->indent_em!=2)chosen=-1;
-    if(s==PN_OK)s=pn_w_segments(font,f,gpresets,NULL,3,chosen,306,56);
+    if(s==PN_OK)s=pn_w_segments(font,f,gpresets,NULL,4,chosen,306,56);
     char vals[GSTYLE_FIELD_COUNT][32];
     snprintf(vals[0],sizeof vals[0],"%u",(unsigned)st->pixels);
     snprintf(vals[1],sizeof vals[1],"%u.%02u",(unsigned)(st->line_percent/100u),(unsigned)(st->line_percent%100u));
@@ -195,7 +196,7 @@ pn_status_t pn_typeset_panel_draw(pn_font_t *font,pn_frame_t *f,const pn_style_t
 int pn_typeset_panel_hit(int x,int y){
     if(x<GSTYLE_GRID_X || x>=652 || y<0 || y>=1216)return -1;
     if(y>=138 && y<292)return PN_SETUI_GSTYLE_PREVIEW;
-    int preset=pn_w_segments_hit(3,306,56,x,y);if(preset>=0)return PN_SETUI_GSTYLE_PRESET+preset;
+    int preset=pn_w_segments_hit(4,306,56,x,y);if(preset==3)return PN_LPICK_OPEN;if(preset>=0)return PN_SETUI_GSTYLE_PRESET+preset;
     if(y<GSTYLE_GRID_Y)return -1;
     unsigned row=(unsigned)(y-GSTYLE_GRID_Y)/GSTYLE_ROW_PITCH;
     unsigned col=(unsigned)(x-GSTYLE_GRID_X)/GSTYLE_COL_PITCH;

@@ -1207,6 +1207,15 @@ static void tick_opening(library_t *s,uint64_t now){
     (void)finish_open(s,book,now,status);pn_free(book);
     if(!s->index_gate){pn_opening_view_close(&s->opening_view);s->async.defer_ack=false;pn_async_block_controls(&s->async.input,false);pn_sdl_async_title(&s->async,PN_BRAND_NAME);printf("opening end status=%d\n",(int)status);}
 }
+static pn_status_t layout_event(library_t *s,int command,uint64_t now){
+    pn_status_t status=pn_style_ui_event(&s->styles,command,now,present,s);
+    style_report(&s->styles,command,status);
+    if(status!=PN_OK || !s->styles.profile_reload)return status;
+    status=active_close(s,now);
+    if(status!=PN_OK)return status;
+    pn_style_ui_close(&s->styles);
+    return open_item(s,&s->last_read,now);
+}
 static pn_status_t open_book(library_t *s,int selected,uint64_t now){
     if(selected<0 || (size_t)selected>=s->page->count)return PN_EMPTY;
     return open_item(s,&s->page->items[selected],now);
@@ -1752,7 +1761,7 @@ static int library_worker(void *ctx){
      if(s->state_dir)(void)pn_scan_dirs_load_all(&s->state_media,s->state_dir,&s->scan_dirs);
      pn_scan_dirs_set_active(&s->scan_dirs,s->scan_mount);}
     if(s->state_dir){pn_media_lease_t lease={0};if(pn_media_acquire(&s->state_media,PN_MEDIA_READ,&lease)==PN_OK){pn_journal_files_t files;pn_journal_io_t io;if(pn_shelf_sort_files(&files,&s->state_media,&lease,s->state_dir,&io)==PN_OK)(void)pn_shelf_sort_load(&io,&s->shelf_sort);(void)pn_media_release(&s->state_media,&lease);}}
-    if(s->state_dir){(void)pn_home_prefs_load_dir(&s->state_media,s->state_dir,&s->home_prefs);pn_w_set_brand(s->home_prefs.header);pn_w_set_system_size(s->home_prefs.ui_size);}
+    if(s->state_dir){(void)pn_home_prefs_load_dir(&s->state_media,s->state_dir,&s->home_prefs);pn_w_set_brand(s->home_prefs.header);pn_w_set_system_size(s->home_prefs.ui_size);pn_w_set_system_depth(s->home_prefs.ui_depth);}
     s->home=true;status=page(s,false,true);if(status!=PN_OK)goto cleanup;
     if(pn_settings_load_flags(&s->state_media,s->state_dir,&s->input_flags)!=PN_OK)s->input_flags=PN_INPUT_FLAGS_DEFAULT;
     (void)pn_settings_load_vertical_turn(&s->state_media,s->state_dir,&s->vertical_turn);
@@ -1947,6 +1956,8 @@ static int library_worker(void *ctx){
             if(s->reader_turn_pending && (!body || s->locked)){s->reader_turn_pending=false;s->async.defer_ack=false;}
             if(s->reader_turn_pending && !s->pointer_down && atomic_load(&s->async.mouse)==0){status=active_step(s,PN_APP_NEXT,now,present,s);prefetch_work=true;if(status!=PN_BUSY){printf("library_turn pointer=0 status=%d\n",(int)status);pn_sdl_async_title(&s->async,status==PN_OK?PN_BRAND_NAME:PN_BRAND_NAME " - 操作未完成，请重试");}continue;}
             if(!s->locked && body && !s->pointer_down && atomic_load(&s->async.mouse)==0){
+                pn_status_t numbering=s->epub.impl?pn_epub_app_chapter_tick(&s->epub,present,s):pn_reader_app_chapter_tick(&s->reader,present,s);
+                if(numbering==PN_OK || numbering==PN_BUSY){prefetch_work=true;continue;}
                 // 与设备空闲路径使用相同步数和软预算。/ Match the device idle step count and soft budget.
                 uint64_t batch_started=SDL_GetTicks64();unsigned steps=0;
                 do{status=s->epub.impl?pn_epub_app_prefetch(&s->epub):pn_reader_app_prefetch(&s->reader);}
@@ -2312,7 +2323,7 @@ static int library_worker(void *ctx){
         if(s->styles.active){
             if(!s->styles.presented && now-s->ui_retry>=1000){s->ui_retry=now;(void)pn_style_ui_present(&s->styles,present,s);}
             int command=event.type==SDL_KEYDOWN && !event.key.repeat?style_key(&s->styles,event.key.keysym.sym):-1;
-            if(command>=0){status=pn_style_ui_event(&s->styles,command,now,present,s);style_report(&s->styles,command,status);cancel_pointer(&input,&tap,(atomic_load(&s->async.mouse)&SDL_BUTTON_LMASK)==0);continue;}
+            if(command>=0){status=layout_event(s,command,now);cancel_pointer(&input,&tap,(atomic_load(&s->async.mouse)&SDL_BUTTON_LMASK)==0);continue;}
         }
         if(s->bookmarks.mode!=PN_BUI_CLOSED){
             int command=event.type==SDL_KEYDOWN && !event.key.repeat?bookmark_key(&s->bookmarks,event.key.keysym.sym):event.type==SDL_TEXTINPUT && s->bookmarks.mode==PN_BUI_RENAME?PN_BUI_TEXT:-1;
@@ -2393,7 +2404,7 @@ static int library_worker(void *ctx){
             else if(event.type==SDL_MOUSEBUTTONUP && event.button.button==SDL_BUTTON_LEFT)hit=pn_excerpts_ui_hit(&s->excerpts_ui,event.button.x,event.button.y);
             if(hit>=0){
                 pn_status_t es=pn_excerpts_ui_event(&s->excerpts_ui,hit);
-                if(s->excerpts_ui.motto_changed){s->excerpts_ui.motto_changed=false;if(s->state_dir)(void)pn_home_prefs_load_dir(&s->state_media,s->state_dir,&s->home_prefs);pn_w_set_brand(s->home_prefs.header);pn_w_set_system_size(s->home_prefs.ui_size);}
+                if(s->excerpts_ui.motto_changed){s->excerpts_ui.motto_changed=false;if(s->state_dir)(void)pn_home_prefs_load_dir(&s->state_media,s->state_dir,&s->home_prefs);pn_w_set_brand(s->home_prefs.header);pn_w_set_system_size(s->home_prefs.ui_size);pn_w_set_system_depth(s->home_prefs.ui_depth);}
                 if(s->excerpts_ui.mode==PN_EXUI_CLOSED){s->home=false;status=page(s,false,true);}
                 else if(s->excerpts_ui.open_request){
                     pn_catalog_item_t *book=pn_alloc_tagged(s->pool,PN_MEM_UI,sizeof *book);
@@ -2623,8 +2634,9 @@ static int library_worker(void *ctx){
             if(event.type==SDL_QUIT){pn_settings_ui_close(&s->settings);running=false;continue;}
             if(event.type==SDL_KEYDOWN && !event.key.repeat && event.key.keysym.sym==SDLK_ESCAPE)command=PN_SETUI_BACK;
             else if(event.type==SDL_MOUSEBUTTONUP && event.button.button==SDL_BUTTON_LEFT)command=pn_settings_ui_hit(&s->settings,event.button.x,event.button.y);
-            if(command>=0){status=pn_settings_ui_event(&s->settings,command,present,s);if(command==PN_SETUI_FULL_REFRESH && status==PN_OK){pn_reader_app_refresh_reset(&s->reader);pn_epub_app_refresh_reset(&s->epub);}s->input_flags=s->settings.flags;s->vertical_turn=s->settings.vertical_turn;s->auto_lock_minutes=s->settings.auto_lock_minutes;s->status_bar=s->settings.status_bar;pn_status_bar_set_active(&s->status_bar);s->gestures=s->settings.gestures;s->index_wait=s->settings.index_wait;s->shelf_prefs=s->settings.shelf;s->home_prefs=s->settings.home;pn_w_set_brand(s->home_prefs.header);pn_w_set_system_size(s->home_prefs.ui_size);printf("settings command=%d status=%d flags=%u active=%d vertical=%d auto_lock=%u\n",command,(int)status,(unsigned)s->settings.flags,(int)s->settings.active,(int)s->settings.vertical_turn,(unsigned)s->settings.auto_lock_minutes);
+            if(command>=0){status=pn_settings_ui_event(&s->settings,command,present,s);if(command==PN_SETUI_FULL_REFRESH && status==PN_OK){pn_reader_app_refresh_reset(&s->reader);pn_epub_app_refresh_reset(&s->epub);}s->input_flags=s->settings.flags;s->vertical_turn=s->settings.vertical_turn;s->auto_lock_minutes=s->settings.auto_lock_minutes;s->status_bar=s->settings.status_bar;pn_status_bar_set_active(&s->status_bar);s->gestures=s->settings.gestures;s->index_wait=s->settings.index_wait;s->shelf_prefs=s->settings.shelf;s->home_prefs=s->settings.home;pn_w_set_brand(s->home_prefs.header);pn_w_set_system_size(s->home_prefs.ui_size);pn_w_set_system_depth(s->home_prefs.ui_depth);printf("settings command=%d status=%d flags=%u active=%d vertical=%d auto_lock=%u\n",command,(int)status,(unsigned)s->settings.flags,(int)s->settings.active,(int)s->settings.vertical_turn,(unsigned)s->settings.auto_lock_minutes);
                 // PC没有无线：连接测试回报不能测试，用户可选择仍然保存。/ The PC has no radio: report the test as unsupported so the user may save anyway.
+                if(s->settings.request==PN_SETUI_WIFI_SCAN){s->settings.request=0;status=pn_settings_ui_scan_result(&s->settings,PN_UNSUPPORTED,NULL,present,s);}
                 if(s->settings.request==PN_SETUI_WIFI_TEST || s->settings.request==PN_SETUI_WIFI_TEST_CANCEL){int test=s->settings.request;s->settings.request=0;status=pn_settings_ui_wifi_result(&s->settings,test==PN_SETUI_WIFI_TEST?PN_UNSUPPORTED:PN_CANCELLED,present,s);printf("settings wifi_test status=%d\n",(int)status);}
                 int request=s->settings.request;
                 if(request || !s->settings.active){pn_settings_ui_close(&s->settings);
@@ -2830,7 +2842,7 @@ static int library_worker(void *ctx){
             status=present_raw(s,&s->frame);
         }
         if(commit){
-            if(s->styles.active){status=pn_style_ui_event(&s->styles,hit,now,present,s);style_report(&s->styles,hit,status);turn=false;}
+            if(s->styles.active){status=layout_event(s,hit,now);turn=false;}
             else if(reading(s) && hit==12 && s->bookmarks.mode==PN_BUI_CLOSED){status=open_reading_style(s);turn=false;}
             else if(s->bookmarks.mode!=PN_BUI_CLOSED){status=pn_bookmark_ui_event(&s->bookmarks,hit,NULL,now,present,s);bookmark_report(&s->bookmarks,hit,status);turn=false;}
             else if(reading(s) && hit==10){status=s->epub.impl?pn_bookmark_ui_open_epub(&s->bookmarks,&s->epub,present,s):pn_bookmark_ui_open(&s->bookmarks,&s->reader,present,s);turn=false;pn_reader_input_cancel(&input);}

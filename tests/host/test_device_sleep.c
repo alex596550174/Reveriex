@@ -30,9 +30,10 @@ static unsigned pmu_edges;
 static bool sample_failed;
 static enum {NORMAL,NONKEY,BEFORE_SLEEP,MISSED_EDGE,TIMER_FAILURE,SLEEP_FAILURE,HELD_ENTRY,EARLY_KEY,LEVEL_ONLY,PMU_FAILURE,SHARED_IRQ,LONG_TIMER,PMU_PENDING,PMU_GPIO,PMU_LONG,CARD_SWAP,PMU_CARD,IOE_FAILURE,UNKNOWN_PENDING,PGOOD_CHANGE,KEY_CARD,STUCK_IRQ,IRQ_CLEARS,IRQ_STORM,AUTO_TIMER,TOUCH_PAIR,TOUCH_POWER,TOUCH_MIDDLE} scenario;
 static bool touch_down,touch_armed;
+static bool repeat_release;
 static unsigned touch_arms;
 static int sample_touch(void *ctx,int *x,int *y,bool *ending){
-    (void)ctx;*x=scenario==TOUCH_MIDDLE?PN_KEY_PITCH+PN_KEY_PITCH/2:200;*y=scenario==TOUCH_MIDDLE?1310:300;*ending=false;return touch_down?1:0;
+    (void)ctx;*x=scenario==TOUCH_MIDDLE?PN_KEY_PITCH+PN_KEY_PITCH/2:200;*y=scenario==TOUCH_MIDDLE?1310:300;*ending=repeat_release && !touch_down;return touch_down?1:0;
 }
 static bool touch_irq(bool armed){touch_armed=armed;if(armed)touch_arms++;return true;}
 static bool touch_low(void){return touch_down;}
@@ -140,7 +141,11 @@ esp_err_t esp_light_sleep_start(void){
 int main(int argc,char **argv){
     assert(argc==2);
     const char *names[]={"normal","nonkey","before_sleep","missed_edge","timer_failure","sleep_failure","held_entry","early_key","level_only","pmu_failure","shared_irq","long_timer","pmu_pending","pmu_gpio","pmu_long","card_swap","pmu_card","ioe_failure","unknown_pending","pgood_change","key_card","stuck_irq","irq_clears","irq_storm","auto_timer","touch_pair","touch_power","touch_middle"};
-    bool found=false;for(unsigned i=0;i<sizeof names/sizeof *names;i++)if(!strcmp(argv[1],names[i])){scenario=i;found=true;}assert(found);
+    repeat_release=!strcmp(argv[1],"touch_middle_up");
+    bool found=repeat_release;
+    if(repeat_release)scenario=TOUCH_MIDDLE;
+    else for(unsigned i=0;i<sizeof names/sizeof *names;i++)if(!strcmp(argv[1],names[i])){scenario=i;found=true;}
+    assert(found);
     const pn_device_sleep_touch_t touch={.double_tap=scenario!=TOUCH_MIDDLE,.middle_hold=scenario==TOUCH_MIDDLE,.sample=sample_touch,.irq=touch_irq,.low=touch_low};
     bool ok=pn_device_sleep_until_key(scenario>=TOUCH_PAIR?&touch:NULL);
     if(scenario>=TOUCH_PAIR){

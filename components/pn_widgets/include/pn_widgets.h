@@ -51,6 +51,8 @@ int pn_w_navigation_hit(int x,int y);
 /// 设置备用字体（例如用户的阅读字体）：主UI字体缺字时用同字号画它的字形；NULL取消。字体对象须在取消前保持有效。
 /// Set a fallback font (e.g. the user's reading font) used at the same size when the UI font lacks a glyph; NULL clears it. The font must outlive its use.
 void pn_w_set_fallback(pn_font_t *font);
+/// 系统文字深浅 / Interface text darkness.
+void pn_w_set_system_depth(uint8_t depth);
 /// 更新管理界面的字号档位。/ Set the text-size preset for management screens.
 void pn_w_set_system_size(uint8_t preset);
 /// 临时优先采用阅读备用字形，返回之前的字源。/ Prefer the reading fallback for a sample and return the previous face.
@@ -102,13 +104,14 @@ void pn_w_round_outline(pn_frame_t *frame,int x,int y,int width,int height,int r
 /// 画带文字的圆角按钮，文字居中；字号由调用者先设定。
 /// Draw a rounded button with centered text; the caller sets the font size first.
 pn_status_t pn_w_button(pn_font_t *font,pn_frame_t *frame,const char *label,int x,int y,int width,int height,unsigned style);
-/// 熊猫等待画面，高300；y<0时居中，percent仅表示真实进度，恢复字号。/ Panda waiting view, 300px tall; y<0 centers it; percent is measured progress only; restores font size.
+#define PN_UI_LOADING_HEIGHT 320 ///< 含上下留白的等待框高度 / Waiting panel height including vertical padding
+/// 熊猫等待画面，y<0时居中，percent仅表示真实进度，恢复字号。/ Panda waiting view; y<0 centers it; percent is measured progress only; restores font size.
 pn_status_t pn_w_loading(pn_font_t *font,pn_frame_t *frame,const char *title,const char *detail,int percent,int y);
 /// 同一画面的四个吃竹子姿态；只绘制，刷新时机由控制层决定。/ Four bamboo-eating poses of the same view; drawing only, controllers schedule presentation.
 pn_status_t pn_w_loading_phase(pn_font_t *font,pn_frame_t *frame,const char *title,const char *detail,int percent,int y,unsigned phase);
 /// 原创64×36像素熊猫竹林，整数4倍绘制为256×144；无解码或堆分配。/ Original 64x36 pixel panda grove drawn at integer 4x scale, 256x144; no decoding or allocation.
 void pn_w_loading_panda(pn_frame_t *frame,int x,int y,unsigned phase);
-/// 仅替换等待插画区域，保留标题/说明/边框；y<0按300px等待区域居中。/ Replace only waiting artwork, retaining text and borders; y<0 centers the 300px waiting region.
+/// 仅替换等待插画区域，y 为框顶，负值时整框居中。/ Replace only the artwork; y is the panel top, negative to center the panel.
 void pn_w_loading_pose(pn_frame_t *frame,int y,unsigned phase);
 /// 低频动画时钟，控制层持有；不触碰画布或硬件。/ Slow animation clock owned by controllers; touches neither canvas nor hardware.
 typedef struct {
@@ -154,7 +157,7 @@ void pn_w_glass(pn_frame_t *frame,int x,int y,int width,int height,int radius);
 /// Set or read global top-left status-band label (NULL or empty falls back to PicoNano); applies across every page using the status band.
 void pn_w_set_brand(const char *text);
 const char *pn_w_brand(void);
-/// 状态带（y=0..40）：左侧全局自定义文案或产品名，右侧时间/无线/电量。/ Status band (y=0..40): global custom label or product name on the left, clock/wifi/battery on the right.
+/// 状态带（y=0..49）：左侧全局自定义文案或产品名，右侧时间/无线/电量。/ Status band (y=0..49): global custom label or product name on the left, clock/wifi/battery on the right.
 pn_status_t pn_w_status(pn_font_t *font,pn_frame_t *frame);
 /// 带显式左侧文案的状态带（空或NULL时使用全局自定义文案或回退PicoNano）。/ Status band with explicit left text (empty/NULL uses global custom label or falls back to PicoNano).
 pn_status_t pn_w_status_named(pn_font_t *font,pn_frame_t *frame,const char *left_text);

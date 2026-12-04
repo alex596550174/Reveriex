@@ -7,6 +7,7 @@
  * Frozen: no page numbers, progress changes or font-source mutations.
  */
 #include "pn_style.h"
+#include "pn_layout_profiles.h"
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
@@ -246,11 +247,7 @@ pn_book_id_t pn_style_global_id(void){
     pn_book_id_t id={0};memcpy(id.sha256,"PN_GLOBAL_TYPESETTING_DEFAULT_V1",32);return id;
 }
 pn_status_t pn_style_global_files(pn_journal_files_t *files,pn_media_t *media,const pn_media_lease_t *lease,const char *root,pn_journal_io_t *io){
-    if(!files || !media || !lease || !root || !*root || !io)return PN_INVALID;
-    char a[PN_JOURNAL_PATH_MAX],b[PN_JOURNAL_PATH_MAX];
-    int n=snprintf(a,sizeof a,"%s/global_style.a",root);if(n<0 || (size_t)n>=sizeof a)return PN_LIMIT;
-    n=snprintf(b,sizeof b,"%s/global_style.b",root);if(n<0 || (size_t)n>=sizeof b)return PN_LIMIT;
-    return pn_journal_files_init(files,media,lease,a,b,io);
+    return pn_layout_part_files(files,media,lease,root,NULL,PN_LAYOUT_STYLE,io);
 }
 pn_status_t pn_style_global_load(pn_media_t *state_media,const char *state_dir,pn_style_t *style){
     if(!state_media || !state_dir || !*state_dir || !style)return PN_INVALID;

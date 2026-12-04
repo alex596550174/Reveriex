@@ -26,7 +26,7 @@ static pn_status_t present(void *ctx,const pn_frame_t *frame,pn_refresh_t profil
     SDL_RenderPresent(s->renderer);return PN_OK;
 }
 static void report(pn_reader_app_t *app,const char *action,pn_status_t status){pn_txt_progress_t p;if(pn_reader_app_progress(app,&p)==PN_OK)printf("reader_event action=%s status=%d offset=%llu\n",action,(int)status,(unsigned long long)p.source_offset);}
-int pn_sim_reader_window(pn_reader_app_t *app,pn_pool_t *pool){
+int pn_sim_reader_window(pn_reader_app_t *app,pn_pool_t *pool,const char *book,const char *primary,const char *state,int pixels){
     if(SDL_Init(SDL_INIT_VIDEO)!=0){fprintf(stderr,"SDL: %s\n",SDL_GetError());return 1;}
     surface_t s={0};s.window=SDL_CreateWindow(PN_BRAND_NAME,SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,342,608,SDL_WINDOW_RESIZABLE);
     s.renderer=s.window?SDL_CreateRenderer(s.window,-1,SDL_RENDERER_SOFTWARE):NULL;
@@ -35,7 +35,18 @@ int pn_sim_reader_window(pn_reader_app_t *app,pn_pool_t *pool){
     int result=0;bool running=s.argb!=NULL;pn_reader_input_t input={0};pn_tap_t tap={0};pn_bookmark_ui_t bookmarks={0};pn_style_ui_t styles={0};pn_font_ui_t fonts={0};bool font_pointer=false;sim_script_t script={0};uint64_t ui_retry=0;
     if(!running || SDL_RenderSetLogicalSize(s.renderer,684,1216)!=0){result=1;running=false;}
     if(running){pn_status_t status=pn_reader_app_step(app,PN_APP_OPEN,SDL_GetTicks64(),present,&s);report(app,"open",status);if(status!=PN_OK){result=1;running=false;}else script_init(&script,"PN_SIM_INPUT_SCRIPT");}
+    pn_media_t profile_media;pn_media_init(&profile_media);(void)pn_media_attach(&profile_media,1);
     while(running){
+        if(styles.active && !styles.font_picker.pool)
+            pn_style_ui_set_font_catalog(&styles,pool,&profile_media,NULL,&profile_media,state);
+        if(styles.profile_reload){
+            uint64_t at=SDL_GetTicks64();
+            pn_status_t reloaded=pn_reader_app_close(app,at);
+            if(reloaded==PN_OK)reloaded=pn_reader_app_open(app,pool,book,primary,state,pixels,at);
+            if(reloaded==PN_OK)reloaded=pn_reader_app_step(app,PN_APP_OPEN,at,present,&s);
+            pn_style_ui_close(&styles);
+            if(reloaded!=PN_OK){result=1;break;}
+        }
         script_queue(&script);SDL_Event event;bool got=SDL_WaitEventTimeout(&event,100)!=0;uint64_t now=SDL_GetTicks64();
         pn_status_t tick=pn_reader_app_tick(app,now);if(tick!=PN_OK && tick!=PN_BUSY)SDL_SetWindowTitle(s.window,PN_BRAND_NAME " - 保存失败，关闭前请重试");
         if(bookmarks.mode!=PN_BUI_CLOSED && !bookmarks.presented && now-ui_retry>=1000){ui_retry=now;(void)pn_bookmark_ui_present(&bookmarks,present,&s);}

@@ -39,6 +39,7 @@ typedef struct {
     const char *book; ///< 当前书名（可空）/ Current book title (nullable)
     const char *section; ///< 节号文案，如 "3/20"（可空）/ Section label such as "3/20" (nullable)
     int book_basis; ///< 全书进度 0..10000（<0 未知）/ Whole-book progress 0..10000 (<0 unknown)
+    unsigned chapter_page,chapter_pages; ///< 本章实际页号及总数 / Current and total layout pages in the chapter
     int chapter_basis; ///< 本章进度 0..10000（<0 未知，留空）/ Chapter progress 0..10000 (negative means unknown)
     bool show_return; ///< 显示“< 返回跳转前位置” / Show "< 返回跳转前位置" return button
     const char *draft_hint; ///< 预览提示（非空时覆盖左侧显示）/ Preview hint when non-NULL
@@ -93,6 +94,14 @@ void pn_reader_guide_row_ex(pn_frame_t *viewport,unsigned style,unsigned shade,i
 /// 全参数阅读线绘制：支持 1虚线/2点线/3实线，以及自定义虚线长度 dash_len（0自动）与间隔 dash_gap（0自动）。
 /// Full-parameter guide-row drawing: styles 1 dashed / 2 dotted / 3 solid, plus optional custom dash_len and dash_gap (0=auto).
 void pn_reader_guide_row_custom(pn_frame_t *viewport,unsigned style,unsigned shade,int x0,int x1,int y,int thickness,int dash_len,int dash_gap,int font_pixels,bool follow_font);
+/// 单行内已画摘录线的横向像素范围。/ Horizontal pixels occupied by excerpts on one line.
+typedef struct {
+    uint8_t bits[(PN_UI_WIDTH+7)/8]; ///< 每像素一位 / One bit per pixel
+} pn_reader_excerpt_mask_t;
+/// 保留原虚线相位，只在摘录以外绘制阅读线；NULL 表示整段可画。/ Draw the guide outside excerpts without shifting its dash phase; NULL leaves the entire run visible.
+void pn_reader_guide_row_masked(pn_frame_t *viewport,unsigned style,unsigned shade,int x0,int x1,int y,int thickness,int dash_len,int dash_gap,int font_pixels,bool follow_font,const pn_reader_excerpt_mask_t *mask);
+/// 绘制同一段摘录并可将其范围记入当前行。/ Paint an excerpt and optionally record its exact span on this row.
+void pn_reader_highlight_mark(pn_frame_t *viewport,int x0,int x1,int baseline,int pixels,bool has_bg,pn_reader_excerpt_mask_t *mask);
 /// 按行段绘制摘录高亮底色与下划线：纯白底铺柔和浅灰 G13，有阅读背景图时相对压暗现有背景像素以完整保留纹理。
 /// Paint a contiguous sentence-highlight band and underline: soft G13 fill on plain paper, or texture-preserving pixel darkening over reading backgrounds.
 void pn_reader_highlight_span(pn_frame_t *viewport,int x0,int x1,int baseline,int pixels,bool has_bg);

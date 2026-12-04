@@ -59,7 +59,7 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
     assert(pn_style_ui_event(&ui,PN_SUI_CANCEL,2,present,&screen)==PN_OK && ui.active && !ui.backgrounds && ui.draft.background==7);
     {const unsigned ids[]={0,4,7,0};ui.draft.background=0;for(unsigned i=1;i<4;i++){assert(pn_style_ui_event(&ui,PN_SUI_FIELD+11*2+1,2,present,&screen)==PN_OK && ui.draft.background==ids[i]);}assert(pn_style_ui_event(&ui,PN_SUI_FIELD+11*2,2,present,&screen)==PN_OK && ui.draft.background==7);}
     /* 预设与恢复默认只改草稿。/ Presets and restore-defaults change only the draft. */
-    assert(pn_style_ui_hit(&ui,100,335)==PN_SUI_PRESET && pn_style_ui_hit(&ui,340,335)==PN_SUI_PRESET+1 && pn_style_ui_hit(&ui,560,335)==PN_SUI_PRESET+2);
+    assert(pn_style_ui_hit(&ui,100,335)==PN_SUI_PRESET && pn_style_ui_hit(&ui,264,335)==PN_SUI_PRESET+1 && pn_style_ui_hit(&ui,420,335)==PN_SUI_PRESET+2 && pn_style_ui_hit(&ui,570,335)==PN_LPICK_OPEN);
     assert(pn_style_ui_event(&ui,PN_SUI_PRESET+1,2,present,&screen)==PN_OK && ui.draft.pixels==36 && ui.draft.line_percent==125 && ui.draft.margin==24 && ui.draft.tracking_percent==0 && ui.draft.background==7);
     assert(pn_style_ui_event(&ui,PN_SUI_PRESET+2,2,present,&screen)==PN_OK && ui.draft.pixels==56);
     assert(pn_style_ui_event(&ui,PN_SUI_RESET,2,present,&screen)==PN_OK && ui.draft.pixels==44 && ui.draft.line_percent==145 && ui.draft.gap_percent==40 && ui.draft.indent_em==2 && ui.draft.margin==32 && !ui.draft.background);

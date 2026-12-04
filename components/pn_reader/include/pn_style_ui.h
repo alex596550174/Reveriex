@@ -11,6 +11,7 @@
 #include "pn_epub_app.h"
 #include "pn_background_gallery.h"
 #include "pn_style_fonts.h"
+#include "pn_layout_picker.h"
 #define PN_SUI_PREVIEW 1
 #define PN_SUI_APPLY 2
 #define PN_SUI_CANCEL 3
@@ -51,7 +52,7 @@
 #define PN_SUI_GUIDE_STYLE 144 ///< 144..147：半屏阅读线样式（关闭/虚线/点线/实线）/ 144..147: live half-sheet style (off/dash/dot/solid)
 #define PN_SUI_GUIDE_ADJ 150 ///< 150..161：半屏阅读线微调（粗细/深浅/长度/间隔/偏移/跟随）/ 150..161: live half-sheet steppers (thick/shade/dash/gap/offset/follow)
 #define PN_SUI_MARGIN_STEP 162 ///< 162..164：边距步进倍率（×1=4px / ×5=20px / ×10=40px）/ 162..164: margin step multiplier (x1 / x5 / x10)
-#define PN_SUI_SBAR_ACTION 170 ///< 170..204：可视化状态栏设置页动作（170 + PN_SBAR_UI_*）/ 170..204: visual status-bar UI actions (170 + PN_SBAR_UI_*)
+#define PN_SUI_SBAR_ACTION 400 ///< 可视化状态栏编辑动作 / Status-bar editor action offset
 #define PN_SUI_STYLE_FONT 226 ///< 选择标题或引号字体 / Pick a title or quote font
 #define PN_SUI_DESIGNS 289 ///< 打开章节样式图览 / Open chapter design gallery
 #define PN_SUI_DESIGN_PICK 290 ///< 图览中选择样式 / Select gallery design by ID
@@ -60,6 +61,8 @@
 typedef struct {
     pn_epub_app_t *epub; ///< 可选EPUB会话，与reader互斥 / Optional EPUB session, exclusive with reader
     pn_reader_app_t *reader; ///< 借用会话 / Borrowed session
+    pn_layout_picker_t profiles; ///< 本书与全局共用的方案选择器 / Shared layout picker
+    bool profile_reload; ///< 已提交新布局，控制层按原位置重开 / Reopen at the saved position after a committed layout switch
     pn_style_t draft; ///< 未保存配置 / Uncommitted configuration
     bool request_fonts,did_preview,application_failed; ///< 字体请求及预览/失败应用状态 / Font request, preview and failed-apply states
     bool active,preview,presented; ///< 活动、正文预览与呈现确认 / Active, body preview and presentation confirmation

@@ -27,17 +27,19 @@ pn_status_t pn_device_wifi_probe_classify(unsigned reason){
  }
 }
 pn_status_t pn_device_wifi_probe_open(pn_device_wifi_probe_t *out,const pn_device_wifi_config_t *config){
- if(!out || !config || config->mode!=PN_WIFI_STA || !memchr(config->ssid,0,sizeof config->ssid) || !memchr(config->password,0,sizeof config->password))return PN_INVALID;
+ if(!out || !config || (config->mode!=PN_WIFI_STA && config->mode!=PN_WIFI_SCAN) || !memchr(config->ssid,0,sizeof config->ssid) || !memchr(config->password,0,sizeof config->password))return PN_INVALID;
  if(out->impl)return PN_BUSY;
- pn_network_credentials_t c;memcpy(c.ssid,config->ssid,sizeof c.ssid);memcpy(c.password,config->password,sizeof c.password);
- pn_status_t valid=pn_network_validate(&c,false);pn_network_wipe(&c);if(valid!=PN_OK)return valid;
+ if(config->mode==PN_WIFI_STA){
+  pn_network_credentials_t c;memcpy(c.ssid,config->ssid,sizeof c.ssid);memcpy(c.password,config->password,sizeof c.password);
+  pn_status_t valid=pn_network_validate(&c,false);pn_network_wipe(&c);if(valid!=PN_OK)return valid;
+ }
 #ifdef ESP_PLATFORM
  probe_t *s=heap_caps_calloc(1,sizeof *s,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
 #else
  probe_t *s=calloc(1,sizeof *s);
 #endif
  if(!s)return PN_NO_MEMORY;
- s->config=*config;s->state.result=PN_IO;out->impl=s;return PN_OK;
+ s->state.scan=config->mode==PN_WIFI_SCAN;s->config=*config;s->state.result=PN_IO;out->impl=s;return PN_OK;
 }
 pn_status_t pn_device_wifi_probe_poll(pn_device_wifi_probe_t *out,uint64_t now){
  if(!out || !out->impl)return PN_INVALID;
@@ -50,7 +52,7 @@ pn_status_t pn_device_wifi_probe_poll(pn_device_wifi_probe_t *out,uint64_t now){
  if(!s->stopping){
   pn_status_t e=pn_device_wifi_poll(&s->wifi);pn_device_wifi_state_t w={0};(void)pn_device_wifi_state(&s->wifi,&w);s->state.reason=w.last_disconnect_reason;
   // 拿到IP才算密码与DHCP都可用；失败按最近断开原因归类。/ Only an IP address proves the password and DHCP work; failures use the latest disconnect reason.
-  if(w.phase==PN_WIFI_READY)finish(s,PN_OK);
+  if(w.phase==PN_WIFI_READY)finish(s,s->state.scan?pn_device_wifi_scan_results(&s->wifi,&s->state.nearby):PN_OK);
   else if(e!=PN_OK || w.phase==PN_WIFI_FAILED)finish(s,pn_device_wifi_probe_classify(w.last_disconnect_reason));
   else if(now>=s->deadline)finish(s,w.last_disconnect_reason?pn_device_wifi_probe_classify(w.last_disconnect_reason):PN_IO);
  }

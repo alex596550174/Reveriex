@@ -60,10 +60,10 @@ int main(void){
     assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_APPEARANCE,present,NULL)==PN_OK);
     assert(check(&ui,PN_SETUI_COLUMNS+1,PN_OK)<100);
-    for(unsigned round=0;round<3;round++)for(int i=0;i<4;i++){
+    for(unsigned round=0;round<3;round++)for(int i=0;i<PN_SHELF_STYLE_COUNT;i++){
         // 切换书脊时密度栏也会在固定八本与两个密度按钮之间切换。/ Switching spines also repaints the density row between a fixed count and two choices.
         bool density_changes=(ui.shelf.style==PN_SHELF_SPINES)!=(i==PN_SHELF_SPINES);
-        assert(check(&ui,PN_SETUI_STYLE+i,PN_OK)<(density_changes?100u:30u));
+        assert(check(&ui,i==PN_SHELF_PAPER?PN_SETUI_STYLE_PAPER:PN_SETUI_STYLE+i,PN_OK)<(density_changes?100u:30u));
     }
     assert(check(&ui,PN_SETUI_COLUMNS,PN_OK)<100);
     pn_media_lease_t writer;assert(pn_media_acquire(&media,PN_MEDIA_WRITE,&writer)==PN_OK);

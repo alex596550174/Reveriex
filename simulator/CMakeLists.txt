@@ -73,6 +73,7 @@ add_test(NAME list_window COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_D
 set_tests_properties(list_window PROPERTIES LABELS "library;ui")
 add_test(NAME actions_window COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_actions_window.py $<TARGET_FILE:pn_sim>)
 set_tests_properties(actions_window PROPERTIES LABELS "library;ui;storage")
+add_test(NAME named_layout_window COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_named_layout_window.py $<TARGET_FILE:pn_sim>)
 add_test(NAME settings_window COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_settings_window.py $<TARGET_FILE:pn_sim>)
 add_test(NAME shelf_appearance_window COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_shelf_appearance_window.py $<TARGET_FILE:pn_sim>)
 add_test(NAME entertainment_window COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_entertainment_window.py $<TARGET_FILE:pn_sim>)

@@ -11,6 +11,20 @@
 #include "pn_text.h"
 #define PN_PAGE_GLYPHS_MAX 4096
 
+/// 英文词内的字母、数字和连接符。/ Letters, digits and connectors kept together within Latin words.
+static inline bool pn_layout_word_char(uint32_t c){
+    return (c>='A' && c<='Z') || (c>='a' && c<='z') || (c>='0' && c<='9') ||
+           c=='_' || c=='-' || c==0x27 || c==0x2019;
+}
+/// 英文词间分隔符放不下时挂在行尾，保留源位置，下一行从单词开始。/ Keep an overflowing word separator at the margin so the next line starts with the word.
+static inline bool pn_layout_hang_space(uint32_t left,uint32_t right){
+    return pn_layout_word_char(left) && (right==' ' || right=='\t');
+}
+/// 取得行内断行字符（非文本节点返回零）。/ Read a line-break code point, or zero for non-text nodes.
+typedef uint32_t (*pn_layout_codepoint_fn)(const void *nodes,size_t index);
+/// 在放得下的前缀中取最靠右的可断点；整行无断点时按行宽推进。/ Find the rightmost legal boundary, hard-wrapping only if the entire prefix is unbreakable.
+size_t pn_layout_wrap_cut(const void *nodes,size_t begin,size_t limit,uint32_t following,pn_layout_codepoint_fn codepoint);
+
 typedef struct {
     void *ctx; ///< 字体上下文 / Font context
     pn_status_t (*advance)(void *,uint32_t,int32_t *); ///< 26.6像素度量，含空白 / 26.6 pixel advance including whitespace

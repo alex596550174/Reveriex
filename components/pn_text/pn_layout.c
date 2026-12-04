@@ -12,7 +12,18 @@ static pn_status_t failure(pn_text_page_t *page,pn_status_t status){page->valid=
 static bool opening(uint32_t c){return c=='(' || c=='[' || c=='{' || c==0x2018 || c==0x201c || c==0x3008 || c==0x300a || c==0x300c || c==0x300e || c==0x3010 || c==0x3014 || c==0xff08;}
 static bool closing(uint32_t c){return c==')' || c==']' || c=='}' || c==',' || c=='.' || c=='!' || c=='?' || c==':' || c==';' || c==0x2019 || c==0x201d || c==0x2026 || c==0x3001 || c==0x3002 || c==0x3009 || c==0x300b || c==0x300d || c==0x300f || c==0x3011 || c==0x3015 || c==0xff09 || c==0xff0c || c==0xff01 || c==0xff1a || c==0xff1b || c==0xff1f;}
 static bool wide_glyph(uint32_t c){return (c>=0x2e80 && c<=0x9fff) || (c>=0xf900 && c<=0xfaff) || (c>=0xfe30 && c<=0xfe6f) || (c>=0xff00 && c<=0xffef) || (c>=0x20000 && c<=0x2fa1f) || (c>=0x2010 && c<=0x203f);}
-static bool latin_word(uint32_t c){return (c>='0' && c<='9') || (c>='A' && c<='Z') || (c>='a' && c<='z') || c=='_' || c=='-';}
+size_t pn_layout_wrap_cut(const void *nodes,size_t begin,size_t limit,uint32_t following,pn_layout_codepoint_fn codepoint){
+    for(size_t cut=limit;cut>begin;cut--){
+        uint32_t left=codepoint(nodes,cut-1);
+        if(!opening(left) && !closing(following) && !(pn_layout_word_char(left) && pn_layout_word_char(following)))return cut;
+        following=left;
+    }
+    return limit;
+}
+static uint32_t txt_wrap_char(const void *nodes,size_t i){
+    const pn_page_glyph_t *glyphs=nodes;
+    return glyphs[i].source.codepoint;
+}
 static bool is_ws(uint32_t c){return c==' ' || c==9 || c==13 || c==0x3000;}
 static bool is_zh_num(uint32_t c){
     if((c>='0' && c<='9') || (c>=0xff10 && c<=0xff19))return true;
@@ -275,13 +286,13 @@ static void justify_line(pn_page_glyph_t *glyphs,size_t line_start,size_t cut,in
     size_t gaps=0;
     for(size_t i=first+1;i<=last;i++){
         uint32_t prev=glyphs[i-1].source.codepoint,curr=glyphs[i].source.codepoint;
-        if(has_wide?!(latin_word(prev) && latin_word(curr)):(prev==' ' || prev==9))gaps++;
+        if(has_wide?!(pn_layout_word_char(prev) && pn_layout_word_char(curr)):(prev==' ' || prev==9))gaps++;
     }
     if(!gaps)return;
     size_t seen=0;
     for(size_t i=first+1;i<=last;i++){
         uint32_t prev=glyphs[i-1].source.codepoint,curr=glyphs[i].source.codepoint;
-        if(has_wide?!(latin_word(prev) && latin_word(curr)):(prev==' ' || prev==9))seen++;
+        if(has_wide?!(pn_layout_word_char(prev) && pn_layout_word_char(curr)):(prev==' ' || prev==9))seen++;
         if(seen)glyphs[i].x_64+=(int32_t)(((int64_t)extra*(int64_t)seen+(int64_t)gaps/2)/(int64_t)gaps);
     }
 }
@@ -357,7 +368,7 @@ pn_status_t pn_text_paginate_ending_at(pn_text_reader_t *reader,const pn_layout_
     int pad=in_heading?ornament.left:0;
     int width=layout->width-(in_heading?ornament.right:0);
     int32_t x=(paragraph && !in_heading)?layout->indent*64:pad*64;
-    size_t line_start=0,last_space=SIZE_MAX;bool next_paragraph=paragraph;
+    size_t line_start=0;bool next_paragraph=paragraph;
     bool leading=paragraph && !in_heading && layout->indent && layout->compact_paragraphs;
     int last_bottom=0;
     while(work.cursor<end && y+cur_lh<=layout->height) {
@@ -368,7 +379,7 @@ pn_status_t pn_text_paginate_ending_at(pn_text_reader_t *reader,const pn_layout_
         if(split && character.begin==split && page->count>line_start){
             align_line(page->glyphs,line_start,page->count,width,pad,heading_align);
             work.cursor=character.begin;split=0;
-            y+=cur_lh;x=pad*64;line_start=page->count;last_space=SIZE_MAX;
+            y+=cur_lh;x=pad*64;line_start=page->count;
             continue;
         }
         bool quoted=character.codepoint!=10 && quotes.count && in_quote(&quotes,character.begin);
@@ -387,11 +398,13 @@ pn_status_t pn_text_paginate_ending_at(pn_text_reader_t *reader,const pn_layout_
         }
         if(advance<0)return failure(page,PN_INVALID);
         if(advance>(width-pad)*64)return failure(page,PN_LIMIT);
+        if(page->count>line_start && x>width*64-advance && pn_layout_hang_space(txt_wrap_char(page->glyphs,page->count-1),character.codepoint)){
+            if(x>width*64)x=width*64;
+            advance=width*64-x;
+        }
         if(character.codepoint!=10 && x>width*64-advance) {
             if(page->count==line_start)return failure(page,PN_LIMIT);
-            size_t cut=page->count;
-            if(last_space!=SIZE_MAX && last_space+1<page->count)cut=last_space+1;
-            else if(page->count-line_start>=2 && (opening(page->glyphs[page->count-1].source.codepoint) || closing(character.codepoint)))cut=page->count-1;
+            size_t cut=pn_layout_wrap_cut(page->glyphs,line_start,page->count,character.codepoint,txt_wrap_char);
             if(in_heading && wide)for(size_t i=line_start;i+1<page->count;i++){
                 pn_page_glyph_t *g=&page->glyphs[i];
                 if(g->x_64>=pad*64+(width-pad)*20 && pn_chapter_phrase_break(layout->chapter_style,g->source.codepoint))cut=i+1;
@@ -404,13 +417,12 @@ pn_status_t pn_text_paginate_ending_at(pn_text_reader_t *reader,const pn_layout_
                 ornament=pn_chapter_flow_row(layout->chapter_style,layout->width,y-band_y,h_lh);
                 pad=ornament.left;width=layout->width-ornament.right;
             }
-            x=pad*64;line_start=page->count;last_space=SIZE_MAX;next_paragraph=false;
+            x=pad*64;line_start=page->count;next_paragraph=false;
             continue;
         }
         if(page->count==page->capacity){if(layout->compact_paragraphs){work.cursor=character.begin;break;}return failure(page,PN_LIMIT);}
         uint8_t role=in_heading?(wide?PN_TXT_WIDE_HEADING:1u):0u;
         page->glyphs[page->count]=(pn_page_glyph_t){character,x,y+cur_asc,advance,role,quoted?1u:0u,tag};
-        if(!hidden && (character.codepoint==' ' || character.codepoint==9))last_space=page->count;
         page->count++;
         if(!indent_space)leading=false;
         if(character.codepoint!=10 && !indent_space)last_bottom=y+cur_lh;
@@ -447,7 +459,7 @@ pn_status_t pn_text_paginate_ending_at(pn_text_reader_t *reader,const pn_layout_
             pad=in_heading?ornament.left:0;
             width=layout->width-(in_heading?ornament.right:0);
             leading=!in_heading && layout->indent && layout->compact_paragraphs;
-            x=in_heading?pad*64:layout->indent*64;line_start=page->count;last_space=SIZE_MAX;
+            x=in_heading?pad*64:layout->indent*64;line_start=page->count;
         }
     }
     if(in_heading && page->count>line_start)align_line(page->glyphs,line_start,page->count,width,pad,heading_align);

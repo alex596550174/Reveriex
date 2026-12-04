@@ -14,6 +14,11 @@ typedef struct {
     char ssid[PN_NETWORK_SSID_MAX+1]; ///< 1–32字节UTF8名称，空表示未保存 / 1–32 byte UTF-8 name, empty when nothing is saved
     char password[PN_NETWORK_PASSWORD_MAX+1]; ///< 空（开放网络）或8–63个可打印ASCII / Empty (open network) or 8–63 printable ASCII characters
 } pn_network_credentials_t;
+#define PN_NETWORK_SCAN_MAX 8 ///< 最强的八个不同网络 / Eight strongest distinct networks
+typedef struct {
+    char names[PN_NETWORK_SCAN_MAX][PN_NETWORK_SSID_MAX+1]; ///< 按信号排序 / Sorted by signal
+    unsigned count; ///< 去重后的可显示名称数 / Displayable distinct SSIDs
+} pn_network_scan_t;
 #define PN_NETWORK_MAX 3 ///< 一个日志记录可容纳的最长凭据组数 / Full-length credential sets that fit in one journal record
 typedef struct {
     char names[PN_NETWORK_MAX][PN_NETWORK_SSID_MAX+1]; ///< 网络名，供设置页显示 / SSIDs for display in Settings

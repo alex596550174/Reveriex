@@ -128,6 +128,8 @@ pn_status_t pn_epub_app_suspend(pn_epub_app_t *,uint64_t);
 pn_status_t pn_epub_app_resume(pn_epub_app_t *,uint64_t,pn_reader_present_fn,void *);
 /// 更新顶部时间/电量/充电状态；不翻页或保存位置，未变化返回EMPTY。/ Refresh time/battery/charging only; no navigation or position saves; EMPTY if unchanged.
 pn_status_t pn_epub_app_status_refresh(pn_epub_app_t *,pn_reader_present_fn,void *);
+/// 每次空闲推进一页，章页数就绪时重绘状态栏 / Advance one page while idle and repaint the status bar when ready.
+pn_status_t pn_epub_app_chapter_tick(pn_epub_app_t *app,pn_reader_present_fn present,void *ctx);
 /// 返回最后真实显示的位置，拔卡后仍保留。/ Return the last displayed location, retained after media loss.
 pn_status_t pn_epub_app_progress(const pn_epub_app_t *,pn_epub_progress_t *);
 /// 失效源/pending而不画屏、重挂载或丢已显示位置。/ Expire source/pending without drawing, remounting or discarding displayed position.
@@ -242,7 +244,7 @@ pn_status_t pn_epub_app_section_info(pn_epub_app_t *,size_t *count,size_t *curre
 pn_status_t pn_epub_app_section_jump(pn_epub_app_t *,size_t index,uint64_t,pn_reader_present_fn,void *);
 /// 资源路径所在章节（从0起）与章节总数；不是章节资源返回PN_EMPTY。/ Zero-based section of a resource path and the section count; PN_EMPTY when the path is not a section.
 pn_status_t pn_epub_app_section_of(pn_epub_app_t *,const char *path,size_t *index,size_t *count);
-/// 当前位置的章节进度（0–10000，按章节起点估算）、所在章节与章节数。/ Section-based progress of the current position (0–10000, estimated at chapter starts), its section and the section count.
+/// 最近确认页面的全书进度（万分比）、spine 下标和数量。/ Whole-book progress of the confirmed page in basis points, spine index and count.
 pn_status_t pn_epub_app_percent(pn_epub_app_t *,unsigned *basis,size_t *section,size_t *count);
 /// 百分比落在哪一章（从0起）。/ The section (zero-based) a percentage falls into.
 pn_status_t pn_epub_app_percent_section(pn_epub_app_t *,unsigned basis,size_t *section);

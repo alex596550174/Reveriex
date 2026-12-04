@@ -35,7 +35,8 @@ static pn_status_t resume_prepare(app_t *a, pn_read_intent_t intent, pn_epub_rea
         (intent != PN_READ_JUMP && intent != PN_READ_NEXT && intent != PN_READ_PREVIOUS))
         return PN_EMPTY;
     pn_status_bar_prefs_t bar=pn_status_bar_active();
-    if(bar.enabled && bar.progress_bar==PN_SBAR_PROG_CHAPTER && !a->style.hide_bars)return PN_EMPTY;
+    if(bar.enabled && !a->style.hide_bars && (bar.progress_bar==PN_SBAR_PROG_CHAPTER ||
+       chapter_slot(bar,PN_SBAR_SLOT_CHAPTER_PERCENT) || chapter_slot(bar,PN_SBAR_SLOT_CHAPTER_PAGES)))return PN_EMPTY;
     pn_resume_page_t wanted = {.format = 2}, page;
     if (intent == PN_READ_JUMP) {
         if (a->has_visible || !a->has_restore)
@@ -69,6 +70,7 @@ static pn_status_t resume_prepare(app_t *a, pn_read_intent_t intent, pn_epub_rea
         }
         pn_profile_end(&span, s);
     }
+    if(s==PN_OK && !page.epub_events)s=PN_EMPTY;
     if(s==PN_OK)s=source_resume(a,&page.epub);
     if (lease.ticket) {
         pn_status_t released = pn_display_discard(&a->display, &lease);
@@ -79,6 +81,7 @@ static pn_status_t resume_prepare(app_t *a, pn_read_intent_t intent, pn_epub_rea
         s = pn_epub_reader_prepare_resume(&a->reader, intent, &page.epub, receipt);
     if (s == PN_OK) {
         a->resume_pixels_ready = true;
+        a->resume_end_order=page.epub_end_order;a->resume_events=page.epub_events;
         a->resume_missing = page.missing;
         a->resume_pixels = page.pixels;
         a->resume_good = true;
@@ -121,6 +124,8 @@ static pn_status_t resume_cache_step(pn_epub_app_t *app, bool current_only) {
         a->resume_dirty = false;
         if (!a->resume_good)
             return PN_EMPTY;
+        page.epub_events=a->confirmed_events;
+        page.epub_end_order=a->confirmed_end_order;
         s = pn_epub_reader_visible(&a->reader, &page.epub);
         if (s == PN_OK)
             s = pn_resume_begin(&a->resume, 0, &page, &a->frame, NULL);
@@ -128,6 +133,7 @@ static pn_status_t resume_cache_step(pn_epub_app_t *app, bool current_only) {
         if (!a->bitmap.ready || !pn_epub_reader_next_ready(&a->reader))
             return PN_EMPTY;
         a->resume_next_dirty = false;
+        page.epub_events=a->bitmap_events;page.epub_end_order=a->bitmap_end_order;
         page.epub = a->bitmap_anchor;
         page.pixels = a->bitmap_last_pixels;
         page.missing = a->bitmap.missing;

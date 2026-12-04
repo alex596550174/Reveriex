@@ -14,8 +14,8 @@
 
 enum { PREVIEW_Y=166, PREVIEW_H=246, STEPPER_X=352, STEPPER_RIGHT=652, STEPPER_BUTTON_W=90 };
 
-static const char *const sbar_slot_names[PN_SBAR_SLOT_COUNT]={"空","时间","章节","书名","进度","节号","电量"};
-static const char *const sbar_slot_samples[PN_SBAR_SLOT_COUNT]={"+","12:00","章节","书名","42%","3/20","76%"};
+static const char *const sbar_slot_names[PN_SBAR_SLOT_COUNT]={"空","时间","章节","书名","全书百分比","节号","电量","本章百分比","本章页码"};
+static const char *const sbar_slot_samples[PN_SBAR_SLOT_COUNT]={"+","12:00","章节","书名","书42%","3/20","76%","章68%","3/8"};
 
 static void draw_dashed_box(pn_frame_t *f,int x,int y,int w,int h,uint8_t ink){
     for(int px=x;px<x+w;px+=8){int sw=(x+w-px>4)?4:(x+w-px);pn_frame_rect(f,px,y,sw,1,ink);pn_frame_rect(f,px,y+h-1,sw,1,ink);}
@@ -288,7 +288,7 @@ int pn_status_bar_ui_hit(const pn_status_bar_prefs_t *sb,int pick_slot,pn_sbar_u
 bool pn_status_bar_ui_apply(pn_status_bar_prefs_t *prefs,int *pick_slot,uint8_t *step_mult,int action,bool *changed){
     if(changed)*changed=false;
     if(!prefs || !pick_slot || !step_mult)return false;
-    if(action>=PN_SBAR_UI_STEP_BASE && action<=PN_SBAR_UI_LAST){
+    if(action>=PN_SBAR_UI_STEP_BASE && action<PN_SBAR_UI_STEP_BASE+3){
         *step_mult=pn_margin_step_select(*step_mult,(unsigned)(action-PN_SBAR_UI_STEP_BASE));
         return true;
     }

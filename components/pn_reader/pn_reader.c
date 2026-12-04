@@ -130,13 +130,15 @@ pn_status_t pn_reader_prepare_impl(pn_reader_t *r,pn_read_intent_t intent,uint64
         if(r->visible.begin==work.content_begin)return PN_EMPTY;
         if(r->history_count){pn_reader_anchor_t a=r->history[r->history_count-1];begin=a.begin;paragraph=a.paragraph;}
         else {
-            work.cursor=work.content_begin;
+            bool aligned=r->reflow_origin>work.content_begin && r->visible.begin>r->reflow_origin;
+            work.cursor=aligned?r->reflow_origin:work.content_begin;
             // 引号/标题必须看到真实段尾，冷回翻不以临时文件尾截断语义。/ The quote and heading scanners need the real paragraph end during cold reverse.
-            if(!r->metrics.quote_advance && !r->layout.chapter_style)work.source.size=r->visible.begin;
+            if(!aligned && !r->metrics.quote_advance && !r->layout.chapter_style)work.source.size=r->visible.begin;
             pn_page_index_entry_t entry;bool indexed=pn_page_index_near(r->index,0,r->visible.begin,true,&entry) && entry.begin>=work.content_begin && entry.end<=r->decoder.source.size;
             // 解码检查点只证明字符对齐，不能作为同布局页首；缺页表时从可信正文起点重排。/ Decoder checkpoints prove character alignment, never a page start for this layout; reflow from the known content start when page boundaries are absent.
+            if(aligned && indexed && (entry.begin<work.cursor || entry.end!=r->visible.begin))indexed=false;
             if(indexed)work.cursor=entry.begin;
-            pn_reader_anchor_t previous={0};bool first=true;
+            pn_reader_anchor_t previous={0};bool first=aligned?r->reflow_paragraph:true;
             if(indexed)first=(entry.flags&1)!=0;
             while(work.cursor<r->visible.begin){previous.begin=work.cursor;previous.paragraph=first;status=pn_text_paginate(&work,&r->layout,&r->metrics,first,&r->page);if(status!=PN_OK)return status;previous.end=r->page.end;previous.next_paragraph=r->page.next_paragraph_start;first=previous.next_paragraph;
                 pn_page_index_entry_t recorded={.begin=previous.begin,.end=previous.end,.flags=(previous.paragraph?1u:0u)|(previous.next_paragraph?2u:0u)};pn_page_index_add(r->index,&recorded);}
@@ -196,7 +198,7 @@ static pn_status_t complete_impl(pn_reader_t *r,const pn_reader_receipt_t *recei
         if(r->history_count==PN_READER_HISTORY){memmove(r->history,r->history+1,(PN_READER_HISTORY-1)*sizeof r->history[0]);r->history_count--;}
         r->history[r->history_count++]=r->visible;
     }else if(receipt->intent==PN_READ_PREVIOUS){if(r->history_count)r->history_count--;}
-    else if(receipt->intent==PN_READ_FIRST || receipt->intent==PN_READ_JUMP)r->history_count=0;
+    else if(receipt->intent==PN_READ_FIRST || receipt->intent==PN_READ_JUMP){r->history_count=0;r->reflow_origin=0;}
     r->visible=receipt->anchor;r->has_visible=true;
     if(r->save){pn_txt_progress_t progress;pn_status_t s=pn_reader_progress(r,&progress);if(s!=PN_OK)return s;return pn_save_policy_presented(r->save,&progress,receipt->intent==PN_READ_NEXT || receipt->intent==PN_READ_PREVIOUS,now);}
     return PN_OK;
@@ -204,7 +206,7 @@ static pn_status_t complete_impl(pn_reader_t *r,const pn_reader_receipt_t *recei
 pn_status_t pn_reader_reflow(pn_reader_t *r,const pn_layout_t *layout){
     if(!r || !r->decoder.source.read_at || !valid_layout(layout))return PN_INVALID;
     if(r->token.generation==UINT32_MAX)return PN_LIMIT;
-    r->layout=*layout;r->token.generation++;r->index=NULL;r->preparing=false;r->page.valid=false;r->history_count=0;pn_reader_neighbors(r,r->neighbor_pool);return PN_OK;
+    r->layout=*layout;r->token.generation++;r->reflow_origin=0;r->index=NULL;r->preparing=false;r->page.valid=false;r->history_count=0;pn_reader_neighbors(r,r->neighbor_pool);return PN_OK;
 }
 pn_status_t pn_reader_complete(pn_reader_t *r,const pn_reader_receipt_t *receipt,bool success,uint64_t now){
     // 已显示的物理回执不能被后到输入撤销，介质验证仍执行。/ Later input cannot undo a physical display receipt; media validation still runs.
