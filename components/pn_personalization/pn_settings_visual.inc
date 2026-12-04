@@ -220,7 +220,7 @@ static pn_status_t draw_key_highlight(pn_settings_ui_t *ui,su_t *u){
     if(s==PN_OK)s=pn_w_segments(font,f,key2_short_names,key2_short_notes,5,(int)g->key2_short_action,350,78);
     if(s==PN_OK)s=pn_w_group(font,f,"高亮摘录与正文长按",474);
     if(s==PN_OK)s=pn_w_segments(font,f,lp_disp_names,lp_disp_notes,PN_LP_COUNT,lp_disp_index(g->long_press_mode),492,88);
-    if(s==PN_OK)s=note(u,"默认「双选条」长按弹出 [摘录 | 查词]，零翻页延迟；也可固定为直接查词、直接摘录或关闭长按。",618);
+    if(s==PN_OK)s=note(u,"长按并拖动可选择文字。「双选条」可选摘录或查词，也可设为直接查词、摘录或关闭。",618);
     if(s==PN_OK)s=pn_w_group(font,f,"自动翻页默认间隔",754);
     if(s==PN_OK)s=draw_auto_turn_box(font,f,g);
     if(s==PN_OK)s=note(u,"阅读中可从底部工具栏或自定义手势启动自动翻页；轻点正文或按键随时暂停，到达书尾自动停止。",900);

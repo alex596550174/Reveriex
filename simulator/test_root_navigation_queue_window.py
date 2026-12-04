@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory() as directory:
             assert raced.count('navigation press hit=')==serial.count('navigation press hit=')==2+bool(initial),(stem,raced,serial)
             same_frame(actual,pixels,stem)
         serial,pixels,_=run(f'{feedback}-content-serial','tap:600:1150',feedback)
-        raced,actual,trace=run(f'{feedback}-content-racing','race-root:200:600:1150:100:700',feedback)
+        raced,actual,trace=run(f'{feedback}-content-racing','race-root:200:600:1150:100:700,wait:1500',feedback)
         assert raced.count('navigation press hit=')==1 and 'settings command=6' not in raced,(raced,trace)
         same_frame(actual,pixels,f'{feedback}-content')
 print('root queue: four roots, two feedback modes, pending-scan second contact and exact serial frames; stale content still rejected')

@@ -99,14 +99,19 @@ uint64_t pn_settings_auto_lock_ms(uint16_t minutes){
 #define TAB_Y 1104
 #define TAB_H 112
 #define TOGGLE_Y 640
-#define LEVEL_Y 196
-#define LEVEL_H 92
-#define FULL_Y 520
-#define LOCK_Y 674
-#define LOCK_H 88
+#define LEVEL_Y 228
+#define LEVEL_H 84
+#define FULL_X 442
+#define FULL_Y 146
+#define FULL_W (PN_UI_WIDTH-PN_UI_MARGIN-FULL_X)
+#define FULL_H 60
+#define LOCK_Y 976
+#define LOCK_H 86
 #define ABOUT_Y 190
-#define TURN_Y 900
-#define TURN_H 92
+#define TURN_Y 474
+#define TURN_H 86
+#define EFFECT_Y 744
+#define EFFECT_H 76
 // 传书只从底栏进入，设置页不再放局域网传书行；设备卡为WiFi网络与存储关于。
 // Transfer is entered only from the bottom bar; the device card holds WiFi and storage/about.
 static int device_rows(const su_t *u){(void)u;return 2;}
@@ -275,10 +280,10 @@ static pn_status_t draw_turns(pn_settings_ui_t *ui,su_t *u){
 }
 static const char *turn_note_text(uint8_t flags){
     switch(turn_style_of(flags)){
-        case 1u:return "完整 48 相 16 灰阶无黑闪刷新，仅驱动变化像素并静默白推消残影，字边最细腻，耗时略增。";
-        case 2u:return "20 相黑白二值快速翻页，速度近乎翻倍；文字无灰阶过渡，按上方周期整屏全刷清残影。";
-        case 3u:return "翻页时文字从翻页一侧随弧形波纹逐步替换，仅驱动变化像素并静默消残影；清理页也以波纹完成。";
-        default:return "直接显示 16 灰阶正文：借鉴水波纹仅驱动变化像素，并启用跨页静默白推压制浅灰残影，兼顾速度与洁净。";
+        case 1u:return "保留 16 级灰阶，文字边缘更细腻，翻页稍慢。";
+        case 2u:return "黑白两色快速翻页，按设定周期全刷清残影。";
+        case 3u:return "文字随波纹逐步切换，清残影时也使用波纹。";
+        default:return "直接更新变化的文字，并在翻页时减轻残影。";
     }
 }
 static int auto_lock_slot_of(uint16_t minutes){for(int i=0;i<5;i++)if(auto_lock_presets[i]==minutes)return i;return -1;}
@@ -294,24 +299,29 @@ static pn_status_t draw_auto_lock_note(pn_settings_ui_t *ui,su_t *u){
 }
 static pn_status_t draw_root_effect(pn_settings_ui_t *ui,su_t *u){
     static const char *const options[]={"直接","柔和水波纹"};
-    pn_status_t s=pn_w_group(&u->font,&u->canvas,"主界面切换效果",1083);
-    return s==PN_OK?pn_w_segments(&u->font,&u->canvas,options,NULL,2,ui->gestures.root_ripple,1100,62):s;
+    pn_status_t s=pn_w_group(&u->font,&u->canvas,"主界面切换效果",EFFECT_Y-24);
+    if(s==PN_OK)s=pn_w_segments(&u->font,&u->canvas,options,NULL,2,ui->gestures.root_ripple,EFFECT_Y,EFFECT_H);
+    if(s==PN_OK)s=note(u,"用于首页、书库、传书和设置之间的切换。",EFFECT_Y+EFFECT_H+45);
+    return s;
 }
 static pn_status_t draw_refresh(pn_settings_ui_t *ui,su_t *u){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
     pn_status_t s=pn_w_header(font,f,"< 设置","刷新与屏幕",NULL);
-    if(s==PN_OK)s=pn_w_group(font,f,"自动清残影",LEVEL_Y-18);
+    if(s==PN_OK)s=pn_w_group(font,f,"自动清残影",FULL_Y+FULL_H/2+9);
+    if(s==PN_OK){
+        int original=font->pixels;s=pn_font_size(font,26);
+        if(s==PN_OK)s=pn_w_button(font,f,"立即整屏刷新",FULL_X,FULL_Y,FULL_W,FULL_H,0);
+        pn_status_t restored=pn_font_size(font,original);if(s==PN_OK)s=restored;
+    }
     if(s==PN_OK)s=draw_levels(ui,u);
-    if(s==PN_OK)s=note(u,"所有书籍共用此设置。成功翻到第 6、14 或 24 页时整屏刷新；工具栏、排版预览和重复点击不计页。周期越短，闪屏越多。",LEVEL_Y+LEVEL_H+50);
-    if(s==PN_OK)s=pn_w_group(font,f,"手动刷新",FULL_Y-18);
-    if(s==PN_OK){int original=font->pixels;s=pn_font_size(font,30);if(s==PN_OK)s=pn_w_button(font,f,"立即整屏刷新",PN_UI_MARGIN,FULL_Y,620,88,PN_W_SELECTED);pn_status_t restored=pn_font_size(font,original);if(s==PN_OK)s=restored;}
-    if(s==PN_OK)s=pn_w_group(font,f,"自动锁屏",LOCK_Y-18);
+    if(s==PN_OK)s=note(u,"只计实际翻页。间隔越短，闪屏越频繁。",LEVEL_Y+LEVEL_H+45);
+    if(s==PN_OK)s=pn_w_group(font,f,"翻页刷新方式",TURN_Y-24);
+    if(s==PN_OK)s=draw_turns(ui,u);
+    if(s==PN_OK)s=note(u,turn_note_text(ui->flags),TURN_Y+TURN_H+45);
+    if(s==PN_OK)s=draw_root_effect(ui,u);
+    if(s==PN_OK)s=pn_w_group(font,f,"自动锁屏",LOCK_Y-24);
     if(s==PN_OK)s=draw_auto_lock(ui,u);
     if(s==PN_OK)s=draw_auto_lock_note(ui,u);
-    if(s==PN_OK)s=pn_w_group(font,f,"翻页刷新方式",TURN_Y-18);
-    if(s==PN_OK)s=draw_turns(ui,u);
-    if(s==PN_OK)s=note(u,turn_note_text(ui->flags),TURN_Y+TURN_H+50);
-    if(s==PN_OK)s=draw_root_effect(ui,u);
     if(s==PN_OK && *u->message)s=note(u,u->message,1198);
     return s;
 }
@@ -358,19 +368,6 @@ static pn_status_t draw_wifi(su_t *u){
     if(s==PN_OK)s=note(u,*u->message?u->message:"最多保存 3 个网络。密码仅保存在本机内部存储。",894);
     return s;
 }
-/// 输入框只显示末尾能放下的部分，前面以省略号代替。/ The field shows only the tail that fits, replacing the head with an ellipsis.
-static pn_status_t field_text(su_t *u,const char *text,int x,int baseline,int width){
-    char shown[PN_NETWORK_PASSWORD_MAX+8];const char *tail=text;int w=0;
-    pn_status_t s=pn_w_text_width(&u->font,tail,&w);
-    while(s==PN_OK && w>width && *tail){do tail++;while(((unsigned char)*tail&0xc0)==0x80);snprintf(shown,sizeof shown,"…%s",tail);s=pn_w_text_width(&u->font,shown,&w);}
-    if(s!=PN_OK)return s;
-    if(tail!=text)snprintf(shown,sizeof shown,"…%s",tail);else snprintf(shown,sizeof shown,"%s",text);
-    s=pn_w_text_ex(&u->font,&u->canvas,shown,x,baseline,width+8,PN_ALIGN_LEFT,PN_UI_INK,false);
-    // 末尾光标提示当前输入位置。/ A trailing caret shows where typing continues.
-    if(s==PN_OK)s=pn_w_text_width(&u->font,shown,&w);
-    if(s==PN_OK)pn_frame_rect(&u->canvas,x+w+4,baseline-u->font.pixels+4,3,u->font.pixels,PN_UI_INK);
-    return s;
-}
 static pn_status_t draw_wifi_edit(su_t *u,const pn_keyboard_t *before){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;bool pw=u->password_step;const char *value=pw?u->password:u->ssid;
     pn_status_t s=pn_w_header(font,f,"< 返回",pw?"WiFi 密码":"网络名称",NULL);
@@ -378,8 +375,8 @@ static pn_status_t draw_wifi_edit(su_t *u,const pn_keyboard_t *before){
     if(s==PN_OK)s=pn_font_size(font,38);
     if(s==PN_OK){
         if(!*value)s=pn_w_text_ex(font,f,pw?"输入密码，开放网络留空":"输入网络名称",56,FIELD_Y+62,560,PN_ALIGN_LEFT,PN_UI_MUTED,false);
-        else if(pw && !u->reveal){char stars[PN_NETWORK_PASSWORD_MAX+1];size_t n=strlen(value);memset(stars,'*',n);stars[n]=0;s=field_text(u,stars,56,FIELD_Y+62,560);}
-        else s=field_text(u,value,56,FIELD_Y+62,560);
+        else if(pw && !u->reveal){char stars[PN_NETWORK_PASSWORD_MAX+1];size_t n=strlen(value);memset(stars,'*',n);stars[n]=0;s=pn_w_input_text(font,f,stars,56,FIELD_Y+62,560);}
+        else s=pn_w_input_text(font,f,value,56,FIELD_Y+62,560);
     }
     char step[48],count[16];snprintf(step,sizeof step,"第 %d 步，共 2 步 · 区分大小写",pw?2:1);snprintf(count,sizeof count,"%u/%u",(unsigned)strlen(value),pw?PN_NETWORK_PASSWORD_MAX:PN_NETWORK_SSID_MAX);
     if(s==PN_OK)s=pn_font_size(font,24);
@@ -441,7 +438,7 @@ static pn_status_t draw_appearance(pn_settings_ui_t *ui,su_t *u){
     if(s==PN_OK)s=pn_w_group(font,f,"主页个性设置",928);
     pn_w_card(f,944,2);
     if(s==PN_OK)s=pn_w_card_row(font,f,"左上角文案",*ui->home.header?ui->home.header:"默认：PicoNano",NULL,PN_ICON_FONT,PN_ROW_CHEVRON,944,false);
-    if(s==PN_OK)s=pn_w_card_row(font,f,"正在阅读上方背景",*ui->home.banner?ui->home.banner:"默认山水",NULL,PN_ICON_IMAGE,PN_ROW_CHEVRON,944+ROW_H,true);
+    if(s==PN_OK)s=pn_w_card_row(font,f,"首页横幅",*ui->home.banner?ui->home.banner:"默认山水",NULL,PN_ICON_IMAGE,PN_ROW_CHEVRON,944+ROW_H,true);
     if(s==PN_OK && *u->message)s=note(u,u->message,1178);
     return s;
 }
@@ -982,7 +979,7 @@ static pn_status_t draw_home_motto_edit(su_t *u,const pn_keyboard_t *before){
     if(s==PN_OK)s=pn_font_size(font,34);
     if(s==PN_OK){
         if(!*u->motto_draft)s=pn_w_text_ex(font,f,"输入自定义座右铭或签名",56,FIELD_Y+60,560,PN_ALIGN_LEFT,PN_UI_MUTED,false);
-        else s=field_text(u,u->motto_draft,56,FIELD_Y+60,560);
+        else s=pn_w_input_text(font,f,u->motto_draft,56,FIELD_Y+60,560);
     }
     if(s==PN_OK)s=note(u,"支持中文全拼、英文、数字与标点，留空保存将恢复默认 PicoNano。",FIELD_Y+FIELD_H+64);
     if(s==PN_OK && *u->message)s=note(u,u->message,FIELD_Y+FIELD_H+140);
@@ -1035,7 +1032,7 @@ static void banner_preview_load(su_t *u,const char *name){
 }
 static pn_status_t draw_home_banner(pn_settings_ui_t *ui,su_t *u){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
-    pn_status_t s=pn_w_header(font,f,"< 返回","正在阅读上方背景",NULL);
+    pn_status_t s=pn_w_header(font,f,"< 返回","首页横幅",NULL);
     // 顶部实时效果预览卡（620×132，按原图等比缩放并叠加主页标题效果）。/ Top live preview card (620x132, scaled from decoded banner with Home title overlay).
     const int px=32,py=140,pw=620,ph=132;
     pn_w_round_fill(f,px+2,py+2,pw-4,ph,16,PN_UI_SELECT);
@@ -1194,16 +1191,15 @@ static pn_status_t show_controls(pn_settings_ui_t *ui,su_t *u,uint8_t old_flags,
     }else if(u->screen==SCREEN_REFRESH && (command==PN_SETUI_TURN || command==PN_SETUI_TURN+1 || command==PN_SETUI_TURN_CRISP || command==PN_SETUI_TURN_FAST)){
         changed=old_flags!=ui->flags;
         if(changed){
-            pn_frame_rect(&u->canvas,26,TURN_Y-6,632,H-(TURN_Y-6),PN_UI_PAPER);
+            pn_frame_rect(&u->canvas,26,TURN_Y-6,632,EFFECT_Y-72-(TURN_Y-6),PN_UI_PAPER);
             s=draw_turns(ui,u);
-            if(s==PN_OK)s=note(u,turn_note_text(ui->flags),TURN_Y+TURN_H+50);
-            if(s==PN_OK)s=draw_root_effect(ui,u);
+            if(s==PN_OK)s=note(u,turn_note_text(ui->flags),TURN_Y+TURN_H+45);
         }
     }else if(u->screen==SCREEN_REFRESH && command>=PN_SETUI_LEVEL && command<PN_SETUI_LEVEL+3){
         changed=old_flags!=ui->flags;if(changed){pn_frame_rect(&u->canvas,26,LEVEL_Y-6,632,LEVEL_H+12,PN_UI_PAPER);s=draw_levels(ui,u);}
     }else if(u->screen==SCREEN_REFRESH && command>=PN_SETUI_AUTO_LOCK && command<PN_SETUI_AUTO_LOCK+5){
         changed=old_auto_lock!=ui->auto_lock_minutes;
-        if(changed){pn_frame_rect(&u->canvas,26,LOCK_Y-6,632,LOCK_H+66,PN_UI_PAPER);s=draw_auto_lock(ui,u);if(s==PN_OK)s=draw_auto_lock_note(ui,u);}
+        if(changed){pn_frame_rect(&u->canvas,26,LOCK_Y-6,632,LOCK_H+102,PN_UI_PAPER);s=draw_auto_lock(ui,u);if(s==PN_OK)s=draw_auto_lock_note(ui,u);}
     }else if(u->screen==SCREEN_APPEARANCE && command>=PN_SETUI_COLUMNS && command<PN_SETUI_STYLE+PN_SHELF_STYLE_COUNT){
         bool columns=old_shelf.columns!=ui->shelf.columns;changed=columns || old_shelf.style!=ui->shelf.style;
         if(columns || (old_shelf.style==PN_SHELF_SPINES)!=(ui->shelf.style==PN_SHELF_SPINES)){pn_frame_rect(&u->canvas,26,190,632,108,PN_UI_PAPER);s=draw_columns(ui,u);}
@@ -2055,6 +2051,8 @@ pn_status_t pn_settings_ui_present(pn_settings_ui_t *ui,pn_settings_present_fn p
 int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
     if(!ui || !ui->impl || x<0 || x>=W || y<0 || y>=H)return -1;
     const su_t *u=ui->impl;
+    // 首帧待重试时只接受持续可见的一级底栏，避免在旧画面上点到新控件。/ While a frame awaits retry, only the persistent root tabs can accept a touch.
+    if(!ui->presented && !(u->screen==SCREEN_MAIN && y>=TAB_Y))return -1;
     if(u->screen==SCREEN_MAIN){
         if(y>=TAB_Y){int tab=pn_w_navigation_hit(x,y);return tab==PN_NAV_HOME?PN_SETUI_HOME:tab==PN_NAV_LIBRARY?PN_SETUI_SHELF:tab==PN_NAV_TRANSFER?PN_SETUI_TRANSFER:-1;}
         if(x<32 || x>=652)return -1;
@@ -2116,13 +2114,13 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
         int key=pn_keyboard_hit(&u->kb,KB_Y,x,y);
         if(key!=PN_KB_NONE)return settings_keyboard_command(key);
         if(u->password_step && u->test_failed && y>=FORCE_Y && y<FORCE_Y+72 && x>=PN_UI_MARGIN && x<652)return PN_SETUI_WIFI_FORCE;
-        if(y>=EDIT_BTN_Y && y<EDIT_BTN_Y+88){if(x>=PN_UI_MARGIN && x<228)return PN_SETUI_WIFI_CLEAR;if(x>=240 && x<436 && u->password_step)return PN_SETUI_WIFI_REVEAL;if(x>=448 && x<652)return PN_SETUI_WIFI_NEXT;}
+        if(y>=EDIT_BTN_Y && y<EDIT_BTN_Y+88){if(x>=PN_UI_MARGIN && x<228 && (*(u->password_step?u->password:u->ssid) || *u->kb.pinyin))return PN_SETUI_WIFI_CLEAR;if(x>=240 && x<436 && u->password_step)return PN_SETUI_WIFI_REVEAL;if(x>=448 && x<652)return PN_SETUI_WIFI_NEXT;}
         return -1;
     }
     if(u->screen==SCREEN_HOME_MOTTO_EDIT){
         int key=pn_keyboard_hit(&u->kb,KB_Y,x,y);
         if(key!=PN_KB_NONE)return settings_keyboard_command(key);
-        if(y>=EDIT_BTN_Y && y<EDIT_BTN_Y+88){if(x>=PN_UI_MARGIN && x<328)return PN_SETUI_MOTTO_CLEAR;if(x>=356 && x<652)return PN_SETUI_MOTTO_SAVE;}
+        if(y>=EDIT_BTN_Y && y<EDIT_BTN_Y+88){if(x>=PN_UI_MARGIN && x<328 && (*u->motto_draft || *u->kb.pinyin))return PN_SETUI_MOTTO_CLEAR;if(x>=356 && x<652)return PN_SETUI_MOTTO_SAVE;}
         return -1;
     }
     if(x<32 || x>=652)return -1;
@@ -2240,11 +2238,11 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
     if(u->screen==SCREEN_REFRESH){
         static const int order[3]={1,0,2};
         int cell=pn_w_segments_hit(3,LEVEL_Y-6,LEVEL_H+12,x,y);if(cell>=0)return PN_SETUI_LEVEL+order[cell];
-        if(y>=FULL_Y && y<FULL_Y+88)return PN_SETUI_FULL_REFRESH;
+        if(x>=FULL_X && x<FULL_X+FULL_W && y>=FULL_Y && y<FULL_Y+FULL_H)return PN_SETUI_FULL_REFRESH;
         cell=pn_w_segments_hit(5,LOCK_Y-6,LOCK_H+12,x,y);if(cell>=0)return PN_SETUI_AUTO_LOCK+cell;
         static const int turn_cmds[4]={PN_SETUI_TURN,PN_SETUI_TURN_CRISP,PN_SETUI_TURN+1,PN_SETUI_TURN_FAST};
         cell=pn_w_segments_hit(4,TURN_Y-6,TURN_H+12,x,y);if(cell>=0)return turn_cmds[cell];
-        cell=pn_w_segments_hit(2,1094,74,x,y);if(cell>=0)return PN_SETUI_ROOT_EFFECT+cell;
+        cell=pn_w_segments_hit(2,EFFECT_Y-6,EFFECT_H+12,x,y);if(cell>=0)return PN_SETUI_ROOT_EFFECT+cell;
         return -1;
     }
     return -1;

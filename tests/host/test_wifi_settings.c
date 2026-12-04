@@ -81,7 +81,9 @@ int main(int argc,char **argv){
     assert(pn_settings_ui_event(&ui,PN_SETUI_WIFI_FORGET,present,NULL)==PN_EMPTY); // 未保存时没有忘记按钮 / No forget button before saving
     assert(press(&ui,PN_SETUI_WIFI_EDIT)==PN_OK && pn_settings_ui_screen(&ui)==8);
     unsigned before=presents;assert(pn_settings_ui_event(&ui,PN_SETUI_WIFI_NEXT,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==8 && presents==before+1); // 空名提示 / Empty-name notice
+    assert(pn_settings_ui_hit(&ui,100,630)<0);
     type(&ui,"Home-5G_Ab");
+    assert(pn_settings_ui_hit(&ui,100,630)==PN_SETUI_WIFI_CLEAR);
     capture_name="wifi-name";assert(pn_settings_ui_present(&ui,present,NULL)==PN_OK);
     assert(press(&ui,PN_SETUI_WIFI_NEXT)==PN_OK && pn_settings_ui_screen(&ui)==8);
     // 返回回到名称步并保留名称，再进入密码步。/ Back returns to the name step keeping the name, then advance again.

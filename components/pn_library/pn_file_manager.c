@@ -776,7 +776,8 @@ pn_status_t pn_file_manager_render(const pn_file_manager_t *fm,pn_font_t *font,p
         pn_w_round_fill(frame,PN_UI_MARGIN,MKDIR_INPUT_Y,620,88,PN_UI_RADIUS,PN_UI_PAPER);
         pn_w_round_stroke(frame,PN_UI_MARGIN,MKDIR_INPUT_Y,620,88,PN_UI_RADIUS,2.5f,PN_UI_INK);
         if(s==PN_OK)s=pn_font_size(font,30);
-        if(s==PN_OK)s=pn_w_text_ex(font,frame,*fm->input?fm->input:"支持中文全拼/英文，或点下方快捷分类",PN_UI_MARGIN+20,MKDIR_INPUT_Y+55,580,PN_ALIGN_LEFT,*fm->input?PN_UI_INK:PN_UI_DISABLED,false);
+        if(s==PN_OK && *fm->input)s=pn_w_input_text(font,frame,fm->input,PN_UI_MARGIN+20,MKDIR_INPUT_Y+55,580);
+        else if(s==PN_OK)s=pn_w_text_ex(font,frame,fm->renaming?"输入新文件名":"输入文件夹名，或点下方快捷分类",PN_UI_MARGIN+20,MKDIR_INPUT_Y+55,580,PN_ALIGN_LEFT,PN_UI_DISABLED,false);
         if(s==PN_OK)s=pn_font_size(font,28);
         bool has_any=*fm->input || *fm->keyboard.pinyin;
         if(s==PN_OK)s=pn_w_button(font,frame,"清空",32,MKDIR_BTN_Y,196,82,has_any?0u:PN_W_DISABLED);
@@ -840,7 +841,7 @@ pn_status_t pn_file_manager_render(const pn_file_manager_t *fm,pn_font_t *font,p
         unsigned cat=fm->ext_cat<PN_SCAN_CAT_COUNT?fm->ext_cat:0u;
         char hdr[48];snprintf(hdr,sizeof hdr,"选择%s目录",EXT_CAT_LABELS[cat]);
         s=pn_w_header(font,frame,*fm->browse_rel?"< 上一级":"< 返回",hdr,NULL);
-        char where[128];
+        char where[sizeof fm->browse_rel+sizeof "位置：/"];
         if(*fm->browse_rel)snprintf(where,sizeof where,"位置：/%s",fm->browse_rel);
         else snprintf(where,sizeof where,"位置：/（存储卡根目录）");
         if(s==PN_OK)s=pn_font_size(font,22);
@@ -862,8 +863,7 @@ pn_status_t pn_file_manager_render(const pn_file_manager_t *fm,pn_font_t *font,p
             const char *why=NULL;bool ok=ext_browse_can_add(fm,&why);
             char btn[96];
             if(ok){
-                const char *leaf=strrchr(fm->browse_rel,'/');
-                snprintf(btn,sizeof btn,"加入「%.20s」到%s扫描",leaf?leaf+1:fm->browse_rel,EXT_CAT_LABELS[cat]);
+                snprintf(btn,sizeof btn,"将此目录加入%s扫描",EXT_CAT_LABELS[cat]);
             }else snprintf(btn,sizeof btn,"%s",why?why:"不可添加此目录");
             s=pn_font_size(font,28);
             if(s==PN_OK)s=pn_w_button(font,frame,btn,BUTTON_X,EXT_BROWSE_BTN_Y,BUTTON_W,EXT_BROWSE_BTN_H,ok?PN_W_SELECTED:PN_W_DISABLED);

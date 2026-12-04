@@ -164,23 +164,30 @@ static pn_status_t text_width_impl(pn_font_t *font,const char *utf8,int *width){
     pn_status_t status=decode(font,utf8,cp,adv,miss,&n);if(status!=PN_OK)return status;
     *width=(total(adv,n)+32)/64;return PN_OK;
 }
-static pn_status_t text_impl(pn_font_t *font,pn_frame_t *frame,const char *utf8,int x,int baseline,int max_width,pn_align_t align){
+static pn_status_t text_impl(pn_font_t *font,pn_frame_t *frame,const char *utf8,int x,int baseline,int max_width,pn_align_t align,bool editing){
     if(!font || !font->impl || !frame || !frame->pixels || !utf8)return PN_INVALID;
     uint32_t cp[MAX_CHARS];int32_t adv[MAX_CHARS];uint8_t miss[MAX_CHARS];size_t n=0;
     pn_status_t status=decode(font,utf8,cp,adv,miss,&n);if(status!=PN_OK)return status;
-    int32_t width=total(adv,n),limit=max_width*64;size_t shown=n;bool dots=false;int32_t dot=0;
+    int32_t width=total(adv,n),limit=max_width*64;size_t first=0,end=n;bool dots=false;int32_t dot=0;
     if(max_width>0 && width>limit){
         // 留出“...”的位置，逐字回退到放得下为止。/ Reserve room for "..." and back off one character at a time.
         int32_t period;if(pn_font_advance(font,'.',&period)!=PN_OK)period=font->pixels*16;
-        dot=period;int32_t used=0;shown=0;
-        while(shown<n && used+adv[shown]+3*dot<=limit){used+=adv[shown];shown++;}
-        dots=true;width=used+3*dot;
+        dot=period;
+        while(first<end && width+3*dot>limit){
+            if(editing)width-=adv[first++];
+            else width-=adv[--end];
+        }
+        dots=true;width+=3*dot;
     }
     int32_t start=(int32_t)x*64;
     if(max_width>0 && !dots){int32_t room=limit-width;if(align==PN_ALIGN_CENTER)start+=room/2;else if(align==PN_ALIGN_RIGHT)start+=room;}
     else if(max_width==0){if(align==PN_ALIGN_CENTER)start-=width/2;else if(align==PN_ALIGN_RIGHT)start-=width;}
-    for(size_t i=0;i<shown;i++){status=glyph(font,frame,cp[i],miss[i],start,baseline);if(status!=PN_OK)return status;start+=adv[i];}
-    for(int i=0;dots && i<3;i++){status=ellipsis_dot(font,frame,start,baseline,dot);if(status!=PN_OK)return status;start+=dot;}
+    // 输入框在左侧省略，保留新输入的字和光标；普通标签在右侧省略。/ Elide the left edge for editing and the right edge for labels.
+    int32_t dots_x=editing?start:start+width-3*dot;
+    if(editing && dots)start+=3*dot;
+    for(size_t i=first;i<end;i++){status=glyph(font,frame,cp[i],miss[i],start,baseline);if(status!=PN_OK)return status;start+=adv[i];}
+    for(int i=0;dots && i<3;i++){status=ellipsis_dot(font,frame,dots_x+i*dot,baseline,dot);if(status!=PN_OK)return status;}
+    if(editing)pn_frame_rect(frame,(start+32)/64+4,baseline-font->pixels+4,3,font->pixels,PN_UI_INK);
     return PN_OK;
 }
 static pn_status_t text_lines_impl(pn_font_t *font,pn_frame_t *frame,const char *utf8,int x,int baseline,int width,unsigned max_lines,int pitch,int first_indent,int tracking_64,bool centered,unsigned *used){
@@ -282,7 +289,11 @@ pn_status_t pn_w_text_width_ex(pn_font_t *font,const char *utf8,bool bold,int *w
     bool bold_saved=text_bold;text_bold=bold;pn_status_t status=pn_w_text_width(font,utf8,width);text_bold=bold_saved;return status;
 }
 pn_status_t pn_w_text_width(pn_font_t *font,const char *utf8,int *width){fallback_sizes_t saved=fallback_saved(font);return fallback_restore(saved,text_width_impl(font,utf8,width));}
-pn_status_t pn_w_text(pn_font_t *font,pn_frame_t *frame,const char *utf8,int x,int baseline,int max_width,pn_align_t align){fallback_sizes_t saved=fallback_saved(font);return fallback_restore(saved,text_impl(font,frame,utf8,x,baseline,max_width,align));}
+pn_status_t pn_w_text(pn_font_t *font,pn_frame_t *frame,const char *utf8,int x,int baseline,int max_width,pn_align_t align){fallback_sizes_t saved=fallback_saved(font);return fallback_restore(saved,text_impl(font,frame,utf8,x,baseline,max_width,align,false));}
+pn_status_t pn_w_input_text(pn_font_t *font,pn_frame_t *frame,const char *utf8,int x,int baseline,int width){
+    if(width<=7)return PN_INVALID;
+    fallback_sizes_t saved=fallback_saved(font);return fallback_restore(saved,text_impl(font,frame,utf8,x,baseline,width-7,PN_ALIGN_LEFT,true));
+}
 pn_status_t pn_w_text_lines(pn_font_t *font,pn_frame_t *frame,const char *utf8,int x,int baseline,int width,unsigned max_lines,int pitch,unsigned *used){if(!frame)return PN_INVALID;fallback_sizes_t saved=fallback_saved(font);return fallback_restore(saved,text_lines_impl(font,frame,utf8,x,baseline,width,max_lines,pitch,0,0,false,used));}
 pn_status_t pn_w_text_flow(pn_font_t *font,pn_frame_t *frame,const char *utf8,int x,int baseline,int width,unsigned max_lines,int pitch,int first_indent,int tracking_64,unsigned *used){if(!frame)return PN_INVALID;fallback_sizes_t saved=fallback_saved(font);return fallback_restore(saved,text_lines_impl(font,frame,utf8,x,baseline,width,max_lines,pitch,first_indent,tracking_64,false,used));}
 void pn_w_outline(pn_frame_t *frame,int x,int y,int width,int height,int thickness,uint8_t shade){

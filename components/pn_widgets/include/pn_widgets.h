@@ -72,6 +72,8 @@ void pn_w_font_scope_end(pn_w_font_scope_t *scope);
 /// 以当前字号量一行文字的像素宽度；缺字按一个字号宽计。
 /// Measure one line in pixels at the current size; missing glyphs count as one em.
 pn_status_t pn_w_text_width(pn_font_t *font,const char *utf8,int *width);
+/// 绘制输入末尾与光标，宽度含光标。/ Draw the input suffix and caret within the given width.
+pn_status_t pn_w_input_text(pn_font_t *font,pn_frame_t *frame,const char *utf8,int x,int baseline,int width);
 /// 画一行文字。baseline为基线y；max_width>0且放不下时以“...”截断；对齐相对[x,x+max_width]（max_width为0时相对x）。
 /// Draw one line. baseline is the y of the baseline; with max_width>0 overflowing text is cut with "..."; alignment is within [x,x+max_width] (relative to x when max_width is 0).
 pn_status_t pn_w_text(pn_font_t *font,pn_frame_t *frame,const char *utf8,int x,int baseline,int max_width,pn_align_t align);

@@ -1764,7 +1764,7 @@ static int library_worker(void *ctx){
     s->gestures=pn_gesture_prefs_default();
     (void)pn_settings_load_gestures(&s->state_media,s->state_dir,&s->gestures);
     (void)pn_settings_load_index(&s->state_media,s->state_dir,&s->index_wait);
-    result=0;bool running=true,prefetch_work=false,background_samples=false;pn_tap_t tap={0};pn_tap_press_t navigation_press={0};pn_root_swipe_t root_swipe={0};pn_shelf_gesture_t shelf_gesture={0};pn_reader_input_t input={0};uint64_t font_activity=SDL_GetTicks64();
+    result=0;bool running=true,prefetch_work=false,background_samples=false;pn_tap_t tap={0};pn_tap_press_t navigation_press={0};pn_root_swipe_t root_swipe={0};pn_shelf_gesture_t shelf_gesture={0};pn_reader_input_t input={0};uint64_t font_activity=SDL_GetTicks64(),settings_retry_at=0;
     while(running){
         if(s->feedback_release){feedback_restore(s);s->feedback_release=false;}
         {static time_t last;const char *fixed=getenv("PN_SIM_CLOCK");time_t t=time(NULL);if(fixed)pn_w_set_clock(fixed);else if(t!=last){last=t;struct tm local;char text[8];if(localtime_r(&t,&local) && strftime(text,sizeof text,"%H:%M",&local))pn_w_set_clock(text);}} // 本机时钟；固定值仅用于可复跑测试 / Host clock; a fixed value is only for reproducible tests
@@ -1961,6 +1961,11 @@ static int library_worker(void *ctx){
 }}
             if(!s->locked && s->styles.active && !s->pointer_down && atomic_load(&s->async.mouse)==0)(void)pn_style_ui_tick(&s->styles,present,s);
             if(!s->locked && s->settings.impl && !s->pointer_down && atomic_load(&s->async.mouse)==0){
+                // 与设备一样，在空闲时补交被快速触摸打断的设置帧。/ Retry an interrupted settings frame when input is idle, as on the device.
+                if(s->settings.active && !s->settings.presented && now>=settings_retry_at && pn_cancel_checkpoint()==PN_OK){
+                    settings_retry_at=now+1000;
+                    (void)pn_settings_ui_present(&s->settings,present,s);
+                }
                 pn_status_t sampled=pn_settings_ui_tick(&s->settings,present,s);
                 background_samples=sampled==PN_OK || sampled==PN_BUSY;
             }

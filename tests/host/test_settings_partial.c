@@ -60,13 +60,18 @@ int main(void){
     assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_APPEARANCE,present,NULL)==PN_OK);
     assert(check(&ui,PN_SETUI_COLUMNS+1,PN_OK)<100);
-    for(unsigned round=0;round<3;round++)for(int i=0;i<4;i++)assert(check(&ui,PN_SETUI_STYLE+i,PN_OK)<30);
+    for(unsigned round=0;round<3;round++)for(int i=0;i<4;i++){
+        // 切换书脊时密度栏也会在固定八本与两个密度按钮之间切换。/ Switching spines also repaints the density row between a fixed count and two choices.
+        bool density_changes=(ui.shelf.style==PN_SHELF_SPINES)!=(i==PN_SHELF_SPINES);
+        assert(check(&ui,PN_SETUI_STYLE+i,PN_OK)<(density_changes?100u:30u));
+    }
     assert(check(&ui,PN_SETUI_COLUMNS,PN_OK)<100);
     pn_media_lease_t writer;assert(pn_media_acquire(&media,PN_MEDIA_WRITE,&writer)==PN_OK);
     assert(check(&ui,PN_SETUI_COLUMNS+1,PN_BUSY)>100 && ui.shelf.columns==3);assert(pn_media_release(&media,&writer)==PN_OK);
     assert(check(&ui,PN_SETUI_COLUMNS+1,PN_OK)>100 && ui.shelf.columns==4);
     // 保存成功但面板失败：保留已保存值，下次选择或显式重画恢复整页。/ Persistence success with display failure retains saved values; the next selection or explicit repaint restores a complete page.
     reject=true;assert(pn_settings_ui_event(&ui,PN_SETUI_STYLE,present,NULL)==PN_IO && !ui.presented && ui.shelf.style==0);reject=false;
+    assert(pn_settings_ui_hit(&ui,100,500)<0);
     assert(check(&ui,PN_SETUI_STYLE+1,PN_OK)>100);
     pn_settings_about_t about={0};strcpy(about.version,"test version");pn_settings_ui_set_about(&ui,&about);
     assert(check(&ui,PN_SETUI_STYLE+2,PN_OK)>100);

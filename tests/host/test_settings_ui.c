@@ -162,19 +162,20 @@ int main(int argc,char **argv){
     assert(pn_settings_ui_event(&ui,PN_SETUI_TRANSFER,present,NULL)==PN_OK && ui.request==PN_SETUI_TRANSFER && ui.active);ui.request=0;
     /* 刷新与屏幕：三档策略立即保存，整屏刷新只重画本页。/ Refresh page: the three policies save at once and a full refresh only repaints this page. */
     assert(pn_settings_ui_event(&ui,PN_SETUI_REFRESH,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==2 && pn_settings_ui_hit(&ui,100,60)==PN_SETUI_BACK);
-    assert(!ui.gestures.root_ripple && pn_settings_ui_hit(&ui,500,1130)==PN_SETUI_ROOT_EFFECT+1);
+    assert(pn_settings_ui_hit(&ui,100,172)!=PN_SETUI_FULL_REFRESH && pn_settings_ui_hit(&ui,420,665)<0);
+    assert(!ui.gestures.root_ripple && pn_settings_ui_hit(&ui,500,782)==PN_SETUI_ROOT_EFFECT+1);
     assert(pn_settings_ui_event(&ui,PN_SETUI_ROOT_EFFECT+1,present,NULL)==PN_OK && ui.gestures.root_ripple);
 
-    assert(pn_settings_ui_hit(&ui,100,240)==PN_SETUI_LEVEL+1 && pn_settings_ui_hit(&ui,340,240)==PN_SETUI_LEVEL && pn_settings_ui_hit(&ui,560,240)==PN_SETUI_LEVEL+2 && pn_settings_ui_hit(&ui,300,560)==PN_SETUI_FULL_REFRESH);
+    assert(pn_settings_ui_hit(&ui,100,240)==PN_SETUI_LEVEL+1 && pn_settings_ui_hit(&ui,340,240)==PN_SETUI_LEVEL && pn_settings_ui_hit(&ui,560,240)==PN_SETUI_LEVEL+2 && pn_settings_ui_hit(&ui,550,172)==PN_SETUI_FULL_REFRESH);
     assert(pn_settings_ui_event(&ui,PN_SETUI_LEVEL+1,present,NULL)==PN_OK && (ui.flags&PN_INPUT_REFRESH_MASK)==0x10 && pn_settings_refresh_pages(ui.flags)==6);
     assert(pn_settings_ui_event(&ui,PN_SETUI_FULL_REFRESH,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_LEVEL,present,NULL)==PN_OK && pn_settings_refresh_pages(ui.flags)==14);
     assert(pn_settings_ui_event(&ui,PN_SETUI_TURN+2,present,NULL)==PN_EMPTY && !(ui.flags&PN_INPUT_TURN_MASK));
     /* 翻页效果：直接/高清/水波纹/极速四段，分别保存为样式 0/1/3/2。/ Turn effect: direct/crisp/ripple/fast 4 segments saving as style 0/1/3/2. */
-    assert(pn_settings_ui_hit(&ui,100,940)==PN_SETUI_TURN && pn_settings_ui_hit(&ui,260,940)==PN_SETUI_TURN_CRISP && pn_settings_ui_hit(&ui,420,940)==PN_SETUI_TURN+1 && pn_settings_ui_hit(&ui,580,940)==PN_SETUI_TURN_FAST);
+    assert(pn_settings_ui_hit(&ui,100,518)==PN_SETUI_TURN && pn_settings_ui_hit(&ui,260,518)==PN_SETUI_TURN_CRISP && pn_settings_ui_hit(&ui,420,518)==PN_SETUI_TURN+1 && pn_settings_ui_hit(&ui,580,518)==PN_SETUI_TURN_FAST);
     /* 自动锁屏时间：默认5分钟，5段位（1/5/10/30分钟、从不）立即保存，占用失败保留旧值，非法与未来记录拒绝覆盖。/ Auto-lock timeout: default 5 min, 5 presets persist immediately, busy preserves old value, invalid/future records rejected. */
     assert(ui.auto_lock_minutes==PN_AUTO_LOCK_DEFAULT_MIN);
     assert(pn_settings_auto_lock_ms(0u)==0u && pn_settings_auto_lock_ms(1u)==60000u && pn_settings_auto_lock_ms(5u)==300000u && pn_settings_auto_lock_ms(30u)==1800000u && pn_settings_auto_lock_ms(999u)==300000u);
-    assert(pn_settings_ui_hit(&ui,85,718)==PN_SETUI_AUTO_LOCK && pn_settings_ui_hit(&ui,210,718)==PN_SETUI_AUTO_LOCK+1 && pn_settings_ui_hit(&ui,340,718)==PN_SETUI_AUTO_LOCK+2 && pn_settings_ui_hit(&ui,468,718)==PN_SETUI_AUTO_LOCK+3 && pn_settings_ui_hit(&ui,595,718)==PN_SETUI_AUTO_LOCK+4);
+    assert(pn_settings_ui_hit(&ui,85,1018)==PN_SETUI_AUTO_LOCK && pn_settings_ui_hit(&ui,210,1018)==PN_SETUI_AUTO_LOCK+1 && pn_settings_ui_hit(&ui,340,1018)==PN_SETUI_AUTO_LOCK+2 && pn_settings_ui_hit(&ui,468,1018)==PN_SETUI_AUTO_LOCK+3 && pn_settings_ui_hit(&ui,595,1018)==PN_SETUI_AUTO_LOCK+4);
     {uint16_t al=99u;assert(pn_settings_load_auto_lock(&media,root,&al)==PN_OK && al==5u);
      assert(pn_settings_ui_event(&ui,PN_SETUI_AUTO_LOCK+0,present,NULL)==PN_OK && ui.auto_lock_minutes==1u && pn_settings_load_auto_lock(&media,root,&al)==PN_OK && al==1u);
      assert(pn_settings_ui_event(&ui,PN_SETUI_AUTO_LOCK+4,present,NULL)==PN_OK && ui.auto_lock_minutes==0u && pn_settings_load_auto_lock(&media,root,&al)==PN_OK && al==0u);

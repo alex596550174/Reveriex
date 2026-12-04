@@ -173,6 +173,15 @@ int main(void){
     fm->view=PN_FM_VIEW_ACTIONS;assert(pn_file_manager_render(fm,&font,&frame)==PN_OK && pn_file_manager_hit(fm,300,840)==PN_FM_ACT_OPEN && pn_file_manager_hit(fm,300,940)==PN_FM_ACT_MOVE && pn_file_manager_hit(fm,300,1040)==PN_FM_ACT_DELETE);
     fm->view=PN_FM_VIEW_MOVE;assert(pn_file_manager_render(fm,&font,&frame)==PN_OK);
     fm->view=PN_FM_VIEW_MKDIR;assert(pn_file_manager_render(fm,&font,&frame)==PN_OK && pn_file_manager_hit(fm,80,440)==PN_FM_PRESET_BASE);
+    // 改长文件名时应看到扩展名和新字，屏外前缀的变化不影响像素。/ Long-name edits show the extension and new characters while off-screen prefix edits leave pixels unchanged.
+    fm->renaming=true;memset(fm->input,'W',90);strcpy(fm->input+90,".txt");
+    assert(pn_file_manager_render(fm,&font,&frame)==PN_OK);
+    uint8_t *rename_frame=malloc(frame.stride*frame.height);assert(rename_frame);
+    memcpy(rename_frame,px,frame.stride*frame.height);fm->input[0]='M';
+    assert(pn_file_manager_render(fm,&font,&frame)==PN_OK && !memcmp(rename_frame,px,frame.stride*frame.height));
+    fm->input[93]='X';
+    assert(pn_file_manager_render(fm,&font,&frame)==PN_OK && memcmp(rename_frame,px,frame.stride*frame.height));
+    free(rename_frame);fm->renaming=false;fm->input[0]=0;
     fm->view=PN_FM_VIEW_CONFIRM;assert(pn_file_manager_render(fm,&font,&frame)==PN_OK && pn_file_manager_hit(fm,150,940)==PN_FM_CONFIRM_CANCEL && pn_file_manager_hit(fm,500,940)==PN_FM_CONFIRM_DELETE);
     fm->deleting=true;assert(pn_file_manager_render(fm,&font,&frame)==PN_OK && pn_file_manager_hit(fm,150,940)==-1 && pn_file_manager_hit(fm,500,940)==-1);
 
