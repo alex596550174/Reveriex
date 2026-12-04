@@ -26,6 +26,12 @@ python tools/agent_workbench.py report codex trial close
 
 开发预览可运行 `python tools/dev.py sdl-run` 后使用 `tools/run_sim.ps1 -Demo`，进入同一入口。要在可见模拟器接收本机事件，将桥接命令改为 `python tools/agent_workbench.py bridge --snapshot-file build-dev/workbench.pnw`。模拟器用文件替换 USB 端口。退出AI看板或锁屏会结束设备接收；刷机、诊断或 USB 传书前先在电脑用 Ctrl+C 结束桥接。
 
+## 1.2.6 正式构建（2026-12-04）
+
+固件源码为 `5c4258534a4e895c6b378a14a3304d72ad54a8da`。ESP-IDF 6.1 板级正式镜像为 5,545,664 字节，6 MiB OTA 槽剩余 11.85%，SHA-256 为 `d831b784beac6a80f57e8cf23e3b9f1b6e9a9f7492fec191d4d1ece1b1476a14`。独立 CI 配置为 5,542,432 字节。两套配置均关闭诊断功能。保留数据升级包、完整安装包、离线网页安装器和签名 OTA 使用同一板级应用，沿用已验证的引导与原签名公钥。
+
+命名排版方案的跨书和重启真机记录见[阅读验收报告](READING_DEVICE_TEST_REPORT.md)。本次正式镜像完成构建和分发校验，硬件操作记录对应调试镜像。
+
 ## 1.2.5 正式构建（2026-12-04）
 
 固件源码为 `0b209af0fb10c032d53f98a70250302f968b780a`。ESP-IDF v6.1 板级配置使用 120 MHz PSRAM，应用 5,517,872 字节，6 MiB OTA 槽余 773,584 字节（12.30%），SHA-256 为 `77597c0be20fa6b7d502199db1018852ba54e93e83234442c3ab6fb7820d81d3`。CI 配置使用 80 MHz PSRAM，应用 5,514,624 字节，SHA-256 为 `22096022c4e9fbd2a6a76682a5060de9ed4dd40ae06e10b3a689433b3c46cfd0`。两个构建均已关闭诊断开关。
