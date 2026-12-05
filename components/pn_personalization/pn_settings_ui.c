@@ -742,7 +742,7 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
         if(full_preview && s==PN_OK){
             pn_reader_bar_info_t sample={.chapter="第三章 山中来信",.book="全局排版示例",.section="3/12",.book_basis=4200,.chapter_basis=2500,.chapter_page=2,.chapter_pages=8};
             pn_w_status_snapshot_t status={.clock="12:00",.battery=76};
-            s=pn_reading_rails_draw(font,body,f,st,ui->status_bar,&sample,&status,&u->sample_paper,false);
+            s=pn_reading_rails_draw(u->pool,font,body,f,st,ui->status_bar,&sample,&status,&u->sample_paper,false);
         }
         int right=left+bw-rails.right;left+=rails.left;
         if(st->chapter_style && s==PN_OK && bottom-top>cpx*5 && right-left>2*cpx){

@@ -60,6 +60,44 @@ static void reading(pn_pool_t *pool,const char *book,const char *state,const pn_
     assert((epub?pn_epub_app_close(&zip,14):pn_reader_app_close(&txt,14))==PN_OK);
     printf("paper reading %s: first NEXT/PREV, failed receipt, suspend/resume and cold reopen exact pixels passed\n",epub?"EPUB":"TXT");
 }
+// 与独立绘制的水平字串逐像素比较，包含标点、电池轮廓和透明底色。/ Compare against a horizontal reference, including punctuation, battery outline and transparent paper.
+static void check_rail_values(pn_pool_t *pool,pn_font_t *font,pn_frame_t *frame,const pn_style_t *style){
+    pn_reader_bar_info_t info={.book_basis=4800,.chapter_basis=9100,.chapter_page=91,.chapter_pages=128,.section="15/24"};
+    pn_w_status_snapshot_t live={.clock="23:00",.battery=85};
+    const struct {uint8_t kind;const char *text;} cases[]={
+        {PN_SBAR_SLOT_TIME,"23:00"},{PN_SBAR_SLOT_BATTERY,"85%"},{PN_SBAR_SLOT_PROGRESS,"书48%"},
+        {PN_SBAR_SLOT_CHAPTER_PAGES,"91/128"},{PN_SBAR_SLOT_CHAPTER_PERCENT,"章91%"},{PN_SBAR_SLOT_SECTION,"15/24"}};
+    int original=font->pixels;
+    pn_status_bar_prefs_t cfg=pn_status_bar_prefs_default();
+    cfg.enabled=1;cfg.position=PN_SBAR_POS_DUAL;cfg.progress_bar=PN_SBAR_PROG_OFF;
+    for(unsigned i=0;i<sizeof cases/sizeof cases[0];i++){
+        memset(cfg.slots,0,sizeof cfg.slots);memset(cfg.bottom_slots,0,sizeof cfg.bottom_slots);
+        cfg.slots[0]=cfg.bottom_slots[4]=cases[i].kind;
+        pn_frame_clear(frame,11);
+        assert(pn_reading_rails_draw(pool,font,NULL,frame,style,cfg,&info,&live,NULL,false)==PN_OK);
+        assert(font->pixels==original);
+        assert(pn_font_size(font,cfg.font_px)==PN_OK);
+        int measured=0;assert(pn_w_text_width(font,cases[i].text,&measured)==PN_OK);
+        bool battery=cases[i].kind==PN_SBAR_SLOT_BATTERY;
+        int w=measured+2+(battery?32:0),h=pn_status_bar_text_height(cfg.font_px);
+        uint8_t pixels[4096];
+        pn_frame_t ref={pixels,w,h,(size_t)(w+1)/2};
+        assert(ref.stride*h<=sizeof pixels);
+        pn_frame_clear(&ref,15);
+        assert(pn_w_text_ex(font,&ref,cases[i].text,1,h/2+cfg.font_px*3/8,0,PN_ALIGN_LEFT,PN_UI_INK,false)==PN_OK);
+        if(battery)pn_w_battery_status(&ref,w-28,(h-16)/2,28,16,85,false,PN_UI_INK);
+        pn_reading_rails_t rails=pn_reading_rails(style,cfg);
+        int len=pn_style_body_height(style),top=pn_style_body_top(style);
+        int first=top+24*len/684,last=top+660*len/684-w;
+        for(int u=0;u<w;u++)for(int v=0;v<h;v++){
+            int shade=pn_frame_get(&ref,u,v);
+            int ink=(11*shade+PN_UI_MUTED*(15-shade)+7)/15;
+            assert(pn_frame_get(frame,rails.right_x+h-1-v,first+u)==ink);
+            assert(pn_frame_get(frame,rails.left_x+h-1-v,last+u)==ink);
+        }
+        assert(pn_font_size(font,original)==PN_OK);
+    }
+}
 int main(int argc,char **argv){
     assert(argc==6);font_path=getenv("PN_PAPER_FONT");pn_pool_t pool;assert(!pn_pool_init(&pool,6u*1024u*1024u,NULL,NULL,NULL));
     pn_media_t media;pn_media_init(&media);assert(pn_media_attach(&media,1)==PN_OK);pn_media_lease_t lease;assert(pn_media_acquire(&media,PN_MEDIA_READ,&lease)==PN_OK);
@@ -102,22 +140,7 @@ int main(int argc,char **argv){
     assert(pn_style_body_top(&vertical)==8 && pn_style_body_height(&vertical)==1168);
     // 点线仅出现在实际文字旁，实线可以按整列铺满。/ A following dotted guide hugs the text; a full-column solid guide spans the sample.
     pn_font_t sample={0};pn_text_source_t built=pn_font_builtin_source();assert(pn_font_open(&sample,&pool,&built,28)==PN_OK);
-    // 侧栏时间要与普通正向字模完全相同。/ The rail clock must match upright glyphs at the configured size.
-    pn_status_bar_prefs_t clock_bar=pn_status_bar_prefs_default();
-    clock_bar.enabled=1;clock_bar.position=PN_SBAR_POS_TOP;clock_bar.progress_bar=PN_SBAR_PROG_OFF;
-    memset(clock_bar.slots,0,sizeof clock_bar.slots);clock_bar.slots[0]=PN_SBAR_SLOT_TIME;
-    pn_w_status_snapshot_t clock={.clock="12"};pn_reader_bar_info_t info={0};
-    pn_frame_clear(&frame,15);
-    assert(pn_reading_rails_draw(&sample,NULL,&frame,&vertical,clock_bar,&info,&clock,NULL,false)==PN_OK);
-    pn_reading_rails_t rails=pn_reading_rails(&vertical,clock_bar);
-    int font_px=clock_bar.font_px,line_y=pn_style_body_top(&vertical)+24*pn_style_body_height(&vertical)/684;
-    uint8_t clock_pixels[2048];
-    pn_frame_t clock_tile={clock_pixels,rails.right_w,font_px+2,(size_t)(rails.right_w+1)/2};
-    pn_frame_clear(&clock_tile,15);assert(pn_font_size(&sample,font_px)==PN_OK);
-    assert(pn_w_text_ex(&sample,&clock_tile,"12",0,font_px*7/8,rails.right_w,PN_ALIGN_CENTER,PN_UI_MUTED,false)==PN_OK);
-    for(int y=0;y<clock_tile.height;y++)for(int x=0;x<clock_tile.width;x++)
-        assert(pn_frame_get(&frame,rails.right_x+x,line_y+y)==pn_frame_get(&clock_tile,x,y));
-    assert(pn_font_size(&sample,28)==PN_OK);
+    check_rail_values(&pool,&sample,&frame,&vertical);
     vertical.reading_line=3;vertical.reading_line_follow=0;vertical.reading_line_shade=2;
     pn_frame_clear(&frame,15);
     assert(pn_typeset_preview_columns(&sample,&frame,"山",32,80,600,500,42,28,56,&vertical)==PN_OK);

@@ -24,4 +24,4 @@ pn_reading_rails_t pn_reading_rails(const pn_style_t *,pn_status_bar_prefs_t);
 pn_status_t pn_sbar_slot(pn_font_t *,pn_frame_t *,uint8_t,const pn_reader_bar_info_t *,const pn_w_status_snapshot_t *,int,int,int,int,int,pn_align_t);
 pn_status_t pn_sbar_row(pn_font_t *,pn_frame_t *,const uint8_t *,const pn_reader_bar_info_t *,const pn_w_status_snapshot_t *,int,int,int);
 /// 叠印竖排栏，更新时只还原原有栏带。/ Composite the vertical rails and restore just their strips on update.
-pn_status_t pn_reading_rails_draw(pn_font_t *,pn_font_t *,pn_frame_t *,const pn_style_t *,pn_status_bar_prefs_t,const pn_reader_bar_info_t *,const pn_w_status_snapshot_t *,const pn_paper_t *,bool);
+pn_status_t pn_reading_rails_draw(pn_pool_t *,pn_font_t *,pn_font_t *,pn_frame_t *,const pn_style_t *,pn_status_bar_prefs_t,const pn_reader_bar_info_t *,const pn_w_status_snapshot_t *,const pn_paper_t *,bool);

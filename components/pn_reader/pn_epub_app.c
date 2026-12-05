@@ -732,7 +732,7 @@ static pn_status_t paint_footer(app_t *a,pn_frame_t *frame,bool at_end,unsigned 
         };
         if(a->style.vertical){
             pn_w_status_snapshot_t live=pn_w_status_snapshot();
-            pn_status_t rv=pn_reading_rails_draw(&a->ui,body(a),frame,&a->style,pn_status_bar_active(),&info,&live,&a->paper,restore_sidebar);
+            pn_status_t rv=pn_reading_rails_draw(a->pool,&a->ui,body(a),frame,&a->style,pn_status_bar_active(),&info,&live,&a->paper,restore_sidebar);
             if(rv==PN_OK && (info.show_return || info.draft_hint))rv=pn_reader_return_bar_render(&a->ui,body(a),frame,&info,a->style.background);
             if(rv==PN_OK)a->status=live;
             return rv;

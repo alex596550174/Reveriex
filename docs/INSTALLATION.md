@@ -1,6 +1,10 @@
 # PicoNano 安装、异机升级与发布
 
-更新于 2026-12-05。当前正式版本为 **1.2.9**，下载见[GitHub 发布页](https://github.com/windssea/pico_nano/releases/tag/v1.2.9)。提供保留数据升级、完整安装、离线网页安装器及签名 OTA。可在[网页安装器](https://windssea.github.io/pico_nano/)或设备端「传输 → 在线下载」浏览并获取 165 张开源共享墨水屏素材与开源 StarDict 离线词典包，或直接从 Gitee 下载/本地导入官方 ZIP 固件包刷入。精确固件源码以包内 `source_commit` 为准。
+更新于 2026-12-05。当前正式版本为 **1.3.0**，下载见[GitHub 发布页](https://github.com/windssea/pico_nano/releases/tag/v1.3.0)。提供保留数据升级、完整安装、离线网页安装器及签名 OTA。可在[网页安装器](https://windssea.github.io/pico_nano/)或设备端「传输 → 在线下载」浏览并获取 165 张开源共享墨水屏素材与开源 StarDict 离线词典包，或直接从 Gitee 下载/本地导入官方 ZIP 固件包刷入。精确固件源码以包内 `source_commit` 为准。
+
+## 1.3.0（2026-12-05）
+
+- TXT、EPUB 竖排时，时间、章页码、进度及电量整组顺时针旋转，百分比与电池图标一起显示。书名与章节名逐字正立。
 
 ## 1.2.9（2026-12-05）
 
