@@ -1,0 +1,2 @@
+e5e24b6c722efd4a378aaf399a62648d787fbfd84391858d42d61fe1cc8528d1  PicoNano-791daea-upgrade.zip
+8bf9190a6cdff8369e887e8d6d56d8ceb9e689b0fbbb8c4c55ea4d8494e7f3cd  PicoNano-web-installer-791daea.zip
