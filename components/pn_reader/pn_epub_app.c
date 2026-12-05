@@ -43,6 +43,7 @@ typedef struct {
     pn_source_blocks_t blocks;pn_text_source_t raw_book_source; ///< 分块版本证明独立于整书身份备忘 / Block-version proof is separate from whole-source identity memo
     size_t source_resume_section;bool source_resume_checked; ///< 同代只读资源闭包已核对的最近章 / Latest chapter whose dependency closure was checked under the same immutable lease
     bool source_reimported; ///< 旧版本变化后按完整SHA重新导入 / Reimported with a complete SHA after the previous version changed
+    bool source_has_images[2]; ///< 与同代样式依赖配对的图片标记 / Image markup paired with the validated same-generation style dependencies
     size_t source_styles[2];unsigned source_style_count,source_style_slot; ///< 同代当前/相邻章实际样式依赖 / Same-generation actual style dependencies for current/adjacent chapters
     pn_resume_t resume; ///< 空闲借帧落盘，下一页由pin保护 / Idle frame borrow, with next-page pin protection
     pn_book_id_t resume_key;pn_style_t resume_style; ///< 布局与完整绘制身份 / Layout and complete visual identity
@@ -83,6 +84,7 @@ typedef struct {
     bool persistent,has_restore,has_visible,lost,force_full,last_confirmed,style_pending,font_unavailable,toc_probed;
     uint64_t resume_end_order,resume_events,bitmap_end_order,bitmap_events,confirmed_end_order,confirmed_events; ///< 恢复及邻页的已排版范围 / Layout extent of restored and prefetched pages
     int confirmed_basis; ///< 已确认显示页的全书进度 / Book progress of the confirmed page
+    pn_layout_bank_t book_bank,global_bank; ///< 开书时选定的配置组 / Layout selectors for this open
     pn_chapter_pages_t numbering;
     unsigned chapter_page;
     int chapter_basis; ///< 已按当前目录范围计算的进度 / Progress prepared for the current navigation interval
@@ -789,17 +791,17 @@ static pn_status_t state_open(app_t *a,const char *directory,uint64_t now){
     if(status==PN_OK)status=pn_journal_files_init(&a->progress_files,&a->state,&a->state_lease,first,second,&a->progress_io);
     if(status==PN_OK){status=pn_epub_progress_load(&a->progress_io,a->pool,&a->book,&a->restored);a->has_restore=status==PN_OK;if(status==PN_EMPTY)status=PN_OK;}
     if(status==PN_OK)status=pn_epub_save_init(&a->save,a->pool,&a->progress_io,&a->book,a->has_restore?&a->restored:NULL,now);
-    if(status==PN_OK)status=pn_layout_part_files(&a->style_files,&a->state,&a->state_lease,directory,&a->book,PN_LAYOUT_STYLE,&a->style_io);
+    if(status==PN_OK)status=pn_layout_open_part(&a->book_bank,&a->style_files,&a->state,&a->state_lease,directory,&a->book,PN_LAYOUT_STYLE,&a->style_io);
     if(status==PN_OK){pn_style_t style;status=pn_style_load(&a->style_io,&a->book,&style);
         a->style_inherited=(status==PN_EMPTY);
         if(status==PN_EMPTY){
             // 本书无独立排版记录时，自动继承全局默认排版。/ Inherit global default typesetting when this book has no per-book record.
             pn_journal_files_t gf;pn_journal_io_t gio;pn_book_id_t gid=pn_style_global_id();
-            if(pn_style_global_files(&gf,&a->state,&a->state_lease,directory,&gio)==PN_OK && pn_style_load(&gio,&gid,&style)==PN_OK)status=PN_OK;
+            if(pn_layout_open_part(&a->global_bank,&gf,&a->state,&a->state_lease,directory,NULL,PN_LAYOUT_STYLE,&gio)==PN_OK && pn_style_load(&gio,&gid,&style)==PN_OK)status=PN_OK;
         }
         if(status==PN_OK)a->style=style;else if(status==PN_EMPTY)status=PN_OK;}
     if(status==PN_OK){
-        status=pn_status_bar_book_files(&a->sbar_files,&a->state,&a->state_lease,directory,&a->book,&a->sbar_io);
+        status=pn_layout_open_part(&a->book_bank,&a->sbar_files,&a->state,&a->state_lease,directory,&a->book,PN_LAYOUT_BARS,&a->sbar_io);
         if(status==PN_OK){
             pn_status_bar_prefs_t sb;status=pn_status_bar_prefs_load(&a->sbar_io,&sb);
             if(status==PN_OK){a->book_status_bar=sb;a->status_bar_inherited=false;}
@@ -872,8 +874,12 @@ static pn_status_t source_guard(void *ctx,const char *path){
     bool immutable=pn_text_file_immutable(&a->raw_book_source);
     if(immutable)for(unsigned i=0;i<a->source_style_count;i++)if(a->source_styles[i]==section)return PN_OK;
     pn_profile_span_t span;pn_profile_begin(&span,a->pool,"source.blocks.dependencies");
-    s=pn_xhtml_source_dependencies(a->pool,&a->epub,path,a->salt,source_styles,a);pn_profile_end(&span,s);
-    if(s==PN_OK && immutable){a->source_styles[a->source_style_slot++%2]=section;if(a->source_style_count<2)a->source_style_count++;}
+    bool images=true;s=pn_xhtml_inspect_dependencies(a->pool,&a->epub,path,a->salt,source_styles,a,&images);pn_profile_end(&span,s);
+    if(s==PN_OK && immutable){
+        unsigned slot=a->source_style_slot++%2;
+        a->source_styles[slot]=section;a->source_has_images[slot]=images;
+        if(a->source_style_count<2)a->source_style_count++;
+    }
     return s;
 }
 static pn_status_t source_structure(app_t *a){
@@ -903,6 +909,16 @@ static pn_status_t source_resume(app_t *a,const pn_epub_reader_anchor_t *anchor)
     size_t section;pn_status_t located=pn_epub_spine_find(&a->epub,anchor->begin.path,&section);if(located!=PN_OK)return located;
     bool immutable=pn_text_file_immutable(&a->raw_book_source);
     if(immutable && a->source_resume_checked && a->source_resume_section==section)return PN_OK;
+    // 已核对的纯文字章节没有额外图片依赖，含图或可变来源仍重放。/ Verified text-only chapters have no image closure; replay for image markup or mutable sources.
+    if(immutable){
+        pn_status_t proof=source_guard(a,anchor->begin.path);
+        if(proof!=PN_OK)return proof;
+        for(unsigned i=0;i<a->source_style_count;i++)
+            if(a->source_styles[i]==section && !a->source_has_images[i]){
+                a->source_resume_section=section;a->source_resume_checked=true;
+                return PN_OK;
+            }
+    }
     pn_xhtml_stats_t stats;pn_profile_span_t span;pn_profile_begin(&span,a->pool,"resume.blocks");
     pn_status_t s=pn_xhtml_parse_window(a->pool,&a->epub,anchor->begin.path,a->salt,NULL,source_image,NULL,source_resume_restart,a,&stats);
     if(s==PN_OK && immutable){a->source_resume_section=section;a->source_resume_checked=true;}
@@ -932,8 +948,8 @@ static pn_status_t open_fonts(app_t *a,const char *font){
     pn_pool_t *pool=a->pool;pn_status_t status=PN_OK;pn_text_source_t fallback_source={0};
     pn_font_preferences_t selected_fonts={0};bool has_selected_fonts=false,fonts_from_book=false;
     if(status==PN_OK && a->persistent){pn_journal_files_t global_files,book_files;pn_journal_io_t global_io,book_io;
-        status=pn_font_preferences_files(&global_files,&a->state,&a->state_lease,a->state_directory,NULL,&global_io);
-        if(status==PN_OK)status=pn_font_preferences_files(&book_files,&a->state,&a->state_lease,a->state_directory,&a->book,&book_io);
+        status=pn_layout_open_part(&a->global_bank,&global_files,&a->state,&a->state_lease,a->state_directory,NULL,PN_LAYOUT_FONTS,&global_io);
+        if(status==PN_OK)status=pn_layout_open_part(&a->book_bank,&book_files,&a->state,&a->state_lease,a->state_directory,&a->book,PN_LAYOUT_FONTS,&book_io);
         if(status==PN_OK)status=pn_font_preferences_resolve(&global_io,&book_io,pool,&a->book,&selected_fonts,&fonts_from_book);
         if(status==PN_EMPTY)status=PN_OK;else if(status==PN_OK){
             // 所选字体缺失/被替换：本次用启动默认字体运行，保留记录不改。/ Missing or replaced selection: run with the startup default this time and keep the record unchanged.

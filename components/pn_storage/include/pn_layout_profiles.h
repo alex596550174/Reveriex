@@ -14,6 +14,11 @@ typedef struct {
 typedef enum { PN_LAYOUT_STYLE, PN_LAYOUT_FONTS, PN_LAYOUT_BARS } pn_layout_part_t;
 /// 绑定当前生效的配置组，无组时沿用旧路径。/ Bind the active group or the original files for an ungrouped scope.
 pn_status_t pn_layout_part_files(pn_journal_files_t *,pn_media_t *,const pn_media_lease_t *,const char *root,const pn_book_id_t *book,pn_layout_part_t,pn_journal_io_t *);
+/// 一次开书内，同一作用域的各部分共用选择器快照。零初始化，禁止跨书或写操作复用。
+/// Share one selector snapshot for parts of one scope during open. Zero initialize and discard on exit or mutation.
+typedef enum { PN_LAYOUT_UNRESOLVED, PN_LAYOUT_LEGACY, PN_LAYOUT_BANK_A, PN_LAYOUT_BANK_B } pn_layout_bank_t;
+/// 首次解析当前组，后续绑定到同一组的文件。/ Resolve the selector on first use and bind subsequent parts to that bank.
+pn_status_t pn_layout_open_part(pn_layout_bank_t *,pn_journal_files_t *,pn_media_t *,const pn_media_lease_t *,const char *root,const pn_book_id_t *book,pn_layout_part_t,pn_journal_io_t *);
 /// 读取槽位名称，空槽返回 EMPTY。/ Read a slot name, returning EMPTY for an unused slot.
 pn_status_t pn_layout_name(pn_media_t *,const char *root,unsigned slot,char name[PN_LAYOUT_NAME]);
 /// 完整读回一个方案。/ Read the entire named layout.

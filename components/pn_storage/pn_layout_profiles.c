@@ -43,16 +43,26 @@ static pn_status_t member(pn_journal_files_t *f,pn_journal_io_t *io,pn_media_t *
     char suffix[24];snprintf(suffix,sizeof suffix,".%u.%s",bank,parts[part]);
     return files(f,io,m,l,root,key,suffix);
 }
-pn_status_t pn_layout_part_files(pn_journal_files_t *f,pn_media_t *m,const pn_media_lease_t *l,const char *root,const pn_book_id_t *book,pn_layout_part_t part,pn_journal_io_t *io){
-    if(!root || !*root || (unsigned)part>PN_LAYOUT_BARS)return PN_INVALID;
-    char key[80];stem(key,book,-1);head_t h;
-    pn_status_t s=files(f,io,m,l,root,key,"");
-    if(s==PN_OK)s=read_head(io,&h);
-    if(s==PN_OK)return member(f,io,m,l,root,key,h.bank,part);
-    if(s!=PN_EMPTY)return s;
+pn_status_t pn_layout_open_part(pn_layout_bank_t *bank,pn_journal_files_t *f,pn_media_t *m,const pn_media_lease_t *l,const char *root,const pn_book_id_t *book,pn_layout_part_t part,pn_journal_io_t *io){
+    if(!bank || !root || !*root || (unsigned)part>PN_LAYOUT_BARS)return PN_INVALID;
+    char key[80];stem(key,book,-1);
+    if(*bank==PN_LAYOUT_UNRESOLVED){
+        head_t h;
+        pn_status_t s=files(f,io,m,l,root,key,"");
+        if(s==PN_OK)s=read_head(io,&h);
+        if(s==PN_EMPTY)*bank=PN_LAYOUT_LEGACY;
+        else if(s==PN_OK)*bank=h.bank?PN_LAYOUT_BANK_B:PN_LAYOUT_BANK_A;
+        else return s;
+    }
+    if(*bank==PN_LAYOUT_BANK_A || *bank==PN_LAYOUT_BANK_B)return member(f,io,m,l,root,key,*bank==PN_LAYOUT_BANK_B,part);
+    if(*bank!=PN_LAYOUT_LEGACY)return PN_INVALID;
     if(book)snprintf(key+64,16,".%s",parts[part]);
     else strcpy(key,part==PN_LAYOUT_STYLE?"global_style":part==PN_LAYOUT_FONTS?"fonts":"status_bar");
     return files(f,io,m,l,root,key,"");
+}
+pn_status_t pn_layout_part_files(pn_journal_files_t *f,pn_media_t *m,const pn_media_lease_t *l,const char *root,const pn_book_id_t *book,pn_layout_part_t part,pn_journal_io_t *io){
+    pn_layout_bank_t bank=PN_LAYOUT_UNRESOLVED;
+    return pn_layout_open_part(&bank,f,m,l,root,book,part,io);
 }
 /* 一次操作持有一个介质租约，可复用文件适配器依次处理三部分。/ Hold one lease throughout and reuse the file adapter for all three members. */
 typedef struct {

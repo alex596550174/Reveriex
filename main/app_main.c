@@ -2489,8 +2489,6 @@ static bool tick_shelf_background(uint64_t now){
     if(pn_hot_session_checkpoint_pending(&hot_session) && tick_hot_deferred(now))return true;
     // 可见封面先于未来书的身份/续读预热；保留封面自己的输入安静门。/ Visible covers precede future-book verification/warming, retaining their input quiet gate.
     if(shelf_covers && shelf_page && pn_shelf_covers_pending(shelf_covers,shelf_page) && tick_covers())return true;
-    pn_status_t numbering=epub.impl?pn_epub_app_chapter_tick(&epub,present,NULL):pn_reader_app_chapter_tick(&reader,present,NULL);
-    if(numbering==PN_BUSY || numbering==PN_OK)return true;
     static unsigned cursor;int64_t started=esp_timer_get_time();
     for(unsigned probe=0;probe<4;probe++){
         if(pn_cancel_checkpoint()!=PN_OK)return false;
@@ -2510,8 +2508,15 @@ static bool tick_shelf_background(uint64_t now){
 /// 预热/校验立即轮转；可选落盘等5秒安静，避免卷容量遍历和同步阻塞连续翻页；退出保存另有屏障。/ Rotate warming/verification immediately; wait five quiet seconds before optional writes so volume scans/sync do not block rapid turns; exit saves use a separate barrier.
 static bool tick_reader_background(uint64_t now){
     if(reader_turn_pending){pn_status_t status=active_step(PN_APP_NEXT,now);if(status!=PN_BUSY)report_reader_result(status);return true;}
-    pn_status_t numbering=epub.impl?pn_epub_app_chapter_tick(&epub,present,NULL):pn_reader_app_chapter_tick(&reader,present,NULL);
-    if(numbering==PN_BUSY || numbering==PN_OK)return true;
+    // 先预排邻页，再用空闲轮补章页码。/ Prepare the adjacent page before spending idle rounds counting the chapter.
+    static unsigned neighbor_rounds;
+    bool preparing_neighbor=epub.impl?pn_epub_app_prefetch_pending(&epub):pn_reader_app_warm_pending(&reader);
+    // 慢页或可选缓存不足时仍让章页计算取得一个轮次。/ Guarantee chapter work a turn even on slow or memory-constrained pages.
+    if(!preparing_neighbor || ++neighbor_rounds>=8u){
+        neighbor_rounds=0;
+        pn_status_t numbering=epub.impl?pn_epub_app_chapter_tick(&epub,present,NULL):pn_reader_app_chapter_tick(&reader,present,NULL);
+        if(numbering==PN_BUSY || numbering==PN_OK)return true;
+    }
     static unsigned cursor;int64_t started=esp_timer_get_time();
     bool quiet=now>=last_input && now-last_input>=5000u;
     for(unsigned probe=0;probe<5;probe++){

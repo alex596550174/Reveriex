@@ -32,6 +32,7 @@ static pn_status_t staged_run(pn_pool_t *p,pn_epub_t *e,const char *path,consume
     if(s==PN_OK)do{s=pn_xhtml_job_step(&job,stats);assert(++steps<100000);}while(s==PN_BUSY);
     pn_xhtml_job_close(&job);return s;
 }
+static pn_status_t accept_style(void *ctx,const char *path){(void)ctx;(void)path;return PN_OK;}
 int main(int argc,char **argv){
     assert(argc==2);pn_pool_t pool;assert(pn_pool_init(&pool,6u*1024u*1024u,NULL,NULL,NULL)==PN_OK);pn_media_t media;pn_media_init(&media);assert(pn_media_attach(&media,1)==PN_OK);pn_media_lease_t lease={0};assert(pn_media_acquire(&media,PN_MEDIA_READ,&lease)==PN_OK);pn_text_file_t f={0};pn_text_source_t source;assert(pn_text_file_open(&f,&media,&lease,argv[1],&source)==PN_OK);pn_zip_t zip={0};pn_epub_t epub={0};assert(pn_zip_open(&zip,&pool,&source)==PN_OK && pn_epub_open(&epub,&pool,&zip,salt)==PN_OK);
     const char *paths[]={"normal.xhtml","large.xhtml","late.xhtml","multi.xhtml","bare.xhtml"};
@@ -133,6 +134,11 @@ int main(int argc,char **argv){
     }
     stopped=(consumer_t){.short_page=true};consumer_init(&stopped);assert(staged_run(&pool,&epub,"normal.xhtml",&stopped,&actual)==PN_OK);
     pn_xhtml_cache_close(&epub);untouched=(pn_xhtml_stats_t){.elements=12345};
+    // 完成整章校验才可省去纯文字的图片回放。/ Only a complete valid chapter scan may eliminate image replay.
+    bool images=true;
+    assert(pn_xhtml_inspect_dependencies(&pool,&epub,"compatible.xhtml",salt,accept_style,NULL,&images)==PN_OK && !images);
+    assert(pn_xhtml_inspect_dependencies(&pool,&epub,"late.xhtml",salt,accept_style,NULL,&images)==PN_OK && images);
+    assert(pn_xhtml_inspect_dependencies(&pool,&epub,"crc.xhtml",salt,accept_style,NULL,&images)==PN_CORRUPT && images);
     stopped=(consumer_t){.short_page=true,.detach=true,.media=&media};consumer_init(&stopped);assert(staged_run(&pool,&epub,"large.xhtml",&stopped,&untouched)==PN_STALE_MEDIA && untouched.elements==12345);
     stopped=(consumer_t){.short_page=true,.detach=true,.media=&media};consumer_init(&stopped);assert(run(&pool,&epub,"large.xhtml",&stopped,true,&untouched)==PN_STALE_MEDIA && untouched.elements==12345);
     pn_epub_close(&epub);assert(pn_zip_close(&zip)==PN_OK && pn_text_file_close(&f)==PN_OK && pn_media_release(&media,&lease)==PN_OK && !pool.used && !pool.live);puts("single-pass XHTML: complete legacy event/style/position parity, full tails/CRC, late-head and OOM replay, hot windows, cancellation and stale media passed");return 0;

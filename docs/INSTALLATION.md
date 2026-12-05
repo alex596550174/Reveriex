@@ -1,6 +1,11 @@
 # PicoNano 安装、异机升级与发布
 
-更新于 2026-12-04。当前正式版本为 **1.2.6**，下载见[GitHub 发布页](https://github.com/windssea/pico_nano/releases/tag/v1.2.6)。提供保留数据升级、完整安装、离线网页安装器及签名 OTA。可在[网页安装器](https://windssea.github.io/pico_nano/)或设备端「传输 → 在线下载」浏览并获取 165 张开源共享墨水屏素材与开源 StarDict 离线词典包，或直接从 Gitee 下载/本地导入官方 ZIP 固件包刷入。精确固件源码以包内 `source_commit` 为准。
+更新于 2026-12-05。当前正式版本为 **1.2.7**，下载见[GitHub 发布页](https://github.com/windssea/pico_nano/releases/tag/v1.2.7)。提供保留数据升级、完整安装、离线网页安装器及签名 OTA。可在[网页安装器](https://windssea.github.io/pico_nano/)或设备端「传输 → 在线下载」浏览并获取 165 张开源共享墨水屏素材与开源 StarDict 离线词典包，或直接从 Gitee 下载/本地导入官方 ZIP 固件包刷入。精确固件源码以包内 `source_commit` 为准。
+
+## 1.2.7（2026-12-05）
+
+- 优化大书开书和连续翻页。读取排版方案时共用一次选组结果，阅读器优先预排下一页，并复用当前 EPUB 章节范围。
+- 现有设备可使用保留数据升级包或签名 OTA，继续使用已保存的排版方案和阅读进度。
 
 ## 1.2.6（2026-12-04）
 

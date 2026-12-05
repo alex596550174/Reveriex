@@ -85,6 +85,7 @@ typedef struct {
     char state_directory[301];
     char book_path[PN_RECENT_PATH_MAX];
     char footer_chapter[128]; ///< 最近识别到的TXT章节名，供页脚显示 / Latest detected TXT chapter heading for footer display
+    pn_layout_bank_t book_bank,global_bank; ///< 开书时选定的配置组 / Layout selectors for this open
     pn_chapter_pages_t numbering;
     unsigned chapter_page;
     int chapter_basis; ///< 当前页的单章进度 / Prepared chapter progress for this page
@@ -552,17 +553,17 @@ static pn_status_t open_state(app_t *a,const char *directory,uint64_t now){
     if(a->has_restore && a->restored.source_size!=a->book_file.size)return PN_CORRUPT;
     s=pn_save_policy_init(&a->save,&a->io,&a->book,a->has_restore?&a->restored:NULL,now);
     if(s!=PN_OK)return s;
-    s=pn_layout_part_files(&a->style_files,&a->state_media,&a->state_lease,directory,&a->book,PN_LAYOUT_STYLE,&a->style_io);if(s!=PN_OK)return s;
+    s=pn_layout_open_part(&a->book_bank,&a->style_files,&a->state_media,&a->state_lease,directory,&a->book,PN_LAYOUT_STYLE,&a->style_io);if(s!=PN_OK)return s;
     pn_style_t saved;s=pn_style_load(&a->style_io,&a->book,&saved);if(s!=PN_OK && s!=PN_EMPTY)return s;
     a->style_inherited=(s==PN_EMPTY);
     if(s==PN_EMPTY){
         // 本书无独立排版记录时，自动继承全局默认排版。/ Inherit global default typesetting when this book has no per-book record.
         pn_journal_files_t gf;pn_journal_io_t gio;pn_book_id_t gid=pn_style_global_id();
-        if(pn_style_global_files(&gf,&a->state_media,&a->state_lease,directory,&gio)==PN_OK && pn_style_load(&gio,&gid,&saved)==PN_OK)s=PN_OK;
+        if(pn_layout_open_part(&a->global_bank,&gf,&a->state_media,&a->state_lease,directory,NULL,PN_LAYOUT_STYLE,&gio)==PN_OK && pn_style_load(&gio,&gid,&saved)==PN_OK)s=PN_OK;
     }
     if(s==PN_OK)a->style=saved;
     a->saved_style=a->style;a->persistent=true;
-    s=pn_status_bar_book_files(&a->sbar_files,&a->state_media,&a->state_lease,directory,&a->book,&a->sbar_io);if(s!=PN_OK)return s;
+    s=pn_layout_open_part(&a->book_bank,&a->sbar_files,&a->state_media,&a->state_lease,directory,&a->book,PN_LAYOUT_BARS,&a->sbar_io);if(s!=PN_OK)return s;
     pn_status_bar_prefs_t sb;s=pn_status_bar_prefs_load(&a->sbar_io,&sb);if(s!=PN_OK && s!=PN_EMPTY)return s;
     a->status_bar_inherited=(s==PN_EMPTY);
     a->book_status_bar=(s==PN_OK)?sb:pn_status_bar_prefs_default();
@@ -598,8 +599,8 @@ static pn_status_t pn_reader_app_open_on_media_impl(pn_reader_app_t *app,pn_pool
     if(status==PN_OK && state_dir)status=open_state(a,state_dir,now);
     pn_font_preferences_t selected_fonts={0};bool has_selected_fonts=false,fonts_from_book=false;
     if(status==PN_OK && a->persistent){pn_journal_files_t global_files,book_files;pn_journal_io_t global_io,book_io;
-        status=pn_font_preferences_files(&global_files,&a->state_media,&a->state_lease,a->state_directory,NULL,&global_io);
-        if(status==PN_OK)status=pn_font_preferences_files(&book_files,&a->state_media,&a->state_lease,a->state_directory,&a->book,&book_io);
+        status=pn_layout_open_part(&a->global_bank,&global_files,&a->state_media,&a->state_lease,a->state_directory,NULL,PN_LAYOUT_FONTS,&global_io);
+        if(status==PN_OK)status=pn_layout_open_part(&a->book_bank,&book_files,&a->state_media,&a->state_lease,a->state_directory,&a->book,PN_LAYOUT_FONTS,&book_io);
         if(status==PN_OK)status=pn_font_preferences_resolve(&global_io,&book_io,pool,&a->book,&selected_fonts,&fonts_from_book);
         if(status==PN_EMPTY)status=PN_OK;else if(status==PN_OK){
             // 所选字体缺失/被替换：本次用启动默认字体运行，保留记录不改。/ Missing or replaced selection: run with the startup default this time and keep the record unchanged.

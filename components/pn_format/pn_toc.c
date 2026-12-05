@@ -16,7 +16,10 @@ typedef struct {
     char *label,*path,*fragment;size_t label_size,label_capacity,spine_index;
     unsigned level;bool target,label_seen,pending_space,located;uint64_t order;
 } entry_t;
-typedef struct {pn_pool_t *pool;pn_epub_t *epub;char base[PN_ZIP_PATH_MAX];entry_t *entries;size_t count,capacity;} toc_t;
+typedef struct {pn_pool_t *pool;pn_epub_t *epub;char base[PN_ZIP_PATH_MAX];entry_t *entries;size_t count,capacity;
+    size_t range_index; ///< 上次命中的目录条目 / Last matched table of contents entry
+    uint64_t range_begin,range_end,range_total; ///< 上次查询的半开区间 / Previous half-open range and resource extent
+} toc_t;
 enum {OTHER,NCX_ROOT,MAP,POINT,LABEL,TEXT,HTML_ROOT,BODY,NAV,OL,LI,LINK,GROUP};
 typedef struct {unsigned tag;size_t index;bool body;} frame_t;
 typedef struct {toc_t *toc;frame_t frames[PN_XML_DEPTH_MAX+1];unsigned depth,maps,label_depth;size_t label_index;bool nav,root;} parse_t;
@@ -194,6 +197,10 @@ static void restart_anchors(void *ctx,uint64_t order,const pn_xhtml_event_t *con
 pn_status_t pn_toc_at(pn_toc_t *toc,const char *path,const uint8_t salt[16],uint64_t position,uint64_t total,size_t *index,uint64_t *begin,uint64_t *end){
     if(!path || !salt || !index || !begin || !end)return PN_INVALID;
     toc_t *t;pn_status_t s=valid(toc,&t);if(s!=PN_OK)return s;
+    if(t->range_total==total && position>=t->range_begin && position<t->range_end && !strcmp(t->entries[t->range_index].path,path)){
+        *index=t->range_index;*begin=t->range_begin;*end=t->range_end;
+        return PN_OK;
+    }
     size_t first=SIZE_MAX,matches=0;bool scan=false;
     for(size_t i=0;i<t->count;i++){
         entry_t *e=&t->entries[i];if(!e->target || strcmp(e->path,path))continue;
@@ -214,6 +221,7 @@ pn_status_t pn_toc_at(pn_toc_t *toc,const char *path,const uint8_t salt[16],uint
         if(e->order<=position && (e->order>*begin || (e->order==*begin && e->level>=t->entries[*index].level))){*begin=e->order;*index=i;}
         if(e->order>position && e->order<*end)*end=e->order;
     }
+    t->range_index=*index;t->range_begin=*begin;t->range_end=*end;t->range_total=total;
     return PN_OK;
 }
 static bool heading_space(uint32_t cp){

@@ -50,7 +50,8 @@ static pn_status_t prefetch(app_t *a){(void)a;if(burst){burst--;work_calls++;us+
 #define pn_epub_app_cache_pending(...) false
 #define pn_epub_app_resume_cache_idle(...) PN_EMPTY
 #define pn_reader_app_resume_cache_idle(...) PN_EMPTY
-#define pn_epub_app_prefetch_pending(...) false
+static bool neighbor_pending;
+#define pn_epub_app_prefetch_pending(...) neighbor_pending
 #define pn_epub_app_cache_idle(...) PN_EMPTY
 #define pn_reader_app_verify_pending(...) false
 #define pn_epub_app_verify_pending(...) false
@@ -83,7 +84,10 @@ int main(void){
     assert(!product_held);
     for(unsigned i=0;i<1000;i++){owner_round();assert(!product_held);}
     // 章页计算占用一轮，完成后继续普通预排。/ Chapter work takes a round before ordinary prefetch resumes.
-    chapter_result=PN_BUSY;burst=1;owner_round();assert(product_held && burst==1);
+    chapter_result=PN_BUSY;neighbor_pending=true;burst=1;
+    for(unsigned i=0;i<8 && burst;i++){owner_round();}
+    assert(product_held && !burst);neighbor_pending=false;burst=1;
+    owner_round();assert(product_held && burst==1);
     chapter_result=PN_OK;owner_round();assert(burst==1);
     chapter_result=PN_EMPTY;burst=0;
     // 同一合批先有真实进展、末尾EMPTY，不能丢失已完成工作的保活意图。/ A batch ending EMPTY after real progress must retain the earlier work's activity intent.
