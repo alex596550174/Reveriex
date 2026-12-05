@@ -1,0 +1,2 @@
+0b4bd665dd4288dc6d9c653cc6ebd1e98e735dae942357ff5025380155ed8743  PicoNano-3ad8160-upgrade.zip
+56bd8c5fb81e6102e2d1a0186b57d2f654ab0e142c0be6649e3500f740c31bee  PicoNano-web-installer-3ad8160.zip

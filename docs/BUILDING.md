@@ -26,6 +26,12 @@ python tools/agent_workbench.py report codex trial close
 
 开发预览可运行 `python tools/dev.py sdl-run` 后使用 `tools/run_sim.ps1 -Demo`，进入同一入口。要在可见模拟器接收本机事件，将桥接命令改为 `python tools/agent_workbench.py bridge --snapshot-file build-dev/workbench.pnw`。模拟器用文件替换 USB 端口。退出AI看板或锁屏会结束设备接收；刷机、诊断或 USB 传书前先在电脑用 Ctrl+C 结束桥接。
 
+## 1.2.8 正式构建（2026-12-05）
+
+固件源码 `3ad81605177c33efb17ecc3efb36a2392cf3f4cf`。ESP-IDF v6.1 板级应用 5,572,912 字节，6 MiB OTA 槽剩余 718,544 字节（11.42%），SHA-256 为 `5f6fc474fd7212ad9a45de87c8202d43a99d30c9e87332c733ec88586b9f4625`。独立 CI 应用 5,569,728 字节。两套配置均关闭诊断开关。保留数据升级包、完整安装包和签名 OTA 使用同一板级应用，离线网页安装器包含两种安装方式。
+
+首页与书签锁屏的进度对照、连续翻页的同页时延及尚有停顿的图文章首见[真机报告](READING_DEVICE_TEST_REPORT.md)。真机测量使用调试固件。
+
 ## 1.2.7 正式构建（2026-12-05）
 
 固件源码 `2d8ebbbf19fd1d92a0b8219d609bf288df9530f2`。ESP-IDF 6.1 板级应用 5,572,528 字节，6 MiB OTA 槽剩余 11.43%，SHA-256 为 `86e7b5aa7bb6184bb701cdc5c78c2774e94e4a20d185fd02a3bbef5673f4261c`。板级和 CI 均启用 LittleFS 闪存映射，关闭诊断开关。真实开书、翻页和截图对照见[真机报告](READING_DEVICE_TEST_REPORT.md)。正式分发使用同一板级应用、原签名公钥和已验证引导。
