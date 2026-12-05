@@ -61,7 +61,17 @@ int main(int argc,char **argv){
      pn_wallpaper_store_t internal_store;char ia[1200],ib[1200];snprintf(ia,sizeof ia,"%s/lock.a",internal_dir);snprintf(ib,sizeof ib,"%s/lock.b",internal_dir);
      assert(pn_wallpaper_store_init(&internal_store,&internal,ia,ib)==PN_OK);pn_lock_selection_t custom={.mode=PN_LOCK_CUSTOM,.hint=true,.transform={PN_WALLPAPER_COVER,0,0}};snprintf(custom.source,sizeof custom.source,"%s",argv[1]);
      pn_frame_clear(&frame,7);assert(pn_media_acquire(&internal,PN_MEDIA_WRITE,&lease)==PN_OK && pn_wallpaper_save(&internal_store,&lease,&custom,&frame)==PN_OK && pn_media_release(&internal,&lease)==PN_OK);
-     f=fopen(internal_file,"rb");assert(!f);free(decoded);}
+     f=fopen(internal_file,"rb");assert(!f);
+     // 模拟阅读中可用空间为 1.5 MiB，重选壁纸后第一次锁屏缺缓存，第二次命中。/ With 1.5 MiB available after selecting a wallpaper, lock first without the mask cache and then with it.
+     pn_pool_t limited;assert(pn_pool_init(&limited,1536u*1024u,NULL,NULL,NULL)==0);
+     for(int lock=0;lock<2;lock++){
+         pn_frame_clear(&frame,12);
+         assert(pn_wallpaper_mask_open_for_lock(&mask,&limited,&sd,&restored,&internal,internal_dir)==PN_OK);
+         assert(pn_wallpaper_mask_paint(&mask,&frame)==PN_OK && !memcmp(decoded,px,PN_WALLPAPER_BYTES));
+         pn_wallpaper_mask_close(&mask);assert(!limited.live);
+         f=fopen(internal_file,"rb");assert(f);fclose(f);
+     }
+     free(decoded);}
     strcpy(restored.source,"/missing-mask.png");assert(pn_wallpaper_mask_open(&mask,&pool,&sd,&restored)!=PN_OK && !mask.impl);
     free(px);free(saved);assert(!pool.used && !pool.live);puts("mask: alpha preserved, body presentation confirmed, failed pages retain underlay, missing source falls back");return 0;
 }

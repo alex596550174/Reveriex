@@ -59,7 +59,7 @@ static pn_status_t prepare(pn_pool_t *pool,const pn_text_source_t *source,pn_wal
     int64_t ox=((int64_t)W-(int64_t)dw)/2,oy=((int64_t)H-(int64_t)dh)/2;
     if(dw>W){int64_t over=(int64_t)dw-W;ox=-(over/2+(int64_t)t.shift*over/(2*PN_WALLPAPER_SHIFT_MAX));}
     if(dh>H){int64_t over=(int64_t)dh-H;oy=-(over/2+(int64_t)t.shift*over/(2*PN_WALLPAPER_SHIFT_MAX));}
-    // 轮播已有可丢帧，在原生分辨率解码，避免阅读会话占用内存时再分配中间帧。/ Rotation already has disposable frames; decode at native resolution to avoid extra frames alongside a live reader.
+    // 私有临时帧可直接解码，失败时由调用方丢弃。/ Decode directly into private temporary frames that the caller discards on failure.
     if(temporary && !r){
         pn_image_rect_t rect={(int)ox,(int)oy,(int)dw,(int)dh};
         pn_frame_clear(out,15);at.offset=0;
@@ -303,7 +303,7 @@ static pn_status_t open_mask(pn_wallpaper_mask_t *mask,pn_pool_t *pool,pn_media_
         if(s==PN_OK){
             if(cache_dir && cache_media==media)hit=mask_cache_load(media,&lease,cache_dir,selection,m->pixels)==PN_OK;
             if(!hit){size_t free_bytes=pool->limit>pool->used?pool->limit-pool->used:0;
-                s=pn_wallpaper_mask_prepare(pool,media,&lease,selection->source,selection->transform,free_bytes>262144?free_bytes-262144:1,&m->gray,&m->alpha);}
+                s=prepare_file_ex(pool,media,&lease,selection->source,selection->transform,free_bytes>262144?free_bytes-262144:1,&m->gray,&m->alpha,true);}
             pn_status_t released=pn_media_release(media,&lease);if(s==PN_OK)s=released;}}
     // 写缓存失败不影响本次锁屏。/ Cache-write failures never affect this lock screen.
     if(s==PN_OK && !hit && cache_dir && pn_media_acquire(cache_media,PN_MEDIA_WRITE,&lease)==PN_OK){(void)mask_cache_store(cache_media,&lease,cache_dir,selection,&m->gray,&m->alpha);(void)pn_media_release(cache_media,&lease);}
