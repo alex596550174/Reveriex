@@ -23,7 +23,7 @@ typedef struct {char selector[256];char *declarations;uint32_t specificity;} rul
 typedef struct {
     pn_pool_t *pool;pn_epub_t *epub;rule_t *rules;size_t count,capacity,total,sources;
     char *buffers[16];
-    bool *image_markup; ///< 可选的图片依赖探测结果 / Optional image-dependency observation
+    pn_xhtml_dependencies_t *dependencies; ///< 可选的图片依赖探测结果 / Optional image-dependency observation
     bool compat,syntax;size_t repairs; ///< 有界词法回退及原始语法错误 / Bounded lexical fallback and original syntax failure
     pn_status_t (*load)(void *,const char *);void *load_ctx; ///< 异步样式依赖适配，NULL保持同步 / Asynchronous stylesheet dependency adapter; NULL stays synchronous
 } sheet_t;
@@ -542,8 +542,10 @@ static bool rel_token(const char *rel,const char *wanted){
 }
 static pn_status_t collect_start(void *ctx,const char *name,const char *const *attrs){
     collect_t *c=ctx;c->depth++;
-    if(c->sheet->image_markup && (html_name(name,"img") || !strncmp(name,SVG,sizeof(SVG)-1)))
-        *c->sheet->image_markup=true;
+    if(c->sheet->dependencies){
+        if(html_name(name,"img") || !strncmp(name,SVG,sizeof(SVG)-1))c->sheet->dependencies->images=true;
+        if(html_name(name,"a"))c->sheet->dependencies->links=true;
+    }
     if(attr(attrs,"http://www.w3.org/XML/1998/namespace|base"))return PN_UNSUPPORTED;
     if(c->style)return PN_UNSUPPORTED;
     if(c->depth==2 && html_name(name,"head"))c->head=c->depth;
@@ -576,13 +578,13 @@ static pn_status_t collect_sheets(sheet_t *sheet,const char *path,const uint8_t 
     if(status==PN_OK){pn_xml_input_t input={&stream,pn_epub_chapter_read};pn_xml_hooks_t hooks={collect_start,collect_end,collect_text};status=body_xml(sheet,sheet->pool,&input,&hooks,c,salt);}
     pn_free(c->buffer);pn_free(c);pn_epub_chapter_close(&stream);return status;
 }
-pn_status_t pn_xhtml_inspect_dependencies(pn_pool_t *pool,pn_epub_t *epub,const char *path,const uint8_t salt[16],pn_status_t (*check)(void *,const char *),void *ctx,bool *image_markup){
+pn_status_t pn_xhtml_inspect_dependencies(pn_pool_t *pool,pn_epub_t *epub,const char *path,const uint8_t salt[16],pn_status_t (*check)(void *,const char *),void *ctx,pn_xhtml_dependencies_t *out){
     if(!pool || !epub || !path || !salt || !check)return PN_INVALID;
-    bool images=false;
-    sheet_t sheet={.pool=pool,.epub=epub,.load=check,.load_ctx=ctx,.image_markup=&images};
+    pn_xhtml_dependencies_t observed={0};
+    sheet_t sheet={.pool=pool,.epub=epub,.load=check,.load_ctx=ctx,.dependencies=out?&observed:NULL};
     pn_status_t s=collect_sheets(&sheet,path,salt);bool retry=s==PN_CORRUPT && sheet.syntax;sheet_close(&sheet);
-    if(retry){sheet=(sheet_t){.pool=pool,.epub=epub,.load=check,.load_ctx=ctx,.compat=true,.image_markup=&images};s=collect_sheets(&sheet,path,salt);sheet_close(&sheet);}
-    if(s==PN_OK && image_markup)*image_markup=images;
+    if(retry){sheet=(sheet_t){.pool=pool,.epub=epub,.load=check,.load_ctx=ctx,.compat=true,.dependencies=out?&observed:NULL};s=collect_sheets(&sheet,path,salt);sheet_close(&sheet);}
+    if(s==PN_OK && out){observed.repaired=retry;*out=observed;}
     return s;
 }
 pn_status_t pn_xhtml_source_dependencies(pn_pool_t *pool,pn_epub_t *epub,const char *path,const uint8_t salt[16],pn_status_t (*check)(void *,const char *),void *ctx){
@@ -853,7 +855,7 @@ static pn_status_t model_replay(model_t *m,pn_epub_t *epub,pn_xhtml_sink_t sink,
 /// 在同一model对象内完整校验并构建；调用者负责选择当前章或预排槽。/ Fully validate and build into one model object; the caller selects the current chapter or the prefetch slot.
 static pn_status_t model_build(pn_pool_t *pool,pn_epub_t *epub,model_t *m,const char *path,const uint8_t salt[16],const pn_xhtml_position_t *focus,pn_xhtml_sink_t sink,pn_xhtml_done_t done,pn_xhtml_restart_t restart,void *ctx,pn_xhtml_stats_t *stats,bool window,pn_xhtml_restart_t reset){
     model_sink_t proxy={.model=m,.sink=sink,.done=done,.restart=restart,.ctx=ctx};
-    bool known_compat=m->compatible && !strcmp(m->path,path) && !memcmp(m->salt,salt,16);
+    bool known_compat=(m->compatible && !strcmp(m->path,path) && !memcmp(m->salt,salt,16)) || (epub->source_compat && epub->source_compat(epub->source_guard_ctx,path));
     model_drop(m);m->build_cap=0;m->compatible=known_compat;strcpy(m->path,path);memcpy(m->salt,salt,16);m->busy=true;m->abandoned=m->skipped=false;
     m->windowing=window;m->has_focus=window && focus;if(m->has_focus)m->focus=*focus;model_reset_window(m);
     pn_xhtml_stats_t candidate;pn_profile_span_t span;pn_profile_begin(&span,pool,"epub.model-build");

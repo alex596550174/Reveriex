@@ -135,10 +135,11 @@ int main(int argc,char **argv){
     stopped=(consumer_t){.short_page=true};consumer_init(&stopped);assert(staged_run(&pool,&epub,"normal.xhtml",&stopped,&actual)==PN_OK);
     pn_xhtml_cache_close(&epub);untouched=(pn_xhtml_stats_t){.elements=12345};
     // 完成整章校验才可省去纯文字的图片回放。/ Only a complete valid chapter scan may eliminate image replay.
-    bool images=true;
-    assert(pn_xhtml_inspect_dependencies(&pool,&epub,"compatible.xhtml",salt,accept_style,NULL,&images)==PN_OK && !images);
-    assert(pn_xhtml_inspect_dependencies(&pool,&epub,"late.xhtml",salt,accept_style,NULL,&images)==PN_OK && images);
-    assert(pn_xhtml_inspect_dependencies(&pool,&epub,"crc.xhtml",salt,accept_style,NULL,&images)==PN_CORRUPT && images);
+    pn_xhtml_dependencies_t deps={0};
+    assert(pn_xhtml_inspect_dependencies(&pool,&epub,"compatible.xhtml",salt,accept_style,NULL,&deps)==PN_OK && !deps.images && !deps.links && deps.repaired);
+    assert(pn_xhtml_inspect_dependencies(&pool,&epub,"links.xhtml",salt,accept_style,NULL,&deps)==PN_OK && deps.links && !deps.images);
+    assert(pn_xhtml_inspect_dependencies(&pool,&epub,"late.xhtml",salt,accept_style,NULL,&deps)==PN_OK && deps.images);
+    assert(pn_xhtml_inspect_dependencies(&pool,&epub,"crc.xhtml",salt,accept_style,NULL,&deps)==PN_CORRUPT && deps.images);
     stopped=(consumer_t){.short_page=true,.detach=true,.media=&media};consumer_init(&stopped);assert(staged_run(&pool,&epub,"large.xhtml",&stopped,&untouched)==PN_STALE_MEDIA && untouched.elements==12345);
     stopped=(consumer_t){.short_page=true,.detach=true,.media=&media};consumer_init(&stopped);assert(run(&pool,&epub,"large.xhtml",&stopped,true,&untouched)==PN_STALE_MEDIA && untouched.elements==12345);
     pn_epub_close(&epub);assert(pn_zip_close(&zip)==PN_OK && pn_text_file_close(&f)==PN_OK && pn_media_release(&media,&lease)==PN_OK && !pool.used && !pool.live);puts("single-pass XHTML: complete legacy event/style/position parity, full tails/CRC, late-head and OOM replay, hot windows, cancellation and stale media passed");return 0;

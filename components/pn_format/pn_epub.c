@@ -277,7 +277,7 @@ void pn_epub_close(pn_epub_t *epub){
     epub_t *b=epub->impl;
     for(size_t i=0;i<b->info.manifest_count;i++)pn_free(b->items[i]);
     for(size_t i=0;i<b->info.spine_count;i++)pn_free(b->spine[i].idref);
-    pn_free(b->chapter);pn_free(b->items);pn_free(b->spine);pn_free(b->spine_by_path);pn_free(b);epub->impl=NULL;epub->semantic_store=NULL;epub->source_guard=NULL;epub->source_guard_ctx=NULL;
+    pn_free(b->chapter);pn_free(b->items);pn_free(b->spine);pn_free(b->spine_by_path);pn_free(b);epub->impl=NULL;epub->semantic_store=NULL;epub->source_guard=NULL;epub->source_guard_ctx=NULL;epub->source_compat=NULL;
 }
 #define ENC "http://www.w3.org/2001/04/xmlenc#|"
 #define ENCRYPTION_PATH "META-INF/encryption.xml"

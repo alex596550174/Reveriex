@@ -43,7 +43,7 @@ typedef struct {
     pn_source_blocks_t blocks;pn_text_source_t raw_book_source; ///< 分块版本证明独立于整书身份备忘 / Block-version proof is separate from whole-source identity memo
     size_t source_resume_section;bool source_resume_checked; ///< 同代只读资源闭包已核对的最近章 / Latest chapter whose dependency closure was checked under the same immutable lease
     bool source_reimported; ///< 旧版本变化后按完整SHA重新导入 / Reimported with a complete SHA after the previous version changed
-    bool source_has_images[2]; ///< 与同代样式依赖配对的图片标记 / Image markup paired with the validated same-generation style dependencies
+    pn_xhtml_dependencies_t dependencies[2]; ///< 与同代样式依赖配对的图片标记 / Image markup paired with the validated same-generation style dependencies
     size_t source_styles[2];unsigned source_style_count,source_style_slot; ///< 同代当前/相邻章实际样式依赖 / Same-generation actual style dependencies for current/adjacent chapters
     pn_resume_t resume; ///< 空闲借帧落盘，下一页由pin保护 / Idle frame borrow, with next-page pin protection
     pn_book_id_t resume_key;pn_style_t resume_style; ///< 布局与完整绘制身份 / Layout and complete visual identity
@@ -874,13 +874,24 @@ static pn_status_t source_guard(void *ctx,const char *path){
     bool immutable=pn_text_file_immutable(&a->raw_book_source);
     if(immutable)for(unsigned i=0;i<a->source_style_count;i++)if(a->source_styles[i]==section)return PN_OK;
     pn_profile_span_t span;pn_profile_begin(&span,a->pool,"source.blocks.dependencies");
-    bool images=true;s=pn_xhtml_inspect_dependencies(a->pool,&a->epub,path,a->salt,source_styles,a,&images);pn_profile_end(&span,s);
+    pn_xhtml_dependencies_t observed;s=pn_xhtml_inspect_dependencies(a->pool,&a->epub,path,a->salt,source_styles,a,&observed);pn_profile_end(&span,s);
     if(s==PN_OK && immutable){
         unsigned slot=a->source_style_slot++%2;
-        a->source_styles[slot]=section;a->source_has_images[slot]=images;
+        a->source_styles[slot]=section;a->dependencies[slot]=observed;
         if(a->source_style_count<2)a->source_style_count++;
     }
     return s;
+}
+/// 仅复用持有不可变读租约时完整核对的章节。/ Reuse scans only for the exact chapter under an immutable read lease.
+static const pn_xhtml_dependencies_t *chapter_dependencies(app_t *a,const char *path){
+    size_t section;
+    if(!a->source_style_count || !pn_text_file_immutable(&a->raw_book_source) || pn_epub_spine_find(&a->epub,path,&section)!=PN_OK)return NULL;
+    for(unsigned i=0;i<a->source_style_count;i++)if(a->source_styles[i]==section)return &a->dependencies[i];
+    return NULL;
+}
+static bool verified_compat(void *ctx,const char *path){
+    const pn_xhtml_dependencies_t *deps=chapter_dependencies(ctx,path);
+    return deps && deps->repaired;
 }
 static pn_status_t source_structure(app_t *a){
     if(!pn_source_blocks_partial(&a->blocks))return PN_OK;
@@ -894,7 +905,7 @@ static pn_status_t source_structure(app_t *a){
         pn_epub_item_t item;s=pn_epub_manifest(&a->epub,i,&item);
         if(s==PN_OK && item.media==PN_EPUB_CSS){s=source_guard(a,item.path);if(s==PN_EMPTY)s=PN_OK;}
     }
-    if(s==PN_OK){a->epub.source_guard=source_guard;a->epub.source_guard_ctx=a;}return s;
+    if(s==PN_OK){a->epub.source_guard=source_guard;a->epub.source_guard_ctx=a;a->epub.source_compat=verified_compat;}return s;
 }
 static pn_status_t source_image(void *ctx,const pn_xhtml_event_t *event){
     if(event->kind!=PN_XHTML_IMAGE || !event->value)return PN_OK;
@@ -914,7 +925,7 @@ static pn_status_t source_resume(app_t *a,const pn_epub_reader_anchor_t *anchor)
         pn_status_t proof=source_guard(a,anchor->begin.path);
         if(proof!=PN_OK)return proof;
         for(unsigned i=0;i<a->source_style_count;i++)
-            if(a->source_styles[i]==section && !a->source_has_images[i]){
+            if(a->source_styles[i]==section && !a->dependencies[i].images){
                 a->source_resume_section=section;a->source_resume_checked=true;
                 return PN_OK;
             }
@@ -2425,6 +2436,9 @@ pn_status_t pn_epub_app_footnote_at(pn_epub_app_t *app,int x,int y,pn_epub_footn
     app_t *a=app->impl;
     if(a->lost || a->suspended || !a->has_visible || a->style_preview || a->font_preview)return PN_EMPTY;
     if(!a->page.valid || !a->page.count){
+        // 续读帧没有节点时，仅可能含链接的章节需要为点按恢复布局。/ Rehydrate a frozen page for a tap only if the chapter may contain links.
+        const pn_xhtml_dependencies_t *deps=chapter_dependencies(a,a->visible.location.path);
+        if(deps && !deps->links)return PN_EMPTY;
         pn_epub_measure_t measure={a,glyph,image_size,heading_match};
         const pn_xhtml_position_t *start=a->visible.location.position.element?&a->visible.location.position:NULL;
         pn_status_t ps=pn_epub_page_prepare(a->pool,&a->epub,a->visible.location.path,a->salt,start,&a->layout,&measure,&a->page);

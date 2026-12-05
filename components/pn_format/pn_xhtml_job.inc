@@ -95,7 +95,7 @@ pn_status_t pn_xhtml_job_begin(pn_xhtml_job_t *job,pn_pool_t *pool,pn_epub_t *ep
     *j=(xhtml_job_t){.pool=pool,.epub=epub,.status=PN_BUSY,.has_focus=focus!=NULL,.proxy={.sink=sink,.done=done,.restart=restart,.ctx=ctx}};
     strcpy(j->path,path);memcpy(j->salt,salt,16);if(focus)j->focus=*focus;job->impl=j;pn_xhtml_cache_abort(epub);
     model_t *m=epub->semantic_cache,*alt=epub->semantic_cache_alt;
-    j->want_compat=xj_compatible(m,pool,path,salt) || xj_compatible(alt,pool,path,salt);
+    j->want_compat=xj_compatible(m,pool,path,salt) || xj_compatible(alt,pool,path,salt) || (epub->source_compat && epub->source_compat(epub->source_guard_ctx,path));
     j->model=xj_hit(m,pool,path,salt,focus)?m:xj_hit(alt,pool,path,salt,focus)?alt:NULL;
     if(j->model){
         j->model->busy=true;pn_cache_pin(&j->model->owner);j->record=j->model->first;

@@ -20,6 +20,7 @@ typedef struct {
     const struct pn_xhtml_store *semantic_store; ///< 控制层可选持久缓存端口，寿命覆盖出版物 / Optional controller persistence port, outliving the publication
     pn_status_t (*source_guard)(void *,const char *); ///< 消费语义缓存前完整验证当前资源块，NULL沿原整书证明 / Verify current resource blocks before semantic-cache consumption; NULL uses the original whole-source proof
     void *source_guard_ctx; ///< 控制层来源验证上下文 / Controller source-verification context
+    bool (*source_compat)(void *,const char *); ///< 同代完整依赖扫描确认需要兼容解析 / Same-generation complete scan already required parser repair
 } pn_epub_t;
 typedef enum {PN_EPUB_OTHER=0,PN_EPUB_XHTML,PN_EPUB_NCX,PN_EPUB_IMAGE,PN_EPUB_CSS,PN_EPUB_FONT,PN_EPUB_SVG} pn_epub_media_t;
 /// 可作为正文的清单类型 / Manifest types supported as content documents.

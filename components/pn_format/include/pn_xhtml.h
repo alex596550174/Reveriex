@@ -134,5 +134,9 @@ pn_status_t pn_xhtml_order(pn_pool_t *,pn_epub_t *,const char *,const pn_xhtml_p
 pn_status_t pn_xhtml_window_start(pn_pool_t *,pn_epub_t *,const char *,const pn_xhtml_position_t *,const uint8_t salt[16],uint64_t *,uint64_t *,pn_xhtml_position_t *);
 /// 沿原XML/兼容路径核对章节实际链接的样式资源（包括manifest漏列项），不排版；完成EOF/CRC后成功。/ Check actually linked styles (including undeclared manifest entries) through the original XML/compatibility path, without layout; require complete EOF/CRC.
 pn_status_t pn_xhtml_source_dependencies(pn_pool_t *,pn_epub_t *,const char *,const uint8_t salt[16],pn_status_t (*check)(void *,const char *),void *);
+typedef struct {
+    bool images,links; ///< 扫描中出现可能引用图片或链接的标记 / Markup that may emit images or links
+    bool repaired; ///< 同一输入必须经兼容修复才通过完整扫描 / The complete scan required compatibility repair
+} pn_xhtml_dependencies_t;
 /// 同一次完整 XML 扫描记录可能引用图片的标记。/ Report possible image references from the same complete XML scan.
-pn_status_t pn_xhtml_inspect_dependencies(pn_pool_t *,pn_epub_t *,const char *,const uint8_t salt[16],pn_status_t (*check)(void *,const char *),void *,bool *image_markup);
+pn_status_t pn_xhtml_inspect_dependencies(pn_pool_t *,pn_epub_t *,const char *,const uint8_t salt[16],pn_status_t (*check)(void *,const char *),void *,pn_xhtml_dependencies_t *);
