@@ -2519,9 +2519,13 @@ static bool tick_reader_background(uint64_t now){
     }
     static unsigned cursor;int64_t started=esp_timer_get_time();
     bool quiet=now>=last_input && now-last_input>=5000u;
+    // 正在准备邻页时，四轮中先给三轮预排；剩余轮继续校验与落盘。
+    // Give a pending neighbor first choice in three of four rounds while allowing verification and writes to advance.
+    static unsigned prefetch_round;
+    bool prefer=preparing_neighbor && (++prefetch_round%4u)!=0;
     for(unsigned probe=0;probe<5;probe++){
         if(pn_cancel_checkpoint()!=PN_OK)return false;
-        unsigned slot=cursor++%5u;pn_status_t s=PN_EMPTY;bool advanced=false;pn_profile_span_t timing;
+        unsigned slot=prefer && !probe?0:cursor++%5u;pn_status_t s=PN_EMPTY;bool advanced=false;pn_profile_span_t timing;
         pn_profile_begin(&timing,&pool,slot==0?"idle.prefetch":slot==1?"idle.semantic":slot==2?"idle.verify":slot==3?"idle.recent":"idle.index");
         if(slot==0){
             // 空闲预排也合并廉价小步，验证/近期任务仍按原轮转；不改变扫描期预算。/ Batch cheap idle steps while preserving verification/recent rotation and the scan-time budget.

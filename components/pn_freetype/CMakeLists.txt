@@ -7,6 +7,9 @@ set(ft_sources
     vendor/src/cff/cff.c vendor/src/psaux/psaux.c vendor/src/pshinter/pshinter.c)
 if(ESP_PLATFORM)
     idf_component_register(SRCS ${ft_sources} INCLUDE_DIRS vendor/include config)
+    # 字形轮廓解码与灰阶扫描使用速度优化，保留同一提示和覆盖率算法。/ Optimize outline decoding and gray scan conversion without changing hinting or coverage.
+    set_source_files_properties(vendor/src/smooth/smooth.c vendor/src/truetype/truetype.c
+        vendor/src/base/ftbase.c vendor/src/cff/cff.c PROPERTIES COMPILE_OPTIONS "-O3")
     set(ft_target ${COMPONENT_LIB})
 else()
     add_library(pn_freetype STATIC ${ft_sources})
