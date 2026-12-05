@@ -678,7 +678,8 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
                 case 6:cur=(int)next.bg_margin_left;break;
                 default:cur=(int)next.bg_margin_right;break;
             }
-            int val=cur+delta;if(val<0)val=0;if(val>hi)val=hi;
+            int low=next.vertical && item<2?(item==0?4:40):0;
+            int val=cur+delta;if(val<low)val=low;if(val>hi)val=hi;
             if(val==cur)status=PN_EMPTY;
             else switch(item){
                 case 0:next.margin_top=(uint16_t)val;break;
@@ -743,6 +744,7 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
         pn_style_font_picker_labels(&u->font_picker,&u->draft);return pn_style_ui_present(u,present,ctx);
     }
     if(command==PN_SUI_STATUS_BAR){u->status_bar_page=true;u->sbar_pick_slot=-1;u->sbar_step_mult=1;return pn_style_ui_present(u,present,ctx);}
+    if(command==PN_SUI_DIRECTION){u->draft.vertical=!u->draft.vertical;return pn_style_ui_present(u,present,ctx);}
     if(command==PN_SUI_TOGGLE_BARS){
         pn_style_t next=u->draft;next.hide_bars=next.hide_bars?0:1;
         if(pn_style_validate(&next)==PN_OK)u->draft=next;else status=PN_EMPTY;
@@ -756,7 +758,7 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
     }
     if(command==PN_SUI_FONTS){if(u->application_failed){u->notice="请先应用或取消排版";(void)pn_style_ui_present(u,present,ctx);return PN_BUSY;}if(u->did_preview){status=cancel(u,now,present,ctx);if(status!=PN_OK)return status;u->did_preview=false;}u->request_fonts=true;return PN_OK;}
     if(command>=PN_SUI_FIELD && command<PN_SUI_FIELD+PN_SUI_FIELDS*2){
-        static const unsigned steps[]={2,5,5,1,5,2,1,2,1,1,1,1,1},minimum[]={28,100,0,0,0,16,0,0,0,0,0,0,0},maximum[]={72,220,100,2,70,80,3,16,3,PN_WEIGHT_MAX-PN_WEIGHT_MIN,3,8,1};
+        static const unsigned steps[]={2,5,5,1,5,2,1,2,1,1,1,1,1},minimum[]={28,100,0,0,0,16,0,0,0,0,0,0,0},maximum[]={PN_STYLE_BODY_MAX_PIXELS,220,100,2,70,80,3,16,3,PN_WEIGHT_MAX-PN_WEIGHT_MIN,3,8,1};
         unsigned field=(unsigned)(command-PN_SUI_FIELD)/2;bool up=(command-PN_SUI_FIELD)&1;unsigned v=field_value(&u->draft,field);u->selected=field;u->more=false;
         // 页边距只有窄/中/宽三档。/ Margins have just three levels: narrow, medium and wide.
         // 左右切换的档位项（边距、阅读线、深浅、字重、清晰度）首尾循环，不在两端卡住；数值项仍在上下限停住。
@@ -934,6 +936,7 @@ int pn_style_ui_hit(const pn_style_ui_t *u,int x,int y){
         case PN_SETUI_STATUS_BAR:return PN_SUI_STATUS_BAR;
         case PN_SETUI_GSTYLE_BG:return PN_SUI_BACKGROUND;
         case PN_SETUI_GSTYLE_IMAGES:return PN_SUI_FIELD+24;
+        case PN_SETUI_DIRECTION:return PN_SUI_DIRECTION;
         case PN_SETUI_GSTYLE_BARS:return PN_SUI_TOGGLE_BARS;
         case PN_SETUI_GSTYLE_FONTS:return PN_SUI_FONTS;
         default:return -1;

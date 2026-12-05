@@ -5,6 +5,35 @@
 #include "pn_settings_ui.h"
 #include "pn_widgets.h"
 #include <stdio.h>
+#include <string.h>
+
+static void preview_column_guide(pn_frame_t *frame,const pn_style_t *style,int x,int left,int top,int bottom,int start,int end,int px,int pitch){
+    if(!style || !style->reading_line || start>=end)return;
+    bool follow=style->reading_line_follow!=0;
+    int from=follow?start:top,to=follow?end:bottom;
+    int pos=x-(follow?(px+11)/12:(pitch>px?(pitch-px)/2:0))-style->reading_line_offset;
+    if(pos<left || pos>=x+px)return;
+    pn_typeset_preview_guide_axis(frame,true,style->reading_line,style->reading_line_shade,from,to-from,pos,pn_style_guide_thickness(style),style->reading_line_dash,style->reading_line_gap,px,follow);
+}
+pn_status_t pn_typeset_preview_columns(pn_font_t *font,pn_frame_t *frame,const char *text,int left,int top,int right,int bottom,int pitch,int step,int indent,const pn_style_t *style){
+    int px=font->pixels,x=right-px,y=top+indent;
+    if(y+px>bottom)y=top;
+    int start=y,end=y;
+    while(*text && x>=left){
+        if(*text=='\n' || y+px>bottom){
+            preview_column_guide(frame,style,x,left,top,bottom,start,end,px,pitch);
+            bool paragraph=*text=='\n';if(paragraph)text++;
+            x-=pitch+(paragraph && style?px*style->gap_percent/100:0);y=top+(paragraph?indent:0);start=end=y;continue;
+        }
+        size_t n=1;while(n<4 && ((unsigned char)text[n]&0xc0)==0x80)n++;
+        char glyph[5]={0};memcpy(glyph,text,n);text+=n;
+        pn_status_t s=pn_w_text_ex(font,frame,glyph,x,y+px*7/8,px+2,PN_ALIGN_CENTER,0,false);
+        if(s!=PN_OK)return s;
+        end=y+px;y+=step;
+    }
+    if(x>=left)preview_column_guide(frame,style,x,left,top,bottom,start,end,px,pitch);
+    return PN_OK;
+}
 
 int pn_margin_step_mult(uint8_t m){return (m==5u || m==10u)?(int)m:1;}
 pn_status_t pn_margin_step_bar(pn_font_t *font,pn_frame_t *frame,int y,int base,uint8_t mult_raw){
@@ -29,24 +58,28 @@ uint8_t pn_margin_step_select(uint8_t current,unsigned choice){
     uint8_t next=scales[choice];
     return current==next?1:next;
 }
-void pn_typeset_preview_guide(pn_frame_t *frame,unsigned style,unsigned shade,int x0,int width,int y,int thickness,uint8_t custom_dash,uint8_t custom_gap,int font_pixels,bool follow){
-    if(!frame || !frame->pixels || style<1u || style>3u || width<=0 || y<0 || y>=frame->height)return;
+void pn_typeset_preview_guide_axis(pn_frame_t *frame,bool vertical,unsigned style,unsigned shade,int x0,int width,int y,int thickness,uint8_t custom_dash,uint8_t custom_gap,int font_pixels,bool follow){
+    if(!frame || !frame->pixels || style<1u || style>3u || width<=0 || y<0 || y>=(vertical?frame->width:frame->height))return;
     int h=thickness<1?1:(thickness>3?3:thickness);
-    if(y+h>frame->height)h=frame->height-y;
+    int limit=vertical?frame->width:frame->height;
+    if(y+h>limit)h=limit-y;
     if(h<=0)return;
     static const uint8_t inks[4]={10,7,4,0};
     uint8_t ink=inks[shade<4?shade:0];
-    if(style==3u){pn_frame_rect(frame,x0,y,width,h,ink);return;}
+    if(style==3u){if(vertical)pn_frame_rect(frame,y,x0,h,width,ink);else pn_frame_rect(frame,x0,y,width,h,ink);return;}
     int dash=style==1?19:2,gap=style==1?12:11;
     if(follow){
-        int px=(font_pixels>=20 && font_pixels<=96)?font_pixels:44;
+        int px=(font_pixels>=20 && font_pixels<=PN_STYLE_BODY_MAX_PIXELS)?font_pixels:44;
         if(style==1){dash=px*19/44;if(dash<10)dash=10;if(dash>32)dash=32;gap=px*12/44;if(gap<6)gap=6;if(gap>20)gap=20;}
         else{dash=h+1;if(dash>4)dash=4;gap=px*11/44;if(gap<6)gap=6;if(gap>20)gap=20;}
     }
     if(custom_dash>=4u && custom_dash<=40u)dash=(int)custom_dash;
     if(custom_gap>=4u && custom_gap<=40u)gap=(int)custom_gap;
     int period=dash+gap;if(period<2)period=2;
-    for(int x=0;x<width;x+=period){int w=width-x;if(w>dash)w=dash;pn_frame_rect(frame,x0+x,y,w,h,ink);}
+    for(int x=0;x<width;x+=period){int w=width-x;if(w>dash)w=dash;if(vertical)pn_frame_rect(frame,y,x0+x,h,w,ink);else pn_frame_rect(frame,x0+x,y,w,h,ink);}
+}
+void pn_typeset_preview_guide(pn_frame_t *frame,unsigned style,unsigned shade,int x0,int width,int y,int thickness,uint8_t custom_dash,uint8_t custom_gap,int font_pixels,bool follow){
+    pn_typeset_preview_guide_axis(frame,false,style,shade,x0,width,y,thickness,custom_dash,custom_gap,font_pixels,follow);
 }
 enum {
     GSTYLE_GRID_X=32, GSTYLE_GRID_Y=378, GSTYLE_COL_PITCH=320, GSTYLE_ROW_PITCH=92,
@@ -120,8 +153,9 @@ pn_status_t pn_typeset_panel_draw(pn_font_t *font,pn_frame_t *f,const pn_style_t
     pn_w_round_fill(f,34,140,616,154,16,PN_UI_SELECT);
     pn_w_round_fill(f,32,138,620,154,16,PN_UI_PAPER);
     pn_w_round_stroke(f,32,138,620,154,16,1.5f,9);
-    if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,f,panel->book_scope?panel->book_scope:"全局排版预览",48,164,300,PN_ALIGN_LEFT,5,true);}
-    if(s==PN_OK)s=pn_w_text_ex(font,f,"轻点全屏预览 >",360,164,276,PN_ALIGN_RIGHT,PN_UI_INK,true);
+    if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,f,panel->book_scope?panel->book_scope:"全局排版预览",48,164,176,PN_ALIGN_LEFT,5,true);}
+    if(s==PN_OK)s=pn_w_button(font,f,st->vertical?"阅读方向 · 竖排":"阅读方向 · 横排",228,138,218,48,0);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,"全屏预览 >",450,164,186,PN_ALIGN_RIGHT,PN_UI_INK,true);
     if(s==PN_OK && panel->notice && *panel->notice){
         s=pn_w_text_lines_ex(font,f,panel->notice,50,224,580,2,32,PN_UI_INK,true);
     }else if(s==PN_OK){
@@ -137,8 +171,9 @@ pn_status_t pn_typeset_panel_draw(pn_font_t *font,pn_frame_t *f,const pn_style_t
         s=pn_font_size(sample,px);
         if(s==PN_OK)s=pn_font_weight(sample,st->weight);
         if(s==PN_OK)s=pn_font_clarity(sample,st->clarity);
-        if(s==PN_OK)s=pn_w_text_flow(sample,f,"字与字之间，留出恰好的距离。让阅读回到舒适，把时间留给文字。",32+inset,174+px,620-2*inset,room,pitch,px*(int)st->indent_em,px*64*(int)st->tracking_percent/100,&used);
-        if(s==PN_OK && st->reading_line){
+        if(s==PN_OK && st->vertical)s=pn_typeset_preview_columns(sample,f,"字与字之间，留出恰好的距离。让阅读回到舒适，把时间留给文字。",32+inset,191,652-inset,286,pitch,px,0,st);
+        else if(s==PN_OK)s=pn_w_text_flow(sample,f,"字与字之间，留出恰好的距离。让阅读回到舒适，把时间留给文字。",32+inset,174+px,620-2*inset,room,pitch,px*(int)st->indent_em,px*64*(int)st->tracking_percent/100,&used);
+        if(s==PN_OK && !st->vertical && st->reading_line){
             int ascent=px*4/5,descent=px/5;(void)pn_font_vertical(sample,&ascent,&descent);
             int gap=pitch-ascent-descent;if(gap<0)gap=0;
             bool follow=st->reading_line_follow!=0;int thick=pn_style_guide_thickness(st);
@@ -195,6 +230,7 @@ pn_status_t pn_typeset_panel_draw(pn_font_t *font,pn_frame_t *f,const pn_style_t
 }
 int pn_typeset_panel_hit(int x,int y){
     if(x<GSTYLE_GRID_X || x>=652 || y<0 || y>=1216)return -1;
+    if(y>=138 && y<190 && x>=228 && x<446)return PN_SETUI_DIRECTION;
     if(y>=138 && y<292)return PN_SETUI_GSTYLE_PREVIEW;
     int preset=pn_w_segments_hit(4,306,56,x,y);if(preset==3)return PN_LPICK_OPEN;if(preset>=0)return PN_SETUI_GSTYLE_PRESET+preset;
     if(y<GSTYLE_GRID_Y)return -1;

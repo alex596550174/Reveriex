@@ -90,7 +90,7 @@ int main(int argc, char **argv) {
             bool is_page=strcmp(argv[i],"--page")==0;const char *value=argv[++i];char *end=NULL;errno=0;
             unsigned long parsed=strtoul(value,&end,10);
             if(*value<'0' || *value>'9' || !end || *end || errno || parsed<1 || parsed>10000)return 2;
-            if(is_page)book_page=(unsigned)parsed;else {if(parsed<28 || parsed>72)return 2;font_pixels=(int)parsed;}
+            if(is_page)book_page=(unsigned)parsed;else {if(parsed<28 || parsed>PN_STYLE_BODY_MAX_PIXELS)return 2;font_pixels=(int)parsed;}
         }
         else if (strcmp(argv[i],"--scenario")==0 && i+1<argc && strcmp(argv[i+1],"ownership")==0) {
             ownership=true; i++;

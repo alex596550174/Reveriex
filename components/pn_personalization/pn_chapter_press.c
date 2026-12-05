@@ -24,21 +24,21 @@ static const numeral_t numerals[10]={
     {2,37,8,{{5,40,11,40},{24,40,24,25},{24,10,24,10},{24,0,12,0},{0,0,0,11},{0,22,11,22},{21,22,24,16},{24,14,24,14}}}
 };
 
-static void draw_digit(pn_frame_t *frame,unsigned digit,float left,float top,float w,float h,float stroke,uint8_t ink){
+static void draw_digit(pn_frame_t *frame,unsigned digit,float left,float top,float w,float h,float stroke,uint8_t ink,bool upright){
     // 三横笔画之间至少留下字腔，缩略图中的 3、8、9 仍可分辨。/ Preserve the apertures of 3, 8 and 9 even in compact landscape-shaped numeral boxes.
     if(stroke>h*.155f)stroke=h*.155f;
     if(stroke>w*.36f)stroke=w*.36f;
     const numeral_t *form=&numerals[digit];
-    float xscale=(w-stroke)/24,yscale=(h-stroke)/40;
+    float xscale=(w-stroke)/(upright?40:24),yscale=(h-stroke)/(upright?24:40);
     left+=stroke/2;top+=stroke/2;
-    float x=left+form->x*xscale,y=top+form->y*yscale;
+    float x=left+(upright?form->y:form->x)*xscale,y=top+(upright?24-form->x:form->y)*yscale;
     for(unsigned i=0;i<form->count;i++){
         const bend_t *b=&form->path[i];
-        float ex=left+b->x*xscale,ey=top+b->y*yscale;
+        float ex=left+(upright?b->y:b->x)*xscale,ey=top+(upright?24-b->x:b->y)*yscale;
         if(b->cx==b->x && b->cy==b->y){
             pn_w_line(frame,x,y,ex,ey,stroke,ink);
         }else{
-            float cx=left+b->cx*xscale,cy=top+b->cy*yscale,px=x,py=y;
+            float cx=left+(upright?b->cy:b->cx)*xscale,cy=top+(upright?24-b->cx:b->cy)*yscale,px=x,py=y;
             for(int part=1;part<=6;part++){
                 float t=part/6.0f,u=1-t;
                 float nx=u*u*x+2*u*t*cx+t*t*ex,ny=u*u*y+2*u*t*cy+t*t*ey;
@@ -48,7 +48,7 @@ static void draw_digit(pn_frame_t *frame,unsigned digit,float left,float top,flo
         x=ex;y=ey;
     }
 }
-static void draw_number(pn_frame_t *frame,unsigned ordinal,int x,int y,int width,int height,int weight,uint8_t ink){
+static void draw_number(pn_frame_t *frame,unsigned ordinal,int x,int y,int width,int height,int weight,uint8_t ink,bool upright){
     if(width<4 || height<4)return;
     char text[8];int count=snprintf(text,sizeof text,"%02u",ordinal);
     // 多位数等比收小，保持字腔和字间距清楚。/ Shrink longer numbers proportionally to keep counters and spacing open.
@@ -56,12 +56,13 @@ static void draw_number(pn_frame_t *frame,unsigned ordinal,int x,int y,int width
     float pitch=(float)width/count,gap=pitch*0.12f,body=pitch-gap;
     float stroke=body*weight/100;
     if(stroke<1.2f)stroke=1.2f;
-    for(int i=0;i<count;i++)draw_digit(frame,(unsigned)(text[i]-'0'),x+pitch*i+gap/2,y,body,height,stroke,ink);
+    for(int i=0;i<count;i++)draw_digit(frame,(unsigned)(text[i]-'0'),x+pitch*i+gap/2,y,body,height,stroke,ink,upright);
 }
 typedef struct {
     pn_frame_t *frame;
     int x,y,width,extra;
     const pn_press_geometry_t *plate;
+    pn_pool_t *upright_pool;
 } grid_t;
 static int grid_y(const grid_t *g,int y){return pn_press_y(g->plate,g->width,y,g->extra);}
 static void block(const grid_t *g,int x,int y,int w,int h){
@@ -100,16 +101,56 @@ static void rule_box(const grid_t *g,int x,int y,int w,int h,int weight){
 }
 static void specimen_number(const grid_t *g,unsigned ordinal,int x,int y,int w,int h,int weight,uint8_t ink){
     draw_number(g->frame,ordinal,g->x+pn_press_scale(x,g->width),g->y+pn_press_scale(y,g->width),
-                pn_press_scale(w,g->width),pn_press_scale(h,g->width),weight,ink);
+                pn_press_scale(w,g->width),pn_press_scale(h,g->width),weight,ink,g->upright_pool!=NULL);
 }
-pn_status_t pn_chapter_print_label(pn_font_t *font,pn_frame_t *frame,const char *label,int x,int baseline,int room,int pixels,pn_align_t align,int *used){
+pn_status_t pn_plate_measure(pn_pool_t *pool,pn_font_t *font,const char *label,int *width){
+    if(!pool)return pn_w_text_width(font,label,width);
+    *width=0;
+    for(const unsigned char *p=(const unsigned char *)label;*p;p++)if((*p&0xc0)!=0x80)*width+=font->pixels;
+    return PN_OK;
+}
+pn_status_t pn_plate_text(pn_pool_t *pool,pn_font_t *font,pn_frame_t *frame,const char *label,int x,int baseline,int room,pn_align_t align,uint8_t ink,bool bold,bool italic){
+    if(!pool)return pn_w_text_slant_ex(font,frame,label,x,baseline,room,align,ink,bold,italic);
+    int size=font->pixels,used;pn_plate_measure(pool,font,label,&used);
+    if(used==0)return PN_OK;
+    int orig=size;
+    if(room>0 && used>room){
+        size=size*room/used;
+        if(size<8)return PN_OK;
+        pn_status_t adjusted=pn_font_size(font,size);if(adjusted!=PN_OK)return adjusted;
+        pn_plate_measure(pool,font,label,&used);
+    }
+    if(room>used)x+=align==PN_ALIGN_CENTER?(room-used)/2:align==PN_ALIGN_RIGHT?room-used:0;
+    pn_frame_t tile={.width=size,.height=size,.stride=(size_t)(size+1)/2};
+    tile.pixels=pn_alloc_tagged(pool,PN_MEM_LAYOUT,tile.stride*size);
+    pn_status_t s=tile.pixels?PN_OK:PN_NO_MEMORY;
+    while(*label && s==PN_OK){
+        size_t n=1;while(n<4 && ((unsigned char)label[n]&0xc0)==0x80)n++;
+        char glyph[5]={0};memcpy(glyph,label,n);label+=n;
+        int advance=0;s=pn_w_text_width(font,glyph,&advance);
+        pn_frame_clear(&tile,15);
+        // 字格已裁切，加粗章印的外伸笔画不能触发菜单省略号。/ The cell clips overhang; a bold seal glyph must never turn into an ellipsis.
+        if(s==PN_OK)s=pn_w_text_slant_ex(font,&tile,glyph,(size-advance)/2,size*7/8,0,PN_ALIGN_LEFT,0,bold,italic);
+        if(s!=PN_OK)break;
+        for(int dy=0;dy<size;dy++)for(int dx=0;dx<size;dx++){
+            unsigned shade=pn_frame_get(&tile,dx,dy);if(shade==15)continue;
+            int u=x+dy,v=baseline-size*7/8+size-1-dx;
+            unsigned paper=pn_frame_get(frame,u,v);
+            pn_frame_pixel(frame,u,v,(uint8_t)((paper*shade+ink*(15-shade)+7)/15));
+        }
+        x+=size;
+    }
+    pn_free(tile.pixels);
+    pn_status_t reset=pn_font_size(font,orig);return s==PN_OK?reset:s;
+}
+pn_status_t pn_chapter_print_label(pn_pool_t *pool,pn_font_t *font,pn_frame_t *frame,const char *label,int x,int baseline,int room,int pixels,pn_align_t align,int *used){
     *used=0;
     if(!label || !*label || room<=0)return PN_OK;
     int saved=font->pixels,size=pixels<8?8:pixels,measured=0;
     pn_status_t s=PN_OK;
     for(;;){
         s=pn_font_size(font,size);
-        if(s==PN_OK)s=pn_w_text_width(font,label,&measured);
+        if(s==PN_OK)s=pn_plate_measure(pool,font,label,&measured);
         if(s!=PN_OK || measured<=room || size==8)break;
         int fit=size*room/measured;
         size=fit<8?8:fit;
@@ -117,14 +158,14 @@ pn_status_t pn_chapter_print_label(pn_font_t *font,pn_frame_t *frame,const char 
     if(s==PN_OK){
         // 章号的宽度已量定，不走菜单文字追加省略号的路径。/ The label was measured above; menu ellipsis does not apply here.
         if(align==PN_ALIGN_CENTER && measured<room)x+=(room-measured)/2;
-        s=pn_w_text_ex(font,frame,label,x,baseline,0,PN_ALIGN_LEFT,3,false);
+        s=pn_plate_text(pool,font,frame,label,x,baseline,0,PN_ALIGN_LEFT,3,false,false);
         *used=measured;
     }
     pn_status_t restored=pn_font_size(font,saved);return s==PN_OK?restored:s;
 }
 static pn_status_t folio(pn_font_t *font,const grid_t *g,const char *label,int x,int y,int w,int h,pn_align_t align){
     int used;
-    return pn_chapter_print_label(font,g->frame,label,g->x+pn_press_scale(x,g->width),g->y+pn_press_scale(y+h,g->width),
+    return pn_chapter_print_label(g->upright_pool,font,g->frame,label,g->x+pn_press_scale(x,g->width),g->y+pn_press_scale(y+h,g->width),
                                   pn_press_scale(w,g->width),pn_press_scale(h,g->width),align,&used);
 }
 static const ornament_t *art_plate(unsigned design,bool small){
@@ -181,12 +222,12 @@ static pn_status_t wide_press(pn_font_t *font,const grid_t *g,unsigned design,in
             if(numbered && ordinal<=10){
                 int saved=font->pixels;
                 pn_status_t s=pn_font_size(font,size*2/3<8?8:size*2/3);
-                if(s==PN_OK)s=pn_w_text_ex(font,g->frame,seal_digits[ordinal],g->x+pn_press_scale(23,g->width),top+size*3/4,size,PN_ALIGN_CENTER,15,true);
+                if(s==PN_OK)s=pn_plate_text(g->upright_pool,font,g->frame,seal_digits[ordinal],g->x+pn_press_scale(23,g->width),top+size*3/4,size,PN_ALIGN_CENTER,15,true,false);
                 pn_status_t restored=pn_font_size(font,saved);
                 if(s!=PN_OK || restored!=PN_OK)return s!=PN_OK?s:restored;
             }else if(numbered)specimen_number(&head,ordinal,36,29,65,48,12,15);
             int used=0;
-            pn_status_t s=pn_chapter_print_label(font,g->frame,title.label,g->x+pn_press_scale(138,g->width),
+            pn_status_t s=pn_chapter_print_label(g->upright_pool,font,g->frame,title.label,g->x+pn_press_scale(138,g->width),
                 top+size*3/4,pn_press_scale(700,g->width),size/2,PN_ALIGN_LEFT,&used);
             int line=g->x+pn_press_scale(165,g->width)+used;
             pn_frame_rect(g->frame,line,top+size/2,g->x+g->width-line,1,8);
@@ -232,7 +273,7 @@ static pn_status_t press_draw(pn_font_t *font,pn_frame_t *frame,unsigned design,
     bool numbered=mark>=2 && mark!=PN_CHAPTER_PLAIN_START;
     if(pn_chapter_art_plate(design) && (mark&PN_CHAPTER_KEEP_NUMBER))numbered=false;
     unsigned ordinal=numbered?(unsigned)((mark&~PN_CHAPTER_KEEP_NUMBER)-2):0;
-    grid_t g={frame,x,y,width,extra,p};
+    grid_t g={frame,x,y,width,extra,p,title.upright_pool};
     if(title.wide)return wide_press(font,&g,design,band,title,mark);
     // 章印与数字只移动，不拉伸其笔画。/ Translate seals and numberforms without distorting their strokes.
     grid_t side=g;side.extra=0;side.y+=extra/2;
@@ -263,8 +304,8 @@ static pn_status_t press_draw(pn_font_t *font,pn_frame_t *frame,unsigned design,
                 int saved=font->pixels,px=pn_press_scale(93,width);if(px<8)px=8;
                 const char *number=seal_digits[ordinal];
                 pn_status_t s=pn_font_size(font,px);
-                if(s==PN_OK)s=pn_w_text_ex(font,frame,number,x+pn_press_scale(48,width),side.y+pn_press_scale(135,width),
-                                          pn_press_scale(119,width),PN_ALIGN_CENTER,15,true);
+                if(s==PN_OK)s=pn_plate_text(g.upright_pool,font,frame,number,x+pn_press_scale(48,width),side.y+pn_press_scale(135,width),
+                                          pn_press_scale(119,width),PN_ALIGN_CENTER,15,true,false);
                 pn_status_t restored=pn_font_size(font,saved);return s==PN_OK?restored:s;
             }
             if(numbered)specimen_number(&side,ordinal,59,64,96,67,14,15);
@@ -286,8 +327,8 @@ static pn_status_t press_draw(pn_font_t *font,pn_frame_t *frame,unsigned design,
         case PN_CHAPTER_TYPEBLOCK:
             if(numbered && ordinal<100){
                 int w=pn_press_scale(147,width),h=pn_press_scale(139,width);
-                draw_digit(frame,ordinal/10,x+pn_press_scale(15,width),side.y+pn_press_scale(10,width),w,h,w*.38f,0);
-                draw_digit(frame,ordinal%10,x+pn_press_scale(160,width),side.y+pn_press_scale(81,width),w,h,w*.38f,0);
+                draw_digit(frame,ordinal/10,x+pn_press_scale(15,width),side.y+pn_press_scale(10,width),w,h,w*.38f,0,g.upright_pool!=NULL);
+                draw_digit(frame,ordinal%10,x+pn_press_scale(160,width),side.y+pn_press_scale(81,width),w,h,w*.38f,0,g.upright_pool!=NULL);
             }else if(numbered)specimen_number(&side,ordinal,19,35,300,146,30,0);
             block(&g,381,34,579,10);return PN_OK;
         case PN_CHAPTER_AXIAL:

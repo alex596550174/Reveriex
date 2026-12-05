@@ -14,6 +14,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#define PN_STYLE_BODY_MAX_PIXELS 128 ///< 最大正文字号，与字体引擎上限一致 / Maximum body size supported by the font engine
 #define PN_STYLE_VERTICAL_MARGIN_MAX 400 ///< 正文和背景上下边距上限 / Maximum vertical text and paper margins
 #define PN_WEIGHT_MIN (-4) ///< 最细字重 / Lightest weight
 #define PN_WEIGHT_MAX 12 ///< 最粗字重 / Heaviest weight
@@ -25,7 +26,7 @@ static inline int pn_style_bold_weight(int base){
 }
 #define PN_STYLE_MIN_BODY_HEIGHT 200 ///< 阅读区最小高度 / Minimum reading viewport height
 typedef struct {
-    uint16_t pixels; ///< 正文28..72px / Body 28..72 px
+    uint16_t pixels; ///< 正文28..128px / Body 28..128 px
     uint16_t line_percent; ///< 行距100..220百分比 / Line spacing 100..220 percent
     uint16_t gap_percent; ///< 段距0..100字号百分比 / Paragraph gap 0..100 percent of size
     uint16_t indent_em; ///< 首行0..2个em / First-line zero through two em
@@ -37,6 +38,7 @@ typedef struct {
     uint16_t reading_line_shade; ///< 阅读线深浅：0浅、1中、2深、3黑；旧记录为0 / Guide darkness: light, medium, dark or black; legacy records load as light
     int16_t weight; ///< 数值字重 -4..12，0 为字体原笔画 / Numeric weight -4..12, zero for the original outline
     uint16_t clarity; ///< 清晰度0标准、1清晰、2锐利、3黑白；只改字形边缘灰阶，不改分页，旧记录为0 / Sharpness: standard, clear, sharp or black-and-white; changes glyph edge grays only, never pagination; legacy records load as 0
+    bool vertical; ///< 从右向左直排 / Vertical right-to-left flow
     uint16_t background; ///< 持久背景ID：0无、4竹影、7纯色中；旧1..8读取时仅移除款回退无，不改变分页 / Persistent paper ID: None 0, bamboo 4, texture 7; retired legacy IDs 1..8 load as None without changing pagination
     char background_name[PN_BACKGROUND_NAME_MAX]; ///< 外部背景单文件名，内置时全零 / External paper basename, all zero for built-ins
     pn_book_id_t background_identity; ///< 外部背景完整源摘要，内置时全零 / Full external-source digest, all zero for built-ins
@@ -82,7 +84,7 @@ static inline unsigned pn_style_type_options(const pn_style_t *s){
         ((unsigned)s->quote_flags<<4) | ((unsigned)s->quote_face<<7) | (quote_scale<<9);
 }
 /// 引号文字字号，按正文比例取整。/ Quote text size, rounded from the body-size ratio.
-static inline int pn_style_quote_pixels(const pn_style_t *s){return s->quote_scale_percent?(s->pixels*s->quote_scale_percent+50)/100:s->pixels;}
+static inline int pn_style_quote_pixels(const pn_style_t *s){int px=s->quote_scale_percent?(s->pixels*s->quote_scale_percent+50)/100:s->pixels;return px>PN_STYLE_BODY_MAX_PIXELS?PN_STYLE_BODY_MAX_PIXELS:px;}
 /// 调整全局或单书标题与引号字段，控件顺序共用。/ Adjust a shared chapter or quote control in a global or per-book draft.
 pn_status_t pn_style_adjust_type(pn_style_t *style,unsigned field,bool increase);
 /// 字体优先级的界面标签。/ Display label for a font preference.
@@ -97,15 +99,18 @@ static inline bool pn_style_has_extended_v3(const pn_style_t *s){return s && (s-
 /// 有效四周边距与正文区域几何辅助。/ Helpers for effective four-side margins and body viewport geometry.
 static inline int pn_style_margin_left(const pn_style_t *s){return s?(int)s->margin:32;}
 static inline int pn_style_margin_right(const pn_style_t *s){return s?(int)s->margin+(int)s->margin_right_delta:32;}
-static inline int pn_style_margin_top(const pn_style_t *s){return s?(int)s->margin_top:0;}
-static inline int pn_style_margin_bottom(const pn_style_t *s){return s?(int)s->margin_bottom:0;}
+static inline int pn_style_margin_top(const pn_style_t *s){return s && s->vertical && !s->margin_top?64:s?(int)s->margin_top:0;}
+static inline int pn_style_margin_bottom(const pn_style_t *s){if(!s)return 0;
+    if(s->vertical && !s->margin_bottom)return 64;
+    return s->vertical && s->margin_bottom<40?40:(int)s->margin_bottom;}
 static inline void pn_style_set_margin_left(pn_style_t *s,int left){if(!s)return;int right=pn_style_margin_right(s);s->margin=(uint16_t)left;s->margin_right_delta=(int16_t)(right-left);}
 static inline void pn_style_set_margin_right(pn_style_t *s,int right){if(!s)return;s->margin_right_delta=(int16_t)(right-(int)s->margin);}
 static inline void pn_style_set_margins_lr(pn_style_t *s,int lr){if(!s)return;s->margin=(uint16_t)lr;s->margin_right_delta=0;}
 /// 返回结合生效状态栏后的正文起点与高度。/ Resolve the body origin and height with the effective status bar.
 static inline void pn_style_body_vertical(const pn_style_t *s,int *top,int *height){
-    int header,footer;pn_status_bar_insets(s && s->hide_bars,&header,&footer);
-    int first=pn_style_margin_top(s),sum=first+pn_style_margin_bottom(s);
+    int header,footer;pn_status_bar_insets(s && (s->hide_bars || s->vertical),&header,&footer);
+    int first=pn_style_margin_top(s),last=pn_style_margin_bottom(s);
+    int sum=first+last;
     int available=1216-header-footer,limit=available-PN_STYLE_MIN_BODY_HEIGHT;
     // 栏距和正文边距可分别设置，组合过大时按比例缩小实际留白。/ Independently saved margins share the remaining space proportionally on crowded pages.
     if(sum>limit){first=first*limit/sum;sum=limit;}
@@ -118,7 +123,7 @@ static inline bool pn_style_has_bg_margins(const pn_style_t *s){return s && (s->
 static inline bool pn_style_has_extended_layout(const pn_style_t *s){return s && (s->hide_bars || s->margin_top || s->margin_bottom || s->margin_right_delta || s->margin<16 || s->margin>80 || pn_style_has_bg_margins(s));}
 /// 比较排版字段、去上下栏、四周边距、阅读线扩展、章节标题与图片策略；仅改背景或背景边距不丢语义邻页。
 /// Compare typesetting, bar visibility, body margins, guide/chapter extensions and image policy; changing paper or paper margins preserves semantic neighbors.
-static inline bool pn_style_same_typesetting(const pn_style_t *a,const pn_style_t *b){return a && b && a->hide_images==b->hide_images && a->hide_bars==b->hide_bars && a->margin_top==b->margin_top && a->margin_bottom==b->margin_bottom && a->margin_right_delta==b->margin_right_delta && a->reading_line_thickness_extra==b->reading_line_thickness_extra && a->reading_line_follow==b->reading_line_follow && a->chapter_scale_percent==b->chapter_scale_percent && a->chapter_align==b->chapter_align && a->chapter_bold==b->chapter_bold && a->chapter_gap==b->chapter_gap && a->footer_title_mode==b->footer_title_mode && a->footer_font_pixels==b->footer_font_pixels && a->reading_line_dash==b->reading_line_dash && a->reading_line_gap==b->reading_line_gap && pn_style_type_options(a)==pn_style_type_options(b) && !memcmp(&a->chapter_font,&b->chapter_font,sizeof a->chapter_font) && !memcmp(&a->quote_font,&b->quote_font,sizeof a->quote_font) && !memcmp(a,b,offsetof(pn_style_t,background));}
+static inline bool pn_style_same_typesetting(const pn_style_t *a,const pn_style_t *b){return a && b && a->vertical==b->vertical && a->hide_images==b->hide_images && a->hide_bars==b->hide_bars && a->margin_top==b->margin_top && a->margin_bottom==b->margin_bottom && a->margin_right_delta==b->margin_right_delta && a->reading_line_thickness_extra==b->reading_line_thickness_extra && a->reading_line_follow==b->reading_line_follow && a->chapter_scale_percent==b->chapter_scale_percent && a->chapter_align==b->chapter_align && a->chapter_bold==b->chapter_bold && a->chapter_gap==b->chapter_gap && a->footer_title_mode==b->footer_title_mode && a->footer_font_pixels==b->footer_font_pixels && a->reading_line_dash==b->reading_line_dash && a->reading_line_gap==b->reading_line_gap && pn_style_type_options(a)==pn_style_type_options(b) && !memcmp(&a->chapter_font,&b->chapter_font,sizeof a->chapter_font) && !memcmp(&a->quote_font,&b->quote_font,sizeof a->quote_font) && !memcmp(a,b,offsetof(pn_style_t,background));}
 /// 产品默认舒适模式字号。/ Product default comfortable-mode body size.
 enum { PN_STYLE_DEFAULT_PIXELS = 44 };
 /// 舒适模式间距：145%行距、40%段距、缩进2字、32px边距；调用方可指定字号。

@@ -81,6 +81,11 @@ int main(int argc,char **argv){
     // 负字间距、全局半屏阅读线微调与全屏预览、以及章节标题子页立即持久化。/ Negative tracking, global guide micro-editor, full-screen preview and chapter sub-page save immediately.
     assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_ADJ+10,present,NULL)==PN_OK);
     assert(pn_settings_ui_hit(&ui,300,200)==PN_SETUI_GSTYLE_PREVIEW);
+    assert(pn_settings_ui_hit(&ui,330,161)==PN_SETUI_DIRECTION);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_DIRECTION,present,NULL)==PN_OK);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_PREVIEW,present,NULL)==PN_OK);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_DIRECTION,present,NULL)==PN_OK);
     const int lower_cells[][2]={{PN_SETUI_GSTYLE_GUIDE,PN_SETUI_GSTYLE_CHAPTER},
                                 {PN_SETUI_GSTYLE_QUOTE,PN_SETUI_STATUS_BAR},
                                 {PN_SETUI_GSTYLE_BG,PN_SETUI_GSTYLE_IMAGES},

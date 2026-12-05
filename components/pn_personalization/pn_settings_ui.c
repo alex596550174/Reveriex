@@ -10,6 +10,7 @@
 #include "pn_settings_ui.h"
 #include "pn_style_fonts.h"
 #include "pn_typeset_panel.h"
+#include "pn_reading_rails.h"
 #include "pn_layout_picker.h"
 #include "pn_status_bar_ui.h"
 #include "pn_widgets.h"
@@ -705,7 +706,8 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
     pn_font_t *prior_fallback=pn_w_reading_fallback(pn_font_asset_font(&u->sample_fallback));
     int orig_px=font->pixels,orig_w=pn_font_weight_level(font),orig_c=pn_font_clarity_level(font);
     pn_status_t s=PN_OK;
-    if(full_preview && st->background==PN_READING_BACKGROUND_EXTERNAL){
+    if(st->vertical && !st->background){s=pn_paper_region_style(&u->sample_paper,st,f,0,clip_y_max<H?clip_y_max:H);}
+    else if(full_preview && st->background==PN_READING_BACKGROUND_EXTERNAL){
         int height=clip_y_max<H?clip_y_max:H;
         if(height>0)s=pn_paper_region_style(&u->sample_paper,st,f,0,height);
     }else if(st->background && st->background!=PN_READING_BACKGROUND_EXTERNAL){
@@ -730,11 +732,43 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
         }
         if(bottom>pill_y-16)bottom=pill_y-16;
     }
-    if(top<12)top=12;
+    if(!st->vertical && top<12)top=12;
     int y=top;
     // 1:1 章节标题 / 1:1 chapter heading.
-    int bpx=(int)st->pixels;if(bpx<28)bpx=28;if(bpx>72)bpx=72;
+    int bpx=(int)st->pixels;if(bpx<28)bpx=28;if(bpx>PN_STYLE_BODY_MAX_PIXELS)bpx=PN_STYLE_BODY_MAX_PIXELS;
     int cpx=(bpx*pn_style_chapter_scale(st)+50)/100;if(cpx<24)cpx=24;if(cpx>84)cpx=84;
+    if(st->vertical){
+        pn_reading_rails_t rails=pn_reading_rails(st,ui->status_bar);
+        if(full_preview && s==PN_OK){
+            pn_reader_bar_info_t sample={.chapter="第三章 山中来信",.book="全局排版示例",.section="3/12",.book_basis=4200,.chapter_basis=2500,.chapter_page=2,.chapter_pages=8};
+            pn_w_status_snapshot_t status={.clock="12:00",.battery=76};
+            s=pn_reading_rails_draw(font,body,f,st,ui->status_bar,&sample,&status,&u->sample_paper,false);
+        }
+        int right=left+bw-rails.right;left+=rails.left;
+        if(st->chapter_style && s==PN_OK && bottom-top>cpx*5 && right-left>2*cpx){
+            int length=bottom-top,span=right-left;
+            pn_frame_t v={f->pixels+top*f->stride+left/2,span,length,f->stride};
+            pn_chapter_insets_t in=pn_chapter_insets(st->chapter_style,length);
+            int band=cpx+12+in.top+in.bottom;
+            if(band<span){
+                int start=in.left,room=length-in.left-in.right;
+                int text_len=4*cpx;
+                if(st->chapter_align==2)start+=(room-text_len)/2;
+                if(st->chapter_align==3)start+=room-text_len;
+                pn_chapter_span_t title={.left=start,.right=start+text_len,.first_baseline=in.top+cpx,.first_pixels=cpx,.label="三"};
+                s=pn_chapter_flow_draw(u->pool,font,&v,true,st->chapter_style,0,length,band,title,true,5);
+                if(s==PN_OK)s=pn_font_size(body,cpx);
+                const char *glyphs[]={"山","中","来","信"};
+                int reverse=pn_chapter_reverse_width(st->chapter_style,length);
+                for(int i=0;i<4 && s==PN_OK;i++)s=pn_w_text_slant_ex(body,&v,glyphs[i],span-in.top-cpx,start+i*cpx+cpx*7/8,cpx,PN_ALIGN_CENTER,start+i*cpx<reverse?15:0,st->chapter_bold,st->chapter_italic);
+                right-=band+cpx/4;
+            }
+        }
+        if(s==PN_OK)s=pn_font_size(body,bpx);
+        if(s==PN_OK)s=pn_font_weight(body,st->weight);
+        if(s==PN_OK)s=pn_font_clarity(body,st->clarity);
+        if(s==PN_OK)s=pn_typeset_preview_columns(body,f,"字与字之间，留出恰好的距离。让阅读回到舒适，把时间留给文字。\n清风拂过窗棂，书页轻翻。",left,top,right,bottom,bpx*st->line_percent/100,bpx+bpx*st->tracking_percent/100,bpx*st->indent_em,st);
+    }else{
     int title_height=0;
     if(s==PN_OK && y+cpx<bottom){
         int cw=(st->chapter_bold)?(pn_style_bold_weight(st->weight)):st->weight;
@@ -805,12 +839,13 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
             y+=(int)used*pitch+para_gap;
         }
     }
+    }
     (void)pn_font_weight(font,orig_w);(void)pn_font_clarity(font,orig_c);
     pn_w_reading_fallback(prior_fallback);
     // 全屏预览叠画状态栏/经典页脚与退出提示胶囊 / Full-screen preview paints status bar / classic footer and tap-to-return pill.
     if(s==PN_OK && full_preview){
         const pn_status_bar_prefs_t *sb=&ui->status_bar;
-        if(!st->hide_bars){
+        if(!st->hide_bars && !st->vertical){
             if(sb->enabled){
                 int fpx=sb->font_px,bar_h=pn_status_bar_text_height(fpx),mg=(int)sb->margin_px;
                 int progress_h=sb->progress_bar==PN_SBAR_PROG_OFF?0:6;
@@ -1868,6 +1903,7 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         if(command==PN_SETUI_GSTYLE_GUIDE){status=prepare_global_sample_faces(u,false);if(status!=PN_OK)return status;u->screen=SCREEN_GLOBAL_GUIDE;return show(ui,present,ctx);}
         pn_style_t next=u->global_style;bool handled=true;
         if(command==PN_SETUI_GSTYLE_RESET){next=pn_style_default(PN_STYLE_DEFAULT_PIXELS);}
+        else if(command==PN_SETUI_DIRECTION){next.vertical=!next.vertical;}
         else if(command==PN_SETUI_GSTYLE_BARS){next.hide_bars=next.hide_bars?0:1;}
         else if(command==PN_SETUI_GSTYLE_IMAGES){next.hide_images=next.hide_images?0:1;}
         else if(command>=PN_SETUI_GSTYLE_PRESET && command<PN_SETUI_GSTYLE_PRESET+3){
@@ -1876,7 +1912,7 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
             next.pixels=p_px[idx];next.line_percent=p_ln[idx];next.gap_percent=p_gp[idx];next.indent_em=2;pn_style_set_margins_lr(&next,(int)p_mg[idx]);next.tracking_percent=0;
         }else if(command>=PN_SETUI_GSTYLE_ADJ && command<PN_SETUI_GSTYLE_ADJ+16){
             unsigned item=(unsigned)(command-PN_SETUI_GSTYLE_ADJ)/2;bool up=((command-PN_SETUI_GSTYLE_ADJ)&1)!=0;
-            if(item==0){int v=(int)next.pixels+(up?2:-2);if(v>=28 && v<=72)next.pixels=(uint16_t)v;}
+            if(item==0){int v=(int)next.pixels+(up?2:-2);if(v>=28 && v<=PN_STYLE_BODY_MAX_PIXELS)next.pixels=(uint16_t)v;}
             else if(item==1){int v=(int)next.line_percent+(up?5:-5);if(v>=100 && v<=220)next.line_percent=(uint16_t)v;}
             else if(item==2){int v=(int)next.gap_percent+(up?5:-5);if(v>=0 && v<=100)next.gap_percent=(uint16_t)v;}
             else if(item==3){unsigned level=next.margin<=20?0u:next.margin<=32?1u:2u;static const int ms[3]={20,32,48};level=up?(level+1u)%3u:(level+2u)%3u;pn_style_set_margins_lr(&next,ms[level]);}
@@ -1983,7 +2019,8 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
                 case 6:cur=(int)next.bg_margin_left;break;
                 default:cur=(int)next.bg_margin_right;break;
             }
-            int val=cur+delta;if(val<0)val=0;if(val>hi)val=hi;
+            int low=next.vertical && item<2?(item==0?4:40):0;
+            int val=cur+delta;if(val<low)val=low;if(val>hi)val=hi;
             switch(item){
                 case 0:next.margin_top=(uint16_t)val;break;
                 case 1:next.margin_bottom=(uint16_t)val;break;

@@ -1,4 +1,5 @@
 /* 实际EPUB页捕获，复用正文/分页/字体/4bpp，不保存续读。/ Real EPUB capture sharing body/layout/font/4bpp without saving resume state. */
+#include "pn_style.h"
 #include "pn_epub_page.h"
 #include "pn_font.h"
 #include "pn_text_file.h"
@@ -36,7 +37,7 @@ static pn_status_t ui_text(pn_font_t *font,pn_frame_t *frame,const char *value,i
 int main(int argc,char **argv){
     if(argc!=7)return 2;
     unsigned long chapter=strtoul(argv[3],NULL,10),requested=strtoul(argv[4],NULL,10);int pixels=atoi(argv[5]);
-    if(!requested || requested>10000 || pixels<28 || pixels>72)return 2;
+    if(!requested || requested>10000 || pixels<28 || pixels>PN_STYLE_BODY_MAX_PIXELS)return 2;
     uint8_t salt[16];FILE *random=fopen("/dev/urandom","rb");if(!random)return 2;size_t got=fread(salt,1,16,random);fclose(random);if(got!=16)return 2;
     const char *budget=getenv("PN_CAPTURE_BUDGET");pn_pool_t pool;if(pn_pool_init(&pool,budget?(size_t)strtoul(budget,NULL,10):2u*1024u*1024u,NULL,NULL,NULL)!=0)return 2;
     pn_media_t media;pn_media_init(&media);pn_media_lease_t book_lease={0},font_lease={0};pn_text_file_t book_file={0},font_file={0};pn_text_source_t source={0},font_source={0};pn_zip_t zip={0};pn_epub_t epub={0};pn_font_t ui={0};font_t font={.pixels=pixels,.pool=&pool};

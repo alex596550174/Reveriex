@@ -161,6 +161,25 @@ int main(int argc,char **argv){
     assert(step(PN_APP_PREVIOUS)==PN_OK);settle();assert(bar.chapter_page+1==p && bar.chapter_pages==n);
     assert(step(PN_APP_NEXT)==PN_OK);settle();assert(body_hash==body);
     to_end();
+    assert((is_epub?pn_epub_app_style_get(&epub,&style):pn_reader_app_style_get(&txt,&style))==PN_OK);
+    style.vertical=true;
+    assert((is_epub?pn_epub_app_style_apply(&epub,&style,now++,present,NULL):pn_reader_app_style_apply(&txt,&style,now++,present,NULL))==PN_OK);
+    assert((is_epub?pn_epub_app_step(&epub,PN_APP_PREVIOUS,now++,present,NULL):pn_reader_app_step(&txt,PN_APP_PREVIOUS,now++,present,NULL))==PN_OK);
+    unsigned vertical_progress;
+    // 竖列内拖选同一段文字，正向和反向必须落在同一原文区间。/ Both drag directions must select the same source span.
+    bool selected=false;
+    for(int x=625;x>=490 && !selected;x-=12){
+        pn_highlight_t down,up;
+        pn_status_t hit=is_epub?pn_epub_app_select_text(&epub,x,300,x,540,&down,NULL):pn_reader_app_select_text(&txt,x,300,x,540,&down,NULL);
+        if(hit!=PN_OK || !down.text[0] || down.start>=down.end)continue;
+        assert((is_epub?pn_epub_app_select_text(&epub,x,540,x,300,&up,NULL):pn_reader_app_select_text(&txt,x,540,x,300,&up,NULL))==PN_OK);
+        assert(up.start==down.start && up.end==down.end && !strcmp(up.text,down.text));
+        selected=true;
+    }
+    assert(selected);
+    assert((is_epub?pn_epub_app_percent(&epub,&vertical_progress,&section,&count):pn_reader_app_percent(&txt,&vertical_progress))==PN_OK);
+    assert((is_epub?pn_epub_app_step(&epub,PN_APP_NEXT,now++,present,NULL):pn_reader_app_step(&txt,PN_APP_NEXT,now++,present,NULL))==PN_OK);
+    assert((is_epub?pn_epub_app_percent(&epub,&actual,&section,&count):pn_reader_app_percent(&txt,&actual))==PN_OK && actual>vertical_progress);
     assert((is_epub?pn_epub_app_close(&epub,now):pn_reader_app_close(&txt,now))==PN_OK && !pool.live);
     return 0;
 }

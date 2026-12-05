@@ -49,7 +49,7 @@ with TemporaryDirectory() as temp:
     run(f"{settings},tap:263:334,{picker},tap:310:360,{save}")
     assert "排版2".encode() in latest("layout-2", b"PNLP")
     # 改一个底栏槽，再保存当前书的实际正文和备用字体。/ Capture a custom bottom slot and the two effective font files.
-    run(f"settings,tap:100:450,tap:337:380,tap:320:902,back,back,enter,styles,tap:420:334,{picker},{save}",
+    run(f"settings,tap:100:450,tap:337:380,tap:320:902,back,back,enter,styles,tap:420:334,tap:330:161,{picker},{save}",
         "--font", str(primary), "--fallback-font", str(fallback))
     record = latest("layout-1.0.fonts", b"PNFP")
     assert str(primary).encode() in record and str(fallback).encode() in record, record
@@ -62,6 +62,7 @@ with TemporaryDirectory() as temp:
     assert latest("global-layout.0.fonts", b"PNFP") == record
     assert latest("global-layout.0.sbar", b"PNSB") == slot_bar
     assert struct.unpack_from("<H",latest("global-layout.0.style",b"PNTS"),36)[0]==56
+    assert struct.unpack_from("<H",latest("global-layout.0.style",b"PNTS"))[0] & 0x200
     # 从同一列表将紧凑方案载入 EPUB，正文重开，其他书与全局保持独立。/ Apply compact to EPUB and reopen at its reading position.
     out=run(f"toc-down,toc-down,enter,styles,{picker},tap:310:360,{load},wait:250,styles")
     assert out.count("library_open name=b.epub") >= 2 and "pixels=36" in out, out
@@ -72,6 +73,7 @@ with TemporaryDirectory() as temp:
     out=run(f"toc-down,toc-down,enter,styles,{picker},{load},wait:250,styles")
     assert "pixels=36" in out and "pixels=56" in out, out
     assert str(primary).encode() in latest(book+".1.fonts",b"PNFP")
+    assert struct.unpack_from("<H",latest(book+".1.style",b"PNTS"))[0] & 0x200
     # 人为移走测试字体，整组载入必须失败，原生效组保持不变。/ Removing the sample font must leave the active group untouched.
     run(f"{settings},{picker},tap:310:360,{load}")
     # 书内跟随全局应同时清除字体、状态栏、排版覆盖。/ Following global drops all three book overrides together.

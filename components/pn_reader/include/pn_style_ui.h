@@ -31,6 +31,7 @@
 #define PN_SUI_INDENT 14 ///< 切换首行缩进（0或2字）/ Toggle the first-line indent (0 or 2 characters)
 #define PN_SUI_FIELD 16
 #define PN_SUI_FIELDS 13 ///< 0字号…11背景、12书内图片 / 0 size ... 11 paper, 12 book images
+#define PN_SUI_DIRECTION 850 ///< 切换阅读方向 / Toggle reading direction
 #define PN_SUI_TOGGLE_BARS 44 ///< 切换隐藏上下栏（状态栏与页脚）/ Toggle hiding top/bottom bars (status bar and footer)
 #define PN_SUI_MARGINS 45 ///< 打开正文与背景四周边距设置页 / Open four-side body and background margins page
 #define PN_SUI_MARGINS_BACK 46 ///< 从边距设置页返回 / Return from the margins page

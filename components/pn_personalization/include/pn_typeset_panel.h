@@ -25,3 +25,9 @@ int pn_margin_step_mult(uint8_t);
 uint8_t pn_margin_step_select(uint8_t current,unsigned choice);
 /// 绘制带实际像素步长的倍率控件。/ Draw the multiplier selector and actual step in pixels.
 pn_status_t pn_margin_step_bar(pn_font_t *,pn_frame_t *,int y,int base,uint8_t multiplier);
+
+/// 以当前字体绘制竖排示例 / Draw sample columns in the active font.
+pn_status_t pn_typeset_preview_columns(pn_font_t *,pn_frame_t *,const char *,int left,int top,int right,int bottom,int pitch,int step,int indent,const pn_style_t *style);
+
+/// 根据预览排向绘制横线或竖线。/ Paint the guide along the preview writing axis.
+void pn_typeset_preview_guide_axis(pn_frame_t *frame,bool vertical,unsigned style,unsigned shade,int x0,int width,int y,int thickness,uint8_t custom_dash,uint8_t custom_gap,int font_pixels,bool follow);

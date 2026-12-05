@@ -33,17 +33,8 @@ typedef enum {
     PN_TOOL_GUIDE, ///< 阅读线半屏实时微调 / Live half-sheet reading-line editor
     PN_TOOL_AUTO_TURN ///< 自动翻页开关与调速 / Auto page-turn toggle and speed
 } pn_reader_tool_t;
-/// 自定义单条阅读状态栏数据快照（纯绘制只读）。/ Read-only snapshot for custom single-bar reading status rendering.
-typedef struct {
-    const char *chapter; ///< 当前章节名（可空）/ Current chapter title (nullable)
-    const char *book; ///< 当前书名（可空）/ Current book title (nullable)
-    const char *section; ///< 节号文案，如 "3/20"（可空）/ Section label such as "3/20" (nullable)
-    int book_basis; ///< 全书进度 0..10000（<0 未知）/ Whole-book progress 0..10000 (<0 unknown)
-    unsigned chapter_page,chapter_pages; ///< 本章实际页号及总数 / Current and total layout pages in the chapter
-    int chapter_basis; ///< 本章进度 0..10000（<0 未知，留空）/ Chapter progress 0..10000 (negative means unknown)
-    bool show_return; ///< 显示“< 返回跳转前位置” / Show "< 返回跳转前位置" return button
-    const char *draft_hint; ///< 预览提示（非空时覆盖左侧显示）/ Preview hint when non-NULL
-} pn_reader_bar_info_t;
+#include "pn_reading_rails.h"
+
 /// 按当前激活的 pn_status_bar_active() 绘制自定义阅读状态栏（双栏/顶部单栏/底部单栏/关闭）；enabled==0 时返回 PN_EMPTY 由调用方走经典双栏。
 /// Render the active custom reading status bar (dual/top/bottom/off); returns PN_EMPTY when enabled==0 so callers use legacy dual bars.
 pn_status_t pn_reader_custom_bar_render(pn_font_t *ui,pn_font_t *fallback,pn_frame_t *frame,const pn_reader_bar_info_t *info,unsigned background);
@@ -96,7 +87,7 @@ void pn_reader_guide_row_ex(pn_frame_t *viewport,unsigned style,unsigned shade,i
 void pn_reader_guide_row_custom(pn_frame_t *viewport,unsigned style,unsigned shade,int x0,int x1,int y,int thickness,int dash_len,int dash_gap,int font_pixels,bool follow_font);
 /// 单行内已画摘录线的横向像素范围。/ Horizontal pixels occupied by excerpts on one line.
 typedef struct {
-    uint8_t bits[(PN_UI_WIDTH+7)/8]; ///< 每像素一位 / One bit per pixel
+    uint8_t bits[(PN_UI_HEIGHT+7)/8]; ///< 每像素一位 / One bit per pixel
 } pn_reader_excerpt_mask_t;
 /// 保留原虚线相位，只在摘录以外绘制阅读线；NULL 表示整段可画。/ Draw the guide outside excerpts without shifting its dash phase; NULL leaves the entire run visible.
 void pn_reader_guide_row_masked(pn_frame_t *viewport,unsigned style,unsigned shade,int x0,int x1,int y,int thickness,int dash_len,int dash_gap,int font_pixels,bool follow_font,const pn_reader_excerpt_mask_t *mask);
@@ -128,3 +119,9 @@ int pn_lp_menu_hit(const pn_lp_menu_t *menu,int x,int y);
 
 /// 只画状态文字，底图由控制层准备。/ Draw status text only over a controller-prepared underlay.
 pn_status_t pn_reader_status_text(pn_font_t *,pn_frame_t *);
+
+/// 按阅读方向绘制标线 / Paint marks in the reading direction.
+void pn_reader_flow_guide(pn_frame_t *frame,bool vertical,unsigned style,unsigned shade,int x0,int x1,int y,int thickness,int dash_len,int dash_gap,int font_pixels,bool follow_font,const pn_reader_excerpt_mask_t *mask);
+
+/// 按阅读方向绘制标线 / Paint marks in the reading direction.
+void pn_reader_flow_highlight(pn_frame_t *viewport,bool vertical,int x0,int x1,int baseline,int pixels,bool has_bg,pn_reader_excerpt_mask_t *mask);

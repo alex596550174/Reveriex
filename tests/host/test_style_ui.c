@@ -47,7 +47,12 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
      ui.draft.reading_line=2;assert(pn_style_ui_event(&ui,PN_SUI_FIELD+6*2+1,2,present,&screen)==PN_OK && ui.draft.reading_line==3);
      assert(pn_style_ui_event(&ui,PN_SUI_FIELD+6*2+1,2,present,&screen)==PN_OK && ui.draft.reading_line==0);
      ui.draft.margin=20;assert(pn_style_ui_event(&ui,PN_SUI_FIELD+5*2,2,present,&screen)==PN_OK && ui.draft.margin==48);
-     ui.draft.pixels=72;assert(pn_style_ui_event(&ui,PN_SUI_FIELD+1,2,present,&screen)==PN_EMPTY && ui.draft.pixels==72);ui.draft=keep;}
+     assert(pn_style_ui_hit(&ui,330,160)==PN_SUI_DIRECTION);
+     assert(pn_style_ui_event(&ui,PN_SUI_DIRECTION,2,present,&screen)==PN_OK && ui.draft.vertical);
+     assert(pn_style_ui_event(&ui,PN_SUI_DIRECTION,2,present,&screen)==PN_OK && !ui.draft.vertical);
+     ui.draft.pixels=PN_STYLE_BODY_MAX_PIXELS-2;
+     assert(pn_style_ui_event(&ui,PN_SUI_FIELD+1,2,present,&screen)==PN_OK && ui.draft.pixels==PN_STYLE_BODY_MAX_PIXELS);
+     assert(pn_style_ui_event(&ui,PN_SUI_FIELD+1,2,present,&screen)==PN_EMPTY && ui.draft.pixels==PN_STYLE_BODY_MAX_PIXELS);ui.draft=keep;}
     // 图库顺序与持久ID分离，只展示无、4、7；返回/选图均不保存。/ Gallery order is separate from IDs and lists only None, 4 and 7; Back/select never save.
     assert(!ui.draft.background && pn_style_ui_event(&ui,PN_SUI_BACKGROUND,2,present,&screen)==PN_OK && ui.backgrounds);
     {const int ids[]={0,4,7};for(unsigned i=0;i<3;i++)assert(pn_style_ui_hit(&ui,100+(int)i*212,220)==PN_SUI_BACKGROUND_ITEM+ids[i]);}

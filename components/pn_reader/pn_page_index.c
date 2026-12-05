@@ -8,6 +8,7 @@
 #include "pn_cache_file.h"
 #include "pn_sd_layout.h"
 #include "pn_reader_chrome.h"
+#include "pn_vertical.h"
 #include <stdio.h>
 #include <string.h>
 #include <errno.h>
@@ -74,6 +75,12 @@ static pn_status_t pn_page_index_key_impl(const pn_book_id_t *book,const pn_styl
     const uint16_t values[]={style->pixels,style->line_percent,style->gap_percent,style->indent_em,style->margin,(uint16_t)style->tracking_percent};
     for(unsigned j=0;j<6;j++)put(bytes+72+2*j,values[j],2);
     put(bytes+84,format,4);put(bytes+88,684,2);put(bytes+90,1216,2);put(bytes+92,chain->count,4);
+    // 竖排的栏宽和每列长度改变分页；保留旧横排键。/ Rail widths and column length affect pagination; keep the legacy horizontal key.
+    if(style->vertical){
+        put(bytes+84,format|0x80010000u,4);
+        put(bytes+88,pn_flow_inline(style),2);
+        put(bytes+90,pn_flow_block(style),2);
+    }
     put(bytes+192,(uint32_t)pn_style_body_top(style),4);put(bytes+196,(uint32_t)pn_style_body_height(style),4);
     put(bytes+200,1u|((uint32_t)(uint16_t)style->margin_right_delta<<16),4);
     uint32_t chapter_key=((uint32_t)style->chapter_scale_percent<<8)|((uint32_t)style->chapter_align<<16)|((uint32_t)style->chapter_gap<<20)|((uint32_t)style->chapter_bold<<24);

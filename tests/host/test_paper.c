@@ -5,6 +5,11 @@
 #include "pn_reader_app.h"
 #include "pn_settings_ui.h"
 #include "pn_epub_app.h"
+#include "pn_widgets.h"
+#include "pn_reading_rails.h"
+#include "pn_typeset_panel.h"
+#include "pn_chapter_art.h"
+#include "pn_page_index.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,7 +42,22 @@ static void reading(pn_pool_t *pool,const char *book,const char *state,const pn_
     assert((epub?pn_epub_app_open(&zip,pool,book,font_path,state,44,10):pn_reader_app_open(&txt,pool,book,font_path,state,44,10))==PN_OK);
     assert((epub?pn_epub_app_style_get(&zip,&got):pn_reader_app_style_get(&txt,&got))==PN_OK && !memcmp(&got,&draft,sizeof got));
     assert((epub?pn_epub_app_step(&zip,PN_APP_OPEN,11,present,&screen):pn_reader_app_step(&txt,PN_APP_OPEN,11,present,&screen))==PN_OK && !memcmp(saved,shown,sizeof saved));
-    assert((epub?pn_epub_app_close(&zip,12):pn_reader_app_close(&txt,12))==PN_OK);
+    // 外部底图穿过侧栏，状态往返更新应与首次绘制逐像素一致。/ The rail overlays the external paper and survives repeated status changes without stale ink.
+    pn_w_status_snapshot_t original_status=pn_w_status_snapshot();
+    pn_w_set_clock("08:58");pn_w_set_battery(88);
+    pn_style_t vertical=draft;vertical.vertical=true;vertical.margin_top=80;
+    pn_style_set_margin_left(&vertical,144);
+    assert((epub?pn_epub_app_style_apply(&zip,&vertical,12,present,&screen):pn_reader_app_style_apply(&txt,&vertical,12,present,&screen))==PN_OK);
+    pn_frame_t view={shown,684,1216,342};
+    assert(pn_frame_get(&view,150,600)==3);
+    memcpy(saved,shown,sizeof saved);
+    pn_w_set_clock("11:11");pn_w_set_battery(10);
+    assert((epub?pn_epub_app_status_refresh(&zip,present,&screen):pn_reader_app_status_refresh(&txt,present,&screen))==PN_OK && memcmp(saved,shown,sizeof saved));
+    pn_w_set_clock("08:58");pn_w_set_battery(88);
+    assert((epub?pn_epub_app_status_refresh(&zip,present,&screen):pn_reader_app_status_refresh(&txt,present,&screen))==PN_OK && !memcmp(saved,shown,sizeof saved));
+    pn_w_set_clock(original_status.clock);pn_w_set_battery(original_status.battery);
+    assert((epub?pn_epub_app_style_apply(&zip,&draft,13,present,&screen):pn_reader_app_style_apply(&txt,&draft,13,present,&screen))==PN_OK);
+    assert((epub?pn_epub_app_close(&zip,14):pn_reader_app_close(&txt,14))==PN_OK);
     printf("paper reading %s: first NEXT/PREV, failed receipt, suspend/resume and cold reopen exact pixels passed\n",epub?"EPUB":"TXT");
 }
 int main(int argc,char **argv){
@@ -49,6 +69,116 @@ int main(int argc,char **argv){
     pn_style_t style=pn_style_default(44);assert(pn_background_gallery_choose(&gallery,0,&style)==PN_OK && pn_style_validate(&style)==PN_OK);pn_background_gallery_close(&gallery);
     pn_paper_t paper={0};assert(pn_paper_open(&paper,&pool,&media,&lease,&style)==PN_OK && pn_paper_matches(&paper,&style));
     pn_frame_t frame={shown,684,1216,342};assert(pn_paper_draw(&paper,style.background,&frame)==PN_OK);memcpy(saved,shown,sizeof saved);
+    // 竖排与横排共用整张纸，正文留白独立于背景。/ Both directions share the full paper; body insets only move text.
+    pn_style_t vertical=style;vertical.vertical=true;vertical.margin_top=96;vertical.margin_bottom=64;
+    assert(pn_style_body_top(&vertical)==96 && pn_style_body_height(&vertical)==1216-96-64);
+    assert(pn_paper_draw_style(&paper,&vertical,&frame)==PN_OK && !memcmp(shown,saved,sizeof saved));
+    // 单栏和双栏使用相同位置映射，最大栏距也要留出正文。/ Single and dual rails share their sides and leave text room even at maximum inset.
+    pn_status_bar_prefs_t dual=pn_status_bar_prefs_default();dual.enabled=1;
+    pn_status_bar_prefs_t prior_bar=pn_status_bar_global();
+    pn_status_bar_set_active(&dual);
+    pn_text_source_t key_source=pn_font_builtin_source();pn_font_chain_t key_chain={.pool=&pool};
+    pn_book_id_t book={{1}},identity={{2}},dual_key,single_key,horizontal_key;
+    assert(pn_page_index_key_known(&book,&vertical,&key_source,&key_chain,1,&identity,&dual_key)==PN_OK);
+    dual.position=PN_SBAR_POS_TOP;pn_status_bar_set_active(&dual);
+    assert(pn_page_index_key_known(&book,&vertical,&key_source,&key_chain,1,&identity,&single_key)==PN_OK);
+    assert(memcmp(&dual_key,&single_key,sizeof dual_key));
+    pn_style_t horizontal=vertical;horizontal.vertical=false;
+    assert(pn_page_index_key_known(&book,&horizontal,&key_source,&key_chain,1,&identity,&horizontal_key)==PN_OK);
+    assert(memcmp(&single_key,&horizontal_key,sizeof single_key));
+    pn_status_bar_set_active(&prior_bar);
+    for(int position=0;position<=PN_SBAR_POS_DUAL;position++){
+        dual.position=position;dual.margin_px=400;
+        pn_reading_rails_t r=pn_reading_rails(&vertical,dual);
+        assert((r.left_w>0)==(position==PN_SBAR_POS_BOTTOM || position==PN_SBAR_POS_DUAL));
+        assert((r.right_w>0)==(position==PN_SBAR_POS_TOP || position==PN_SBAR_POS_DUAL));
+        assert(pn_style_body_width(&vertical)-r.left-r.right>=128);
+    }
+    vertical.margin_top=vertical.margin_bottom=0;
+    assert(pn_style_body_top(&vertical)==64 && pn_style_body_height(&vertical)==1088);
+    vertical.margin_top=84;vertical.margin_bottom=96;
+    assert(pn_style_body_top(&vertical)==84 && pn_style_body_height(&vertical)==1036);
+    vertical.margin_top=8;vertical.margin_bottom=8;
+    assert(pn_style_body_top(&vertical)==8 && pn_style_body_height(&vertical)==1168);
+    // 点线仅出现在实际文字旁，实线可以按整列铺满。/ A following dotted guide hugs the text; a full-column solid guide spans the sample.
+    pn_font_t sample={0};pn_text_source_t built=pn_font_builtin_source();assert(pn_font_open(&sample,&pool,&built,28)==PN_OK);
+    // 侧栏时间要与普通正向字模完全相同。/ The rail clock must match upright glyphs at the configured size.
+    pn_status_bar_prefs_t clock_bar=pn_status_bar_prefs_default();
+    clock_bar.enabled=1;clock_bar.position=PN_SBAR_POS_TOP;clock_bar.progress_bar=PN_SBAR_PROG_OFF;
+    memset(clock_bar.slots,0,sizeof clock_bar.slots);clock_bar.slots[0]=PN_SBAR_SLOT_TIME;
+    pn_w_status_snapshot_t clock={.clock="12"};pn_reader_bar_info_t info={0};
+    pn_frame_clear(&frame,15);
+    assert(pn_reading_rails_draw(&sample,NULL,&frame,&vertical,clock_bar,&info,&clock,NULL,false)==PN_OK);
+    pn_reading_rails_t rails=pn_reading_rails(&vertical,clock_bar);
+    int font_px=clock_bar.font_px,line_y=pn_style_body_top(&vertical)+24*pn_style_body_height(&vertical)/684;
+    uint8_t clock_pixels[2048];
+    pn_frame_t clock_tile={clock_pixels,rails.right_w,font_px+2,(size_t)(rails.right_w+1)/2};
+    pn_frame_clear(&clock_tile,15);assert(pn_font_size(&sample,font_px)==PN_OK);
+    assert(pn_w_text_ex(&sample,&clock_tile,"12",0,font_px*7/8,rails.right_w,PN_ALIGN_CENTER,PN_UI_MUTED,false)==PN_OK);
+    for(int y=0;y<clock_tile.height;y++)for(int x=0;x<clock_tile.width;x++)
+        assert(pn_frame_get(&frame,rails.right_x+x,line_y+y)==pn_frame_get(&clock_tile,x,y));
+    assert(pn_font_size(&sample,28)==PN_OK);
+    vertical.reading_line=3;vertical.reading_line_follow=0;vertical.reading_line_shade=2;
+    pn_frame_clear(&frame,15);
+    assert(pn_typeset_preview_columns(&sample,&frame,"山",32,80,600,500,42,28,56,&vertical)==PN_OK);
+    assert(pn_frame_get(&frame,565,450)==4);
+    vertical.reading_line=2;vertical.reading_line_follow=1;pn_frame_clear(&frame,15);
+    assert(pn_typeset_preview_columns(&sample,&frame,"山",32,80,600,500,42,28,56,&vertical)==PN_OK);
+    assert(pn_frame_get(&frame,569,136)==4 && pn_frame_get(&frame,569,450)==15);
+    // 对照印版在两个方向的逐像素输出，检查标牌、章号和周围底色。/ Compare rotated plates pixel by pixel, including labels and the surrounding paper.
+    static uint8_t across_pixels[480*160/2],down_pixels[480*160/2];
+    pn_frame_t across={across_pixels,480,160,240},down={down_pixels,160,480,80};
+    pn_chapter_span_t title={.left=100,.right=300,.first_baseline=58,.first_pixels=36};
+    for(unsigned id=1;id<PN_CHAPTER_STYLE_COUNT;id++){
+        if(!pn_chapter_style_available(id))continue;
+        pn_frame_clear(&across,12);pn_frame_clear(&down,12);
+        assert(pn_chapter_draw(&sample,&across,id,0,8,480,130,title,true,PN_CHAPTER_PLAIN_START)==PN_OK);
+        assert(pn_chapter_flow_draw(&pool,&sample,&down,true,id,8,480,130,title,true,PN_CHAPTER_PLAIN_START)==PN_OK);
+        for(int y=0;y<160;y++)for(int x=0;x<480;x++)
+            assert(pn_frame_get(&across,x,y)==pn_frame_get(&down,159-y,x));
+    }
+    // 鱼尾内部的章号应呈现正立字模。/ Check the upright ordinal mask inside the fishtail ornament.
+    pn_frame_clear(&down,15);title.label="上";
+    assert(pn_chapter_flow_draw(&pool,&sample,&down,true,PN_CHAPTER_FISHTAIL,8,480,130,title,true,5)==PN_OK);
+    int em=pn_press_scale(37,480),base=pn_press_scale(80,480);
+    int label_y=pn_press_scale(32,480)+(pn_press_scale(960,480)-em)/2;
+    int label_x=160-8-base+em*7/8-em;
+    uint8_t tile_pixels[512];pn_frame_t expected={tile_pixels,em,em,(size_t)(em+1)/2};
+    assert(expected.stride*em<=sizeof tile_pixels);
+    pn_frame_clear(&expected,15);assert(pn_font_size(&sample,em)==PN_OK);
+    assert(pn_w_text_slant_ex(&sample,&expected,"上",0,em*7/8,em,PN_ALIGN_CENTER,0,false,false)==PN_OK);
+    unsigned strokes=0;
+    for(int y=0;y<em;y++)for(int x=0;x<em;x++){
+        unsigned shade=pn_frame_get(&expected,x,y);
+        if(shade<8)strokes++;
+        unsigned ink=(15*shade+3*(15-shade)+7)/15;
+        assert(pn_frame_get(&down,label_x+x,label_y+y)==ink);
+    }
+    assert(strokes>3);
+    // 用未限宽的加粗字形核对反白方印，不能将“壹”替换成三个点。/ Match the complete bold knockout glyph, not an ellipsis.
+    pn_frame_t seal={across_pixels,160,480,80};
+    pn_frame_clear(&down,15);title.label=NULL;
+    assert(pn_chapter_flow_draw(&pool,&sample,&down,true,PN_CHAPTER_SEAL,8,480,130,title,true,PN_CHAPTER_PLAIN_START)==PN_OK);
+    pn_frame_clear(&seal,15);
+    assert(pn_chapter_flow_draw(&pool,&sample,&seal,true,PN_CHAPTER_SEAL,8,480,130,title,true,3)==PN_OK);
+    int seal_px=pn_press_scale(93,480),width=0;
+    int extra=130-pn_press_scale(pn_press_geometry(PN_CHAPTER_SEAL)->height,480);
+    if(extra<0)extra=0;
+    int seal_x=160-8-extra/2-pn_press_scale(135,480)+seal_px*7/8-seal_px;
+    int seal_y=pn_press_scale(48,480)+(pn_press_scale(119,480)-seal_px)/2;
+    uint8_t seal_mask[2048];pn_frame_t mask={seal_mask,seal_px,seal_px,(size_t)(seal_px+1)/2};
+    assert(mask.stride*seal_px<=sizeof seal_mask);pn_frame_clear(&mask,15);
+    assert(pn_font_size(&sample,seal_px)==PN_OK && pn_w_text_width(&sample,"壹",&width)==PN_OK);
+    assert(pn_w_text_slant_ex(&sample,&mask,"壹",(seal_px-width)/2,seal_px*7/8,0,PN_ALIGN_LEFT,0,true,false)==PN_OK);
+    for(int y=0;y<seal_px;y++)for(int x=0;x<seal_px;x++){
+        unsigned shade=pn_frame_get(&mask,x,y),under=pn_frame_get(&down,seal_x+x,seal_y+y);
+        assert(pn_frame_get(&seal,seal_x+x,seal_y+y)==(under*shade+15*(15-shade)+7)/15);
+    }
+    pn_font_close(&sample);
+    vertical.background=0;
+    assert(pn_paper_draw_style(NULL,&vertical,&frame)==PN_OK);
+    for(size_t i=0;i<sizeof shown;i++)assert(shown[i]==0xff);
+    assert(pn_paper_draw(&paper,style.background,&frame)==PN_OK);
     // 独立源图为16条原生灰带；检查每个像素及左右边缘，防止缩放/留白。/ The independent source contains 16 native gray bands: verify every pixel and both edges against scaling/margin regressions.
     for(int y=0;y<1216;y++)for(int x=0;x<684;x++)assert(pn_frame_get(&frame,x,y)==(uint8_t)((x/43)%16));
     // 阅读背景四向留白：外部边缘保持纯白（15），中间缩放显示底图，局部刷新与整帧逐像素一致。
@@ -59,6 +189,8 @@ int main(int argc,char **argv){
      for(int y=0;y<1216;y++){assert(pn_frame_get(&frame,0,y)==15 && pn_frame_get(&frame,19,y)==15 && pn_frame_get(&frame,683,y)==15);}
      assert(pn_frame_get(&frame,20,24)==0 && pn_frame_get(&frame,400,600)==9);
      uint8_t full_copy[PN_WALLPAPER_BYTES];memcpy(full_copy,shown,sizeof full_copy);
+     margined.vertical=true;margined.margin_top=96;
+     assert(pn_paper_draw_style(&paper,&margined,&frame)==PN_OK && !memcmp(shown,full_copy,sizeof full_copy));
      memset(shown,0,sizeof shown);assert(pn_paper_region_style(&paper,&margined,&frame,20,40)==PN_OK);
      assert(!memcmp(shown+20*342,full_copy+20*342,40*342));}
     assert(pn_paper_draw(&paper,style.background,&frame)==PN_OK);

@@ -26,6 +26,7 @@
 #include "pn_font_set.h"
 #include "pn_font_preview.h"
 #include "pn_reader_chrome.h"
+#include "pn_vertical.h"
 #include "pn_first_paint.h"
 #include "pn_epub_image_cache.h"
 #include "pn_builtin_art.h"
@@ -164,6 +165,7 @@ static pn_status_t glyph(void *ctx,uint32_t cp,const pn_xhtml_style_t *style,pn_
     if(status==PN_OK)status=pn_style_fonts_choose(&a->special_fonts,text_role(a,style),chain(a),text_face(a,style),cp,&choice);
     if(status==PN_OK){m.advance_64=choice.advance_64;m.ascent=choice.ascent;m.descent=choice.descent;}
     if(status==PN_EMPTY){m.advance_64=pixels*64;status=pn_font_vertical(body(a),&m.ascent,&m.descent);}
+    if(a->style.vertical && (pn_vertical_full_cell(cp) || (style->heading && cp>32 && cp<127)))m.advance_64=pixels*64;
     m.line_height=(pixels*a->style.line_percent+99)/100;
     if(status==PN_OK)*out=m;
     return status;
@@ -178,10 +180,10 @@ static pn_status_t image_size(void *ctx,const char *path,int maxw,int maxh,int *
     pn_image_info_t info;pn_status_t status=pn_epub_svg_spine(&a->epub,path)?
         pn_epub_svg_page(a->pool,&a->epub,path,a->salt,NULL,(pn_image_rect_t){0},&info):pn_epub_image_probe(a->pool,&a->epub,path,&info);
     if(status!=PN_OK){if(!optional_image_error(status))return status;*outw=maxw<256?maxw:256;*outh=maxh<160?maxh:160;return PN_OK;}
-    uint64_t w=info.width,h=info.height;if(w>(unsigned)maxw){h=h*maxw/w;w=maxw;}if(h>(unsigned)maxh){w=w*maxh/h;h=maxh;}
+    uint64_t w=a->style.vertical?info.height:info.width,h=a->style.vertical?info.width:info.height;if(w>(unsigned)maxw){h=h*maxw/w;w=maxw;}if(h>(unsigned)maxh){w=w*maxh/h;h=maxh;}
     *outw=w?(int)w:1;*outh=h?(int)h:1;return PN_OK;
 }
-static pn_layout_t layout(const pn_style_t *s){return (pn_layout_t){.width=pn_style_body_width(s),.height=pn_style_body_height(s),.line_height=(s->pixels*s->line_percent+99)/100,.indent=s->pixels*s->indent_em,.paragraph_gap=s->pixels*s->gap_percent/100,.letter_spacing_64=s->pixels*64*s->tracking_percent/100,.chapter_align=s->chapter_align,.chapter_gap=s->chapter_gap,.chapter_style_txt=pn_style_has_chapter_body(s),.chapter_style=s->chapter_style};}
+static pn_layout_t layout(const pn_style_t *s){return (pn_layout_t){.width=pn_flow_inline(s),.height=pn_flow_block(s),.line_height=(s->pixels*s->line_percent+99)/100,.indent=s->pixels*s->indent_em,.paragraph_gap=s->pixels*s->gap_percent/100,.letter_spacing_64=s->pixels*64*s->tracking_percent/100,.chapter_align=s->chapter_align,.chapter_gap=s->chapter_gap,.chapter_style_txt=pn_style_has_chapter_body(s),.chapter_style=s->chapter_style};}
 static bool visible_at_end(const app_t *a){
     pn_epub_reader_anchor_t anchor;
     return a && a->has_visible && pn_epub_reader_visible(&a->reader,&anchor)==PN_OK && !anchor.has_next;
@@ -322,7 +324,7 @@ static bool footnote_link_qualifies(const pn_epub_page_t *page,const pn_epub_pag
     }
     return false;
 }
-static void paint_footnote_cues(pn_frame_t *viewport,const pn_epub_page_t *page,size_t begin,size_t end){
+static void paint_footnote_cues(pn_frame_t *viewport,bool vertical,const pn_epub_page_t *page,size_t begin,size_t end){
     if(!page || !page->link_count)return;
     // 为非上标、非纯图标的文字注释链接绘制轻柔点状下划线，提示可点击弹窗；上标本身已缩号抬升，保持清爽。
     // Draw a subtle dotted underline under non-superscript text footnote links; superscripts are already visually distinct.
@@ -350,8 +352,8 @@ static void paint_footnote_cues(pn_frame_t *viewport,const pn_epub_page_t *page,
                 k++;
             }
             int uy=bl+desc+2;
-            if(uy>=0 && uy<viewport->height && x1>x0){
-                for(int x=x0;x<x1;x+=4)pn_frame_rect(viewport,x,uy,(x+2<=x1)?2:(x1-x),1,7);
+            if(uy>=0 && uy<(vertical?viewport->width:viewport->height) && x1>x0){
+                for(int x=x0;x<x1;x+=4)pn_flow_rect(viewport,vertical,x,uy,(x+2<=x1)?2:(x1-x),1,7);
             }
             run_s=k;
         }
@@ -396,7 +398,7 @@ static void paint_highlights_epub(const app_t *a,pn_frame_t *viewport,const pn_e
     for(size_t i=begin;i<end;i++){
         const pn_epub_page_node_t *nd=&page->nodes[i];
         if(nd->image_index!=UINT_MAX || !nd->codepoint || nd->codepoint==10 || nd->codepoint==9){
-            if(in_span){pn_reader_highlight_mark(viewport,sp_x0,sp_x1,sp_bl,sp_px,a->style.background!=0,mask);in_span=false;}
+            if(in_span){pn_reader_flow_highlight(viewport,a->style.vertical,sp_x0,sp_x1,sp_bl,sp_px,a->style.background!=0,mask);in_span=false;}
             continue;
         }
         bool is_sp=(nd->codepoint==' ' || nd->codepoint==0x3000);
@@ -410,25 +412,25 @@ static void paint_highlights_epub(const app_t *a,pn_frame_t *viewport,const pn_e
                 if(hx1>sp_x1)sp_x1=hx1;
                 if(px>sp_px)sp_px=px;
             }else{
-                if(in_span)pn_reader_highlight_mark(viewport,sp_x0,sp_x1,sp_bl,sp_px,a->style.background!=0,mask);
+                if(in_span)pn_reader_flow_highlight(viewport,a->style.vertical,sp_x0,sp_x1,sp_bl,sp_px,a->style.background!=0,mask);
                 in_span=true;sp_bl=nd->baseline;sp_px=px;sp_x0=hx0;sp_x1=hx1;
             }
         }else if(in_span && (!is_sp || nd->baseline!=sp_bl)){
-            pn_reader_highlight_mark(viewport,sp_x0,sp_x1,sp_bl,sp_px,a->style.background!=0,mask);
+            pn_reader_flow_highlight(viewport,a->style.vertical,sp_x0,sp_x1,sp_bl,sp_px,a->style.background!=0,mask);
             in_span=false;
         }
     }
-    if(in_span)pn_reader_highlight_mark(viewport,sp_x0,sp_x1,sp_bl,sp_px,a->style.background!=0,mask);
+    if(in_span)pn_reader_flow_highlight(viewport,a->style.vertical,sp_x0,sp_x1,sp_bl,sp_px,a->style.background!=0,mask);
 }
 static void paint_guides(app_t *a,pn_frame_t *frame,const pn_epub_page_t *page){
-    pn_frame_t viewport={frame->pixels+pn_style_body_top(&a->style)*frame->stride+pn_style_margin_left(&a->style)/2,a->layout.width,a->layout.height,frame->stride};
+    pn_frame_t viewport=pn_flow_view(frame,&a->style);
 
     if(!a->style.reading_line){
         paint_highlights_epub(a,&viewport,page,0,page->count,NULL);
-        paint_footnote_cues(&viewport,page,0,page->count);
+        paint_footnote_cues(&viewport,a->style.vertical,page,0,page->count);
         return;
     }
-    if(!a->highlight_count)paint_footnote_cues(&viewport,page,0,page->count);
+    if(!a->highlight_count)paint_footnote_cues(&viewport,a->style.vertical,page,0,page->count);
     // 合并同一基线的混合字号；有插图或已启用章节标题样式的标题行不画阅读线，支持粗细与随字体字宽/字底自适应。
     // Combine mixed sizes on each baseline; skip illustrated rows and styled chapter headings, supporting thickness and font-following span/baseline placement.
     size_t begin=0;
@@ -443,13 +445,13 @@ static void paint_guides(app_t *a,pn_frame_t *frame,const pn_epub_page_t *page){
             pn_reader_excerpt_mask_t *mask=a->highlight_count?&excluded:NULL;
             if(a->highlight_count && begin<i){
                 paint_highlights_epub(a,&viewport,page,begin,i,mask);
-                paint_footnote_cues(&viewport,page,begin,i);
+                paint_footnote_cues(&viewport,a->style.vertical,page,begin,i);
             }
             begin=i;
             if(text && !illustrated && !(heading && a->style.chapter_style)){
-                int gx0=follow?min_x:0,gx1=follow?max_x:viewport.width;
+                int gx0=follow?min_x:0,gx1=follow?max_x:pn_flow_inline(&a->style);
                 int below=follow?(descent+(row_px>=36?row_px/12:3)):(descent+(gap==INT_MAX?0:gap/2));
-                pn_reader_guide_row_masked(&viewport,a->style.reading_line,a->style.reading_line_shade,gx0,gx1,baseline+below+a->style.reading_line_offset,thickness,a->style.reading_line_dash,a->style.reading_line_gap,row_px,follow,mask);
+                pn_reader_flow_guide(&viewport,a->style.vertical,a->style.reading_line,a->style.reading_line_shade,gx0,gx1,baseline+below+a->style.reading_line_offset,thickness,a->style.reading_line_dash,a->style.reading_line_gap,row_px,follow,mask);
             }
             baseline=n?n->baseline:INT_MIN;descent=0;gap=INT_MAX;min_x=INT_MAX;max_x=0;row_px=a->style.pixels;text=illustrated=heading=false;
         }
@@ -506,7 +508,7 @@ static pn_status_t paint_text_node(app_t *a,pn_frame_t *viewport,const pn_epub_p
             }
             height+=n->press_bottom+last-n->baseline;
         }
-        pn_status_t art=pn_chapter_draw(&a->ui,viewport,a->style.chapter_style,0,n->baseline-n->metrics.ascent,viewport->width,
+        pn_status_t art=pn_chapter_flow_draw(a->pool,&a->ui,viewport,a->style.vertical,a->style.chapter_style,n->baseline-n->metrics.ascent,pn_flow_inline(&a->style),
             height,title,n->heading_start || (a->style.chapter_style==PN_CHAPTER_RAIL && !index),n->chapter_mark);
         if(art!=PN_OK)return art;
     }
@@ -521,11 +523,11 @@ static pn_status_t paint_text_node(app_t *a,pn_frame_t *viewport,const pn_epub_p
     }
     int bl=node_draw_baseline(a,n);
     uint8_t ink=0;int reverse=0;
-    if(n->style.heading)reverse=pn_chapter_reverse_width(a->style.chapter_style,viewport->width);
-    if(reverse==viewport->width){ink=15;reverse=0;}
-    if(status==PN_OK)status=pn_style_fonts_draw(&a->special_fonts,text_role(a,&n->style),chain(a),text_face(a,&n->style),viewport,n->codepoint,n->x_64,bl,italic,prepared,ink,reverse);
+    if(n->style.heading)reverse=pn_chapter_reverse_width(a->style.chapter_style,pn_flow_inline(&a->style));
+    if(reverse==pn_flow_inline(&a->style)){ink=15;reverse=0;}
+    if(status==PN_OK)status=a->style.vertical?pn_vertical_glyph(a->pool,&a->special_fonts,text_role(a,&n->style),chain(a),text_face(a,&n->style),viewport,n->codepoint,n->x_64/64,bl,(n->metrics.advance_64+63)/64,n->metrics.pixels,italic,prepared,ink,reverse):pn_style_fonts_draw(&a->special_fonts,text_role(a,&n->style),chain(a),text_face(a,&n->style),viewport,n->codepoint,n->x_64,bl,italic,prepared,ink,reverse);
     if(boost){pn_status_t restored=pn_font_weight(body(a),a->style.weight);if(status==PN_OK)status=restored;}
-    if(status==PN_EMPTY){int x=n->x_64/64,y=bl-n->metrics.pixels,size=n->metrics.pixels-4;pn_frame_rect(viewport,x,y,size,1,ink);pn_frame_rect(viewport,x,y+size,size,1,ink);pn_frame_rect(viewport,x,y,1,size,ink);pn_frame_rect(viewport,x+size,y,1,size,ink);(*missing)++;return PN_OK;}
+    if(status==PN_EMPTY){int x=n->x_64/64,y=bl-n->metrics.pixels,size=n->metrics.pixels-4;if(a->style.vertical){y=x;x=viewport->width-bl-n->metrics.pixels/8;}pn_frame_rect(viewport,x,y,size,1,ink);pn_frame_rect(viewport,x,y+size,size,1,ink);pn_frame_rect(viewport,x,y,1,size,ink);pn_frame_rect(viewport,x+size,y,1,size,ink);(*missing)++;return PN_OK;}
     return status;
 }
 /// 前台和空闲预绘共用原图片采样；空闲不回收前台缓存，取消始终有效。/ Foreground and idle prerender share original image sampling; idle never reclaims foreground caches and cancellation stays active.
@@ -547,6 +549,7 @@ static pn_status_t paint_image_node(app_t *a,const pn_epub_page_t *page,const pn
     if(!reclaim && a->bitmap.pending){*rect=a->bitmap_image_rect;return continue_bitmap_image(a);}
     const pn_epub_page_image_t *image=&page->images[n->image_index];pn_image_info_t info;
     int x=n->x_64/64,y=n->baseline-image->height,w=image->width,h=image->height;
+    if(a->style.vertical){int inline_pos=x;x=viewport->width-y-h;y=inline_pos;int t=h;h=w;w=t;}
     *rect=(pn_image_rect_t){x,y,w,h};
     if(a->style.hide_images){pn_frame_rect(viewport,x,y,w,1,8);pn_frame_rect(viewport,x,y+h-1,w,1,8);pn_frame_rect(viewport,x,y,1,h,8);pn_frame_rect(viewport,x+w-1,y,1,h,8);return PN_OK;}
     pn_status_t status=PN_OK;
@@ -558,6 +561,7 @@ static pn_status_t paint_image_node(app_t *a,const pn_epub_page_t *page,const pn
                     if(height>(unsigned)viewport->height){height=(unsigned)viewport->height;width=(uint64_t)info.width*height/info.height;}
                     w=width?(int)width:1;h=height?(int)height:1;x=(viewport->width-w)/2;y=(viewport->height-h)/2;}
             }
+    if(a->style.vertical){int inline_pos=x;x=viewport->width-y-h;y=inline_pos;int t=h;h=w;w=t;}
     *rect=(pn_image_rect_t){x,y,w,h};bool mixed=page->count!=1 || page->image_count!=1;pn_book_id_t underlay;bool cacheable=false;
     if(status==PN_OK && mixed){pn_profile_span_t keyed;pn_profile_begin(&keyed,a->pool,"epub.raster.underlay");pn_status_t key=pn_epub_image_cache_underlay(viewport,*rect,&underlay);pn_profile_end(&keyed,key);if(key!=PN_OK && key!=PN_EMPTY)return key;cacheable=key==PN_OK;}
     if(status==PN_OK && cacheable){
@@ -589,15 +593,15 @@ static pn_status_t paint_body(app_t *a,pn_frame_t *frame,unsigned *missing,unsig
     size_t retry_image=SIZE_MAX;
 repaint:;
     pn_status_t paper=pn_paper_draw_style(&a->paper,&a->style,frame);if(paper!=PN_OK)return paper;paint_guides(a,frame,&a->page);
-    pn_frame_t viewport={frame->pixels+pn_style_body_top(&a->style)*frame->stride+pn_style_margin_left(&a->style)/2,a->layout.width,a->layout.height,frame->stride};
-    bool standalone=!a->style.hide_images && a->page.count==1 && a->page.image_count==1;
+    pn_frame_t viewport=pn_flow_view(frame,&a->style);
+    bool standalone=!a->style.vertical && !a->style.hide_images && a->page.count==1 && a->page.image_count==1;
     if(standalone){pn_profile_span_t image_timing;pn_profile_begin(&image_timing,a->pool,"epub.raster.image-cache");pn_status_t cached=pn_epub_image_cache_restore_guarded(&a->image_cache,&a->book_file,a->page.images[0].path,&a->style,&viewport,pn_source_blocks_partial(&a->blocks)?source_guard:NULL,a);pn_profile_end(&image_timing,cached);
         if(cached==PN_OK)return PN_OK;
         if(cached!=PN_EMPTY)return cached;}
     for(size_t i=0;i<a->page.count;i++){pn_epub_page_node_t *n=&a->page.nodes[i];pn_status_t status;
         if(n->image_index!=UINT_MAX){pn_epub_page_image_t *image=&a->page.images[n->image_index];
             int x=n->x_64/64,y=n->baseline-image->height,w=image->width,h=image->height;
-            if(a->style.hide_images){pn_frame_rect(&viewport,x,y,w,1,8);pn_frame_rect(&viewport,x,y+h-1,w,1,8);pn_frame_rect(&viewport,x,y,1,h,8);pn_frame_rect(&viewport,x+w-1,y,1,h,8);continue;}
+            if(a->style.hide_images && !a->style.vertical){pn_frame_rect(&viewport,x,y,w,1,8);pn_frame_rect(&viewport,x,y+h-1,w,1,8);pn_frame_rect(&viewport,x,y,1,h,8);pn_frame_rect(&viewport,x+w-1,y,1,h,8);continue;}
             // 实际OOM才关闭字体；从纸面重画后完整重试，透明图不在失败的半成品上重复合成。
             // Close fonts only after an actual OOM; repaint from paper before a full retry so transparent images never blend over failed partial pixels.
             if(i==retry_image){pn_epub_reader_trim(&a->reader);suspend_fonts(a);pn_font_close(&a->ui);(void)pn_cache_reclaim(a->pool,SIZE_MAX);}
@@ -700,7 +704,7 @@ static bool displayed_book_progress(app_t *a,bool at_end,size_t *index,unsigned 
     if(!at_end && *basis==10000u)*basis=9999u;
     return true;
 }
-static pn_status_t paint_footer(app_t *a,pn_frame_t *frame,bool at_end,unsigned missing,unsigned missing_images,bool confirmed_page){
+static pn_status_t paint_footer(app_t *a,pn_frame_t *frame,bool at_end,unsigned missing,unsigned missing_images,bool confirmed_page,bool restore_sidebar){
     bool show_return=(a->has_bookmark_origin || a->bookmark_navigation) && !a->bookmark_returning;
     if(a->style.hide_bars){
         if(show_return && !a->draft_render){
@@ -713,9 +717,10 @@ static pn_status_t paint_footer(app_t *a,pn_frame_t *frame,bool at_end,unsigned 
         a->status=pn_w_status_snapshot();return PN_OK;
     }
     pn_status_t ready=ui_font_ready(a);if(ready!=PN_OK)return ready;
+
     size_t index=0;unsigned basis=0;bool known=a->footer_path[0] && displayed_book_progress(a,at_end,&index,&basis);
     if(confirmed_page && known && a->confirmed_basis>=0)basis=(unsigned)a->confirmed_basis;
-    if(pn_status_bar_active().enabled){
+    if(a->style.vertical || pn_status_bar_active().enabled){
         char sec[32]="";if(known)snprintf(sec,sizeof sec,"%zu/%zu",index+1,a->info.spine_count);
         const char *chap=known && a->footer_chapter_title[0]?a->footer_chapter_title:NULL;
         pn_reader_bar_info_t info={
@@ -725,6 +730,13 @@ static pn_status_t paint_footer(app_t *a,pn_frame_t *frame,bool at_end,unsigned 
             .show_return=show_return,
             .draft_hint=a->draft_render?(a->font_render?"字体预览，设置尚未保存":"排版预览，设置尚未保存"):NULL
         };
+        if(a->style.vertical){
+            pn_w_status_snapshot_t live=pn_w_status_snapshot();
+            pn_status_t rv=pn_reading_rails_draw(&a->ui,body(a),frame,&a->style,pn_status_bar_active(),&info,&live,&a->paper,restore_sidebar);
+            if(rv==PN_OK && (info.show_return || info.draft_hint))rv=pn_reader_return_bar_render(&a->ui,body(a),frame,&info,a->style.background);
+            if(rv==PN_OK)a->status=live;
+            return rv;
+        }
         pn_status_t status=pn_reader_custom_bar_render(&a->ui,body(a),frame,&info,a->style.background);
         if(status==PN_OK)a->status=pn_w_status_snapshot();
         return status;
@@ -787,9 +799,10 @@ static pn_status_t paint_impl(app_t *a,pn_frame_t *frame,const pn_epub_reader_re
     unsigned missing=0,missing_images=0;
     pn_profile_span_t span;pn_profile_begin(&span,a->pool,"epub.raster.body");
     pn_status_t status;
+    bool restore_sidebar=a->resume_pixels_ready && a->style.vertical;
     if(a->resume_pixels_ready){
         a->resume_pixels_ready=false;missing=a->resume_missing;status=font_size(a,a->resume_pixels);
-        int top_in=0,bot_in=0;pn_status_bar_insets(a->style.hide_bars,&top_in,&bot_in);
+        int top_in=0,bot_in=0;pn_status_bar_insets(a->style.hide_bars || a->style.vertical,&top_in,&bot_in);
         if(status==PN_OK && top_in>0)status=pn_paper_region_style(&a->paper,&a->style,frame,0,top_in);
         if(status==PN_OK && bot_in>0)status=pn_paper_region_style(&a->paper,&a->style,frame,1216-bot_in,bot_in);
     }else if(a->first_paint.ready && frame->pixels==a->frame.pixels && pn_first_paint_matches(&a->first_paint,receipt->token,receipt->ticket)){
@@ -800,7 +813,7 @@ static pn_status_t paint_impl(app_t *a,pn_frame_t *frame,const pn_epub_reader_re
     pn_profile_end(&span,status);
     if(status!=PN_OK)return status;
     a->resume_missing=missing;a->resume_pixels=body(a)->pixels;a->resume_good=missing_images==0;
-    pn_profile_begin(&span,a->pool,"epub.raster.footer");status=paint_footer(a,frame,!receipt->anchor.has_next,missing,missing_images,false);pn_profile_end(&span,status);return status;
+    pn_profile_begin(&span,a->pool,"epub.raster.footer");status=paint_footer(a,frame,!receipt->anchor.has_next,missing,missing_images,false,restore_sidebar);pn_profile_end(&span,status);return status;
 }
 static pn_status_t paint(app_t *a,pn_frame_t *frame,const pn_epub_reader_receipt_t *receipt){
     pn_profile_span_t span;pn_profile_begin(&span,a->pool,"epub.raster");
@@ -1061,7 +1074,7 @@ static pn_status_t open_complete(app_t *a,const char *font,const char *state,uin
     return status;
 }
 static pn_status_t pn_epub_app_open_on_media_impl(pn_epub_app_t *app,pn_pool_t *pool,pn_media_t *media,const char *book,const char *font,const char *state,int pixels,uint64_t now){
-    if(!app || !pool || !book || !*book || pixels<28 || pixels>72 || (state && !*state))return PN_INVALID;
+    if(!app || !pool || !book || !*book || pixels<28 || pixels>PN_STYLE_BODY_MAX_PIXELS || (state && !*state))return PN_INVALID;
     if(strlen(book)>=PN_RECENT_PATH_MAX)return PN_LIMIT;
     if(app->impl)return PN_BUSY;
     if(!next_session)return PN_LIMIT;
@@ -1126,7 +1139,7 @@ pn_status_t pn_epub_app_open_job_move(pn_epub_open_job_t *out,pn_epub_open_job_t
     out->impl=from->impl;from->impl=NULL;return PN_OK;
 }
 pn_status_t pn_epub_app_open_job_begin(pn_epub_open_job_t *job,pn_pool_t *pool,pn_media_t *media,const char *book,const char *font,const char *state,int pixels,uint64_t now){
-    if(!job || !pool || !book || !*book || pixels<28 || pixels>72 || (state && !*state))return PN_INVALID;
+    if(!job || !pool || !book || !*book || pixels<28 || pixels>PN_STYLE_BODY_MAX_PIXELS || (state && !*state))return PN_INVALID;
     if(job->impl)return PN_BUSY;
     if(!next_session || strlen(book)>=PN_RECENT_PATH_MAX || (font && strlen(font)>=PN_FONT_REFERENCE_PATH_MAX) || (state && strlen(state)>=PN_JOURNAL_PATH_MAX))return PN_LIMIT;
     pn_status_t s=pn_cancel_checkpoint();if(s!=PN_OK)return s;
@@ -1429,10 +1442,10 @@ pn_status_t pn_epub_app_prepare_resume_unshown(pn_epub_app_t *app){
 /// Sync reserved bottom height for the return-to-origin strip; reflows only when body height actually changes so prose is never covered.
 static bool sync_return_bar(app_t *a,bool want){
     if(!a)return false;
-    int before_h=a->layout.height;
+    int before_h=a->layout.height,before_w=a->layout.width;
     pn_status_bar_set_return_bar(want);
     pn_layout_t next=layout(&a->style);
-    if(next.height==before_h)return false;
+    if((next.height==before_h && next.width==before_w))return false;
     a->layout=next;a->chrome_top=pn_style_body_top(&a->style);
     if(pn_epub_reader_reflow(&a->reader,&a->layout)==PN_OK){
         a->token.generation++;
@@ -1455,7 +1468,7 @@ static pn_status_t navigate(pn_epub_app_t *app,pn_reader_action_t action,const p
     if(a->suspended)return PN_BUSY;
     if(now<a->last_now)return PN_INVALID;
     a->last_now=now;
-    if(action==PN_APP_SMALLER || action==PN_APP_LARGER){pn_style_t style=a->style;int pixels=style.pixels+(action==PN_APP_SMALLER?-2:2);if(pixels<28 || pixels>72)return PN_EMPTY;style.pixels=(uint16_t)pixels;return pn_epub_app_style_apply(app,&style,now,present,ctx);}
+    if(action==PN_APP_SMALLER || action==PN_APP_LARGER){pn_style_t style=a->style;int pixels=style.pixels+(action==PN_APP_SMALLER?-2:2);if(pixels<28 || pixels>PN_STYLE_BODY_MAX_PIXELS)return PN_EMPTY;style.pixels=(uint16_t)pixels;return pn_epub_app_style_apply(app,&style,now,present,ctx);}
     // 新页隐藏普通跳转返回提示；脚注或摘录预览期间保留最初正文返回点，允许前后翻页查看上下文而不覆盖原进度。
     // Hide normal jump return hints on page turns; during footnote/highlight preview, keep the locked original reading point across context page turns.
     bool dismiss_return=!jump && (action==PN_APP_BEGINNING || (!a->footnote_origin && !a->highlight_preview && (action==PN_APP_NEXT || action==PN_APP_PREVIOUS)));
@@ -1530,7 +1543,7 @@ static pn_status_t bitmap_paint(void *ctx,pn_frame_t *frame,size_t first,size_t 
     if(!first && !a->bitmap.pending)paint_guides(a,frame,work->page);
     const pn_epub_page_node_t *node=&work->page->nodes[first];
     if(node->image_index!=UINT_MAX){
-        pn_frame_t viewport={frame->pixels+pn_style_body_top(&a->style)*frame->stride+pn_style_margin_left(&a->style)/2,a->layout.width,a->layout.height,frame->stride};pn_image_rect_t rect;
+        pn_frame_t viewport=pn_flow_view(frame,&a->style);pn_image_rect_t rect;
         pn_profile_span_t timing;pn_profile_begin(&timing,a->pool,"epub.bitmap.image");
         pn_status_t s=paint_image_node(a,work->page,node,&viewport,false,&rect);pn_profile_end(&timing,s);
         // 保留原占位图和页脚，避免前台再次解码同一超限图片。 / Keep the normal placeholder and footer instead of decoding the same rejected image twice.
@@ -1541,7 +1554,7 @@ static pn_status_t bitmap_paint(void *ctx,pn_frame_t *frame,size_t first,size_t 
     }
     pn_cancel_scope_t atomic;pn_cancel_enter(&atomic,NULL,NULL);
     pn_status_t s=font_size(a,a->bitmap_last_pixels);
-    pn_frame_t viewport={frame->pixels+pn_style_body_top(&a->style)*frame->stride+pn_style_margin_left(&a->style)/2,a->layout.width,a->layout.height,frame->stride};
+    pn_frame_t viewport=pn_flow_view(frame,&a->style);
     if(s==PN_OK)s=paint_text_node(a,&viewport,work->page,first,missing,work->prepared);
     if(s==PN_OK)a->bitmap_last_pixels=body(a)->pixels;
     pn_cancel_leave(&atomic);return s;
@@ -1779,14 +1792,14 @@ pn_status_t pn_epub_app_status_refresh(pn_epub_app_t *app,pn_reader_present_fn p
     if(!a->numbering.refresh && current.battery==a->status.battery && current.charging==a->status.charging && !strcmp(current.clock,a->status.clock))return PN_EMPTY;
     // 可选续读包可能借用正文帧，重绘前先撤回；不写进度。/ Revoke a disposable resume writer's frame borrow before repainting; no progress writes.
     resume_abort_retry(a);
-    if(pn_status_bar_active().enabled){
-        if(pn_status_bar_active().position==PN_SBAR_POS_OFF){a->status=current;return PN_EMPTY;}
+    if(a->style.vertical || pn_status_bar_active().enabled){
+        if(!a->style.vertical && pn_status_bar_active().position==PN_SBAR_POS_OFF){a->status=current;return PN_EMPTY;}
         int top_in=0,bot_in=0;pn_status_bar_insets(false,&top_in,&bot_in);
-        if(a->style.background==PN_READING_BACKGROUND_EXTERNAL){
+        if(!a->style.vertical && a->style.background==PN_READING_BACKGROUND_EXTERNAL){
             if(top_in>0)status=pn_paper_region_style(&a->paper,&a->style,&a->frame,0,top_in);
             if(status==PN_OK && bot_in>0)status=pn_paper_region_style(&a->paper,&a->style,&a->frame,1216-bot_in,bot_in);
         }
-        if(status==PN_OK)status=paint_footer(a,&a->frame,visible_at_end(a),0,0,true);
+        if(status==PN_OK)status=paint_footer(a,&a->frame,visible_at_end(a),0,0,true,true);
     }else{
         status=pn_paper_region_style(&a->paper,&a->style,&a->frame,0,PN_READER_TOP);
         if(status==PN_OK)status=pn_reader_status_text(&a->ui,&a->frame);
@@ -1813,7 +1826,7 @@ pn_status_t pn_epub_app_resume(pn_epub_app_t *app,uint64_t now,pn_reader_present
     }
     pn_w_status_snapshot_t current=pn_w_status_snapshot();
     if(!a->style.hide_bars && a->ui.impl && (current.battery!=a->status.battery || current.charging!=a->status.charging || strcmp(current.clock,a->status.clock))){
-        if(pn_status_bar_active().enabled){if(paint_footer(a,&a->frame,visible_at_end(a),0,0,true)==PN_OK)a->status=current;}
+        if(a->style.vertical || pn_status_bar_active().enabled){if(paint_footer(a,&a->frame,visible_at_end(a),0,0,true,true)==PN_OK)a->status=current;}
         else if(pn_paper_region_style(&a->paper,&a->style,&a->frame,0,PN_READER_TOP)==PN_OK && pn_reader_status_text(&a->ui,&a->frame)==PN_OK)a->status=current;
     }
     status=present(ctx,&a->frame,PN_REFRESH_GC16);a->last_now=now;
@@ -1878,7 +1891,7 @@ pn_status_t pn_epub_app_paint_unshown(pn_epub_app_t *app,size_t budget,size_t re
         a->first_paint=(pn_first_paint_t){.token=receipt.token,.ticket=receipt.ticket};s=pn_paper_draw_style(&a->paper,&a->style,frame);if(s==PN_OK)paint_guides(a,frame,&a->page);
     }
     size_t count=s==PN_OK?a->page.count-a->first_paint.cursor:0;if(count>budget)count=budget;if(count>8)count=8;
-    pn_frame_t viewport={a->frame.pixels+pn_style_body_top(&a->style)*a->frame.stride+pn_style_margin_left(&a->style)/2,a->layout.width,a->layout.height,a->frame.stride};
+    pn_frame_t viewport=pn_flow_view(&a->frame,&a->style);
     for(size_t i=0;s==PN_OK && i<count;i++)s=paint_text_node(a,&viewport,&a->page,a->first_paint.cursor+i,&a->first_paint.missing,true);
     if(s==PN_OK)s=pn_cancel_checkpoint();
     if(lease.ticket){pn_status_t discarded=pn_display_discard(&a->display,&lease);if(s==PN_OK)s=discarded;}
@@ -2444,7 +2457,7 @@ pn_status_t pn_epub_app_word_at(pn_epub_app_t *app,int x,int y,char out[][PN_DIC
         pn_status_t ps=pn_epub_page_prepare(a->pool,&a->epub,a->visible.location.path,a->salt,start,&a->layout,&measure,&a->page);
         if(ps!=PN_OK || !a->page.valid || !a->page.count)return PN_EMPTY;
     }
-    int vx=x-pn_style_margin_left(&a->style),vy=y-pn_style_body_top(&a->style);
+    int vx,vy;pn_flow_hit(&a->style,x,y,&vx,&vy);
     if(vx<-24 || vx>a->layout.width+24 || vy<-24 || vy>a->layout.height+24)return PN_EMPTY;
     const pn_epub_page_node_t *nodes=a->page.nodes;size_t total=a->page.count;
     int best_bl=INT_MIN,best_dy=INT_MAX,best_px=a->style.pixels;
@@ -2500,8 +2513,8 @@ pn_status_t pn_epub_app_footnote_at(pn_epub_app_t *app,int x,int y,pn_epub_footn
         if(ps!=PN_OK || !a->page.valid || !a->page.count)return PN_EMPTY;
     }
     if(!a->page.link_count)return PN_EMPTY;
-    int left_margin=pn_style_margin_left(&a->style),top_margin=pn_style_body_top(&a->style);
-    int vx=x-left_margin,vy=y-top_margin;
+    int top_margin=pn_style_body_top(&a->style);
+    int vx,vy;pn_flow_hit(&a->style,x,y,&vx,&vy);
     if(vx<-28 || vx>a->layout.width+28 || vy<-28 || vy>a->layout.height+28)return PN_EMPTY;
     size_t best_idx=SIZE_MAX,best_s=0,best_e=0;
     int best_dist=INT_MAX,best_cy=y;
@@ -2537,7 +2550,7 @@ pn_status_t pn_epub_app_footnote_at(pn_epub_app_t *app,int x,int y,pn_epub_footn
         int cx=(x0+x1)/2,cy=(y0+y1)/2;
         int dx=vx-cx,dy=vy-cy;
         int dist=dx*dx+dy*dy;
-        if(dist<best_dist){best_dist=dist;best_idx=i;best_s=s;best_e=e;best_cy=top_margin+cy;}
+        if(dist<best_dist){best_dist=dist;best_idx=i;best_s=s;best_e=e;best_cy=a->style.vertical?pn_flow_top(&a->style)+cx:top_margin+cy;}
     }
     if(best_idx==SIZE_MAX)return PN_EMPTY;
     const pn_epub_page_link_t *lk=&a->page.links[best_idx];
@@ -2615,7 +2628,7 @@ static pn_status_t epub_glyph_at(app_t *a,int x,int y,size_t *index){
         pn_status_t ps=pn_epub_page_prepare(a->pool,&a->epub,a->visible.location.path,a->salt,start,&a->layout,&measure,&a->page);
         if(ps!=PN_OK || !a->page.valid || !a->page.count)return PN_EMPTY;
     }
-    int vx=x-pn_style_margin_left(&a->style),vy=y-pn_style_body_top(&a->style);
+    int vx,vy;pn_flow_hit(&a->style,x,y,&vx,&vy);
     if(vx<-24 || vx>a->layout.width+24 || vy<-24 || vy>a->layout.height+24)return PN_EMPTY;
     const pn_epub_page_node_t *nodes=a->page.nodes;size_t total=a->page.count;
     size_t best=SIZE_MAX;int best_dist=INT_MAX;
@@ -2650,11 +2663,11 @@ static pn_status_t epub_range(app_t *a,int x,int y,int ex,int ey,bool dragged,pn
     }
     if(s>=e)return PN_EMPTY;
     if(mark){
-        int left=pn_style_margin_left(&a->style),top=pn_style_body_top(&a->style);
+        pn_frame_t region=pn_flow_view(mark,&a->style);
         for(size_t i=s;i<e;i++){
             if(nodes[i].image_index!=UINT_MAX)continue;
             int w=(nodes[i].metrics.advance_64+63)/64;
-            if(w>0)pn_frame_rect(mark,left+nodes[i].x_64/64,top+nodes[i].baseline+2,w,2,2);
+            if(w>0)pn_flow_rect(&region,a->style.vertical,nodes[i].x_64/64,nodes[i].baseline+2,w,2,2);
         }
     }
     memset(cand,0,sizeof *cand);

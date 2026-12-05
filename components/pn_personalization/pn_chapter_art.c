@@ -113,3 +113,22 @@ int pn_chapter_gallery_hit(int x,int y,unsigned page){
     return slot<gallery_slots(page) && (y-CARD_Y)%pitch<pitch-CARD_GAP_Y && (x-32)%CARD_PITCH_X<CARD_W?
            order[page_start[page]+slot]:-1;
 }
+
+pn_status_t pn_chapter_flow_draw(pn_pool_t *pool,pn_font_t *font,pn_frame_t *f,bool vertical,unsigned design,int y,int w,int h,pn_chapter_span_t title,bool first,uint16_t mark){
+    if(!vertical)return pn_chapter_draw(font,f,design,0,y,w,h,title,first,mark);
+    if(design!=PN_CHAPTER_RAIL && (!first || !pn_press_geometry(design)))return PN_OK;
+    int start=y>0?y:0,end=y+h<f->width?y+h:f->width;
+    if(start>=end || w<1)return PN_OK;
+    pn_frame_t band={.width=w,.height=end-start,.stride=(size_t)(w+1)/2};
+    band.pixels=pn_alloc_tagged(pool,PN_MEM_LAYOUT,band.stride*band.height);
+    if(!band.pixels)return PN_NO_MEMORY;
+    pn_frame_clear(&band,15);
+    // 仅转置标题覆盖的纸面，保留印版透明区域。/ Transpose only the title band, including the underlying paper.
+    for(int row=0;row<band.height;row++)for(int i=0;i<w;i++)
+        pn_frame_pixel(&band,i,row,pn_frame_get(f,f->width-1-start-row,i));
+    title.upright_pool=pool;
+    pn_status_t result=pn_chapter_draw(font,&band,design,0,y-start,w,h,title,first,mark);
+    if(result==PN_OK)for(int row=0;row<band.height;row++)for(int i=0;i<w;i++)
+        pn_frame_pixel(f,f->width-1-start-row,i,pn_frame_get(&band,i,row));
+    pn_free(band.pixels);return result;
+}

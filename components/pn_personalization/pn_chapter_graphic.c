@@ -8,6 +8,7 @@ typedef struct {
     pn_frame_t frame;
     int x,y,w,extra;
     const pn_press_geometry_t *plate;
+    pn_pool_t *upright_pool;
     char number[8];
     pn_status_t status;
 } graphic_t;
@@ -46,13 +47,13 @@ static void draw_number(graphic_t *g,int x,int baseline,int width,int em,uint8_t
     size=size>128?128:size<8?8:size;
     g->status=pn_font_size(g->font,size);
     int measured=0;
-    if(g->status==PN_OK)g->status=pn_w_text_width(g->font,g->number,&measured);
+    if(g->status==PN_OK)g->status=pn_plate_measure(g->upright_pool,g->font,g->number,&measured);
     if(g->status==PN_OK && measured>room){
         int fit=size*room/measured;
         if(fit<8)return;
         g->status=pn_font_size(g->font,fit);
     }
-    if(g->status==PN_OK)g->status=pn_w_text_slant_ex(g->font,&g->frame,g->number,g->x+px(g,x),g->y+px(g,baseline),
+    if(g->status==PN_OK)g->status=pn_plate_text(g->upright_pool,g->font,&g->frame,g->number,g->x+px(g,x),g->y+px(g,baseline),
                                                      room,PN_ALIGN_CENTER,gray,bold,italic);
 }
 static void circled(graphic_t *g,int x,int y,int r){
@@ -74,7 +75,7 @@ static void cut_number(graphic_t *g,int x,int room,int size,int center,int gap){
     int measured=0;
     for(;;){
         g->status=pn_font_size(g->font,size);
-        if(g->status==PN_OK)g->status=pn_w_text_width(g->font,g->number,&measured);
+        if(g->status==PN_OK)g->status=pn_plate_measure(g->upright_pool,g->font,g->number,&measured);
         if(g->status!=PN_OK)return;
         if(measured<=room)break;
         if(size==8)return;
@@ -88,12 +89,12 @@ static void cut_number(graphic_t *g,int x,int room,int size,int center,int gap){
     pn_frame_t clip=g->frame;
     if(upper>0){
         if(clip.height>upper)clip.height=upper;
-        g->status=pn_w_text_ex(g->font,&clip,g->number,x,baseline,0,PN_ALIGN_LEFT,1,true);
+        g->status=pn_plate_text(g->upright_pool,g->font,&clip,g->number,x,baseline,0,PN_ALIGN_LEFT,1,true,false);
     }
     if(g->status!=PN_OK || lower>=g->frame.height)return;
     if(lower<0)lower=0;
     clip=g->frame;clip.pixels+=(size_t)lower*clip.stride;clip.height-=lower;
-    g->status=pn_w_text_ex(g->font,&clip,g->number,x,baseline-lower,0,PN_ALIGN_LEFT,1,true);
+    g->status=pn_plate_text(g->upright_pool,g->font,&clip,g->number,x,baseline-lower,0,PN_ALIGN_LEFT,1,true,false);
 }
 
 // 以题名首行的字面中线为基准，字号变化和换行都不改变章号与首行的关系。/ Anchor the number and its rules to the first title line at every size.
@@ -157,7 +158,7 @@ static void wide_graphic(graphic_t *g,unsigned design,pn_chapter_span_t title){
         case PN_CHAPTER_ARROW_BAND:
             rule(g,565,12,1019,12,3,4);rule(g,1019,12,1019,bottom+5,3,4);rule(g,1019,bottom+5,544,bottom+5,3,4);
             slab(&head,3,58,1007,3,1);slab(g,3,67,1007,bottom-67,1);
-            g->status=pn_chapter_print_label(g->font,&g->frame,title.label,g->x+px(g,27),g->y+px(g,48),
+            g->status=pn_chapter_print_label(g->upright_pool,g->font,&g->frame,title.label,g->x+px(g,27),g->y+px(g,48),
                                              px(g,750),px(g,45),PN_ALIGN_LEFT,&used);
             break;
         case PN_CHAPTER_CROSS_RULE:
@@ -167,7 +168,7 @@ static void wide_graphic(graphic_t *g,unsigned design,pn_chapter_span_t title){
             for(int i=0;i<3;i++)disc(&foot,924+i*31,9,6,2);
             break;
         case PN_CHAPTER_DIAMOND_TAB:{
-            g->status=pn_chapter_print_label(g->font,&g->frame,title.label,g->x+px(g,12),g->y+px(g,64),
+            g->status=pn_chapter_print_label(g->upright_pool,g->font,&g->frame,title.label,g->x+px(g,12),g->y+px(g,64),
                                              px(g,890),px(g,49),PN_ALIGN_LEFT,&used);
             int end=(title.right*1024+g->w/2)/g->w;
             for(int i=0;i<7;i++){
@@ -181,7 +182,7 @@ static void wide_graphic(graphic_t *g,unsigned design,pn_chapter_span_t title){
     if(head.status!=PN_OK)g->status=head.status;
 }
 pn_status_t pn_chapter_graphic_draw(pn_font_t *font,pn_frame_t *frame,unsigned design,int x,int y,int width,int extra,pn_chapter_span_t title,uint16_t mark){
-    graphic_t g={.font=font,.frame=*frame,.x=x,.y=y,.w=width,.extra=extra,.plate=pn_press_geometry(design),.status=PN_OK};
+    graphic_t g={.upright_pool=title.upright_pool,.font=font,.frame=*frame,.x=x,.y=y,.w=width,.extra=extra,.plate=pn_press_geometry(design),.status=PN_OK};
     if(mark>=2 && mark!=PN_CHAPTER_PLAIN_START)snprintf(g.number,sizeof g.number,"%02u",(unsigned)((mark&~PN_CHAPTER_KEEP_NUMBER)-2));
     int saved=font->pixels;
     int end=(title.right*1024+width/2)/width;
@@ -195,7 +196,7 @@ pn_status_t pn_chapter_graphic_draw(pn_font_t *font,pn_frame_t *frame,unsigned d
         const pn_press_geometry_t *p=g.plate;
         int used=0,left=(title.left*1024+width/2)/width;
         diamond(&side,95,109,58,2);diamond(&side,131,147,38,15);diamond(&side,137,151,29,7);
-        g.status=pn_chapter_print_label(font,frame,title.label,x+px(&g,left),y+px(&g,p->number_y+p->number_h),
+        g.status=pn_chapter_print_label(g.upright_pool,font,frame,title.label,x+px(&g,left),y+px(&g,p->number_y+p->number_h),
                                         px(&g,1000-left),px(&g,p->number_h),PN_ALIGN_LEFT,&used);
         int tail=end+18;
         for(int i=0;i<7;i++){
@@ -232,7 +233,7 @@ pn_status_t pn_chapter_graphic_draw(pn_font_t *font,pn_frame_t *frame,unsigned d
         case PN_CHAPTER_ARROW_BAND:{
             // 章号在上，白箭头贴近墨带右缘，题名在二者之间换行。/ Keep the ordinal above and the white arrows at the band edge, clear of the wrapping title.
             int used=0;
-            g.status=pn_chapter_print_label(font,frame,title.label,x+px(&g,45),y+px(&g,51),px(&g,480),px(&g,48),PN_ALIGN_LEFT,&used);
+            g.status=pn_chapter_print_label(g.upright_pool,font,frame,title.label,x+px(&g,45),y+px(&g,51),px(&g,480),px(&g,48),PN_ALIGN_LEFT,&used);
             rule(&g,562,29,980,29,3,4);rule(&g,980,29,980,210,3,4);rule(&g,980,210,560,210,3,4);
             slab(&g,35,65,908,4,1);slab(&g,35,76,908,116,1);
             arrows(&side,866,134,12);

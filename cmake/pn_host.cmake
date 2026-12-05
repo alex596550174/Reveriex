@@ -91,6 +91,7 @@ add_library(pn_core STATIC ${ui_font_c} ${reading_font_c} ${harmony_font_c} ${ar
     ${PN_ROOT}/components/pn_personalization/pn_status_bar_ui.c
     ${PN_ROOT}/components/pn_personalization/pn_settings_ui.c
     ${PN_ROOT}/components/pn_personalization/pn_layout_picker.c
+    ${PN_ROOT}/components/pn_personalization/pn_reading_rails.c
     ${PN_ROOT}/components/pn_personalization/pn_typeset_panel.c
     ${PN_ROOT}/components/pn_personalization/pn_chapter_graphic.c
     ${PN_ROOT}/components/pn_personalization/pn_chapter_press.c
@@ -142,6 +143,7 @@ add_library(pn_core STATIC ${ui_font_c} ${reading_font_c} ${harmony_font_c} ${ar
     ${PN_ROOT}/components/pn_reader/pn_reader_input.c
     ${PN_ROOT}/components/pn_reader/pn_shake_turn.c
     ${PN_ROOT}/components/pn_reader/pn_reader_toolbar.c
+    ${PN_ROOT}/components/pn_reader/pn_vertical.c
     ${PN_ROOT}/components/pn_reader/pn_reader_chrome.c
     ${PN_ROOT}/components/pn_reader/pn_bookmark_ui.c
     ${PN_ROOT}/components/pn_reader/pn_dict_ui.c
