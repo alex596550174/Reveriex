@@ -229,7 +229,7 @@ pn_status_t pn_catalog_recent_item(const pn_recent_item_t *r,pn_catalog_item_t *
     memcpy(item->path,r->path,length+1);const char *name=r->path;for(const char *p=r->path;*p;p++)if(*p=='/' || *p=='\\')name=p+1;
     size_t n=strlen(name);if(n<sizeof item->name)memcpy(item->name,name,n+1);
     else{n=sizeof item->name-4;while(n && ((unsigned char)name[n]&0xc0)==0x80)n--;memcpy(item->name,name,n);strcpy(item->name+n,"...");}
-    item->size=r->source_size;item->format=(pn_book_format_t)r->format;item->expected=r->book;item->progress=r->progress;item->identified=true;
+    item->size=r->source_size;item->format=(pn_book_format_t)r->format;item->expected=r->book;item->progress=r->progress;item->identified=true;item->has_progress=true;
     return PN_OK;
 }
 pn_status_t pn_catalog_recent_page_n(const pn_recent_snapshot_t *snapshot,size_t start,size_t limit,pn_catalog_page_t *page){

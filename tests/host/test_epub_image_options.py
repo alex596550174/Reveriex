@@ -6,8 +6,9 @@ raw=b''.join(b'\0'+bytes((x*7+y*13)%256 for x in range(173)) for y in range(391)
 png=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',173,391,8,0,0,0,0))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b'')
 rgba=b''.join(b'\0'+bytes(v for x in range(173) for v in ((x*7+y*13)%256,(x*3+y*5)%256,(x*11+y)%256,(x*17+y*19)%256)) for y in range(391))
 transparent=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',173,391,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(rgba))+chunk(b'IEND',b'')
+limited=png[:-12]+chunk(b'prIv',b'')*130+png[-12:]
 with tempfile.TemporaryDirectory() as folder:
- for kind,pixels in [('png',png),('jpeg',Path(sys.argv[3]).read_bytes()),('png',transparent)]:
+ for kind,pixels in [('png',png),('jpeg',Path(sys.argv[3]).read_bytes()),('png',transparent),('png',limited)]:
   path=Path(folder)/(kind+'.epub')
   with zipfile.ZipFile(path,'w',compression=zipfile.ZIP_DEFLATED) as z:
    z.writestr('mimetype','application/epub+zip',compress_type=zipfile.ZIP_STORED)
@@ -17,4 +18,6 @@ with tempfile.TemporaryDirectory() as folder:
    z.writestr('b.xhtml',f'<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Original inline illustration.</p><img src="image.{kind}"/><p>Original text after the illustration.</p></body></html>')
    z.writestr('d.xhtml','<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Original text following the illustrated chapter.</p></body></html>')
    z.writestr(f'image.{kind}',pixels)
-  subprocess.run([sys.argv[1],str(path),sys.argv[2]],check=True,timeout=120)
+  args=[sys.argv[1],str(path),sys.argv[2]]
+  if pixels is limited:args.append('limit')
+  subprocess.run(args,check=True,timeout=120)

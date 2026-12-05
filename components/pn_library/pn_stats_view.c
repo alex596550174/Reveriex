@@ -106,7 +106,7 @@ pn_status_t pn_stats_view_render(const pn_stats_view_t *view,pn_font_t *font,pn_
             int ry=896+(int)i*74;char title[128],pct[24];short_title(r->path,title,sizeof title);
             bool done=pn_read_marks_is_read(view->read_marks,r->path,true,r->progress);
             unsigned basis=r->progress<=10000u?r->progress:0u;
-            if(done)snprintf(pct,sizeof pct,"已读");else snprintf(pct,sizeof pct,"%u%%",basis/100u);
+            if(done)snprintf(pct,sizeof pct,"已读");else pn_w_book_percent(pct,sizeof pct,r->progress);
             s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_text_ex(font,frame,title,32,ry+28,480,PN_ALIGN_LEFT,PN_UI_INK,true);
             if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,pct,520,ry+28,132,PN_ALIGN_RIGHT,done?PN_UI_INK:PN_UI_MUTED,done);}
             pn_w_round_fill(frame,32,ry+44,620,8,4,PN_UI_STROKE);

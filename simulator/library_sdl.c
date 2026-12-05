@@ -269,7 +269,7 @@ static pn_status_t opening_abort(library_t *s){
 /// 在关闭或挂起前捕获已确认进度，不解析书籍。/ Capture confirmed progress before closing or suspending, without parsing books.
 static void bookmark_lock_capture(library_t *s){
     pn_bookmark_lock_t next={.battery=-1};unsigned basis=0;size_t section=0,count=0;
-    pn_status_t status=s->epub.impl?pn_epub_app_percent(&s->epub,&basis,&section,&count):pn_reader_app_percent(&s->reader,&basis);
+    pn_status_t status=s->epub.impl?pn_epub_app_recent_percent(&s->epub,&basis,&section,&count):pn_reader_app_recent_percent(&s->reader,&basis);
     if(status!=PN_OK || !s->last_read_known)return;
     if(s->epub.impl && pn_epub_app_book_display(&s->epub,&next.book)!=PN_OK)return;
     if(!*next.book.title){const char *name=s->last_read.name;if(strlen(name)<sizeof next.book.title){strcpy(next.book.title,name);char *dot=strrchr(next.book.title,'.');if(dot)*dot=0;}else strcpy(next.book.title,"当前书籍");}
@@ -739,7 +739,9 @@ static pn_status_t recent_load(library_t *s);
 static bool covers_last(library_t *s,pn_catalog_item_t *last){
     bool loaded=recent_load(s)==PN_OK;
     if(loaded && s->page)pn_catalog_apply_recent(s->page,s->recent);
-    return loaded && s->recent->count && pn_catalog_recent_item(&s->recent->items[0],last)==PN_OK;
+    bool found=loaded && s->recent->count && pn_catalog_recent_item(&s->recent->items[0],last)==PN_OK;
+    if(found && !*s->bookmark_lock.book.title){s->bookmark_lock_item=*last;pn_bookmark_lock_from_recent(&s->bookmark_lock,last);}
+    return found;
 }
 /* 首帧前同步读取已缓存封面，一次成画；未缓存的书留给可打断的空闲解码。/ Read cached covers before the first paint for a single complete frame; uncached books wait for interruptible idle decoding. */
 static void covers_reset(library_t *s){

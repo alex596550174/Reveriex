@@ -112,7 +112,7 @@ static void title_of(const pn_catalog_item_t *item,const pn_shelf_covers_t *cove
 /* 条目的第二行：“27% · EPUB”“已开始 · EPUB”或“未读 · TXT”。/ Second line of an entry: "27% · EPUB", "started · EPUB" or "unread · TXT". */
 static void meta_of(const pn_catalog_item_t *item,char *out,size_t cap){
     if(item->identified || item->has_progress){
-        if(item->progress<=10000)snprintf(out,cap,"%u%% · %s",(unsigned)(item->progress/100),kind(item->format));
+        if(item->progress<=10000){char pct[16];pn_w_book_percent(pct,sizeof pct,item->progress);snprintf(out,cap,"%s · %s",pct,kind(item->format));}
         else snprintf(out,cap,"已开始 · %s",kind(item->format));
     }else snprintf(out,cap,"未读 · %s",kind(item->format));
 }
@@ -240,9 +240,9 @@ static pn_status_t continue_card(const pn_shelf_covers_t *covers,const pn_shelf_
         if(s==PN_OK && *covers->display[PN_COVER_SLOT_LAST].author){s=pn_font_size(font,23);if(s==PN_OK)s=pn_w_text_ex(font,frame,pn_brand_label(covers->display[PN_COVER_SLOT_LAST].author),242,362,382,PN_ALIGN_LEFT,PN_UI_MUTED,false);}
         if(s==PN_OK)s=pn_font_size(font,20);
         if(s==PN_OK)s=pn_w_text_ex(font,frame,"阅读进度",242,398,300,PN_ALIGN_LEFT,PN_UI_MUTED,false);
-        unsigned basis=(last->identified || last->has_progress) && last->progress<=10000?last->progress:0;
-        progress_bar(frame,242,416,308,basis,PN_UI_STROKE);snprintf(meta,sizeof meta,"%u%%",basis/100u);
-        if(s==PN_OK){s=pn_font_size(font,25);if(s==PN_OK)s=pn_w_text_ex(font,frame,meta,556,428,68,PN_ALIGN_RIGHT,PN_UI_INK,false);}
+        unsigned basis=last->has_progress || last->identified?last->progress:PN_RECENT_UNKNOWN_PROGRESS;
+        progress_bar(frame,242,416,274,basis<=10000u?basis:0,PN_UI_STROKE);pn_w_book_percent(meta,sizeof meta,basis);
+        if(s==PN_OK){s=pn_font_size(font,25);if(s==PN_OK)s=pn_w_text_ex(font,frame,meta,522,428,102,PN_ALIGN_RIGHT,PN_UI_INK,false);}
         char dur[40];format_duration_zh(options->reading.known?options->reading.total_ms/60000u:0u,dur,sizeof dur);
         snprintf(meta,sizeof meta,"本书已读 %s",dur);
         if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,meta,242,460,382,PN_ALIGN_LEFT,5,false);}

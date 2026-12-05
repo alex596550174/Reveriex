@@ -130,7 +130,7 @@ static pn_status_t resume_cache_step(pn_epub_app_t *app, bool current_only) {
         if (s == PN_OK)
             s = pn_resume_begin(&a->resume, 0, &page, &a->frame, NULL);
     } else {
-        if (!a->bitmap.ready || !pn_epub_reader_next_ready(&a->reader))
+        if (!a->bitmap.ready || a->bitmap_missing_images || !pn_epub_reader_next_ready(&a->reader))
             return PN_EMPTY;
         a->resume_next_dirty = false;
         page.epub_events=a->bitmap_events;page.epub_end_order=a->bitmap_end_order;

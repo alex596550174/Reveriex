@@ -11,6 +11,15 @@ static void date(uint32_t utc,unsigned y,unsigned m,unsigned d,unsigned w){
     unsigned year=0,month=0,day=0,week=0;assert(pn_bookmark_lock_date(utc,&year,&month,&day,&week));assert(year==y && month==m && day==d && week==w);
 }
 int main(int argc,char **argv){
+    pn_recent_item_t entry={.path="/books/示例.epub",.format=2,.progress=4769};
+    pn_catalog_item_t last;pn_bookmark_lock_t restored;char pct[16];
+    assert(pn_catalog_recent_item(&entry,&last)==PN_OK);
+    pn_bookmark_lock_from_recent(&restored,&last);
+    assert(restored.progress_known && restored.basis==4769 && !strcmp(restored.book.title,"示例"));
+    pn_w_book_percent(pct,sizeof pct,restored.basis);assert(!strcmp(pct,"47.6%"));
+    pn_w_book_percent(pct,sizeof pct,10000);assert(!strcmp(pct,"100.0%"));
+    entry.progress=PN_RECENT_UNKNOWN_PROGRESS;assert(pn_catalog_recent_item(&entry,&last)==PN_OK);
+    pn_bookmark_lock_from_recent(&restored,&last);assert(!restored.progress_known);
     date(0,1970,1,1,3);date(946656000,2000,1,1,5);date(1709136000,2024,2,29,3);
     date(1792339200,2026,10,19,0);date(4107513600u,2100,3,1,0);
     assert(pn_bookmark_lock_month_days(2000,2)==29 && pn_bookmark_lock_month_days(2100,2)==28 && !pn_bookmark_lock_month_days(2026,13));

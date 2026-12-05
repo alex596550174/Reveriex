@@ -74,21 +74,45 @@ static pn_status_t error(reader_t *reader,int value){
     if(value==SPNG_EMEM)return PN_NO_MEMORY;
     return PN_CORRUPT;
 }
-static void write_row(pn_frame_t *frame,pn_frame_t *alpha,pn_image_rect_t rect,const struct spng_ihdr *header,const struct spng_row_info *row,const uint8_t *rgba){
-    static const uint8_t first[7]={0,4,0,2,0,1,0},step[7]={8,8,4,4,2,2,1};
-    unsigned x0=header->interlace_method?first[row->pass]:0,dx=header->interlace_method?step[row->pass]:1;
-    uint64_t y0=((uint64_t)row->row_num*rect.height+header->height-1)/header->height;
-    uint64_t y1=((uint64_t)(row->row_num+1)*rect.height+header->height-1)/header->height;
-    for(uint64_t y=y0;y<y1;y++)for(int x=0;x<rect.width;x++){
-        uint32_t source_x=(uint32_t)((uint64_t)(unsigned)x*header->width/(unsigned)rect.width);
-        if(source_x<x0 || (source_x-x0)%dx)continue;
-        int64_t tx=(int64_t)rect.x+x,ty=(int64_t)rect.y+(int64_t)y;if(tx<0 || ty<0 || tx>=frame->width || ty>=frame->height)continue;
-        const uint8_t *p=rgba+4*((source_x-x0)/dx);unsigned gray=(p[0]*77u+p[1]*150u+p[2]*29u+128u)/256u;
-        unsigned background=pn_frame_get(frame,(int)tx,(int)ty)*17u;
-        unsigned composite=alpha?gray:(gray*p[3]+background*(255u-p[3])+127u)/255u;unsigned shade=(composite+8u)/17u;if(shade>15)shade=15;
-        pn_frame_pixel(frame,(int)tx,(int)ty,(uint8_t)shade);
-        if(alpha)pn_frame_pixel(alpha,(int)tx,(int)ty,(uint8_t)((p[3]+8u)/17u));
+/// 一次裁切一段目标行，整数余数推进与逐像素 floor(x * width / target) 相同。
+/// Clip a destination span once and step the exact nearest-neighbor coordinates by integer remainder.
+static void paint_span(pn_frame_t *frame,pn_frame_t *alpha,pn_image_rect_t rect,const struct spng_ihdr *header,const struct spng_row_info *row,const uint8_t *rgba,unsigned y,unsigned begin,unsigned end){
+    int64_t ty=(int64_t)rect.y+y,left=-(int64_t)rect.x,right=(int64_t)frame->width-rect.x;
+    if(ty<0 || ty>=frame->height || left>=(int64_t)end || right<=(int64_t)begin)return;
+    if(left>(int64_t)begin)begin=(unsigned)left;
+    if(right<(int64_t)end)end=(unsigned)right;
+    static const uint8_t first[7]={0,4,0,2,0,1,0},power[7]={3,3,2,2,1,1,0};
+    unsigned x0=header->interlace_method?first[row->pass]:0;
+    unsigned log_step=header->interlace_method?power[row->pass]:0,pass_mask=(1u<<log_step)-1u;
+    unsigned target=(unsigned)rect.width,step=header->width/target,frac=header->width%target;
+    unsigned sx=begin*header->width/target,rem=begin*header->width%target;
+    unsigned tx=(unsigned)((int64_t)rect.x+begin);
+    uint8_t *gray_row=frame->pixels+(size_t)ty*frame->stride;
+    uint8_t *alpha_row=alpha?alpha->pixels+(size_t)ty*alpha->stride:NULL;
+    for(unsigned x=begin;x<end;x++,tx++){
+        if(sx>=x0 && !((sx-x0)&pass_mask)){
+            const uint8_t *p=rgba+4u*((sx-x0)>>log_step);
+            if(alpha_row || p[3]){
+                unsigned shift=(tx&1u)*4u,mask=15u<<shift;
+                uint8_t old=gray_row[tx/2u];
+                unsigned gray=(77u*p[0]+150u*p[1]+29u*p[2]+128u)/256u;
+                if(!alpha_row && p[3]!=255u){
+                    unsigned background=((old>>shift)&15u)*17u;
+                    gray=(gray*p[3]+background*(255u-p[3])+127u)/255u;
+                }
+                uint8_t next=(uint8_t)((old&~mask)|(((gray+8u)/17u)<<shift));
+                if(old!=next)gray_row[tx/2u]=next;
+                if(alpha_row)alpha_row[tx/2u]=(uint8_t)((alpha_row[tx/2u]&~mask)|(((p[3]+8u)/17u)<<shift));
+            }
+        }
+        sx+=step;rem+=frac;
+        if(rem>=target){rem-=target;sx++;}
     }
+}
+static void write_row(pn_frame_t *frame,pn_frame_t *alpha,pn_image_rect_t rect,const struct spng_ihdr *header,const struct spng_row_info *row,const uint8_t *rgba){
+    unsigned y0=(row->row_num*(unsigned)rect.height+header->height-1u)/header->height;
+    unsigned y1=((row->row_num+1u)*(unsigned)rect.height+header->height-1u)/header->height;
+    for(unsigned y=y0;y<y1;y++)paint_span(frame,alpha,rect,header,row,rgba,y,0,(unsigned)rect.width);
 }
 static pn_status_t draw(pn_pool_t *pool,const pn_image_input_t *input,pn_frame_t *frame,pn_frame_t *alpha,pn_image_rect_t rect,pn_png_info_t *info){
     if(!pool || !input || !input->read || !frame || !frame->pixels || frame->width<1 || frame->height<1 || frame->width>4096 || frame->height>4096 || frame->stride<(size_t)(frame->width+1)/2 || frame->stride>SIZE_MAX/(size_t)frame->height || rect.width<1 || rect.height<1 || rect.width>4096 || rect.height>4096 || !info)return PN_INVALID;

@@ -108,6 +108,8 @@ pn_status_t pn_reader_app_progress(const pn_reader_app_t *app,pn_txt_progress_t 
 /// 返回已确认页的展示进度（0..10000），末页为10000；不改变用于续读的页首位置。
 /// Get display progress for the confirmed page (0..10000), with 10000 on the last page; preserve the page-start resume location.
 pn_status_t pn_reader_app_percent(const pn_reader_app_t *app,unsigned *basis_points);
+/// 书签锁屏与最近阅读共用的正常阅读进度。/ Confirmed non-preview reading progress for bookmark lock and recents.
+pn_status_t pn_reader_app_recent_percent(const pn_reader_app_t *app,unsigned *basis_points);
 
 /// 设备路径借用已确认挂载的共享media，不初始化/重挂载它；源与传输共同仲裁。
 /// Device path borrows a confirmed-mounted shared media without initializing/remounting it; arbitrate with transfers.

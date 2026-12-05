@@ -10,6 +10,8 @@ typedef struct {
 } pn_page_bitmap_stats_t;
 typedef struct {
     pn_cache_owner_t owner; ///< 独立像素类别，活动对象地址须稳定 / Independent pixel class; the active object address must remain stable
+    void *pending; ///< 当前节点借用画布的分步任务 / In-progress node borrowing this private canvas
+    void (*discard_pending)(void *); ///< 失效或回收画布前释放任务 / Release the node before invalidation or eviction
     pn_frame_t frame; ///< 独立4bpp帧，不借用正在扫描的帧 / Independent 4bpp frame, never borrowing a scanned frame
     size_t cursor,total; ///< 已绘制/总节点数，失败清零 / Painted/total nodes, reset on failure
     unsigned missing; ///< 与前台相同的缺字计数 / Missing-glyph count matching foreground painting

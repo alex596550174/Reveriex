@@ -10,6 +10,9 @@
 #include "pn_font.h"
 #include "pn_frame.h"
 
+/// 全书进度显示一位小数；超出万分比范围代表未知。/ Format book progress to tenths of a percent; out-of-range basis points mean unknown.
+void pn_w_book_percent(char *out,size_t capacity,unsigned basis);
+
 #define PN_UI_WIDTH 684 ///< 逻辑宽度 / Logical width
 #define PN_UI_HEIGHT 1216 ///< 逻辑高度 / Logical height
 #define PN_UI_MARGIN 32 ///< 基本边距 / Basic margin

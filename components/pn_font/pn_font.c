@@ -74,7 +74,7 @@ static pn_status_t builtin_read(void *,uint64_t,uint8_t *,size_t,size_t *);
 #define BMP_BUDGET (704u*1024u)
 #define BMP_ENTRY_MAX (64u*1024u)
 typedef struct {uint32_t cp;uint16_t pixels;uint8_t state;int32_t advance;} adv_t; ///< state 0空槽 1有字 2缺字 / 0 empty slot, 1 present, 2 missing
-typedef struct {uint32_t cp;uint16_t pixels;int16_t delta;int left,top;uint16_t width,rows;uint32_t age;uint8_t data[];} bmp_t;
+typedef struct {uint32_t cp;uint8_t pixels,clarity;int8_t delta,weight;int left,top;uint16_t width,rows;uint32_t age;uint8_t data[];} bmp_t;
 typedef struct {
     pn_pool_t *pool;
     pn_cache_owner_t cache; ///< 字形借用保护 / Glyph borrowing protection
@@ -166,14 +166,14 @@ void pn_font_trim(pn_font_t *font){
 pn_status_t pn_font_weight(pn_font_t *font,int level){
     if(!font || !font->impl || level< -4 || level>12)return PN_INVALID;
     engine_t *e=font->impl;if(e->weight==level)return PN_OK;
-    e->weight=(int8_t)level;glyph_drop(e);
+    e->weight=(int8_t)level;
     return e->ui_fallback.impl?pn_font_weight(&e->ui_fallback,level):PN_OK;
 }
 int pn_font_weight_level(const pn_font_t *font){return font && font->impl?((const engine_t *)font->impl)->weight:0;}
 pn_status_t pn_font_clarity(pn_font_t *font,int level){
     if(!font || !font->impl || level<0 || level>3)return PN_INVALID;
     engine_t *e=font->impl;if(e->clarity==level)return PN_OK;
-    e->clarity=(int8_t)level;glyph_drop(e);
+    e->clarity=(int8_t)level;
     return e->ui_fallback.impl?pn_font_clarity(&e->ui_fallback,level):PN_OK;
 }
 int pn_font_clarity_level(const pn_font_t *font){return font && font->impl?((const engine_t *)font->impl)->clarity:0;}
@@ -358,19 +358,19 @@ static pn_status_t draw_impl(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32
         if(!cache_allowed(e,sizeof(bmp_t *)*want_bmp))want_bmp=BMP_SLOTS;
         if(cache_allowed(e,sizeof(bmp_t *)*want_bmp)){e->bmp=glyph_alloc(e,sizeof(bmp_t *)*want_bmp);if(e->bmp){memset(e->bmp,0,sizeof(bmp_t *)*want_bmp);e->bmp_slots=want_bmp;}}
     }
+    // 字宽沿用原轮廓；灰阶位图区分字重与清晰度，标题或引文切换不驱逐整套字形。
+    // Advances use the original outline. Keep distinct raster variants so styled text does not flush the whole face.
     bmp_t **slot=NULL;
     if(e->bmp && e->bmp_slots){unsigned base=hash_key(cp,font->pixels,offset)%(e->bmp_slots/BMP_WAYS)*BMP_WAYS;
         for(unsigned i=0;i<BMP_WAYS;i++){bmp_t **candidate=&e->bmp[base+i];bmp_t *entry=*candidate;
-            if(entry && entry->cp==cp && entry->pixels==(uint16_t)font->pixels && entry->delta==(int16_t)offset){slot=candidate;break;}
+            if(entry && entry->cp==cp && entry->pixels==font->pixels && entry->delta==offset && entry->weight==e->weight && entry->clarity==e->clarity){
+                pn_status_t checked=ready(e);if(checked!=PN_OK)return checked;
+                pn_cache_observe(e->pool,PN_CACHE_GLYPH,true);entry->age=bitmap_stamp(e);
+                if(!warm)composite(frame,(int64_t)x_64/64+entry->left,(int64_t)baseline-entry->top,entry->width,entry->rows,entry->data,entry->width,mode,font->ink>15?15u:font->ink,slant,baseline);
+                return PN_OK;
+            }
             if(!slot || (!entry && *slot) || (entry && *slot && entry->age<(*slot)->age))slot=candidate;
         }}
-    if(slot && *slot && (*slot)->cp==cp && (*slot)->pixels==(uint16_t)font->pixels && (*slot)->delta==(int16_t)offset){
-        pn_status_t checked=ready(e);if(checked!=PN_OK)return checked;
-        pn_cache_observe(e->pool,PN_CACHE_GLYPH,true);
-        bmp_t *hit=*slot;hit->age=bitmap_stamp(e);
-        if(!warm)composite(frame,(int64_t)x_64/64+hit->left,(int64_t)baseline-hit->top,hit->width,hit->rows,hit->data,hit->width,mode,font->ink>15?15u:font->ink,slant,baseline);
-        return PN_OK;
-    }
     pn_cache_observe(e->pool,PN_CACHE_GLYPH,false);
     // 连最小缓存头也容纳不了时不加载轮廓，避免低预算下反复做无用光栅。 / Avoid loading outlines when even a minimal cache header cannot fit, preventing futile low-budget rasterization.
     if(warm && (!slot || !cache_allowed(e,sizeof(bmp_t))))return PN_EMPTY;
@@ -382,7 +382,7 @@ static pn_status_t draw_impl(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32
     if(!b->width || !b->rows){
         // 空白字形也记住，免得再加载一遍。/ Remember blank glyphs too so they are not loaded again.
         bmp_t *blank=slot && cache_allowed(e,sizeof *blank)?glyph_alloc(e,sizeof *blank):NULL;
-        if(blank){*blank=(bmp_t){cp,(uint16_t)font->pixels,(int16_t)offset,0,0,0,0,bitmap_stamp(e)};e->cache_bytes-=pn_alloc_size(*slot);if(*slot)e->bmp_bytes-=(size_t)(*slot)->width*(*slot)->rows;pn_free(*slot);*slot=blank;}
+        if(blank){*blank=(bmp_t){.cp=cp,.pixels=font->pixels,.clarity=e->clarity,.delta=offset,.weight=e->weight,.age=bitmap_stamp(e)};e->cache_bytes-=pn_alloc_size(*slot);if(*slot)e->bmp_bytes-=(size_t)(*slot)->width*(*slot)->rows;pn_free(*slot);*slot=blank;}
         return PN_OK;
     }
     if(b->pixel_mode!=FT_PIXEL_MODE_GRAY || b->num_grays!=256 || b->width>512 || b->rows>512 || !b->buffer)return PN_LIMIT;
@@ -398,7 +398,7 @@ static pn_status_t draw_impl(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32
         if(e->bmp_bytes-freed+bytes<=e->bmp_budget && cache_allowed(e,sizeof *entry+bytes))entry=glyph_alloc(e,sizeof *entry+bytes);
     }
     if(entry){
-        *entry=(bmp_t){cp,(uint16_t)font->pixels,(int16_t)offset,glyph->bitmap_left,glyph->bitmap_top,(uint16_t)b->width,(uint16_t)b->rows,bitmap_stamp(e)};
+        *entry=(bmp_t){.cp=cp,.pixels=font->pixels,.clarity=e->clarity,.delta=offset,.weight=e->weight,.left=glyph->bitmap_left,.top=glyph->bitmap_top,.width=b->width,.rows=b->rows,.age=bitmap_stamp(e)};
         for(unsigned y=0;y<b->rows;y++){size_t row=b->pitch>=0?y:b->rows-1-y;memcpy(entry->data+(size_t)y*b->width,b->buffer+row*(size_t)pitch,b->width);}
         if(*slot){e->bmp_bytes-=(size_t)(*slot)->width*(*slot)->rows;e->cache_bytes-=pn_alloc_size(*slot);pn_free(*slot);}
         *slot=entry;e->bmp_bytes+=bytes;

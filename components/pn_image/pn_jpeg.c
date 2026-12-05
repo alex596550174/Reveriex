@@ -83,7 +83,7 @@ static pn_status_t decode(pn_pool_t *pool,const pn_image_input_t *input,pn_frame
                 uint64_t a=((uint64_t)source_y*rect.height+output_h-1)/output_h,b=((uint64_t)(source_y+1)*rect.height+output_h-1)/output_h;
                 for(uint64_t y=a;y<b;y++)for(int x=0;x<rect.width;x++){
                     int64_t tx=(int64_t)rect.x+x,ty=(int64_t)rect.y+(int64_t)y;if(tx<0 || ty<0 || tx>=frame->width || ty>=frame->height)continue;
-                    size_t source_x=(size_t)((uint64_t)(unsigned)x*output_w/(unsigned)rect.width);const uint8_t *rgb=d->row+source_x*3;
+                    size_t source_x=(unsigned)x*output_w/(unsigned)rect.width;const uint8_t *rgb=d->row+source_x*3;
                     unsigned gray=(77u*rgb[0]+150u*rgb[1]+29u*rgb[2]+128u)/256u,shade=(gray+8u)/17u;
                     pn_frame_pixel(frame,(int)tx,(int)ty,(uint8_t)(shade>15?15:shade));
                 }

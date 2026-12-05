@@ -480,6 +480,8 @@ int main(void) {
         assert(pn_reader_app_open(&app, &pool, book, NULL, state, 44, 60) == PN_OK);
         // 6b. 模拟跨书直达：首帧不先 OPEN 原页，直接 highlight_jump！/ Simulate cross-book direct jump before first PN_APP_OPEN.
         assert(pn_reader_app_highlight_jump(&app, hl_id, 61, present, scr) == PN_OK);
+        pn_recent_item_t recent;unsigned lock_basis;
+        assert(pn_reader_app_recent_item(&app,&recent)==PN_EMPTY && pn_reader_app_recent_percent(&app,&lock_basis)==PN_EMPTY);
         pn_txt_progress_t jumped_prog = {0};
         assert(pn_reader_app_progress(&app, &jumped_prog) == PN_OK && jumped_prog.source_offset <= list[0].start && jumped_prog.source_offset < orig_prog.source_offset);
         // 摘录预览态允许前后翻看上下文，不覆盖进度。/ Context turns in preview never overwrite persisted progress.
@@ -494,6 +496,7 @@ int main(void) {
         // In-book jump + context turn + return goes back to orig_prog and restores bottom inset cleanly.
         assert(!pn_status_bar_return_bar());
         assert(pn_reader_app_highlight_jump(&app, hl_id, 66, present, scr) == PN_OK);
+        assert(pn_reader_app_recent_item(&app,&recent)==PN_OK && pn_reader_app_recent_percent(&app,&lock_basis)==PN_OK && recent.progress==lock_basis);
         assert(pn_status_bar_return_bar());
         {
             int rt = 0, rb = 0;

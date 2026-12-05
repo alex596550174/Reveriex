@@ -39,6 +39,7 @@ static pn_status_t xj_load_sheet(void *ctx,const char *path){
 }
 static void xj_parse_close(xhtml_job_t *j){
     pn_xml_job_close(&j->xml);pn_zip_stream_close(&j->stream);pn_free(j->compat);j->compat=NULL;
+    if(j->parser)discard_quote(j->parser);
 }
 static pn_status_t xj_parse_begin(xhtml_job_t *j,bool body_only){
     xj_parse_close(j);j->body_only=body_only;
@@ -47,7 +48,12 @@ static pn_status_t xj_parse_begin(xhtml_job_t *j,bool body_only){
         pn_free(j->collect.buffer);j->collect=(collect_t){.sheet=&j->sheet,.base=j->path};
     }
     model_restart(&j->proxy,0,NULL);
-    *j->parser=(parser_t){.sheet=&j->sheet,.base=j->path,.sink=xj_event,.ctx=j,.quiet=xj_quiet};
+    // 每次重放都使用同一任务池暂存长引文和链接。 / Stage long quotes and links in the job's pool on every parsing pass.
+    if(!j->parser){
+        j->parser=pn_alloc_tagged(j->pool,PN_MEM_DOCUMENT,sizeof *j->parser);
+        if(!j->parser)return PN_NO_MEMORY;
+    }
+    *j->parser=(parser_t){.sheet=&j->sheet,.pool=j->pool,.base=j->path,.sink=xj_event,.ctx=j,.quiet=xj_quiet};
     j->combined=(combined_t){.body=j->parser,.collect=&j->collect,.body_status=PN_OK};
     pn_status_t s=pn_epub_resource_open(j->epub,j->path,&j->stream);if(s!=PN_OK)return s;
     pn_xml_input_t input={j,xj_source};
@@ -65,9 +71,8 @@ static void xj_load_close(xhtml_job_t *j){
 static pn_status_t xj_build_begin(xhtml_job_t *j){
     if(j->model){model_drop(j->model);j->model->abandoned=false;j->model->compatible=j->want_compat;j->model->build_cap=64u*1024u;j->model->windowing=true;j->model->has_focus=j->has_focus;if(j->has_focus)j->model->focus=j->focus;model_reset_window(j->model);}
     j->model_only=j->model!=NULL;j->proxy.model=j->model;
-    if(!j->parser)j->parser=pn_alloc_tagged(j->pool,PN_MEM_DOCUMENT,sizeof *j->parser);
     if(j->want_compat)pn_profile_observe(j->pool,"epub.prefetch.compat-known",PN_OK,0,NULL);
-    return j->parser?xj_parse_begin(j,false):PN_NO_MEMORY;
+    return xj_parse_begin(j,false);
 }
 void pn_xhtml_job_close(pn_xhtml_job_t *job){
     if(!job || !job->impl)return;

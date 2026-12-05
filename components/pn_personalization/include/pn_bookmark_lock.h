@@ -17,6 +17,8 @@ typedef struct {
     int battery; ///< 0..100，负数未知 / 0..100, negative when unknown
     pn_reading_summary_t reading; ///< 控制层结算的正文停留和确认翻页 / Controller-settled body dwell and confirmed turns
 } pn_bookmark_lock_t;
+/// 重启后用最近阅读恢复书名和全书进度。/ Restore title and book progress from recents after reboot.
+void pn_bookmark_lock_from_recent(pn_bookmark_lock_t *lock,const pn_catalog_item_t *last);
 /// 公历年月日与周一为0的星期，支持1970..2100；失败不改输出。/ Gregorian date and Monday-zero weekday, 1970..2100; failure leaves outputs unchanged.
 bool pn_bookmark_lock_date(uint32_t utc,unsigned *year,unsigned *month,unsigned *day,unsigned *weekday);
 /// 公历每月天数，非法日期返回0。/ Gregorian month length, zero for invalid year/month.

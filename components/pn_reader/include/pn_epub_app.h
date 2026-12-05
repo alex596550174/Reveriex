@@ -246,6 +246,8 @@ pn_status_t pn_epub_app_section_jump(pn_epub_app_t *,size_t index,uint64_t,pn_re
 pn_status_t pn_epub_app_section_of(pn_epub_app_t *,const char *path,size_t *index,size_t *count);
 /// 最近确认页面的全书进度（万分比）、spine 下标和数量。/ Whole-book progress of the confirmed page in basis points, spine index and count.
 pn_status_t pn_epub_app_percent(pn_epub_app_t *,unsigned *basis,size_t *section,size_t *count);
+/// 书签锁屏与最近阅读共用的已确认位置，排除摘录预览。/ Confirmed reading position for bookmark lock and recents, excluding excerpt previews.
+pn_status_t pn_epub_app_recent_percent(const pn_epub_app_t *,unsigned *basis,size_t *section,size_t *count);
 /// 百分比落在哪一章（从0起）。/ The section (zero-based) a percentage falls into.
 pn_status_t pn_epub_app_percent_section(pn_epub_app_t *,unsigned basis,size_t *section);
 /// 按百分比跳转：跳到该百分比所在章节的开头；成功确认后可返回跳转前位置。/ Jump by percentage to the start of the section it falls into; the pre-jump position stays reachable after a confirmed jump.

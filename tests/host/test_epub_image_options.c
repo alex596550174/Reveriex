@@ -19,6 +19,18 @@ pn_status_t __wrap_pn_font_open(pn_font_t *font,pn_pool_t *pool,const pn_text_so
 static bool inject_cancel;
 static unsigned checks;
 static bool cancel_image(void *ctx){(void)ctx;return ++checks>=6;}
+static unsigned image_jobs,image_steps;
+pn_status_t __real_pn_epub_image_job_begin(pn_epub_image_job_t *,pn_pool_t *,pn_epub_t *,const char *,pn_frame_t *,pn_image_rect_t);
+pn_status_t __wrap_pn_epub_image_job_begin(pn_epub_image_job_t *j,pn_pool_t *p,pn_epub_t *e,const char *path,pn_frame_t *f,pn_image_rect_t r){
+    image_jobs++;return __real_pn_epub_image_job_begin(j,p,e,path,f,r);
+}
+pn_status_t __real_pn_epub_image_job_step(pn_epub_image_job_t *);
+pn_status_t __wrap_pn_epub_image_job_step(pn_epub_image_job_t *j){
+    image_steps++;
+    if(!inject_cancel)return __real_pn_epub_image_job_step(j);
+    inject_cancel=false;checks=5;pn_cancel_scope_t scope;pn_cancel_enter(&scope,cancel_image,NULL);
+    pn_status_t s=__real_pn_epub_image_job_step(j);pn_cancel_leave(&scope);assert(s==PN_CANCELLED);return s;
+}
 pn_status_t __real_pn_epub_image_probe(pn_pool_t *,pn_epub_t *,const char *,pn_image_info_t *);
 pn_status_t __wrap_pn_epub_image_probe(pn_pool_t *p,pn_epub_t *e,const char *path,pn_image_info_t *i){probes++;return __real_pn_epub_image_probe(p,e,path,i);}
 pn_status_t __real_pn_epub_image_draw(pn_pool_t *,pn_epub_t *,const char *,pn_frame_t *,pn_image_rect_t,pn_image_info_t *);
@@ -31,8 +43,27 @@ pn_status_t __wrap_pn_epub_image_draw(pn_pool_t *p,pn_epub_t *e,const char *path
 static pn_status_t present(void *ctx,const pn_frame_t *frame,pn_refresh_t mode){(void)mode;uint8_t *out=ctx;assert(frame->width==684 && frame->height==1216 && frame->stride==342);memcpy(out,frame->pixels,415872);return PN_OK;}
 static void warm(pn_epub_app_t *app){for(unsigned i=0;i<8192;i++){pn_status_t s=pn_epub_app_prefetch(app);assert(s==PN_OK || s==PN_EMPTY || s==PN_CANCELLED);if(pn_epub_app_prerender_stats(app).completed)return;}assert(!"image prerender never completed");}
 int main(int argc,char **argv){
-    assert(argc==3);uint8_t *oracle=malloc(415872),*frame=malloc(415872);assert(oracle && frame);
-    for(unsigned mode=0;mode<5;mode++){
+    assert(argc==3 || argc==4);uint8_t *oracle=malloc(415872),*frame=malloc(415872);assert(oracle && frame);
+    if(argc==4){
+        // 同一超限图片的完整前台占位画面与分步接管一致，NEXT 不重解码。 / An over-limit image keeps the same foreground placeholder without a second decode on NEXT.
+        for(unsigned staged=0;staged<2;staged++){
+            pn_pool_t pool;assert(pn_pool_init(&pool,6u*1024u*1024u,NULL,NULL,NULL)==PN_OK);pn_epub_app_t app={0};
+            assert(pn_epub_app_open(&app,&pool,argv[1],argv[2],NULL,44,0)==PN_OK);
+            assert(pn_epub_app_step(&app,PN_APP_OPEN,1,present,frame)==PN_OK);
+            if(staged){
+                unsigned steps=image_steps;
+                for(unsigned i=0;i<8192 && image_steps==steps;i++)assert(pn_epub_app_prefetch(&app)==PN_OK);
+                assert(image_steps>steps);
+            }
+            unsigned before=draws;
+            assert(pn_epub_app_step(&app,PN_APP_NEXT,2,present,frame)==PN_OK);
+            if(staged)assert(draws==before && !memcmp(oracle,frame,415872));
+            else{assert(draws>before);memcpy(oracle,frame,415872);}
+            assert(pn_epub_app_close(&app,3)==PN_OK && !pool.live && !pool.used);
+        }
+        free(oracle);free(frame);return 0;
+    }
+    for(unsigned mode=0;mode<7;mode++){
         pn_pool_t pool;assert(!pn_pool_init(&pool,6u*1024u*1024u,NULL,NULL,NULL));pn_epub_app_t app={0};
         assert(pn_epub_app_open(&app,&pool,argv[1],argv[2],NULL,44,0)==PN_OK && pn_epub_app_step(&app,PN_APP_OPEN,1,present,frame)==PN_OK);
         if(mode && mode<4){assert(!pn_epub_app_prerender(&app,true));
@@ -44,8 +75,16 @@ int main(int argc,char **argv){
             pn_status_t s=pn_epub_app_step(&app,PN_APP_NEXT,2,present,frame);assert((s==PN_STALE_JOB || s==PN_CORRUPT) && !memcmp(prior,frame,415872));free(prior);
             file=fopen(argv[1],"r+b");assert(file && !fseek(file,at,SEEK_SET) && fputc(byte,file)!=EOF && !fclose(file));assert(!pn_epub_app_close(&app,3) && !pool.used && !pool.live);continue;
         }
-        inject_oom=mode==4;unsigned before=draws;assert(pn_epub_app_step(&app,PN_APP_NEXT,2,present,frame)==PN_OK);
-        if(!mode){assert(draws>before);memcpy(oracle,frame,415872);}else if(mode<4){assert(draws==before && pn_epub_app_prerender_stats(&app).hits==1 && !memcmp(oracle,frame,415872));}
+        // 在图片中途翻页或回收画布，分别验证接续与重新绘制。 / Test taking over mid-image and evicting the partial canvas.
+        if(mode>=5){
+            unsigned steps=image_steps;
+            for(unsigned i=0;i<8192 && image_steps==steps;i++)assert(pn_epub_app_prefetch(&app)==PN_OK);
+            assert(image_steps>steps && !pn_epub_app_prerender_stats(&app).completed);
+            if(mode==6)assert(pn_epub_app_trim_bitmap(&app)==PN_OK);
+        }
+        inject_oom=mode==4;unsigned before=draws,jobs=image_jobs;assert(pn_epub_app_step(&app,PN_APP_NEXT,2,present,frame)==PN_OK);
+        if(!mode){assert(draws>before);memcpy(oracle,frame,415872);}else if(mode<4 || mode==5){assert(draws==before && image_jobs==jobs && pn_epub_app_prerender_stats(&app).hits==1 && !memcmp(oracle,frame,415872));}
+        else if(mode==6){assert(draws>before && !memcmp(oracle,frame,415872));}
         else{assert(!inject_oom && retry_released && draws==before+2 && !memcmp(oracle,frame,415872));}
         if(!mode || mode==4){
             // 同一混排图回翻/再前翻复用96KiB内无损区域；字体不为小图冷重开。/ Revisit a mixed image using the existing 96 KiB lossless region; small images never force cold font reopen.

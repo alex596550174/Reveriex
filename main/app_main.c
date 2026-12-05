@@ -1175,7 +1175,7 @@ static pn_catalog_item_t bookmark_lock_item PN_EXT_BSS;
 static uint64_t bookmark_lock_epoch; ///< 快照所属介质代次，不跨换卡复用封面 / Snapshot media generation; never reuse a cover across card changes
 static void bookmark_lock_capture(void){
     pn_bookmark_lock_t next={.battery=-1};unsigned basis=0;size_t section=0,count=0;
-    pn_status_t status=epub.impl?pn_epub_app_percent(&epub,&basis,&section,&count):pn_reader_app_percent(&reader,&basis);
+    pn_status_t status=epub.impl?pn_epub_app_recent_percent(&epub,&basis,&section,&count):pn_reader_app_recent_percent(&reader,&basis);
     if(status!=PN_OK)return;
     if(epub.impl && pn_epub_app_book_display(&epub,&next.book)!=PN_OK)return;
     if(!*next.book.title){const char *name=strrchr(selected_path,'/');name=name?name+1:selected_path;
@@ -1635,8 +1635,7 @@ static bool refresh_last(pn_catalog_item_t *last){
         found=status==PN_OK && recent_snapshot->count && pn_catalog_recent_item(&recent_snapshot->items[0],last)==PN_OK;
     }
     if(found && !*bookmark_lock.book.title){
-        bookmark_lock_item=*last;bookmark_lock_epoch=sd_media.epoch;bookmark_lock.battery=-1;bookmark_lock.progress_known=last->has_progress && last->progress<=10000;bookmark_lock.basis=bookmark_lock.progress_known?last->progress:0;
-        if(strlen(last->name)<sizeof bookmark_lock.book.title){strcpy(bookmark_lock.book.title,last->name);char *dot=strrchr(bookmark_lock.book.title,'.');if(dot)*dot=0;}else strcpy(bookmark_lock.book.title,"最近阅读书籍");
+        bookmark_lock_item=*last;bookmark_lock_epoch=sd_media.epoch;pn_bookmark_lock_from_recent(&bookmark_lock,last);
     }
     return found;
 }

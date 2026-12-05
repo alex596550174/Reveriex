@@ -6,8 +6,12 @@
 #include <string.h>
 #define PAGE_BYTES (684u*1216u/2u)
 static size_t bytes(void *ctx){return pn_alloc_size(((pn_page_bitmap_t *)ctx)->frame.pixels);}
-void pn_page_bitmap_invalidate(pn_page_bitmap_t *b){if(b){b->cursor=b->total=0;b->missing=0;b->working=b->ready=false;}}
-static void drop(void *ctx){pn_page_bitmap_t *b=ctx;pn_free(b->frame.pixels);b->frame=(pn_frame_t){0};pn_page_bitmap_invalidate(b);}
+void pn_page_bitmap_invalidate(pn_page_bitmap_t *b){
+    if(!b)return;
+    if(b->pending){b->discard_pending(b->pending);b->pending=NULL;}
+    b->cursor=b->total=0;b->missing=0;b->working=b->ready=false;
+}
+static void drop(void *ctx){pn_page_bitmap_t *b=ctx;pn_page_bitmap_invalidate(b);pn_free(b->frame.pixels);b->frame=(pn_frame_t){0};}
 void pn_page_bitmap_init(pn_page_bitmap_t *b,pn_pool_t *pool){if(b && pool && !b->owner.pool){b->enabled=true;pn_cache_attach(pool,&b->owner,PN_CACHE_BITMAP,b,bytes,drop);}}
 void pn_page_bitmap_enable(pn_page_bitmap_t *b,bool enabled){if(b){b->enabled=enabled;if(!enabled)drop(b);}}
 pn_status_t pn_page_bitmap_begin(pn_page_bitmap_t *b,size_t total){
@@ -25,7 +29,7 @@ pn_status_t pn_page_bitmap_step(pn_page_bitmap_t *b,pn_page_bitmap_paint_fn pain
     if(s==PN_OK){
         s=paint(ctx,&b->frame,b->cursor,count,&b->missing);
         if(s==PN_OK){b->cursor+=count;b->stats.steps++;if(b->cursor==b->total){b->ready=true;b->working=false;b->stats.completed++;}s=pn_cancel_checkpoint();}
-        else pn_page_bitmap_invalidate(b);
+        else if(s!=PN_BUSY || !b->pending)pn_page_bitmap_invalidate(b);
     }
     pn_cache_unpin(&b->owner);return s;
 }

@@ -56,6 +56,12 @@ static void settle(void){
     }
     unsigned basis;size_t section,count;
     assert((epub.impl?pn_epub_app_percent(&epub,&basis,&section,&count):pn_reader_app_percent(&txt,&basis))==PN_OK);
+    pn_recent_item_t recent;
+    assert((epub.impl?pn_epub_app_recent_item(&epub,&recent):pn_reader_app_recent_item(&txt,&recent))==PN_OK);
+    assert(recent.progress==basis);
+    unsigned lock_basis;size_t lock_section,lock_count;
+    assert((epub.impl?pn_epub_app_recent_percent(&epub,&lock_basis,&lock_section,&lock_count):pn_reader_app_recent_percent(&txt,&lock_basis))==PN_OK);
+    assert(lock_basis==basis && (!epub.impl || (lock_section==section && lock_count==count)));
     assert((int)basis==bar.book_basis && bar.chapter_page && bar.chapter_page<=bar.chapter_pages);
     assert(bar.book_basis<=10000 && bar.chapter_basis>=0 && bar.chapter_basis<=10000);
     if(separate_spines){
@@ -143,6 +149,8 @@ int main(int argc,char **argv){
     assert(step(PN_APP_NEXT)==PN_IO);reject_frame=false;
     size_t section,count;unsigned actual;
     assert((is_epub?pn_epub_app_percent(&epub,&actual,&section,&count):pn_reader_app_percent(&txt,&actual))==PN_OK && actual==(unsigned)percent);
+    pn_recent_item_t saved;
+    assert((is_epub?pn_epub_app_recent_item(&epub,&saved):pn_reader_app_recent_item(&txt,&saved))==PN_OK && saved.progress==actual);
     assert(step(PN_APP_OPEN)==PN_OK);settle();
     assert(bar.chapter_page==p && body_hash==body);
     assert((is_epub?pn_epub_app_close(&epub,now++):pn_reader_app_close(&txt,now++))==PN_OK && !pool.live);

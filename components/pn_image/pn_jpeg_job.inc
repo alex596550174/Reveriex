@@ -29,7 +29,7 @@ static void jpeg_job_paint(jpeg_job_t *j){
     while(j->y<j->end_y && count<4096){
         int64_t tx=(int64_t)j->rect.x+j->x,ty=(int64_t)j->rect.y+(int64_t)j->y;
         if(tx>=0 && ty>=0 && tx<j->frame.width && ty<j->frame.height){
-            size_t sx=(size_t)((uint64_t)j->x*width/(unsigned)j->rect.width);const uint8_t *rgb=j->d.row+sx*3;
+            size_t sx=j->x*width/(unsigned)j->rect.width;const uint8_t *rgb=j->d.row+sx*3;
             unsigned gray=(77u*rgb[0]+150u*rgb[1]+29u*rgb[2]+128u)/256u,shade=(gray+8u)/17u;pn_frame_pixel(&j->frame,(int)tx,(int)ty,(uint8_t)(shade>15?15:shade));
         }
         count++;if(++j->x==(unsigned)j->rect.width){j->x=0;j->y++;}

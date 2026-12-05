@@ -35,6 +35,14 @@ static pn_status_t staged_run(pn_pool_t *p,pn_epub_t *e,const char *path,consume
 static pn_status_t accept_style(void *ctx,const char *path){(void)ctx;(void)path;return PN_OK;}
 int main(int argc,char **argv){
     assert(argc==2);pn_pool_t pool;assert(pn_pool_init(&pool,6u*1024u*1024u,NULL,NULL,NULL)==PN_OK);pn_media_t media;pn_media_init(&media);assert(pn_media_attach(&media,1)==PN_OK);pn_media_lease_t lease={0};assert(pn_media_acquire(&media,PN_MEDIA_READ,&lease)==PN_OK);pn_text_file_t f={0};pn_text_source_t source;assert(pn_text_file_open(&f,&media,&lease,argv[1],&source)==PN_OK);pn_zip_t zip={0};pn_epub_t epub={0};assert(pn_zip_open(&zip,&pool,&source)==PN_OK && pn_epub_open(&epub,&pool,&zip,salt)==PN_OK);
+    // 冷预排要与同步解析生成相同的长引文和内嵌链接事件。 / Cold prefetch must preserve long quoted passages and nested link events.
+    consumer_t quoted={0},staged_quote={0};pn_xhtml_stats_t quoted_stats,staged_stats;
+    consumer_init(&quoted);consumer_init(&staged_quote);
+    assert(run(&pool,&epub,"quoted.xhtml",&quoted,false,&quoted_stats)==PN_OK);
+    pn_xhtml_cache_close(&epub);
+    assert(staged_run(&pool,&epub,"quoted.xhtml",&staged_quote,&staged_stats)==PN_OK);
+    equal(quoted,staged_quote,quoted_stats,staged_stats);
+    pn_xhtml_cache_close(&epub);
     const char *paths[]={"normal.xhtml","large.xhtml","late.xhtml","multi.xhtml","bare.xhtml"};
     for(unsigned i=0;i<5;i++){
         uint32_t index;pn_zip_info_t info;assert(pn_zip_find(&zip,paths[i],&index)==PN_OK && pn_zip_info(&zip,index,&info)==PN_OK);if(i==1)assert(info.unpacked>128u*1024u);

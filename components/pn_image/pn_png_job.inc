@@ -22,19 +22,13 @@ pn_status_t pn_png_job_begin(pn_png_job_t *job,pn_pool_t *pool,const pn_image_in
     if(!j->decoder){pn_free(j);return PN_NO_MEMORY;}job->impl=j;return PN_OK;
 }
 static void png_job_paint(png_job_t *j){
-    static const uint8_t first[7]={0,4,0,2,0,1,0},step[7]={8,8,4,4,2,2,1};
-    unsigned x0=j->header.interlace_method?first[j->row.pass]:0,dx=j->header.interlace_method?step[j->row.pass]:1;
-    unsigned count=0;
-    while(j->y<j->end_y && count<4096){
-        uint32_t sx=(uint32_t)((uint64_t)j->x*j->header.width/(unsigned)j->rect.width);
-        int64_t tx=(int64_t)j->rect.x+j->x,ty=(int64_t)j->rect.y+(int64_t)j->y;
-        if(sx>=x0 && !((sx-x0)%dx) && tx>=0 && ty>=0 && tx<j->frame.width && ty<j->frame.height){
-            const uint8_t *p=j->rgba+4*((sx-x0)/dx);unsigned gray=(77u*p[0]+150u*p[1]+29u*p[2]+128u)/256u;
-            unsigned background=pn_frame_get(&j->frame,(int)tx,(int)ty)*17u;
-            unsigned value=j->has_alpha?gray:(gray*p[3]+background*(255u-p[3])+127u)/255u,shade=(value+8u)/17u;
-            pn_frame_pixel(&j->frame,(int)tx,(int)ty,(uint8_t)(shade>15?15:shade));if(j->has_alpha)pn_frame_pixel(&j->alpha,(int)tx,(int)ty,(uint8_t)((p[3]+8u)/17u));
-        }
-        count++;if(++j->x==(unsigned)j->rect.width){j->x=0;j->y++;}
+    unsigned budget=4096;
+    while(j->y<j->end_y && budget){
+        unsigned count=(unsigned)j->rect.width-j->x;
+        if(count>budget)count=budget;
+        paint_span(&j->frame,j->has_alpha?&j->alpha:NULL,j->rect,&j->header,&j->row,j->rgba,(unsigned)j->y,j->x,j->x+count);
+        budget-=count;j->x+=count;
+        if(j->x==(unsigned)j->rect.width){j->x=0;j->y++;}
     }
     if(j->y==j->end_y)j->phase=j->last_row?PNG_JOB_TAIL:PNG_JOB_ROW;
 }

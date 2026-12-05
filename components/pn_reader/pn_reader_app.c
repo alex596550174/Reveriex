@@ -94,6 +94,7 @@ typedef struct {
     pn_status_t recent_status;
     pn_recent_observer_fn recent_observer;void *recent_observer_ctx; ///< 借用已保存快照的同步接收者 / Synchronous receiver of a borrowed saved snapshot
     bool recent_recorded;
+    uint16_t recent_basis; ///< 最后确认的正常阅读页，摘录预览保留原值 / Last confirmed reading page, preserved during excerpt previews
     bool recent_pending;uint64_t recent_due; ///< 首屏只标记近期记录，空闲或安全出口写入 / First display only marks recents dirty; write when idle or at safe exits
     pn_txt_progress_t bookmark_origin;
     bool has_bookmark_origin,highlight_preview,last_confirmed;
@@ -193,14 +194,10 @@ static pn_status_t build_metrics(app_t *a,pn_font_metrics_t *out){
     return PN_OK;
 }
 static pn_status_t layout(app_t *a,pn_layout_t *out){int ascent,descent;pn_status_t s=pn_font_chain_vertical(chain(a),&ascent,&descent);if(s!=PN_OK)return s;int line=(body(a)->pixels*a->style.line_percent+99)/100;if(line<ascent+descent)line=ascent+descent;*out=(pn_layout_t){pn_style_body_width(&a->style),pn_style_body_height(&a->style),line,ascent,body(a)->pixels*a->style.indent_em,body(a)->pixels*a->style.gap_percent/100,body(a)->pixels*64*a->style.tracking_percent/100,true,a->style.chapter_align,a->style.chapter_gap,styled_heading(a),a->style.chapter_style};a->chrome_top=pn_style_body_top(&a->style);return PN_OK;}
-/// 展示进度与持久锚点分开：末页显示100%，其余按页首字节估算。/ Display progress is separate from the durable anchor: 100% on the final page, otherwise estimated from its first byte.
+/// 百分比取可见页末，重新开书仍定位到页首。/ Measure through the visible page end and resume at its beginning.
 static unsigned offset_basis(uint64_t offset,uint64_t size){
     if(!size)return 0;
     return (unsigned)reading_fraction(offset,size,10000);
-}
-static unsigned progress_basis(const app_t *a,pn_reader_anchor_t anchor){
-    uint64_t size=a->reader.decoder.source.size;
-    return offset_basis(anchor.end>=size?anchor.end:anchor.begin,size);
 }
 static void encode_utf8_cp(uint32_t cp,char *out,size_t cap,size_t *len){
     if(cp<0x80u){if(*len+1<cap)out[(*len)++]=(char)cp;}
@@ -581,7 +578,7 @@ static pn_status_t pn_reader_app_open_on_media_impl(pn_reader_app_t *app,pn_pool
     if(!app || !pool || !book_path || !*book_path || pixels<28 || pixels>72 || (state_dir && !*state_dir))return PN_INVALID;
     if(app->impl)return PN_BUSY;
     if(strlen(book_path)>=PN_RECENT_PATH_MAX)return PN_LIMIT;
-    app_t *a=pn_alloc_tagged(pool,PN_MEM_LAYOUT,sizeof *a);if(!a)return PN_NO_MEMORY;memset(a,0,sizeof *a);a->pool=pool;a->last_now=now;pn_page_bitmap_init(&a->bitmap,pool);
+    app_t *a=pn_alloc_tagged(pool,PN_MEM_LAYOUT,sizeof *a);if(!a)return PN_NO_MEMORY;memset(a,0,sizeof *a);a->recent_basis=PN_RECENT_UNKNOWN_PROGRESS;a->pool=pool;a->last_now=now;pn_page_bitmap_init(&a->bitmap,pool);
     strcpy(a->book_path,book_path);a->recent_status=PN_EMPTY;
     a->style=a->saved_style=pn_style_default(pixels);
     a->style_inherited=true;a->status_bar_inherited=true;a->book_status_bar=pn_status_bar_prefs_default();
@@ -697,18 +694,17 @@ pn_status_t pn_reader_app_verify_step(pn_reader_app_t *app){
 }
 static pn_status_t record_recent(app_t *a){
     if(!a->persistent || !a->reader.has_visible)return PN_OK;
-    pn_txt_progress_t position;pn_status_t status=pn_reader_progress(&a->reader,&position);if(status!=PN_OK)return status;
-    pn_recent_item_t item={.book=a->book,.source_size=position.source_size,.format=1,.progress=(uint16_t)progress_basis(a,a->reader.visible)};
-    strcpy(item.path,a->book_path);pn_journal_files_t files;pn_journal_io_t io;
-    status=pn_recent_files(&files,&a->state_media,&a->state_lease,a->state_directory,&io);
+    pn_recent_item_t item;pn_journal_files_t files;pn_journal_io_t io;
+    pn_status_t status=pn_reader_app_recent_item(&(pn_reader_app_t){a},&item);
+    if(status==PN_OK)status=pn_recent_files(&files,&a->state_media,&a->state_lease,a->state_directory,&io);
     if(status==PN_OK)status=pn_recent_touch_notify(&io,a->pool,&item,a->recent_observer,a->recent_observer_ctx);
     a->recent_status=status;if(status==PN_OK){a->recent_recorded=true;a->recent_pending=false;}return status;
 }
 pn_status_t pn_reader_app_recent_item(const pn_reader_app_t *app,pn_recent_item_t *out){
-    const app_t *a=app?app->impl:NULL;if(!a || !out)return PN_INVALID;if(!a->reader.has_visible)return PN_EMPTY;
-    pn_reader_anchor_t anchor=a->reader.visible;
-    if(a->highlight_preview && a->has_bookmark_origin){anchor.begin=a->bookmark_origin.source_offset;anchor.end=anchor.begin;}
-    *out=(pn_recent_item_t){.book=a->book,.source_size=a->book_file.size,.format=1,.progress=(uint16_t)progress_basis(a,anchor)};strcpy(out->path,a->book_path);return PN_OK;
+    const app_t *a=app?app->impl:NULL;if(!a || !out)return PN_INVALID;
+    if(!a->reader.has_visible || (a->highlight_preview && a->recent_basis==PN_RECENT_UNKNOWN_PROGRESS))return PN_EMPTY;
+    *out=(pn_recent_item_t){.book=a->book,.source_size=a->book_file.size,.format=1,.progress=a->recent_basis};
+    strcpy(out->path,a->book_path);return PN_OK;
 }
 /// 复用前台选择和精确亚像素偏移，只生成可回收字形，不画正文或页脚。 / Reuse foreground face selection and exact subpixel offsets, generating only reclaimable glyphs without painting body/footer.
 static pn_status_t warm_glyph(void *ctx,const pn_page_glyph_t *g){
@@ -895,7 +891,8 @@ static pn_status_t step_location(pn_reader_app_t *app,pn_reader_action_t action,
     if(dismiss_return)a->has_bookmark_origin=false;
     if(committed)*committed=true;
     if(!a->highlight_preview){
-        if(a->persistent && (!a->recent_recorded || progress_basis(a,a->reader.visible)>=10000))a->recent_pending=true;
+        a->recent_basis=(uint16_t)offset_basis(a->reader.visible.end,a->reader.decoder.source.size);
+        if(a->persistent && (!a->recent_recorded || a->recent_basis==10000))a->recent_pending=true;
         if(a->recent_pending)a->recent_due=now>UINT64_MAX-1500?UINT64_MAX:now+1500;
     }
     return a->persistent?pn_save_policy_tick(&a->save,now):PN_OK;
@@ -922,6 +919,11 @@ pn_status_t pn_reader_app_percent(const pn_reader_app_t *app,unsigned *basis){
     const app_t *a=app->impl;if(!a->reader.has_visible)return PN_EMPTY;
     *basis=offset_basis(a->reader.visible.end,a->reader.decoder.source.size);return PN_OK;
 }
+pn_status_t pn_reader_app_recent_percent(const pn_reader_app_t *app,unsigned *basis){
+    const app_t *a=app?app->impl:NULL;if(!a || !basis)return PN_INVALID;
+    if(a->recent_basis==PN_RECENT_UNKNOWN_PROGRESS)return PN_EMPTY;
+    *basis=a->recent_basis;return PN_OK;
+}
 pn_status_t pn_reader_app_suspend(pn_reader_app_t *app,uint64_t now){
     if(!app || !app->impl)return PN_INVALID;
     app_t *a=app->impl;if(now<a->last_now)return PN_INVALID;
@@ -931,7 +933,7 @@ pn_status_t pn_reader_app_suspend(pn_reader_app_t *app,uint64_t now){
     pn_status_t status=pn_media_validate(a->book_media,&a->book_lease);if(status!=PN_OK)return status;
     // 首页可直接合并已确认条目；近期日志在首显后提交，释放/关闭仍强制保存；摘录预览态保留原进度。
     // Home can merge the confirmed item directly; commit recents after first display, with mandatory saving before release/close; highlight preview preserves original recents.
-    if(a->persistent && !a->highlight_preview)a->recent_pending=true;
+    if(a->persistent && (!a->highlight_preview || a->recent_basis!=PN_RECENT_UNKNOWN_PROGRESS))a->recent_pending=true;
     // 页码索引只是可重建缓存，不再挡在离开阅读后的首显之前；由调用者空闲写出，关闭仍强制写出。
     // The page index is a rebuildable cache and no longer precedes the first display after leaving the reader; callers write it when idle and close still forces it.
     if(status==PN_OK){pn_status_bar_set_return_bar(false);pn_status_bar_set_book_override(NULL);a->last_now=now;a->suspended=true;}return status;
@@ -1127,7 +1129,7 @@ pn_status_t pn_reader_app_close(pn_reader_app_t *app,uint64_t now){
     if(a->global_pending){pn_status_t saved=global_write(a,&a->global_fonts);if(saved!=PN_OK)return saved;a->global_pending=false;}
     if(a->font_pending){pn_status_t saved=font_write(a,&a->pending_record);if(saved!=PN_OK)return saved;a->font_pending=false;}
     if(a->persistent && a->style_pending){pn_status_t s=pn_style_save(&a->style_io,&a->book,&a->style);if(s!=PN_OK)return s;a->saved_style=a->style;a->style_pending=false;}
-    if(a->persistent && a->reader.has_visible && !a->highlight_preview){pn_status_t history=record_recent(a);if(history!=PN_OK)return history;}
+    if(a->persistent && a->reader.has_visible && (!a->highlight_preview || a->recent_basis!=PN_RECENT_UNKNOWN_PROGRESS)){pn_status_t history=record_recent(a);if(history!=PN_OK)return history;}
     pn_status_t s=release_app(a);app->impl=NULL;return s;
 }
 

@@ -9,6 +9,10 @@
 #include "pn_widgets.h"
 #include <string.h>
 #include <stdio.h>
+void pn_w_book_percent(char *out,size_t capacity,unsigned basis){
+    if(basis<=10000u)snprintf(out,capacity,"%u.%u%%",basis/100u,(basis%100u)/10u);
+    else snprintf(out,capacity,"—");
+}
 #define MAX_CHARS 256
 /* 文字来源：主字体、方框占位、备用字体、系统补字。/ Glyph source: primary font, box placeholder, external fallback and system fallback. */
 enum {SRC_PRIMARY=0,SRC_BOX=1,SRC_FALLBACK=2,SRC_SYSTEM=3,SRC_HANDOFF=4,SRC_READING=5};

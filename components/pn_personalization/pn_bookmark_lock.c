@@ -9,6 +9,16 @@
 #include <stdio.h>
 #include <math.h>
 #include <inttypes.h>
+#include <string.h>
+
+void pn_bookmark_lock_from_recent(pn_bookmark_lock_t *lock,const pn_catalog_item_t *last){
+    *lock=(pn_bookmark_lock_t){.battery=-1};
+    lock->progress_known=last->has_progress && last->progress<=10000;
+    if(lock->progress_known)lock->basis=last->progress;
+    if(!*last->name || strlen(last->name)>=sizeof lock->book.title){strcpy(lock->book.title,"最近阅读书籍");return;}
+    strcpy(lock->book.title,last->name);
+    char *dot=strrchr(lock->book.title,'.');if(dot && dot!=lock->book.title)*dot=0;
+}
 
 unsigned pn_bookmark_lock_month_days(unsigned year,unsigned month){
     static const unsigned days[]={31,28,31,30,31,30,31,31,30,31,30,31};
@@ -63,7 +73,7 @@ pn_status_t pn_bookmark_lock_render(const pn_bookmark_lock_t *s,const pn_frame_t
     if(dated)snprintf(line,sizeof line,"%04u.%02u.%02u  星期%s",year,month,day,((const char *const[]){"一","二","三","四","五","六","日"})[weekday]);else snprintf(line,sizeof line,"日期待校时");
     TEXT(line,22,26,383,235,PN_ALIGN_LEFT,false);
     if(s->battery>=0)snprintf(line,sizeof line,"电量 %d%%",s->battery);else snprintf(line,sizeof line,"电量 —");TEXT(line,21,267,383,133,PN_ALIGN_RIGHT,false);
-    if(s->progress_known)snprintf(line,sizeof line,"%u.%u%%",s->basis/100,s->basis%100/10);else snprintf(line,sizeof line,"—");
+    pn_w_book_percent(line,sizeof line,s->progress_known?s->basis:PN_RECENT_UNKNOWN_PROGRESS);
     TEXT(line,72,26,520,375,PN_ALIGN_LEFT,true);
     pn_w_round_fill(frame,27,526,381,14,6,12);
     if(s->progress_known && s->basis)pn_w_round_fill(frame,27,526,(int)(381u*s->basis/10000u),14,6,1);

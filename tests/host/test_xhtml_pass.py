@@ -11,6 +11,7 @@ with tempfile.TemporaryDirectory() as folder:
            'late.xhtml':opening+'<body><p class="hide">'+words+'</p><img src="http://invalid.example/a.png"/><p id="keep">'+words+'</p></body><head><style>.hide,img {display:none} p {font-weight:bold}</style></head></html>',
            'multi.xhtml':opening+head+'<head><style>p.x {text-align:left!important}</style></head>'+body+'</html>',
            'bare.xhtml':opening+body+'</html>',
+           'quoted.xhtml':opening+'<body><p>“'+'长引文'*70+'<a href="#n">注</a>'+'结尾”</p><p id="n">注释</p></body></html>',
            'links.xhtml':opening+'<body><p><a href="#note">1</a></p><p id="note">note</p></body></html>',
            'compatible.xhtml':opening+head+('<body><p>'+('A & B literal <Cardinal> text '*2000)+'</p></body></html>'),
            'bad.xhtml':opening+head+big+'</wrong>',

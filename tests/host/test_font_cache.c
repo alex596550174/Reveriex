@@ -53,6 +53,15 @@ int main(void){
     pn_pool_t pool;assert(!pn_pool_init(&pool,4u*1024u*1024u,NULL,NULL,NULL));
     pn_font_t font={0};pn_text_source_t source=pn_font_builtin_source();assert(!pn_font_open(&font,&pool,&source,44));
     mixed_sizes(&font);
+    // 引文加粗后切回正文，复用原位图且两种字重的像素不会混用。 / Switching back from a bold quote reuses the original raster without mixing weights.
+    uint8_t variants[2][5000],restored[5000];pn_frame_t sample;
+    for(unsigned pass=0;pass<3;pass++){
+        assert(pn_font_weight(&font,pass==1?5:0)==PN_OK);
+        uint8_t *pixels=pass==2?restored:variants[pass];assert(pn_frame_bind(&sample,pixels,5000,100,100));pn_frame_clear(&sample,15);
+        size_t before=outline_loads;assert(pn_font_draw(&font,&sample,'W',640,60,PN_FONT_GRAY)==PN_OK);
+        if(pass==2)assert(outline_loads==before);
+    }
+    assert(memcmp(variants[0],variants[1],sizeof restored) && !memcmp(variants[0],restored,sizeof restored));
     uint8_t pixels[5000],expected[5000];pn_frame_t frame;assert(pn_frame_bind(&frame,pixels,sizeof pixels,100,100));
     int32_t width,again;assert(!pn_font_advance(&font,'W',&width));pn_frame_clear(&frame,15);assert(!pn_font_draw(&font,&frame,'W',10*64,60,PN_FONT_GRAY));memcpy(expected,pixels,sizeof pixels);
     assert(!pn_font_draw(&font,&frame,'W',10*64,60,PN_FONT_GRAY));pn_cache_snapshot(&pool);
