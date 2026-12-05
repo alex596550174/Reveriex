@@ -2522,7 +2522,8 @@ static bool tick_reader_background(uint64_t now){
     // 正在准备邻页时，四轮中先给三轮预排；剩余轮继续校验与落盘。
     // Give a pending neighbor first choice in three of four rounds while allowing verification and writes to advance.
     static unsigned prefetch_round;
-    bool prefer=preparing_neighbor && (++prefetch_round%4u)!=0;
+    bool verifying=epub.impl?(pn_epub_app_verify_pending(&epub) || pn_epub_app_font_recovery_pending(&epub)):pn_reader_app_verify_pending(&reader);
+    bool prefer=preparing_neighbor && !verifying && (++prefetch_round%4u)!=0;
     for(unsigned probe=0;probe<5;probe++){
         if(pn_cancel_checkpoint()!=PN_OK)return false;
         unsigned slot=prefer && !probe?0:cursor++%5u;pn_status_t s=PN_EMPTY;bool advanced=false;pn_profile_span_t timing;
