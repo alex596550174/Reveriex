@@ -5,6 +5,7 @@
 #include "pn_chapter_art.h"
 #include "pn_status_bar_ui.h"
 #include "pn_settings_ui.h"
+#include "pn_focus.h"
 #include <assert.h>
 #include <dirent.h>
 #include <stdio.h>
@@ -16,6 +17,20 @@ static pn_status_t present(void *ctx,const pn_frame_t *frame,pn_refresh_t profil
     (void)profile;screen_t *s=ctx;const char *path=getenv("PN_STYLE_CAPTURE");
     if(s->capture && !s->fail && path){FILE *f=fopen(path,"wb");assert(f && fprintf(f,"P5\n684 1216\n255\n")>0);for(int y=0;y<1216;y++){uint8_t row[684];for(int x=0;x<684;x++)row[x]=(uint8_t)(pn_frame_get(frame,x,y)*17);assert(fwrite(row,1,sizeof row,f)==sizeof row);}assert(fclose(f)==0);}
     return s->fail?PN_IO:PN_OK;
+}
+static int style_focus_hit(void *ctx,int x,int y){return pn_style_ui_hit(ctx,x,y);}
+static void assert_focus_disjoint(pn_style_ui_t *ui,size_t min_items){
+    pn_focus_t focus;pn_focus_scan(&focus,style_focus_hit,ui,NULL,0);
+    assert(focus.count>=min_items && focus.count<=PN_FOCUS_MAX);
+    for(size_t i=0;i<focus.count;i++){
+        const pn_focus_item_t *a=&focus.items[i];
+        assert(a->width>=36 && a->height>=36);
+        for(size_t j=i+1;j<focus.count;j++){
+            const pn_focus_item_t *b=&focus.items[j];
+            bool apart=(a->x+a->width<=b->x) || (b->x+b->width<=a->x) || (a->y+a->height<=b->y) || (b->y+b->height<=a->y);
+            assert(apart);
+        }
+    }
 }
 static void copy_font(const char *source,const char *dest){
     FILE *in=fopen(source,"rb"),*out=fopen(dest,"wb");assert(in && out);
@@ -29,13 +44,34 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
     screen.fail=true;assert(pn_style_ui_open(&ui,&app,present,&screen)==PN_IO && !ui.presented);
     assert(pn_style_ui_event(&ui,PN_SUI_APPLY,2,present,&screen)==PN_BUSY && ui.active);
     screen.fail=false;screen.capture=true;assert(pn_style_ui_event(&ui,PN_SUI_RETRY,2,present,&screen)==PN_OK && ui.presented);
-    /* 去重后十项五行双列在一页可达（前四行八项步进，第五行左背景、右章节标题），标签与列间隙不误触。
-     * Deduplicated 10 cells in 5 two-column rows (first 4 rows steppers, row 4 left Background / right Chapter Title) without label/gutter hits. */
+    /* 验证两分页全部可交互热区均被焦点扫描识别且严格两两不重叠。/ Verify all interactive hit rects on both tabs are discovered and strictly pairwise disjoint. */
+    assert_focus_disjoint(&ui,26);
+    assert(pn_style_ui_event(&ui,PN_SUI_TAB+1,2,present,&screen)==PN_OK && ui.tab==1);
+    assert_focus_disjoint(&ui,17);
+    assert(pn_style_ui_event(&ui,PN_SUI_TAB,2,present,&screen)==PN_OK && ui.tab==0);
+    /* 基础排版页（Tab 0）：顶部预览无遮挡、独立阅读方向分段、四行八项大热区步进卡片；边距详调胶囊与左右切换严格不重叠。
+     * Basic tab (Tab 0): unobstructed preview, dedicated direction row, 4x2 spacious steppers; Margin detail pill and left/right buttons are strictly disjoint. */
     {static const unsigned rows[8]={0,1,2,5,3,4,9,10};
-     for(unsigned i=0;i<8;i++){if(rows[i]==3)continue;int hit=pn_style_ui_hit(&ui,i%2?620:300,430+(int)(i/2)*92);assert(hit==PN_SUI_FIELD+(int)rows[i]*2+1);assert(pn_style_ui_event(&ui,hit,2,present,&screen)==PN_OK && !ui.more);}}
-    for(unsigned i=0;i<2;i++){int hit=pn_style_ui_hit(&ui,60,610);assert(hit==PN_SUI_FIELD+6);assert(pn_style_ui_event(&ui,hit,2,present,&screen)==PN_OK);}
-    assert(pn_style_ui_hit(&ui,340,610)==-1 && pn_style_ui_hit(&ui,100,480)==-1);
-    assert(pn_style_ui_hit(&ui,300,200)==PN_SUI_PREVIEW && pn_style_ui_hit(&ui,180,950)==PN_SUI_BACKGROUND && pn_style_ui_hit(&ui,500,780)==PN_SUI_CHAPTER && pn_style_ui_hit(&ui,500,1060)==PN_SUI_FONTS && pn_style_ui_hit(&ui,100,60)==PN_SUI_CANCEL && pn_style_ui_hit(&ui,600,90)==PN_SUI_RESET && pn_style_ui_hit(&ui,150,1150)==PN_SUI_USE_GLOBAL && pn_style_ui_hit(&ui,300,1150)==PN_SUI_APPLY);
+     for(unsigned i=0;i<8;i++){
+         int left=32+(int)(i%2)*320,top=554+(int)(i/2)*136;
+         /* 卡片上方标签区不误触发步进；中段数值区为防误触死区。/ Label band never triggers steppers; center value band is a dead zone. */
+         assert(pn_style_ui_hit(&ui,left+40,top+20)==-1);
+         assert(pn_style_ui_hit(&ui,left+150,top+80)==-1);
+         assert(pn_style_ui_hit(&ui,left+40,top+80)==PN_SUI_FIELD+(int)rows[i]*2);
+         if(rows[i]==3)continue;
+         int hit=pn_style_ui_hit(&ui,left+260,top+80);
+         assert(hit==PN_SUI_FIELD+(int)rows[i]*2+1);
+         assert(pn_style_ui_event(&ui,hit,2,present,&screen)==PN_OK && !ui.more);
+     }}
+    for(unsigned i=0;i<2;i++){int hit=pn_style_ui_hit(&ui,70,900);assert(hit==PN_SUI_FIELD+6);assert(pn_style_ui_event(&ui,hit,2,present,&screen)==PN_OK);}
+    /* 列间隙、行间隙与预览顶栏外不误触。/ Column gutters, row gaps and card gutters return -1. */
+    assert(pn_style_ui_hit(&ui,340,620)==-1 && pn_style_ui_hit(&ui,100,680)==-1 && pn_style_ui_hit(&ui,100,490)==-1);
+    /* 预览卡全区统一进入全屏预览（原阅读方向位置不再拦截），方向移至独立分段卡片。/ Entire preview card opens preview; direction lives in its own segmented row. */
+    assert(pn_style_ui_hit(&ui,300,200)==PN_SUI_PREVIEW && pn_style_ui_hit(&ui,330,160)==PN_SUI_PREVIEW);
+    assert(pn_style_ui_hit(&ui,440,500)==PN_SUI_DIRECTION_H && pn_style_ui_hit(&ui,570,500)==PN_SUI_DIRECTION_V);
+    assert(pn_style_ui_hit(&ui,590,710)==PN_SUI_MARGINS && pn_style_ui_hit(&ui,590,770)==PN_SUI_FIELD+11);
+    assert(pn_style_ui_hit(&ui,180,420)==PN_SUI_TAB && pn_style_ui_hit(&ui,500,420)==PN_SUI_TAB+1);
+    assert(pn_style_ui_hit(&ui,100,60)==PN_SUI_CANCEL && pn_style_ui_hit(&ui,600,90)==PN_SUI_RESET && pn_style_ui_hit(&ui,150,1150)==PN_SUI_USE_GLOBAL && pn_style_ui_hit(&ui,300,1150)==PN_SUI_APPLY);
     assert(pn_style_ui_event(&ui,PN_SUI_MORE,2,present,&screen)==PN_OK && !ui.more && pn_style_ui_hit(&ui,100,60)==PN_SUI_CANCEL);
     assert(pn_style_ui_event(&ui,PN_SUI_BACK_MAIN,2,present,&screen)==PN_OK && !ui.more);
     assert(ui.draft.pixels==46 && ui.draft.line_percent==150 && ui.draft.gap_percent==45 && ui.draft.indent_em==0 && ui.draft.margin==48 && ui.draft.gl_before_clear==12 && ui.draft.tracking_percent==5 && ui.draft.weight==1 && ui.draft.clarity==1);
@@ -47,7 +83,9 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
      ui.draft.reading_line=2;assert(pn_style_ui_event(&ui,PN_SUI_FIELD+6*2+1,2,present,&screen)==PN_OK && ui.draft.reading_line==3);
      assert(pn_style_ui_event(&ui,PN_SUI_FIELD+6*2+1,2,present,&screen)==PN_OK && ui.draft.reading_line==0);
      ui.draft.margin=20;assert(pn_style_ui_event(&ui,PN_SUI_FIELD+5*2,2,present,&screen)==PN_OK && ui.draft.margin==48);
-     assert(pn_style_ui_hit(&ui,330,160)==PN_SUI_DIRECTION);
+     assert(pn_style_ui_event(&ui,PN_SUI_DIRECTION_V,2,present,&screen)==PN_OK && ui.draft.vertical);
+     assert(pn_style_ui_event(&ui,PN_SUI_DIRECTION_V,2,present,&screen)==PN_OK && ui.draft.vertical);
+     assert(pn_style_ui_event(&ui,PN_SUI_DIRECTION_H,2,present,&screen)==PN_OK && !ui.draft.vertical);
      assert(pn_style_ui_event(&ui,PN_SUI_DIRECTION,2,present,&screen)==PN_OK && ui.draft.vertical);
      assert(pn_style_ui_event(&ui,PN_SUI_DIRECTION,2,present,&screen)==PN_OK && !ui.draft.vertical);
      ui.draft.pixels=PN_STYLE_BODY_MAX_PIXELS-2;
@@ -63,26 +101,31 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
     assert(pn_style_ui_event(&ui,PN_SUI_BACKGROUND,2,present,&screen)==PN_OK);
     assert(pn_style_ui_event(&ui,PN_SUI_CANCEL,2,present,&screen)==PN_OK && ui.active && !ui.backgrounds && ui.draft.background==7);
     {const unsigned ids[]={0,4,7,0};ui.draft.background=0;for(unsigned i=1;i<4;i++){assert(pn_style_ui_event(&ui,PN_SUI_FIELD+11*2+1,2,present,&screen)==PN_OK && ui.draft.background==ids[i]);}assert(pn_style_ui_event(&ui,PN_SUI_FIELD+11*2,2,present,&screen)==PN_OK && ui.draft.background==7);}
-    /* 预设与恢复默认只改草稿。/ Presets and restore-defaults change only the draft. */
-    assert(pn_style_ui_hit(&ui,100,335)==PN_SUI_PRESET && pn_style_ui_hit(&ui,264,335)==PN_SUI_PRESET+1 && pn_style_ui_hit(&ui,420,335)==PN_SUI_PRESET+2 && pn_style_ui_hit(&ui,570,335)==PN_LPICK_OPEN);
+    /* 预设与恢复默认只改草稿；切换到「样式与显示」分页核对全部八张分组卡片及返回保持当前分页。
+     * Presets and restore-defaults change only the draft; switch to the Style & Display tab to verify all 8 grouped cards and tab retention across sub-pages. */
+    assert(pn_style_ui_hit(&ui,100,350)==PN_SUI_PRESET && pn_style_ui_hit(&ui,264,350)==PN_SUI_PRESET+1 && pn_style_ui_hit(&ui,420,350)==PN_SUI_PRESET+2 && pn_style_ui_hit(&ui,570,350)==PN_LPICK_OPEN);
     assert(pn_style_ui_event(&ui,PN_SUI_PRESET+1,2,present,&screen)==PN_OK && ui.draft.pixels==36 && ui.draft.line_percent==125 && ui.draft.margin==24 && ui.draft.tracking_percent==0 && ui.draft.background==7);
     assert(pn_style_ui_event(&ui,PN_SUI_PRESET+2,2,present,&screen)==PN_OK && ui.draft.pixels==56);
     assert(pn_style_ui_event(&ui,PN_SUI_RESET,2,present,&screen)==PN_OK && ui.draft.pixels==44 && ui.draft.line_percent==145 && ui.draft.gap_percent==40 && ui.draft.indent_em==2 && ui.draft.margin==32 && !ui.draft.background);
     {pn_style_t reset=ui.draft;assert(pn_style_ui_event(&ui,PN_SUI_PRESET,2,present,&screen)==PN_OK && !memcmp(&reset,&ui.draft,sizeof reset));}
     assert(pn_style_ui_hit(&ui,300,250)==PN_SUI_PREVIEW && pn_style_ui_hit(&ui,300,1100)==-1);
-    assert(pn_style_ui_hit(&ui,500,970)==PN_SUI_FIELD+24 && !ui.draft.hide_images);
-    assert(pn_style_ui_hit(&ui,160,1060)==PN_SUI_TOGGLE_BARS && pn_style_ui_hit(&ui,340,1060)==-1);
+    assert(pn_style_ui_event(&ui,PN_SUI_TAB+1,2,present,&screen)==PN_OK && ui.tab==1);
+    assert(pn_style_ui_hit(&ui,180,560)==PN_SUI_FONTS && pn_style_ui_hit(&ui,500,560)==PN_SUI_BACKGROUND);
+    assert(pn_style_ui_hit(&ui,180,690)==PN_SUI_CHAPTER && pn_style_ui_hit(&ui,500,690)==PN_SUI_QUOTE);
+    assert(pn_style_ui_hit(&ui,180,865)==PN_SUI_GUIDE && pn_style_ui_hit(&ui,500,865)==PN_SUI_STATUS_BAR);
+    assert(pn_style_ui_hit(&ui,180,995)==PN_SUI_TOGGLE_BARS && pn_style_ui_hit(&ui,500,995)==PN_SUI_FIELD+24 && !ui.draft.hide_images);
+    assert(pn_style_ui_hit(&ui,340,995)==-1 && pn_style_ui_hit(&ui,180,780)==-1 && pn_style_ui_hit(&ui,570,500)==-1);
     assert(pn_style_ui_event(&ui,PN_SUI_FIELD+24,2,present,&screen)==PN_OK && ui.draft.hide_images);
     {pn_style_t current;assert(pn_reader_app_style_get(&app,&current)==PN_OK && !current.hide_images);}
     assert(pn_style_ui_event(&ui,PN_SUI_FIELD+25,2,present,&screen)==PN_OK && !ui.draft.hide_images);
-    /* 右下角直接接入共享可视化「状态栏设置」子页（对本书独立，支持恢复全局），并在「边距与栏位」保留单书去上下栏开关。
-     * Bottom-right cell opens shared visual Status Bar Settings (per-book independent with restore-global); bar-less toggle stays on Margins and via PN_SUI_TOGGLE_BARS. */
+    /* 样式与显示页接入共享可视化「状态栏设置」子页（对本书独立，支持恢复全局），并在「边距与栏位」保留单书去上下栏开关。
+     * Style tab opens shared visual Status Bar Settings (per-book independent with restore-global); bar-less toggle stays on Margins and via PN_SUI_TOGGLE_BARS. */
     pn_status_bar_prefs_t global_sb=pn_status_bar_prefs_default();
     global_sb.enabled=1;global_sb.position=PN_SBAR_POS_BOTTOM;
     {pn_media_t sm;pn_media_init(&sm);assert(pn_media_attach(&sm,1)==PN_OK);assert(pn_settings_save_status_bar(&sm,state,&global_sb)==PN_OK);}
     pn_status_bar_set_active(&global_sb);
     assert(pn_reader_app_style_is_inherited(&app) && pn_reader_app_status_bar_is_inherited(&app) && !pn_status_bar_has_book_override());
-    assert(pn_style_ui_hit(&ui,500,875)==PN_SUI_STATUS_BAR && !ui.draft.hide_bars);
+    assert(pn_style_ui_hit(&ui,500,865)==PN_SUI_STATUS_BAR && !ui.draft.hide_bars);
     assert(pn_style_ui_event(&ui,PN_SUI_TOGGLE_BARS,2,present,&screen)==PN_OK && ui.draft.hide_bars==1);
     assert(pn_style_ui_event(&ui,PN_SUI_STATUS_BAR,2,present,&screen)==PN_OK && ui.status_bar_page);
     /* 跟随全局态底部为提示条（不触发恢复全局按钮），修改任意项后转为本书独立并显示「恢复全局状态栏 / 本书恢复默认」。
@@ -104,19 +147,21 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
     assert(pn_style_ui_event(&ui,PN_SUI_SBAR_ACTION+PN_SBAR_UI_RESET,2,present,&screen)==PN_OK && !pn_status_bar_active().enabled && !pn_reader_app_status_bar_is_inherited(&app));
     assert(pn_style_ui_event(&ui,PN_SUI_SBAR_ACTION+PN_SBAR_UI_USE_GLOBAL,2,present,&screen)==PN_OK && pn_reader_app_status_bar_is_inherited(&app) && !pn_status_bar_has_book_override() && pn_status_bar_active().position==PN_SBAR_POS_BOTTOM);
     assert(pn_style_ui_hit(&ui,180,920)==-1);
-    assert(pn_style_ui_event(&ui,PN_SUI_SBAR_ACTION+PN_SBAR_UI_BACK,2,present,&screen)==PN_OK && !ui.status_bar_page);
+    assert(pn_style_ui_event(&ui,PN_SUI_SBAR_ACTION+PN_SBAR_UI_BACK,2,present,&screen)==PN_OK && !ui.status_bar_page && ui.tab==1);
     assert(pn_style_ui_event(&ui,PN_SUI_TOGGLE_BARS,2,present,&screen)==PN_OK && ui.draft.hide_bars==1);
-    assert(pn_style_ui_hit(&ui,490,507)==PN_SUI_MARGINS);
+    assert(pn_style_ui_event(&ui,PN_SUI_TAB,2,present,&screen)==PN_OK && ui.tab==0);
+    assert(pn_style_ui_hit(&ui,590,710)==PN_SUI_MARGINS);
+    assert(pn_style_ui_event(&ui,PN_SUI_TAB+1,2,present,&screen)==PN_OK && ui.tab==1);
     pn_style_t guide_origin=ui.draft;
-    assert(pn_style_ui_hit(&ui,160,780)==PN_SUI_GUIDE);
+    assert(pn_style_ui_hit(&ui,180,865)==PN_SUI_GUIDE);
     assert(pn_style_ui_event(&ui,PN_SUI_GUIDE,2,present,&screen)==PN_OK && ui.guide_from_panel);
     assert(pn_style_ui_event(&ui,PN_SUI_GUIDE_STYLE+2,2,present,&screen)==PN_OK && ui.draft.reading_line==2);
-    assert(pn_style_ui_event(&ui,PN_SUI_APPLY,2,present,&screen)==PN_OK && ui.active && !ui.guide_sheet);
+    assert(pn_style_ui_event(&ui,PN_SUI_APPLY,2,present,&screen)==PN_OK && ui.active && !ui.guide_sheet && ui.tab==1);
     assert(pn_reader_app_style_is_inherited(&app));
     assert(ui.draft.hide_bars==guide_origin.hide_bars);
 
-    /* 第 4 行右格直达「章节标题」子页，子页不再重复阅读线两行。/ Row 4 right opens the Chapter Title sub-page directly, without duplicate reading-line rows. */
-    assert(pn_style_ui_hit(&ui,500,780)==PN_SUI_CHAPTER && pn_style_ui_event(&ui,PN_SUI_CHAPTER,2,present,&screen)==PN_OK && ui.chapter_page);
+    /* 样式与显示页第二行左格直达「章节标题」子页，子页不再重复阅读线两行。/ Style tab row 1 left opens the Chapter Title sub-page directly, without duplicate reading-line rows. */
+    assert(pn_style_ui_hit(&ui,180,690)==PN_SUI_CHAPTER && pn_style_ui_event(&ui,PN_SUI_CHAPTER,2,present,&screen)==PN_OK && ui.chapter_page);
     assert(pn_style_ui_hit(&ui,280,410)==PN_SUI_CHAPTER_ADJ+5 && pn_style_ui_event(&ui,PN_SUI_CHAPTER_ADJ+5,2,present,&screen)==PN_OK && ui.draft.chapter_scale_percent==130);
     assert(pn_style_ui_hit(&ui,275,650)==PN_SUI_TYPE_ADJ+1 && pn_style_ui_event(&ui,PN_SUI_TYPE_ADJ+1,2,present,&screen)==PN_OK && ui.draft.chapter_style);
     assert(pn_style_ui_hit(&ui,182,670)==PN_SUI_DESIGNS && pn_style_ui_event(&ui,PN_SUI_DESIGNS,2,present,&screen)==PN_OK);
@@ -144,8 +189,8 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
     assert(pn_style_ui_event(&ui,PN_SUI_FONT_PICK+PN_STYLE_FONT_FALLBACK,2,present,&screen)==PN_OK && ui.draft.chapter_face==1);
     assert(pn_style_ui_hit(&ui,275,775)==PN_SUI_TYPE_ADJ+5 && pn_style_ui_event(&ui,PN_SUI_TYPE_ADJ+5,2,present,&screen)==PN_OK && ui.draft.chapter_italic);
     assert(pn_style_ui_hit(&ui,500,786)==-1 && pn_style_ui_hit(&ui,100,900)==-1);
-    assert(pn_style_ui_event(&ui,PN_SUI_CHAPTER_BACK,2,present,&screen)==PN_OK);
-    assert(pn_style_ui_hit(&ui,160,870)==PN_SUI_QUOTE && pn_style_ui_event(&ui,PN_SUI_QUOTE,2,present,&screen)==PN_OK && ui.quote_page);
+    assert(pn_style_ui_event(&ui,PN_SUI_CHAPTER_BACK,2,present,&screen)==PN_OK && ui.tab==1);
+    assert(pn_style_ui_hit(&ui,500,690)==PN_SUI_QUOTE && pn_style_ui_event(&ui,PN_SUI_QUOTE,2,present,&screen)==PN_OK && ui.quote_page);
     assert(pn_style_ui_hit(&ui,275,410)==PN_SUI_TYPE_ADJ+7 && pn_style_ui_event(&ui,PN_SUI_TYPE_ADJ+7,2,present,&screen)==PN_OK && ui.draft.quote_flags==PN_STYLE_QUOTE_ENABLED);
     assert(pn_style_ui_hit(&ui,620,410)==PN_SUI_TYPE_ADJ+9 && pn_style_ui_event(&ui,PN_SUI_TYPE_ADJ+9,2,present,&screen)==PN_OK && ui.draft.quote_scale_percent==105);
     assert(pn_style_ui_event(&ui,PN_SUI_CHAPTER_RESET,2,present,&screen)==PN_OK && !ui.draft.quote_flags && !ui.draft.quote_scale_percent && ui.draft.chapter_style);

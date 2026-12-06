@@ -88,7 +88,7 @@ static pn_status_t paint_main(pn_style_ui_t *u,pn_font_t *font,pn_frame_t *frame
     pn_typeset_panel_t panel={
         .book_scope=style_is_inherited(u)?"本书预览 · 跟随全局":"本书预览 · 本书独立",
         .body=body_font(u),.font_label=pn_brand_label(name),.bar_summary=bar_summary,
-        .notice=u->notice,.selected_command=focus
+        .notice=u->notice,.selected_command=focus,.tab=u->tab
     };
     return pn_typeset_panel_draw(font,frame,&u->draft,&panel);
 }
@@ -744,7 +744,17 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
         pn_style_font_picker_labels(&u->font_picker,&u->draft);return pn_style_ui_present(u,present,ctx);
     }
     if(command==PN_SUI_STATUS_BAR){u->status_bar_page=true;u->sbar_pick_slot=-1;u->sbar_step_mult=1;return pn_style_ui_present(u,present,ctx);}
+    if(command>=PN_SUI_TAB && command<PN_SUI_TAB+PN_TYPESET_TAB_COUNT){
+        uint8_t next=(uint8_t)(command-PN_SUI_TAB);
+        if(u->tab==next)return PN_OK;
+        u->tab=next;return pn_style_ui_present(u,present,ctx);
+    }
     if(command==PN_SUI_DIRECTION){u->draft.vertical=!u->draft.vertical;return pn_style_ui_present(u,present,ctx);}
+    if(command==PN_SUI_DIRECTION_H || command==PN_SUI_DIRECTION_V){
+        bool vertical=(command==PN_SUI_DIRECTION_V);
+        if(u->draft.vertical==vertical)return PN_OK;
+        u->draft.vertical=vertical;return pn_style_ui_present(u,present,ctx);
+    }
     if(command==PN_SUI_TOGGLE_BARS){
         pn_style_t next=u->draft;next.hide_bars=next.hide_bars?0:1;
         if(pn_style_validate(&next)==PN_OK)u->draft=next;else status=PN_EMPTY;
@@ -920,12 +930,13 @@ int pn_style_ui_hit(const pn_style_ui_t *u,int x,int y){
     }
     if(y<PN_W_HEADER_H){if(pn_w_header_hit(x,y,false)==1)return PN_SUI_CANCEL;return x>=480 && y>=44?PN_SUI_RESET:-1;}
     if(y>=APPLY_Y && y<APPLY_Y+APPLY_H){if(x>=32 && x<280)return PN_SUI_USE_GLOBAL;if(x>=288 && x<652)return PN_SUI_APPLY;return -1;}
-    int hit=pn_typeset_panel_hit(x,y);
+    int hit=pn_typeset_panel_hit(u->tab,x,y);
     if(hit>=PN_SETUI_GSTYLE_ADJ && hit<PN_SETUI_GSTYLE_ADJ+16){
         unsigned step=(unsigned)(hit-PN_SETUI_GSTYLE_ADJ);
         return PN_SUI_FIELD+(int)panel_fields[step/2]*2+(int)(step%2);
     }
     if(hit>=PN_SETUI_GSTYLE_PRESET && hit<PN_SETUI_GSTYLE_PRESET+3)return PN_SUI_PRESET+(hit-PN_SETUI_GSTYLE_PRESET);
+    if(hit>=PN_SETUI_GSTYLE_TAB && hit<PN_SETUI_GSTYLE_TAB+PN_TYPESET_TAB_COUNT)return PN_SUI_TAB+(hit-PN_SETUI_GSTYLE_TAB);
     switch(hit){
         case PN_LPICK_OPEN:return PN_LPICK_OPEN;
         case PN_SETUI_GSTYLE_PREVIEW:return PN_SUI_PREVIEW;
@@ -937,6 +948,8 @@ int pn_style_ui_hit(const pn_style_ui_t *u,int x,int y){
         case PN_SETUI_GSTYLE_BG:return PN_SUI_BACKGROUND;
         case PN_SETUI_GSTYLE_IMAGES:return PN_SUI_FIELD+24;
         case PN_SETUI_DIRECTION:return PN_SUI_DIRECTION;
+        case PN_SETUI_DIRECTION_H:return PN_SUI_DIRECTION_H;
+        case PN_SETUI_DIRECTION_V:return PN_SUI_DIRECTION_V;
         case PN_SETUI_GSTYLE_BARS:return PN_SUI_TOGGLE_BARS;
         case PN_SETUI_GSTYLE_FONTS:return PN_SUI_FONTS;
         default:return -1;

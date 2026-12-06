@@ -41,15 +41,15 @@ with TemporaryDirectory() as temp:
         assert record[start:start+4] == magic
         return record[start+4:-4]
 
-    picker = "tap:580:334"
+    picker = "tap:580:350"
     settings = "settings,tap:100:590"
     save = "tap:330:1110,tap:510:620"
     load = "tap:540:1110"
     # 全局基线为紧凑；编号二存默认名称。/ Save the compact global baseline in slot two.
-    run(f"{settings},tap:263:334,{picker},tap:310:360,{save}")
+    run(f"{settings},tap:264:350,{picker},tap:310:360,{save}")
     assert "排版2".encode() in latest("layout-2", b"PNLP")
     # 改一个底栏槽，再保存当前书的实际正文和备用字体。/ Capture a custom bottom slot and the two effective font files.
-    run(f"settings,tap:100:450,tap:337:380,tap:320:902,back,back,enter,styles,tap:420:334,tap:330:161,{picker},{save}",
+    run(f"settings,tap:100:450,tap:337:380,tap:320:902,back,back,enter,styles,tap:420:350,tap:570:500,{picker},{save}",
         "--font", str(primary), "--fallback-font", str(fallback))
     record = latest("layout-1.0.fonts", b"PNFP")
     assert str(primary).encode() in record and str(fallback).encode() in record, record

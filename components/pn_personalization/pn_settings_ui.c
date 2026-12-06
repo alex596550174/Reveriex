@@ -66,6 +66,7 @@ typedef struct {pn_pool_t *pool;pn_media_t *state;char dir[PN_JOURNAL_PATH_MAX];
     pn_layout_picker_t profiles; ///< 命名排版方案 / Named layouts
     pn_style_t global_style; ///< 全局默认排版配置 / Global default typesetting configuration
     bool global_style_known; ///< 全局排版存储可读 / Global style storage readable
+    uint8_t global_style_tab; ///< 全局排版当前分页（0基础排版，1样式与显示）/ Active global typesetting tab (0 basic, 1 style & display)
     uint8_t margin_step_mult; ///< 全局边距步进倍率（0/1=×1即4px，5=×5即20px，10=×10即40px）/ Global margin step multiplier (1/5/10)
     char motto_draft[PN_HOME_HEADER_MAX]; ///< 编辑中的主页左上角文案 / Draft custom Home top-left text
     pn_media_t *wallpaper_media; ///< 可选壁纸介质，不持长期租约 / Optional wallpaper media without long-lived leases
@@ -486,9 +487,17 @@ static pn_status_t draw_appearance(pn_settings_ui_t *ui,su_t *u){
     return s;
 }
 static pn_status_t draw_global_style(pn_settings_ui_t *ui,su_t *u){
-    pn_typeset_panel_t panel={.body=pn_font_asset_font(&u->sample_body),.sample_fallback=pn_font_asset_font(&u->sample_fallback),.bar_summary=pn_status_bar_ui_summary(&ui->status_bar,false),.font_label="管理全局字体",.selected_command=-1};
+    pn_typeset_panel_t panel={.body=pn_font_asset_font(&u->sample_body),.sample_fallback=pn_font_asset_font(&u->sample_fallback),.bar_summary=pn_status_bar_ui_summary(&ui->status_bar,false),.font_label="管理全局字体",.selected_command=-1,.tab=u->global_style_tab};
     pn_status_t status=pn_typeset_panel_draw(&u->font,&u->canvas,&u->global_style,&panel);
-    if(status==PN_OK && *u->message)status=note(u,u->message,1136);
+    if(status==PN_OK){
+        pn_w_round_fill(&u->canvas,32,1120,620,68,14,PN_UI_SURFACE);
+        pn_w_round_stroke(&u->canvas,32,1120,620,68,14,1.5f,11);
+        int orig=u->font.pixels;
+        status=pn_font_size(&u->font,22);
+        if(status==PN_OK)status=pn_w_text_ex(&u->font,&u->canvas,*u->message?u->message:"全局排版自动保存 · 对未单独设置的书籍生效",44,1162,596,PN_ALIGN_CENTER,*u->message?PN_UI_INK:5,*u->message!=0);
+        pn_status_t restored=pn_font_size(&u->font,orig);
+        if(status==PN_OK)status=restored;
+    }
     return status;
 }
 static pn_status_t draw_global_margin_cell(pn_font_t *font,pn_frame_t *f,const char *label,int px,int x,int y){
@@ -1873,7 +1882,7 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         }
         return PN_EMPTY;
     }
-    if(command==PN_SETUI_GLOBAL_STYLE){status=prepare_global_sample_faces(u,true);if(status!=PN_OK)return status;u->screen=SCREEN_GLOBAL_STYLE;return show(ui,present,ctx);}
+    if(command==PN_SETUI_GLOBAL_STYLE){status=prepare_global_sample_faces(u,true);if(status!=PN_OK)return status;u->global_style_tab=PN_TYPESET_TAB_BASIC;u->screen=SCREEN_GLOBAL_STYLE;return show(ui,present,ctx);}
     if(command==PN_SETUI_GSTYLE_PREVIEW && (u->screen==SCREEN_GLOBAL_STYLE || u->screen==SCREEN_GLOBAL_MARGINS || u->screen==SCREEN_GLOBAL_CHAPTER || u->screen==SCREEN_GLOBAL_QUOTE || u->screen==SCREEN_GLOBAL_GUIDE)){
         status=prepare_global_sample_faces(u,false);if(status!=PN_OK)return status;
         status=prepare_global_paper(u,&u->global_style,&u->sample_paper);
@@ -1881,6 +1890,11 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         u->global_preview_return_screen=u->screen;u->screen=SCREEN_GLOBAL_PREVIEW;return show(ui,present,ctx);
     }
     if(u->screen==SCREEN_GLOBAL_STYLE){
+        if(command>=PN_SETUI_GSTYLE_TAB && command<PN_SETUI_GSTYLE_TAB+PN_TYPESET_TAB_COUNT){
+            uint8_t tab=(uint8_t)(command-PN_SETUI_GSTYLE_TAB);
+            if(u->global_style_tab==tab)return PN_OK;
+            u->global_style_tab=tab;return show(ui,present,ctx);
+        }
         if(command==PN_SETUI_GSTYLE_MARGINS){u->screen=SCREEN_GLOBAL_MARGINS;return show(ui,present,ctx);}
         if(command==PN_SETUI_GSTYLE_BG){
             if(u->wallpaper_media && u->wallpaper_media->available)
@@ -1904,6 +1918,11 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         pn_style_t next=u->global_style;bool handled=true;
         if(command==PN_SETUI_GSTYLE_RESET){next=pn_style_default(PN_STYLE_DEFAULT_PIXELS);}
         else if(command==PN_SETUI_DIRECTION){next.vertical=!next.vertical;}
+        else if(command==PN_SETUI_DIRECTION_H || command==PN_SETUI_DIRECTION_V){
+            bool vertical=(command==PN_SETUI_DIRECTION_V);
+            if(next.vertical==vertical)return PN_OK;
+            next.vertical=vertical;
+        }
         else if(command==PN_SETUI_GSTYLE_BARS){next.hide_bars=next.hide_bars?0:1;}
         else if(command==PN_SETUI_GSTYLE_IMAGES){next.hide_images=next.hide_images?0:1;}
         else if(command>=PN_SETUI_GSTYLE_PRESET && command<PN_SETUI_GSTYLE_PRESET+3){
@@ -2259,7 +2278,7 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
         return -1;
     }
     if(x<32 || x>=652)return -1;
-    if(u->screen==SCREEN_GLOBAL_STYLE)return pn_typeset_panel_hit(x,y);
+    if(u->screen==SCREEN_GLOBAL_STYLE)return pn_typeset_panel_hit(u->global_style_tab,x,y);
     if(u->screen==SCREEN_GLOBAL_CHAPTER || u->screen==SCREEN_GLOBAL_QUOTE){
         if(y>=1086 && y<1166)return PN_SETUI_GSTYLE_PREVIEW;
         bool quote=u->screen==SCREEN_GLOBAL_QUOTE;

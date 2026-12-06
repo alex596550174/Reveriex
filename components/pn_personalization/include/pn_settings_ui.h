@@ -66,6 +66,9 @@
 #define PN_SETUI_GLOBAL_STYLE 51 ///< 打开“全局排版”子页 / Open the global typesetting sub-page
 #define PN_SETUI_GSTYLE_PRESET 52 ///< 52..54对应舒适/紧凑/大字全局预设 / 52..54 for comfortable/compact/large global presets
 #define PN_SETUI_DIRECTION 850 ///< 切换阅读方向 / Toggle reading direction
+#define PN_SETUI_DIRECTION_H 851 ///< 设为横排阅读 / Set horizontal reading direction
+#define PN_SETUI_DIRECTION_V 852 ///< 设为竖排阅读 / Set vertical reading direction
+#define PN_SETUI_GSTYLE_TAB 854 ///< 854..855切换排版分页（0基础排版/1样式与显示）/ 854..855 switch typesetting tabs (0 basic / 1 style & display)
 #define PN_SETUI_GSTYLE_BARS 55 ///< 全局去上下栏开关 / Toggle global hide top/bottom bars
 #define PN_SETUI_GSTYLE_RESET 56 ///< 恢复全局默认排版 / Reset global default typesetting
 #define PN_SETUI_GSTYLE_ADJ 60 ///< 60..75对应8项全局排版减/加 / 60..75 for dec/inc of 8 global style controls

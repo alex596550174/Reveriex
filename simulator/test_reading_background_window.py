@@ -20,16 +20,16 @@ with tempfile.TemporaryDirectory() as folder:
    return captures[-2].read_bytes().split(b'255\n',1)[1],result.stdout
   def body(p):return p[32*684:1144*684]
   plain,_=run('plain','')
-  cancelled,out=run('cancel','styles,tap:160:970,tap:312:220,style-preview,style-form,style-cancel,')
+  cancelled,out=run('cancel','styles,tap:500:420,tap:500:560,tap:312:220,style-preview,style-form,style-cancel,')
   assert 'style_ui command=68 status=0' in out and body(cancelled)==body(plain) and not list(state.glob('*.style.*')),out
-  paper,out=run('apply','styles,tap:160:970,tap:312:220,style-apply,')
+  paper,out=run('apply','styles,tap:500:420,tap:500:560,tap:312:220,style-apply,')
   assert body(paper)!=body(plain) and all(b==0 for a,b in zip(body(plain),body(paper)) if a==0),out
   payload=max((p.read_bytes() for p in state.glob('*.style.*')),key=lambda b:int.from_bytes(b[8:16],'little'));at=payload.index(b'PNTS')
   assert struct.unpack_from('<HH',payload,at+4)==(7,4)
   reopened,_=run('reopen','');assert body(reopened)==body(paper)
   flipped,_=run('turn','next,wait:300,previous,');assert body(flipped)==body(paper)
-  none,_=run('none','styles,tap:160:970,tap:100:220,style-apply,');assert body(none)==body(plain)
-  texture,out=run('texture','styles,tap:160:970,tap:524:220,style-apply,')
+  none,_=run('none','styles,tap:500:420,tap:500:560,tap:100:220,style-apply,');assert body(none)==body(plain)
+  texture,out=run('texture','styles,tap:500:420,tap:500:560,tap:524:220,style-apply,')
   payload=max((p.read_bytes() for p in state.glob('*.style.*')),key=lambda b:int.from_bytes(b[8:16],'little'));at=payload.index(b'PNTS')
   assert struct.unpack_from('<HH',payload,at+4)==(7,7) and body(texture)!=body(plain)
   path=max(state.glob('*.style.*'),key=lambda p:int.from_bytes(p.read_bytes()[8:16],'little'))
@@ -42,18 +42,18 @@ with tempfile.TemporaryDirectory() as folder:
   for identifier in range(1,9):
    before=legacy_record(identifier);restored,_=run('legacy-'+str(identifier),'');assert all(p.read_bytes()==v for p,v in before.items())
    if identifier not in (4,7):assert body(restored)==body(styled_plain),(kind,identifier)
-  run('final-none','styles,tap:160:970,tap:100:220,style-apply,')
+  run('final-none','styles,tap:500:420,tap:500:560,tap:100:220,style-apply,')
   # 去上下栏、四向正文边距与阅读背景四向边距：从背景页进入“边距与栏位”调大背景四向边距并隐藏上下栏，验证白边、重开保持及复位。
   # Bar-less mode, 4-side body margins and 4-side background margins: open from background gallery, verify outer white border, persistence and reset.
-  margined,out=run('bg-margins','styles,tap:160:970,tap:312:220,tap:160:970,tap:340:1140,tap:300:440,tap:280:550,tap:280:820,tap:600:820,tap:280:930,tap:600:930,tap:500:1150,')
+  margined,out=run('bg-margins','styles,tap:500:420,tap:500:560,tap:312:220,tap:500:560,tap:340:1140,tap:300:440,tap:280:550,tap:280:820,tap:600:820,tap:280:930,tap:600:930,tap:500:1150,')
   assert 'style_ui command=2 status=0 active=0' in out,out
   assert all(b==255 for b in margined[:4*684]) and all(b==255 for b in margined[1212*684:]) and all(margined[y*684]==255 and margined[y*684+683]==255 for y in range(1216)),kind
   assert run('bg-margins-reopen','')[0]==margined,kind
   # 400 px 的上下正文和背景留白，保存后从书库重开核对整帧。/ Reopen 400 px text and paper margins and compare the entire reading frame.
-  margin_page='styles,tap:490:507,tap:590:1030,'
+  margin_page='styles,tap:590:710,tap:590:1030,'
   run('text-margins-400',margin_page+'tap:280:550,'*10+'tap:600:550,'*10+'tap:500:1150,')
   tall,_=run('bg-margins-400',margin_page+'tap:280:820,'*10+'tap:600:820,'*10+'tap:500:1150,')
   assert tall[:400*684]==bytes([255])*(400*684) and tall[816*684:]==bytes([255])*(400*684),kind
   assert min(tall[400*684:816*684])<128 and run('bg-margins-400-reopen','')[0]==tall,kind
-  run('bg-margins-reset','styles,tap:490:507,tap:600:90,tap:500:1150,')
+  run('bg-margins-reset','styles,tap:590:710,tap:600:90,tap:500:1150,')
   print(kind,'paper: IDs 4/7, preview/apply/reopen/turns, bar-less & 4-side body/bg margins; all eight legacy IDs preserve nondefault typesetting and original journal bytes')

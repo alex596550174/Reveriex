@@ -31,7 +31,7 @@ def render(root, kind, ordinal, design, pick, large=False):
         path.mkdir(parents=True)
     sample(books, kind, ordinal)
     scale = "tap:290:410," * 11 if large else ""
-    script = "library,enter,styles,tap:500:780," + scale + "tap:180:665," + pick + ",style-apply,window-close"
+    script = "library,enter,styles,tap:500:420,tap:180:690," + scale + "tap:180:665," + pick + ",style-apply,window-close"
     env = dict(os.environ, SDL_VIDEODRIVER="dummy", PN_SIM_CLOCK="12:00",
                PN_SIM_LIBRARY_SCRIPT=script, PN_SIM_FRAME_DIR=str(frames))
     run = subprocess.run([sim, "--library", str(books), "--state-dir", str(state),

@@ -93,24 +93,24 @@ with tempfile.TemporaryDirectory() as directory:
             assert 'library_return status=0' in result.stdout,result.stdout
             return sorted(frames.glob('frame-*.pgm'))[-2].read_bytes().split(b'255\n',1)[1]
         plain=capture('plain','')
-        dashed=capture('dash','styles,tap:160:780,tap:410:740,tap:590:655,style-apply,')
+        dashed=capture('dash','styles,tap:500:420,tap:180:865,tap:410:740,tap:590:655,style-apply,')
         assert plain!=dashed and plain[1144*684:]==dashed[1144*684:], (kind,plain==dashed,[i for i,(a,b) in enumerate(zip(plain,dashed)) if a!=b][:8],[i for i,(a,b) in enumerate(zip(plain[1144*684:],dashed[1144*684:])) if a!=b][:8])
         # 新书阅读线默认“中”深浅（灰阶7→119）。/ New books default to the medium guide shade (gray 7 -> 119).
         assert any(a==255 and b==119 for a,b in zip(plain[:1144*684],dashed[:1144*684]))
         assert capture('reopen','')==dashed
-        assert capture('cancel','styles,tap:160:780,tap:410:740,tap:590:655,style-cancel,')==dashed
-        dotted=capture('dot','styles,tap:160:780,tap:580:740,tap:285:1120,tap:590:655,style-apply,')
+        assert capture('cancel','styles,tap:500:420,tap:180:865,tap:410:740,tap:590:655,style-cancel,')==dashed
+        dotted=capture('dot','styles,tap:500:420,tap:180:865,tap:580:740,tap:285:1120,tap:590:655,style-apply,')
         assert dotted!=dashed and dotted[1144*684:]==dashed[1144*684:]
         records=[p.read_bytes() for p in state.glob('*.style.*')];payload=max(records,key=lambda b:int.from_bytes(b[8:16],'little'));at=payload.index(b'PNTS')
         assert struct.unpack_from('<H',payload,at+4)[0]==4 and any(struct.unpack_from('<HhH',b,b.index(b'PNTS')+54)==(2,2,1) for b in records)
-        off=capture('off','styles,tap:160:780,tap:100:740,tap:590:655,style-apply,')
+        off=capture('off','styles,tap:500:420,tap:180:865,tap:100:740,tap:590:655,style-apply,')
         assert off==plain
         # 跨进程冷开也须绘出章号，含尚未初始化栏位字体的 EPUB 首屏。/ Cold reopen must render the ordinal even before EPUB chrome has initialized its font.
-        art=capture('chapter','styles,tap:500:780,tap:180:665,tap:540:1120,tap:160:690,style-apply,')
+        art=capture('chapter','styles,tap:500:420,tap:180:690,tap:180:665,tap:540:1120,tap:160:690,style-apply,')
         assert art[38*684:300*684]!=plain[38*684:300*684]
         assert capture('chapter-reopen','')[38*684:1080*684]==art[38*684:1080*684]
         # 选择反白跨栏，以冷开实际页校验正负字形。/ Select the knockout composition and compare its live lettering after a cold open.
-        columns=capture('columns','styles,tap:500:780,tap:180:665,tap:160:480,style-apply,')
+        columns=capture('columns','styles,tap:500:420,tap:180:690,tap:180:665,tap:160:480,style-apply,')
         assert columns[38*684:300*684]!=art[38*684:300*684]
         # 同一标题左半为白字、右半为墨字，两个取样窗只含题名。/ Sample the live title on both sides of its knockout boundary.
         white_on_ink=b''.join(columns[y*684+120:y*684+260] for y in range(87,155))
@@ -119,7 +119,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert ink_on_paper.count(0)>200 and ink_on_paper.count(255)>len(ink_on_paper)//2
         assert capture('columns-reopen','')[38*684:1080*684]==columns[38*684:1080*684]
         # 第三页直接选择反白箭带，验证字形和箭头均落在黑底内。/ Pick the banner directly on page three; both title and arrows must knock out of the band.
-        banner=capture('graphic-band','styles,tap:500:780,tap:180:665,tap:540:1120,tap:510:480,style-apply,')
+        banner=capture('graphic-band','styles,tap:500:420,tap:180:690,tap:180:665,tap:540:1120,tap:510:480,style-apply,')
         title_ink=b''.join(banner[y*684+85:y*684+305] for y in range(92,143))
         arrow_ink=b''.join(banner[y*684+550:y*684+600] for y in range(100,130))
         assert title_ink.count(255)>150 and title_ink.count(17)>len(title_ink)//2

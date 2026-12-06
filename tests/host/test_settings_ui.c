@@ -80,25 +80,43 @@ int main(int argc,char **argv){
     assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_BG,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_BG_ITEM+2,present,NULL)==PN_OK);
     // 负字间距、全局半屏阅读线微调与全屏预览、以及章节标题子页立即持久化。/ Negative tracking, global guide micro-editor, full-screen preview and chapter sub-page save immediately.
     assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_ADJ+10,present,NULL)==PN_OK);
-    assert(pn_settings_ui_hit(&ui,300,200)==PN_SETUI_GSTYLE_PREVIEW);
-    assert(pn_settings_ui_hit(&ui,330,161)==PN_SETUI_DIRECTION);
-    assert(pn_settings_ui_event(&ui,PN_SETUI_DIRECTION,present,NULL)==PN_OK);
+    assert(pn_settings_ui_hit(&ui,300,200)==PN_SETUI_GSTYLE_PREVIEW && pn_settings_ui_hit(&ui,330,161)==PN_SETUI_GSTYLE_PREVIEW);
+    assert(pn_settings_ui_hit(&ui,440,500)==PN_SETUI_DIRECTION_H && pn_settings_ui_hit(&ui,570,500)==PN_SETUI_DIRECTION_V);
+    assert(pn_settings_ui_hit(&ui,590,710)==PN_SETUI_GSTYLE_MARGINS && pn_settings_ui_hit(&ui,590,770)==PN_SETUI_GSTYLE_ADJ+7);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_DIRECTION_V,present,NULL)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_PREVIEW,present,NULL)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK);
-    assert(pn_settings_ui_event(&ui,PN_SETUI_DIRECTION,present,NULL)==PN_OK);
-    const int lower_cells[][2]={{PN_SETUI_GSTYLE_GUIDE,PN_SETUI_GSTYLE_CHAPTER},
-                                {PN_SETUI_GSTYLE_QUOTE,PN_SETUI_STATUS_BAR},
-                                {PN_SETUI_GSTYLE_BG,PN_SETUI_GSTYLE_IMAGES},
-                                {PN_SETUI_GSTYLE_BARS,PN_SETUI_GSTYLE_FONTS}};
+    assert(pn_settings_ui_event(&ui,PN_SETUI_DIRECTION_H,present,NULL)==PN_OK);
+    /* 基础排版页步进卡片热区与标签/中段隔离检查。/ Verify basic-tab stepper hit regions are separated from labels and value bands. */
     for(int row=0;row<4;row++){
-        int top=746+row*92;
+        int top=554+row*136;
+        for(int col=0;col<2;col++){
+            int left=32+col*320,cmd=PN_SETUI_GSTYLE_ADJ+(row*2+col)*2;
+            assert(pn_settings_ui_hit(&ui,left+40,top+20)==-1);
+            assert(pn_settings_ui_hit(&ui,left+150,top+80)==-1);
+            assert(pn_settings_ui_hit(&ui,left+40,top+80)==cmd);
+            assert(pn_settings_ui_hit(&ui,left+260,top+80)==cmd+1);
+            if(row==1 && col==1)assert(pn_settings_ui_hit(&ui,left+230,top+20)==PN_SETUI_GSTYLE_MARGINS);
+        }
+        assert(pn_settings_ui_hit(&ui,340,top+60)==-1);
+    }
+    /* 切换到「样式与显示」分页核对全部八张分组卡片及返回保持分页。/ Switch to Style & Display tab and verify all 8 grouped cards and tab retention. */
+    assert(pn_settings_ui_hit(&ui,180,420)==PN_SETUI_GSTYLE_TAB && pn_settings_ui_hit(&ui,500,420)==PN_SETUI_GSTYLE_TAB+1);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_TAB+1,present,NULL)==PN_OK);
+    const int style_tops[4]={504,636,808,940};
+    const int lower_cells[][2]={{PN_SETUI_GSTYLE_FONTS,PN_SETUI_GSTYLE_BG},
+                                {PN_SETUI_GSTYLE_CHAPTER,PN_SETUI_GSTYLE_QUOTE},
+                                {PN_SETUI_GSTYLE_GUIDE,PN_SETUI_STATUS_BAR},
+                                {PN_SETUI_GSTYLE_BARS,PN_SETUI_GSTYLE_IMAGES}};
+    for(int row=0;row<4;row++){
+        int top=style_tops[row];
         for(int col=0;col<2;col++){
             int left=32+col*320;
             assert(pn_settings_ui_hit(&ui,left,top)==lower_cells[row][col]);
-            assert(pn_settings_ui_hit(&ui,left+299,top+75)==lower_cells[row][col]);
-            assert(pn_settings_ui_hit(&ui,left+150,top-1)==-1 && pn_settings_ui_hit(&ui,left+150,top+76)==-1);
+            assert(pn_settings_ui_hit(&ui,left+299,top+115)==lower_cells[row][col]);
+            assert(pn_settings_ui_hit(&ui,left+150,top-1)==-1 && pn_settings_ui_hit(&ui,left+150,top+116)==-1);
         }
-        assert(pn_settings_ui_hit(&ui,340,top+38)==-1);
+        assert(pn_settings_ui_hit(&ui,340,top+58)==-1);
     }
     assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_PREVIEW,present,NULL)==PN_OK && pn_settings_ui_hit(&ui,340,600)==PN_SETUI_BACK && pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_GUIDE,present,NULL)==PN_OK && pn_settings_ui_hit(&ui,300,300)==PN_SETUI_GSTYLE_PREVIEW && pn_settings_ui_hit(&ui,80,650)==PN_SETUI_BACK && pn_settings_ui_hit(&ui,600,650)==PN_SETUI_GSTYLE_GUIDE_RESET);
@@ -139,12 +157,12 @@ int main(int argc,char **argv){
     assert(pn_settings_ui_hit(&ui,300,185)==PN_SETUI_GSTYLE_FONT_PICK+PN_STYLE_FONT_FALLBACK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_FONT_PICK+PN_STYLE_FONT_FALLBACK,present,NULL)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK);
-    assert(pn_settings_ui_hit(&ui,200,875)==PN_SETUI_GSTYLE_QUOTE && pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_QUOTE,present,NULL)==PN_OK);
+    assert(pn_settings_ui_hit(&ui,500,690)==PN_SETUI_GSTYLE_QUOTE && pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_QUOTE,present,NULL)==PN_OK);
     assert(pn_settings_ui_hit(&ui,275,410)==PN_SETUI_GSTYLE_TYPE_ADJ+7 && pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_TYPE_ADJ+7,present,NULL)==PN_OK);
     assert(pn_settings_ui_hit(&ui,620,410)==PN_SETUI_GSTYLE_TYPE_ADJ+9 && pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_TYPE_ADJ+9,present,NULL)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_PREVIEW,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK);
     assert(pn_settings_ui_hit(&ui,600,90)==PN_SETUI_GSTYLE_QUOTE_RESET && pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_QUOTE_RESET,present,NULL)==PN_OK);
-    assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && pn_settings_ui_hit(&ui,200,875)==PN_SETUI_GSTYLE_QUOTE);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && pn_settings_ui_hit(&ui,500,690)==PN_SETUI_GSTYLE_QUOTE);
     {pn_style_t gs={0};assert(pn_style_global_load(&media,root,&gs)==PN_OK && gs.pixels==46 && gs.tracking_percent==-5 && gs.reading_line_follow==0 && gs.reading_line_thickness_extra==0 && gs.reading_line_dash==14 && gs.reading_line_gap==12 && gs.reading_line_offset==2 && gs.chapter_scale_percent==130 && gs.chapter_align==1 && gs.footer_title_mode==0 && gs.chapter_face==1 && gs.hide_bars==1 && gs.hide_images==1 && gs.clarity==1 && gs.reading_line==1 && gs.margin_top==4 && gs.background==7);}
     assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_GUIDE,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_GUIDE_RESET,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK);
     {pn_style_t gs={0};assert(pn_style_global_load(&media,root,&gs)==PN_OK && !gs.reading_line && !gs.reading_line_dash && !gs.reading_line_gap && !gs.reading_line_offset && !gs.reading_line_follow);}

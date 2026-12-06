@@ -32,6 +32,9 @@
 #define PN_SUI_FIELD 16
 #define PN_SUI_FIELDS 13 ///< 0字号…11背景、12书内图片 / 0 size ... 11 paper, 12 book images
 #define PN_SUI_DIRECTION 850 ///< 切换阅读方向 / Toggle reading direction
+#define PN_SUI_DIRECTION_H 851 ///< 设为横排阅读 / Set horizontal reading direction
+#define PN_SUI_DIRECTION_V 852 ///< 设为竖排阅读 / Set vertical reading direction
+#define PN_SUI_TAB 854 ///< 854..855切换排版分页（0基础排版/1样式与显示）/ 854..855 switch typesetting tabs (0 basic / 1 style & display)
 #define PN_SUI_TOGGLE_BARS 44 ///< 切换隐藏上下栏（状态栏与页脚）/ Toggle hiding top/bottom bars (status bar and footer)
 #define PN_SUI_MARGINS 45 ///< 打开正文与背景四周边距设置页 / Open four-side body and background margins page
 #define PN_SUI_MARGINS_BACK 46 ///< 从边距设置页返回 / Return from the margins page
@@ -86,6 +89,7 @@ typedef struct {
     int sbar_pick_slot; ///< 状态栏正在编辑的插槽 0..9，-1 表示无弹窗 / Active status-bar slot picker (0..9) or -1
     pn_background_gallery_t gallery; ///< 图库所有权仅在选择页 / Gallery ownership lives only in the picker
     bool more; ///< 正显示“更多排版”页 / The more-options page is showing
+    uint8_t tab; ///< 当前排版分页（0基础排版，1样式与显示）/ Active typesetting tab (0 basic, 1 style & display)
     unsigned selected; ///< 键盘选中字段0..12 / Keyboard-selected field zero through twelve
     const char *notice; ///< 静态反馈 / Static feedback
 } pn_style_ui_t;
