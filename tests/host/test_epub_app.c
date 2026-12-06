@@ -165,10 +165,10 @@ int main(int argc,char **argv){
     assert(pn_epub_app_style_apply(&app,&legacy,now++,present,&screen)==PN_OK);
     for(unsigned p=0;p<3;p++){
         const unsigned periods[]={6,14,24};unsigned period=periods[p];pn_epub_app_refresh_period(&app,period);pn_epub_app_refresh_reset(&app);
-        for(unsigned i=1;i<=period;i++){
+        for(unsigned i=1;i<=period*(period==14?3u:1u);i++){
             assert(pn_epub_app_step(&app,PN_APP_OPEN,now++,present,&screen)==PN_OK && screen.profile==PN_REFRESH_GL16);
             assert(pn_epub_app_step(&app,i%2?PN_APP_NEXT:PN_APP_PREVIOUS,now++,present,&screen)==PN_OK);
-            assert(screen.profile==(i==period?PN_REFRESH_GC16:PN_REFRESH_GL16));
+            assert(screen.profile==(i%period==0?PN_REFRESH_GC16:PN_REFRESH_GL16));
         }
     }
     assert(pn_epub_app_close(&app,now++)==PN_OK && !pool.used && !pool.live);

@@ -8,6 +8,9 @@
 #include <string.h>
 #include <time.h>
 static double ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec*1e3+t.tv_nsec/1e6;}
+// 仍有总余量，但没有能装下两个平面的连续块。/ Enough total memory, but no contiguous block fits two planes.
+static void *fragmented_alloc(void *ctx,size_t size){(void)ctx;return size<=PN_WALLPAPER_BYTES+1024u?malloc(size):NULL;}
+static void fragmented_free(void *ctx,void *ptr){(void)ctx;free(ptr);}
 static bool fail;
 static pn_status_t present(void *ctx,const pn_frame_t *f,pn_refresh_t refresh){
     (void)ctx;(void)refresh;
@@ -63,7 +66,7 @@ int main(int argc,char **argv){
      pn_frame_clear(&frame,7);assert(pn_media_acquire(&internal,PN_MEDIA_WRITE,&lease)==PN_OK && pn_wallpaper_save(&internal_store,&lease,&custom,&frame)==PN_OK && pn_media_release(&internal,&lease)==PN_OK);
      f=fopen(internal_file,"rb");assert(!f);
      // 模拟阅读中可用空间为 1.5 MiB，重选壁纸后第一次锁屏缺缓存，第二次命中。/ With 1.5 MiB available after selecting a wallpaper, lock first without the mask cache and then with it.
-     pn_pool_t limited;assert(pn_pool_init(&limited,1536u*1024u,NULL,NULL,NULL)==0);
+     pn_pool_t limited;assert(pn_pool_init(&limited,1536u*1024u,fragmented_alloc,fragmented_free,NULL)==0);
      for(int lock=0;lock<2;lock++){
          pn_frame_clear(&frame,12);
          assert(pn_wallpaper_mask_open_for_lock(&mask,&limited,&sd,&restored,&internal,internal_dir)==PN_OK);

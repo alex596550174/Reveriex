@@ -525,7 +525,8 @@ static pn_status_t paint_text_node(app_t *a,pn_frame_t *viewport,const pn_epub_p
     uint8_t ink=0;int reverse=0;
     if(n->style.heading)reverse=pn_chapter_reverse_width(a->style.chapter_style,pn_flow_inline(&a->style));
     if(reverse==pn_flow_inline(&a->style)){ink=15;reverse=0;}
-    if(status==PN_OK)status=a->style.vertical?pn_vertical_glyph(a->pool,&a->special_fonts,text_role(a,&n->style),chain(a),text_face(a,&n->style),viewport,n->codepoint,n->x_64/64,bl,(n->metrics.advance_64+63)/64,n->metrics.pixels,italic,prepared,ink,reverse):pn_style_fonts_draw(&a->special_fonts,text_role(a,&n->style),chain(a),text_face(a,&n->style),viewport,n->codepoint,n->x_64,bl,italic,prepared,ink,reverse);
+    if(status==PN_OK)status=a->style.vertical?pn_vertical_glyph(a->pool,&a->special_fonts,text_role(a,&n->style),chain(a),text_face(a,&n->style),viewport,n->codepoint,
+        index?page->nodes[index-1].codepoint:0,index+1<page->count?page->nodes[index+1].codepoint:0,n->x_64/64,bl,(n->metrics.advance_64+63)/64,n->metrics.pixels,italic,prepared,ink,reverse):pn_style_fonts_draw(&a->special_fonts,text_role(a,&n->style),chain(a),text_face(a,&n->style),viewport,n->codepoint,n->x_64,bl,italic,prepared,ink,reverse);
     if(boost){pn_status_t restored=pn_font_weight(body(a),a->style.weight);if(status==PN_OK)status=restored;}
     if(status==PN_EMPTY){int x=n->x_64/64,y=bl-n->metrics.pixels,size=n->metrics.pixels-4;if(a->style.vertical){y=x;x=viewport->width-bl-n->metrics.pixels/8;}pn_frame_rect(viewport,x,y,size,1,ink);pn_frame_rect(viewport,x,y+size,size,1,ink);pn_frame_rect(viewport,x,y,1,size,ink);pn_frame_rect(viewport,x+size,y,1,size,ink);(*missing)++;return PN_OK;}
     return status;

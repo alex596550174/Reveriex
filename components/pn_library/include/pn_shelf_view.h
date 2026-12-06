@@ -24,6 +24,8 @@
 #define PN_SHELF_SORT 54 ///< 切换书库排列方式 / Cycle library sort order
 #define PN_SHELF_READING_STATS 55 ///< 点击主页阅读节奏进入阅读统计详情 / Tap Home reading rhythm to open statistics details
 #define PN_SHELF_DELETE_FOLDER 60 ///< 长按当前图书目录，进入删除确认 / Hold the current book folder to open deletion confirmation
+#define PN_SHELF_FOLDER_CANCEL 160 ///< 关闭目录弹窗 / Dismiss folder selection.
+#define PN_SHELF_FOLDER_PICK 161 ///< 加目录序号，零为全部 / Add folder index, with zero for all.
 #define PN_SHELF_FOLDER 56 ///< 切换书库目录筛选（全部/默认子目录/外部图书目录）/ Cycle library folder filter (All / subfolders / external book dirs)
 #define PN_SHELF_EXCERPTS 57 ///< 点击主页“摘录”进入全局高亮摘录查询 / Tap Home "Excerpts" to open global highlights query
 #define PN_SHELF_SUDOKU 46 ///< 数独入口 / Sudoku entry
@@ -77,6 +79,8 @@ typedef struct {
     uint8_t columns; ///< 网格3或4列，0默认3列 / Grid with three or four columns; zero defaults to three
     uint8_t style; ///< pn_shelf_style_t静态风格 / Static pn_shelf_style_t appearance
     uint8_t sort; ///< pn_shelf_sort_t排列方式 / pn_shelf_sort_t library sort order
+    const pn_catalog_folder_t *folder_choices; ///< 目录弹窗打开时借用目录列表 / Borrowed folder list while the picker is open.
+    size_t folder_count,folder_selected,folder_focus; ///< 列表长度、当前筛选和焦点 / List length, active filter and focus.
     const char *folder_label; ///< 非NULL时在书库信息栏展示目录筛选胶囊（如“全部”或子目录/外部目录名）/ When non-NULL, shows a folder filter pill in the library info row
     const pn_book_actions_t *actions; ///< 非NULL时在书架上叠画书籍操作面板（借用同一补字字体）/ When non-NULL, the book actions sheet is drawn over the shelf (sharing the fallback font)
     const pn_favorites_t *favorite_items; ///< 已验证的收藏快照，NULL不画标识 / Validated favorites snapshot; NULL hides markers

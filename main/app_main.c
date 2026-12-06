@@ -208,6 +208,8 @@ static pn_scan_dirs_t scan_dirs PN_EXT_BSS; ///< 用户外部扫描目录配置 
 static bool scan_dirs_loaded; ///< 已加载外部扫描目录 / Whether external scan dirs have been loaded
 static pn_catalog_folder_t shelf_folders[PN_CATALOG_FOLDER_MAX] PN_EXT_BSS; ///< 书库目录筛选列表 / Filterable book folders
 static size_t shelf_folder_count; ///< 可选筛选目录数 / Number of filterable book folders
+static bool folder_picker;
+static size_t folder_focus;
 static size_t shelf_folder_index; ///< 0表示全部目录，1..N对应shelf_folders[i-1] / 0=All, 1..N=filtered folder
 static uint8_t *home_banner_pixels; ///< 主页顶部自定义背景缓冲（684×146，仅主页按需加载）/ Home custom top banner buffer (684x146, loaded on demand)
 static pn_frame_t home_banner_frame;
@@ -710,13 +712,16 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
     const void *reading_waveform=hardware.hl.waveform;
     bool full_gc16=!reading_exit && (mode==MODE_GC16 || !panel_known || (bench_refresh && !known) || deep_clean);
     if(full_gc16)hardware.hl.waveform=&E0470_FULL_WAVEFORM;
+    bool selective_clean=false;
 #if defined(ESP_PLATFORM)
     const EpdWaveform *ripple_wave=NULL;
     bool clean_wanted=ripple_clean || mode==MODE_GC16;
+    // 用户设定的周期清屏覆盖所有像素，即使此前白推已将像素移出账本。/ An explicitly requested reading clean drives even pixels retired by earlier white pushes.
+    if(body_refresh && profile==PN_REFRESH_GC16)pn_device_ripple_ghost_forget();
     // 正文直接/高清/水波纹普通页启用跨页残影账本静默白推（0→15纯白相，无黑闪）；
-    // 直接/高清/极速的周期清理与内容风险GC16同样走平铺选择性账本引擎，只清变化与曾脏像素，避免未变阅读背景整屏闪动。
+    // 平铺与水波纹都保留既有扫描顺序；明确请求的周期清屏驱动全部像素，内容触发的清理可按账本选择。
     // Direct/crisp/ripple ordinary reading turns enable per-pixel ghost-ledger white-push (0->15 pure white phases, no dark flash);
-    // direct/crisp/fast periodic and content-transition GC16 cleans also run through the flat selective ledger engine so untouched reading backgrounds never flash.
+    // Keep the flat or staggered scan order; requested periodic cleans drive all pixels and content-triggered cleans may use the ledger.
     bool flat_engine=!ripple_turn && body_refresh && known && !deep_clean && !reading_exit && (!fast_turn || mode==MODE_GC16);
     bool root_effect=root_direction && !body_refresh && !game_refresh && !maintenance_plan.regional && mode==MODE_GL16;
     if(root_effect)ripple_reverse=root_direction>0;
@@ -727,6 +732,7 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
     const EpdWaveform *engine_source=(flat_engine && !clean_wanted && crisp_turn)?crisp_wave:hardware.hl.waveform;
     if(use_engine && !ripple_memory.tables)ripple_memory.tables=heap_caps_aligned_alloc(16,(flat_engine?1u:PN_RIPPLE_BANDS)*1024u,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
     bool rippling=use_engine && pn_device_ripple_begin_ex(&ripple_memory,engine_source,ripple_mode,ripple_reverse,flat_engine,white_push,hardware.hl.difference_fb,&ripple_wave);
+    selective_clean=rippling && clean_wanted && pn_device_ripple_ghost_selective();
     if(!rippling && ripple_memory.tables){heap_caps_free(ripple_memory.tables);ripple_memory.tables=NULL;}
     bool white_cleaned=false;
     // 非账本驱动的普通显示先比较目标帧与已显示参考，把将变化的像素记入账本。/ Non-engine draws record the pixels about to change by comparing target with the shown reference.
@@ -781,8 +787,8 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
     }
 #if defined(ESP_PLATFORM)
     else if(rippling){
-        // GL16平铺/波纹只驱动变化像素并在次页对曾脏纯白像素静默白推；GC16平铺/波纹只驱动变化与账上像素完成周期清残影。
-        // Flat/ripple GL16 drives changed pixels only and white-pushes previously-dirty white pixels; flat/ripple GC16 selectively cleans changed and ledger pixels.
+        // 普通翻页使用账本白推；到期清理使用完整 GC16。
+        // Ordinary turns use ledger white pushes; scheduled cleans use the full GC16 transitions.
         const EpdWaveform *saved=hardware.hl.waveform;hardware.hl.waveform=ripple_wave;
         result=epd_hl_update_screen_full(&hardware.hl,(enum EpdDrawMode)ripple_mode,25);
         hardware.hl.waveform=saved;
@@ -852,7 +858,7 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
         ESP_LOGW(TAG,"Line queue underrun, pclk back to %d MHz",PCLK_SAFE_MHZ);
         read_pico_epd_set_pclk(PCLK_SAFE_MHZ);read_pico_epd_use_scan(READ_PICO_EPD_SCAN_FULL);
         if(!reading_exit){hardware.hl.waveform=&E0470_FULL_WAVEFORM;full_gc16=true;}
-        epd_clear();result=epd_hl_update_screen_from_white(&hardware.hl,MODE_GC16,25);mode=MODE_GC16;reason="underrun";atomic_store(&overlap_disabled,true);
+        epd_clear();result=epd_hl_update_screen_from_white(&hardware.hl,MODE_GC16,25);mode=MODE_GC16;reason="underrun";selective_clean=false;atomic_store(&overlap_disabled,true);
         content_area=(pn_feedback_box_t){0,0,684,1216};
     }
     uint64_t scanned_at=now_ms();(void)scanned_at;
@@ -867,7 +873,7 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
     if(panel_known){
         // 完整GC16清零维护计数与全部局部带，防止下次立即再触发。/ Full GC16 resets maintenance counters and all local bands so it does not retrigger at once.
         pn_device_refresh_commit(&maintenance,body_refresh || game_refresh,mode==MODE_GC16 || white_cleaned,management_full,maintenance_plan);
-        if(mode==MODE_GC16 || white_cleaned)atomic_store(&full_clean_completed,true);
+        if((mode==MODE_GC16 && !selective_clean) || white_cleaned)atomic_store(&full_clean_completed,true);
     }else if(deep_clean)atomic_store(&deep_clean_pending,true);
     // epdiy已把前缓冲写入后缓冲；失败时panel_known=false，下次从白场整屏重建。/ epdiy already copied the front buffer into the back buffer; on failure panel_known=false forces a full rebuild from white next time.
     // 成功则保活到空闲期满；失败立即断电。/ Keep the rails up until idle expiry on success; drop them at once on failure.
@@ -1210,17 +1216,26 @@ static void show_lock(const char *hint){
                 if(mask_loaded==PN_EMPTY && selection.mode==PN_LOCK_MASK){mask_sel=selection;selection=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT,.hint=false};}}
             else if(selection.mode==PN_LOCK_MASK)selection=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT,.hint=false};}}
     if(rotation)esp_fill_random(&seed,sizeof seed);
-    if(status==PN_OK && (rotation&PN_WALLPAPER_ROTATE_MASK) && lock_from_body && page_copy &&
-        pn_wallpaper_rotation_prepare(&pool,&sd_media,PN_SD_MOUNT "/" PN_SD_MASKS,seed,last_rotated_mask,page_copy,&frame,&next_mask)==PN_OK){
+    pn_status_t rotated=PN_EMPTY,fixed=PN_EMPTY;
+    if(status==PN_OK && (rotation&PN_WALLPAPER_ROTATE_MASK) && lock_from_body && page_copy)
+        rotated=pn_wallpaper_rotation_prepare(&pool,&sd_media,PN_SD_MOUNT "/" PN_SD_MASKS,seed,last_rotated_mask,page_copy,&frame,&next_mask);
+    if(rotated==PN_OK){
         selection=(pn_lock_selection_t){.mode=PN_LOCK_MASK};
     }else if(status==PN_OK && mask_sel.mode==PN_LOCK_MASK && lock_from_body && page_copy && (pn_sd_resource_path(mask_sel.source,PN_SD_MASKS) || pn_sd_resource_path(mask_sel.source,PN_SD_WALLPAPERS) || pn_scan_dirs_path_allowed(PN_SCAN_CAT_MASKS,mask_sel.source) || pn_scan_dirs_path_allowed(PN_SCAN_CAT_WALLPAPERS,mask_sel.source))){
         // 仅在阅读中锁屏叠加遮罩；失败或非阅读页时自动保留用户锁屏壁纸，不覆盖为默认图。
         // Apply the mask only while locking from reading; on failure or outside reading, preserve the user's lock wallpaper instead of reverting to default.
-        pn_status_t mask=pn_wallpaper_mask_open_for_lock(&lock_mask,&pool,&sd_media,&mask_sel,&wallpaper_media,"/wallpaper");
-        if(mask==PN_OK){memcpy(frame.pixels,page_copy,PN_WALLPAPER_BYTES);mask=pn_wallpaper_mask_paint(&lock_mask,&frame);}
+        fixed=pn_wallpaper_mask_open_for_lock(&lock_mask,&pool,&sd_media,&mask_sel,&wallpaper_media,"/wallpaper");
+        if(fixed==PN_OK){memcpy(frame.pixels,page_copy,PN_WALLPAPER_BYTES);fixed=pn_wallpaper_mask_paint(&lock_mask,&frame);}
         pn_wallpaper_mask_close(&lock_mask);
-        if(mask==PN_OK)selection=mask_sel;
+        if(fixed==PN_OK)selection=mask_sel;
     }
+#if PN_DEVICE_TEST_CONSOLE && defined(ESP_PLATFORM)
+    if(lock_from_body && (mask_sel.mode==PN_LOCK_MASK || (rotation&PN_WALLPAPER_ROTATE_MASK)) && selection.mode!=PN_LOCK_MASK){
+        ESP_LOGW(TAG,"Reading mask fallback page_copy=%u fixed=%d rotation=%d pool_free=%u psram_largest=%u",
+                 page_copy!=NULL,(int)fixed,(int)rotated,(unsigned)(pool.limit-pool.used),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+    }
+#endif
     if(status==PN_OK && !(lock_from_body && (mask_sel.mode==PN_LOCK_MASK || (rotation&PN_WALLPAPER_ROTATE_MASK))) && selection.mode!=PN_LOCK_MASK && (rotation&PN_WALLPAPER_ROTATE_WALL) &&
         pn_wallpaper_rotation_prepare(&pool,&sd_media,PN_SD_MOUNT "/" PN_SD_WALLPAPERS,seed,last_rotated_wallpaper,NULL,&frame,&next_wallpaper)==PN_OK){
         selection=(pn_lock_selection_t){.mode=PN_LOCK_CUSTOM};
@@ -1409,7 +1424,7 @@ static pn_shelf_options_t shelf_options(void){
     scan_dirs_ensure();
     bool query=!recent_mode && !fav_mode && *search_query;
     const char *folder_lbl=(!home_mode && !recent_mode && !fav_mode && !query && shelf_folder_count>0)?(shelf_folder_index==0?"全部":shelf_folders[shelf_folder_index-1u].label):NULL;
-    pn_shelf_options_t o={.home=home_mode,.home_header=home_prefs.header,.home_banner=(home_mode && home_banner_pixels)?&home_banner_frame:NULL,.entertainment_tab=true,.entertainment=home_mode?0:entertainment,.battery_percent=-1,.tools_hidden=shelf_prefs.tools_hidden,.columns=shelf_prefs.columns,.style=shelf_prefs.style,.sort=(uint8_t)shelf_sort,.folder_label=folder_lbl,.actions=actions_mode?&actions:NULL,.search=true,.import_tile=true,.layout_toggle=true,.favorites_tab=true,.favorites=fav_mode,.list_mode=list_mode || query,.query=query};
+    pn_shelf_options_t o={.home=home_mode,.home_header=home_prefs.header,.home_banner=(home_mode && home_banner_pixels)?&home_banner_frame:NULL,.entertainment_tab=true,.entertainment=home_mode?0:entertainment,.battery_percent=-1,.tools_hidden=shelf_prefs.tools_hidden,.columns=shelf_prefs.columns,.style=shelf_prefs.style,.sort=(uint8_t)shelf_sort,.folder_label=folder_lbl,.folder_choices=folder_picker?shelf_folders:NULL,.folder_count=shelf_folder_count,.folder_selected=shelf_folder_index,.folder_focus=folder_focus,.actions=actions_mode?&actions:NULL,.search=true,.import_tile=true,.layout_toggle=true,.favorites_tab=true,.favorites=fav_mode,.list_mode=list_mode || query,.query=query};
     if(o.home){uint64_t utc=0;bool dated=reading_stats_clock(now_ms(),&utc);o.reading=pn_reading_stats_summary(&reading_stats,dated,utc);
         o.reading.known=o.reading.known && shelf_covers && shelf_covers->has_last && shelf_covers->last.identified && !memcmp(shelf_covers->last.expected.sha256,reading_stats.book.id.sha256,32);
         unsigned year,month,day,weekday;if(dated && pn_bookmark_lock_date((uint32_t)(utc/1000u),&year,&month,&day,&weekday)){o.reading.dated=true;o.reading.weekday=weekday;snprintf(o.home_date,sizeof o.home_date,"%u月%u日 · 周%s",month,day,((const char *const[]){"一","二","三","四","五","六","日"})[weekday]);}
@@ -1475,6 +1490,7 @@ static uint64_t shelf_render_key(void){
             if(shelf_covers)h=menu_hash(h,shelf_covers->state[slot]);
         }
     }
+    if(!home_mode){h=menu_hash(h,shelf_folder_count);h=menu_hash_text(h,active_book_directory());}
     if(home_mode){pn_shelf_options_t o=shelf_options();h=menu_hash_text(h,o.home_date);h=menu_hash_text(h,home_banner_pixels?home_banner_loaded:"");h=home_reading_key(h,&o.reading);}
 
     if(shelf_page){
@@ -1525,7 +1541,7 @@ static pn_status_t draw_shelf(pn_refresh_t profile){
     if(!menu_cache.pool)(void)pn_menu_cache_init(&menu_cache,&pool);
     // 普通GL16或退出阅读GC16都复用整页，刷新标志随本次提交传递；命中只补状态带，未命中直接画进缓存槽。
     // Ordinary GL16 and reading-exit GC16 reuse the page while preserving this submission's refresh flag; hits patch the status band and misses draw into the cache slot.
-    if((profile==PN_REFRESH_GL16 || profile==PN_REFRESH_EXIT_GC16) && !actions_mode && !covers_dirty && !transfer.impl && !usb.open && !time_sync.impl && menu_cache.pool){
+    if((profile==PN_REFRESH_GL16 || profile==PN_REFRESH_EXIT_GC16) && !actions_mode && !folder_picker && !covers_dirty && !transfer.impl && !usb.open && !time_sync.impl && menu_cache.pool){
         uint64_t key=shelf_render_key(),aux=shelf_status_key();bool hit=false,same_status=false;uint8_t *cached=pn_menu_cache_begin(&menu_cache,key,aux,&hit,&same_status);
         if(cached){
             pn_frame_t frame;pn_font_t font={0};
@@ -2996,6 +3012,7 @@ static void reader_checkpoint_current(void) {
 }
 
 static bool prepare_lock(void){
+    folder_picker=false;
     lock_from_body=reader_active() && !status_page && !toolbar_open && !footnote_ui.active && !lp_menu.active && !styles.active && !fonts.active && !toc.active && !jump_ui.active && bookmarks.mode==PN_BUI_CLOSED && dict_ui.mode==PN_DUI_CLOSED;
     if(entertainment==PN_SHELF_WORKBENCH_VIEW){pn_device_workbench_close();entertainment=1;}
     if(scoundrel.active){pn_status_t r=pn_scoundrel_pause(&scoundrel,now_ms());if(r!=PN_OK)(void)scoundrel_draw(false);return r==PN_OK;}
@@ -4174,6 +4191,14 @@ static void handle_key(int key,pn_key_event_t event){
 #if PN_DEVICE_TEST_CONSOLE
     if(loading_preview_active){if(event==PN_KEY_SHORT && key==PN_KEY_2){loading_preview_active=false;home_mode=true;show_shelf("",false);}return;}
 #endif
+    if(folder_picker){
+        if(key==PN_KEY_2 && event==PN_KEY_LONG)apply_selection(PN_SHELF_FOLDER_CANCEL);
+        else if(event==PN_KEY_SHORT){
+            if(key==PN_KEY_2)apply_selection(PN_SHELF_FOLDER_PICK+(int)folder_focus);
+            else {folder_focus=(folder_focus+(key==PN_KEY_1?shelf_folder_count:1))%(shelf_folder_count+1);(void)draw_shelf(PN_REFRESH_GL16);}
+        }
+        return;
+    }
     if(ota.impl){if(event==PN_KEY_SHORT && (key==PN_KEY_1 || key==PN_KEY_2))update_command(PN_SETUI_UPDATE_CANCEL);else if(event==PN_KEY_SHORT && key==PN_KEY_3){pn_device_ota_state_t state={0};(void)pn_device_ota_state(&ota,&state);if(state.phase==PN_DEVICE_OTA_AVAILABLE)update_command(PN_SETUI_UPDATE_INSTALL);else if(state.phase==PN_DEVICE_OTA_READY)update_command(PN_SETUI_UPDATE_REBOOT);}return;}
     if(opening){if(event==PN_KEY_SHORT && (key==PN_KEY_1 || key==PN_KEY_2))opening_cancel(key);return;}
     if(usb.open){if(event==PN_KEY_SHORT || (key==PN_KEY_2 && event==PN_KEY_LONG)){usb_return=true;usb_home=key==PN_KEY_2;usb_lock=false;pn_device_usb_request_stop(&usb);}return;}
@@ -4361,7 +4386,7 @@ static int active_hit(int x,int y){
 }
 /// 只有显示固定底栏的四个一级页允许按下切页；子页、模态和活动传输沿原确认规则。/ Only the four roots with fixed navigation switch on press; subpages, modals and active transfers retain normal confirmation.
 static int root_navigation_hit(int x,int y){
-    if(files_mode || entertainment==PN_SHELF_WORKBENCH_VIEW)return -1;
+    if(folder_picker || files_mode || entertainment==PN_SHELF_WORKBENCH_VIEW)return -1;
     if(scoundrel.active || tsumego.active || klotski.active || xiangqi.active || nonogram.active || minesweeper.active || sokoban.active || sudoku.active)return -1;
     if(opening)return -1;
     if(locked || usb.open || transfer.impl || online_assets.impl || time_sync.impl || ota.impl || wallpaper_ui.impl || font_manage.impl || reading_menu || fonts.active || toc.active || jump_ui.active || styles.active || bookmarks.mode!=PN_BUI_CLOSED || dict_ui.mode!=PN_DUI_CLOSED || footnote_ui.active || lp_menu.active || actions_mode || stats_mode || excerpts_ui.mode!=PN_EXUI_CLOSED || index_mode || search_mode || toolbar_open)return -1;
@@ -4401,6 +4426,13 @@ static void open_reading_style(void){
 }
 
 static void apply_selection_inner(int selection){
+    if(folder_picker){
+        if(selection==PN_SHELF_FOLDER_CANCEL){folder_picker=false;(void)draw_shelf(PN_REFRESH_GL16);}
+        else if(selection>=PN_SHELF_FOLDER_PICK && (size_t)(selection-PN_SHELF_FOLDER_PICK)<=shelf_folder_count){
+            folder_picker=false;shelf_folder_index=(size_t)(selection-PN_SHELF_FOLDER_PICK);shelf_focus=-1;show_shelf("",false);
+        }
+        return;
+    }
     if(entertainment==PN_SHELF_WORKBENCH_VIEW && !locked){workbench_action(selection);return;}
     // 任意已确认选择执行前清除旧焦点表，避免传书/设置页选择框残留到切换后的页面。
     // Clear any prior focus selection before executing a confirmed action so focus rings never leak across page switches.
@@ -4594,7 +4626,11 @@ static void apply_selection_inner(int selection){
         file_manager_open();
         if(file_manager && pn_file_manager_confirm_folder(file_manager,shelf_folders[shelf_folder_index-1].path))(void)file_manager_paint();
     }
-    else if(shelf_mode && selection==PN_SHELF_FOLDER && !home_mode && !entertainment && !recent_mode && !fav_mode && !*search_query && shelf_folder_count>0){shelf_folder_index=(shelf_folder_index+1u)%(shelf_folder_count+1u);shelf_focus=-1;show_shelf("",false);}
+    else if(shelf_mode && selection==PN_SHELF_FOLDER && !home_mode && !entertainment && !recent_mode && !fav_mode && !*search_query && shelf_folder_count>0){
+        folder_focus=shelf_folder_index;folder_picker=true;
+        if(draw_shelf(PN_REFRESH_GL16)!=PN_OK)folder_picker=false;
+    }
+
                 else if(shelf_mode && selection==PN_SHELF_IMPORT && !recent_mode){atomic_store(&mgmt_root_switch,true);show_hub();}
     else if(shelf_mode && selection>=PN_SHELF_MORE && selection<PN_SHELF_MORE+PN_CATALOG_PAGE_MAX)open_actions(selection-PN_SHELF_MORE);
     else if(shelf_mode && selection==PN_SHELF_TRANSFER){atomic_store(&mgmt_root_switch,true);show_hub();}
@@ -4678,7 +4714,7 @@ static void root_navigation_cancel(pn_tap_press_t *press,const pn_device_input_e
 }
 /// 真机UP先补最后坐标，再确认释放；普通空报告不得伪造终点。/ Apply the hardware UP endpoint before release confirmation; ordinary empty reports never invent an endpoint.
 static bool shelf_content_touch(pn_shelf_gesture_t *gesture,unsigned count,int x,int y,bool valid,bool ending,uint64_t at){
-    bool active=shelf_mode && !entertainment && shelf_page && !locked && !actions_mode && !status_page && !reading_menu && !hub_mode && !index_mode && !search_mode && !settings_ui.impl && !transfer.impl && !usb.open;
+    bool active=shelf_mode && !folder_picker && !entertainment && shelf_page && !locked && !actions_mode && !status_page && !reading_menu && !hub_mode && !index_mode && !search_mode && !settings_ui.impl && !transfer.impl && !usb.open;
     int hit=active?active_hit(x,y):-1,command=-1;bool consumed=false;
     bool folder=hit==PN_SHELF_FOLDER && shelf_folder_index && shelf_folder_index<=shelf_folder_count && !shelf_folders[shelf_folder_index-1].is_external;
     int target=folder || (hit>=0 && hit<PN_CATALOG_PAGE_MAX)?hit:-1;

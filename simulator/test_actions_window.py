@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert not (books/'b.txt').exists() and (books/'c.txt').exists() and 'actions command=5 status=0 active=0' in r.stdout,r.stdout
     nested=books/'待删目录'/'嵌套';nested.mkdir(parents=True)
     sample=nested/'示例.txt';sample.write_text('仅用于删除回归。',encoding='utf-8')
-    folder_hold='tap:340:242,press:340:242,wait:720,release:340:242'
+    folder_hold='tap:340:242,tap:340:658,press:340:242,wait:720,release:340:242'
     # 新书库默认收起目录入口，点标题展开后才能操作目录。/ A new shelf hides the folder control until its title is tapped.
     run(folder_hold+',window-close')
     assert sample.exists()

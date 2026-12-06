@@ -448,6 +448,25 @@ static pn_status_t entertainment_body(pn_font_t *font,pn_frame_t *frame,bool det
 }
 
 
+enum {FOLDER_ROW_H=56,FOLDER_HEAD_H=72,FOLDER_LEFT=52,FOLDER_WIDTH=580};
+static int folder_top(size_t count){return (1216-FOLDER_HEAD_H-((int)count+1)*FOLDER_ROW_H-16)/2;}
+static pn_status_t folder_dialog(const pn_shelf_options_t *o,pn_font_t *font,pn_frame_t *frame){
+    int top=folder_top(o->folder_count),height=1216-2*top;
+    pn_w_round_fill(frame,FOLDER_LEFT,top,FOLDER_WIDTH,height,18,PN_UI_PAPER);
+    pn_w_round_stroke(frame,FOLDER_LEFT,top,FOLDER_WIDTH,height,18,2,PN_UI_INK);
+    pn_status_t s=pn_font_size(font,30);
+    if(s==PN_OK)s=pn_w_text_ex(font,frame,"选择书库目录",FOLDER_LEFT+28,top+50,440,PN_ALIGN_LEFT,PN_UI_INK,true);
+    if(s==PN_OK)s=pn_font_size(font,24);
+    if(s==PN_OK)s=pn_w_text_ex(font,frame,"取消",FOLDER_LEFT+FOLDER_WIDTH-108,top+48,80,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
+    for(size_t i=0;i<=o->folder_count && s==PN_OK;i++){
+        int y=top+FOLDER_HEAD_H+(int)i*FOLDER_ROW_H;
+        if(i==o->folder_focus)pn_w_round_fill(frame,FOLDER_LEFT+12,y,FOLDER_WIDTH-24,FOLDER_ROW_H-2,10,PN_UI_SURFACE);
+        const char *label=i?o->folder_choices[i-1].label:"全部目录";
+        s=pn_w_text_ex(font,frame,label,FOLDER_LEFT+28,y+36,FOLDER_WIDTH-108,PN_ALIGN_LEFT,PN_UI_INK,i==o->folder_selected);
+        if(i==o->folder_selected)pn_w_icon(frame,PN_ICON_CHECK,FOLDER_LEFT+FOLDER_WIDTH-58,y+15,26,PN_UI_INK);
+    }
+    return s;
+}
 pn_status_t pn_shelf_render_ex(const pn_catalog_page_t *page,pn_font_t *font,pn_frame_t *frame,int selected,bool recent,bool transfer,const pn_shelf_covers_t *covers,const pn_shelf_options_t *options){
     if(!page || page->count>PN_CATALOG_PAGE_MAX || !font || !font->impl || !frame || !frame->pixels || frame->width!=684 || frame->height!=1216 || frame->stride<342)return PN_INVALID;
     if(!options)options=&default_options;
@@ -514,7 +533,7 @@ pn_status_t pn_shelf_render_ex(const pn_catalog_page_t *page,pn_font_t *font,pn_
         bool filtered=strcmp(options->folder_label,"全部")!=0;
         pn_w_round_fill(frame,256,py,240,34,12,filtered?PN_UI_INK:PN_UI_SURFACE);
         pn_w_round_stroke(frame,256,py,240,34,12,1.0f,filtered?PN_UI_INK:10);
-        char flbl[64];snprintf(flbl,sizeof flbl,"目录：%.20s",options->folder_label);
+        char flbl[sizeof(((pn_catalog_folder_t *)0)->label)+sizeof("目录：")];snprintf(flbl,sizeof flbl,"目录：%s",options->folder_label);
         s=pn_font_size(font,20);
         if(s==PN_OK)s=pn_w_text_ex(font,frame,flbl,266,SORT_BASE-2,200,PN_ALIGN_CENTER,filtered?PN_UI_PAPER:PN_UI_INK,filtered);
         uint8_t caret_ink=filtered?PN_UI_PAPER:4;
@@ -578,6 +597,7 @@ pn_status_t pn_shelf_render_ex(const pn_catalog_page_t *page,pn_font_t *font,pn_
     }
     // 固定底栏：书架 / 传书 / 设置。/ Fixed bottom bar: shelf / transfer / settings.
     if(s==PN_OK){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_navigation(font,frame,PN_NAV_LIBRARY);}
+    if(s==PN_OK && options->folder_choices)s=folder_dialog(options,font,frame);
     pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;
 }
 pn_status_t pn_shelf_render_covers(const pn_catalog_page_t *page,pn_font_t *font,pn_frame_t *frame,int selected,bool recent,bool transfer,const pn_shelf_covers_t *covers){
@@ -622,6 +642,13 @@ pn_status_t pn_shelf_render_focus(const pn_catalog_page_t *page,pn_font_t *font,
 int pn_shelf_hit_ex(const pn_catalog_page_t *page,int x,int y,const pn_shelf_options_t *options){
     if(!page || x<0 || x>=684 || y<0 || y>=1216)return -1;
     if(!options)options=&default_options;
+    if(options->folder_choices){
+        int top=folder_top(options->folder_count);
+        if(x<FOLDER_LEFT || x>=FOLDER_LEFT+FOLDER_WIDTH || y<top || y>=1216-top)return PN_SHELF_FOLDER_CANCEL;
+        if(y<top+FOLDER_HEAD_H)return x>=FOLDER_LEFT+FOLDER_WIDTH-108?PN_SHELF_FOLDER_CANCEL:-1;
+        int index=(y-top-FOLDER_HEAD_H)/FOLDER_ROW_H;
+        return (size_t)index<=options->folder_count?PN_SHELF_FOLDER_PICK+index:-1;
+    }
     if(y>=TAB_Y){int tab=pn_w_navigation_hit(x,y);return tab==PN_NAV_HOME?PN_SHELF_READING_HOME:tab==PN_NAV_LIBRARY?PN_SHELF_HOME:tab==PN_NAV_TRANSFER?PN_SHELF_TRANSFER:tab==PN_NAV_SETTINGS?PN_SHELF_MENU:-1;}
     if(options->home){
         if(x>=32 && x<652 && y>=HOME_CARD_Y && y<HOME_CARD_Y+HOME_CARD_H)return page->count?PN_SHELF_CONTINUE:PN_SHELF_HOME;

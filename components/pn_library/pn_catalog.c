@@ -409,6 +409,14 @@ pn_status_t pn_catalog_page_sorted_n(pn_media_t *media,const pn_media_lease_t *l
 
 bool pn_catalog_name_valid(const char *name){return name && *name && strlen(name)<PN_CATALOG_NAME_MAX && safe_name(name);}
 
+static void folder_label(pn_catalog_folder_t *folder,const char *name){
+    size_t length=strlen(name);
+    if(length>=sizeof folder->label){
+        length=sizeof folder->label-1;
+        while(length && ((unsigned char)name[length]&0xc0u)==0x80u)length--;
+    }
+    memcpy(folder->label,name,length);folder->label[length]=0;
+}
 pn_status_t pn_catalog_list_book_folders(pn_media_t *media,const pn_media_lease_t *lease,const char *default_books_dir,
     pn_catalog_folder_t *out,size_t cap,size_t *count_out){
     if(count_out)*count_out=0;
@@ -428,7 +436,7 @@ pn_status_t pn_catalog_list_book_folders(pn_media_t *media,const pn_media_lease_
             if(stat(full,&st)!=0 || !S_ISDIR(st.st_mode))continue;
             if(count>=cap)continue;
             pn_catalog_folder_t f={.is_external=false};
-            snprintf(f.label,sizeof f.label,"%.63s",e->d_name);
+            folder_label(&f,e->d_name);
             strcpy(f.path,full);
             size_t pos=0;while(pos<count && pn_catalog_compare(out[pos].label,f.label)<0)pos++;
             for(size_t i=count;i>pos;i--)out[i]=out[i-1];
@@ -447,7 +455,7 @@ pn_status_t pn_catalog_list_book_folders(pn_media_t *media,const pn_media_lease_
             if(n<=0 || (size_t)n>=sizeof full)continue;
             pn_catalog_folder_t f={.is_external=true};
             const char *leaf=strrchr(rel,'/');
-            snprintf(f.label,sizeof f.label,"%s",leaf?leaf+1:rel);
+            folder_label(&f,leaf?leaf+1:rel);
             strcpy(f.path,full);
             out[count++]=f;
         }

@@ -162,7 +162,6 @@ pn_status_t pn_wallpaper_mask_render(const pn_frame_t *gray,const pn_frame_t *al
 #define MASK_MAGIC "PNMK"
 #define MASK_VERSION 3u ///< v3：行差分PackBits，灰度和透明度均无损 / v3: lossless row-difference PackBits for gray and alpha
 #define MASK_HEADER (4+2+2+2+8+8+1+1+1+2)
-#define MASK_PLANES (2u*PN_WALLPAPER_BYTES)
 #define MASK_CHUNK 4096u
 static void mput(uint8_t *p,uint64_t v,unsigned n){for(unsigned i=0;i<n;i++)p[i]=(uint8_t)(v>>(8*i));}
 static uint64_t mget(const uint8_t *p,unsigned n){uint64_t v=0;for(unsigned i=0;i<n;i++)v|=(uint64_t)p[i]<<(8*i);return v;}
@@ -224,7 +223,7 @@ static pn_status_t unpack(FILE *file,uint8_t *pixels,size_t bytes,bool delta,uin
     return PN_OK;
 }
 /// 命中OK并写入两平面；缺失或键不符EMPTY；损坏CORRUPT。只用4KiB读缓冲。/ Hit OK filling both planes; missing or key mismatch EMPTY; damage CORRUPT. Uses only a 4 KiB read buffer.
-static pn_status_t mask_cache_load(pn_media_t *media,const pn_media_lease_t *lease,const char *dir,const pn_lock_selection_t *s,uint8_t *planes){
+static pn_status_t mask_cache_load(pn_media_t *media,const pn_media_lease_t *lease,const char *dir,const pn_lock_selection_t *s,uint8_t *gray,uint8_t *alpha){
     struct stat info;char path[PN_WALLPAPER_PATH_MAX+64];size_t length=strlen(s->source);
     if(!mask_cache_path(dir,path,sizeof path,"") || length>=PN_WALLPAPER_PATH_MAX)return PN_LIMIT;
     if(stat(s->source,&info) || !S_ISREG(info.st_mode))return PN_EMPTY;
@@ -237,7 +236,10 @@ static pn_status_t mask_cache_load(pn_media_t *media,const pn_media_lease_t *lea
     else if(memcmp(stored,expected,head))status=memcmp(stored,MASK_MAGIC,4)?PN_CORRUPT:PN_EMPTY;
     else{
         uint32_t crc=mcrc(0,stored,head);size_t consumed=0;
-        status=unpack(file,planes,MASK_PLANES,true,&crc,&consumed);
+        status=unpack(file,gray,PN_WALLPAPER_BYTES,true,&crc,&consumed);
+        size_t alpha_bytes=0;
+        if(status==PN_OK)status=unpack(file,alpha,PN_WALLPAPER_BYTES,true,&crc,&alpha_bytes);
+        consumed+=alpha_bytes;
         uint8_t tail[9];
         if(status==PN_OK && fread(tail,1,sizeof tail,file)!=8)status=PN_CORRUPT;
         if(status==PN_OK && (mget(tail,4)!=consumed || mget(tail+4,4)!=crc))status=PN_CORRUPT;}
@@ -278,7 +280,12 @@ pn_status_t pn_wallpaper_mask_cache_save(const pn_wallpaper_store_t *store,const
     return mask_cache_store(store->media,lease,dir,selection,gray,alpha);
 }
 
-typedef struct {pn_frame_t gray,alpha,shown;uint8_t *pixels;bool confirmed;} mask_t;
+// 解码子池可以借用未固定的阅读缓存；真正分配时仍由父池决定是否回收。/ The decoder may borrow evictable reading caches; the parent pool still controls actual reclamation.
+static size_t lock_decode_budget(pn_pool_t *pool){
+    size_t available=pool->limit-pool->used+pn_cache_reclaimable(pool,(1u<<PN_CACHE_COUNT)-1u);
+    return available>262144u?available-262144u:1u;
+}
+typedef struct {pn_frame_t gray,alpha,shown;bool confirmed;} mask_t;
 pn_status_t pn_wallpaper_mask_open(pn_wallpaper_mask_t *mask,pn_pool_t *pool,pn_media_t *media,const pn_lock_selection_t *selection){
     return pn_wallpaper_mask_open_cached(mask,pool,media,selection,NULL);
 }
@@ -289,25 +296,28 @@ static pn_status_t open_mask(pn_wallpaper_mask_t *mask,pn_pool_t *pool,pn_media_
     if(!mask || !pool || !media || !selection || selection->mode!=PN_LOCK_MASK || (cache_dir && (!*cache_dir || !cache_media)))return PN_INVALID;
     if(mask->impl)return PN_BUSY;
     mask_t *m=pn_alloc_tagged(pool,PN_MEM_UI,sizeof *m);if(!m)return PN_NO_MEMORY;memset(m,0,sizeof *m);
-    m->pixels=pn_alloc_tagged(pool,PN_MEM_UI,(snapshot?3u:2u)*PN_WALLPAPER_BYTES);
-    if(!m->pixels){pn_free(m);return PN_NO_MEMORY;}
-    (void)pn_frame_bind(&m->gray,m->pixels,PN_WALLPAPER_BYTES,W,H);
-    (void)pn_frame_bind(&m->alpha,m->pixels+PN_WALLPAPER_BYTES,PN_WALLPAPER_BYTES,W,H);
-
-    if(snapshot)(void)pn_frame_bind(&m->shown,m->pixels+2u*PN_WALLPAPER_BYTES,PN_WALLPAPER_BYTES,W,H);
+    // 每个平面独立分配，避免长时间阅读后必须找到一块双帧连续内存。/ Allocate each plane separately so a fragmented heap need only fit one frame at a time.
+    pn_frame_t *planes[]={&m->gray,&m->alpha,&m->shown};
+    mask->impl=m;
+    for(unsigned i=0;i<(snapshot?3u:2u);i++){
+        uint8_t *pixels=pn_alloc_tagged(pool,PN_MEM_UI,PN_WALLPAPER_BYTES);
+        if(!pixels){pn_wallpaper_mask_close(mask);return PN_NO_MEMORY;}
+        (void)pn_frame_bind(planes[i],pixels,PN_WALLPAPER_BYTES,W,H);
+    }
     bool hit=false;pn_media_lease_t lease;pn_status_t s=PN_OK;
     // 缓存命中只读两平面，不再解码原图；缓存介质可与原图不同，避免与阅读中的书争用写租约。
     // A cache hit reads both planes without decoding; the cache media may differ from the source so it never contends with an open book for a write lease.
-    if(cache_dir && cache_media!=media && pn_media_acquire(cache_media,PN_MEDIA_READ,&lease)==PN_OK){hit=mask_cache_load(cache_media,&lease,cache_dir,selection,m->pixels)==PN_OK;(void)pn_media_release(cache_media,&lease);}
+    if(cache_dir && cache_media!=media && pn_media_acquire(cache_media,PN_MEDIA_READ,&lease)==PN_OK){hit=mask_cache_load(cache_media,&lease,cache_dir,selection,m->gray.pixels,m->alpha.pixels)==PN_OK;(void)pn_media_release(cache_media,&lease);}
     if(!hit){s=pn_media_acquire(media,PN_MEDIA_READ,&lease);
         if(s==PN_OK){
-            if(cache_dir && cache_media==media)hit=mask_cache_load(media,&lease,cache_dir,selection,m->pixels)==PN_OK;
-            if(!hit){size_t free_bytes=pool->limit>pool->used?pool->limit-pool->used:0;
-                s=prepare_file_ex(pool,media,&lease,selection->source,selection->transform,free_bytes>262144?free_bytes-262144:1,&m->gray,&m->alpha,true);}
+            if(cache_dir && cache_media==media)hit=mask_cache_load(media,&lease,cache_dir,selection,m->gray.pixels,m->alpha.pixels)==PN_OK;
+            if(!hit){
+                s=prepare_file_ex(pool,media,&lease,selection->source,selection->transform,lock_decode_budget(pool),&m->gray,&m->alpha,true);}
             pn_status_t released=pn_media_release(media,&lease);if(s==PN_OK)s=released;}}
     // 写缓存失败不影响本次锁屏。/ Cache-write failures never affect this lock screen.
     if(s==PN_OK && !hit && cache_dir && pn_media_acquire(cache_media,PN_MEDIA_WRITE,&lease)==PN_OK){(void)mask_cache_store(cache_media,&lease,cache_dir,selection,&m->gray,&m->alpha);(void)pn_media_release(cache_media,&lease);}
-    if(s!=PN_OK){pn_free(m->pixels);pn_free(m);return s;}mask->impl=m;return PN_OK;
+    if(s!=PN_OK)pn_wallpaper_mask_close(mask);
+    return s;
 }
 pn_status_t pn_wallpaper_mask_open_stored(pn_wallpaper_mask_t *mask,pn_pool_t *pool,pn_media_t *media,const pn_lock_selection_t *selection,pn_media_t *cache_media,const char *cache_dir){
     return open_mask(mask,pool,media,selection,cache_media,cache_dir,true);
@@ -333,7 +343,7 @@ bool pn_wallpaper_mask_snapshot(const pn_wallpaper_mask_t *mask,pn_frame_t *fram
 }
 void pn_wallpaper_mask_close(pn_wallpaper_mask_t *mask){
     if(!mask || !mask->impl)return;
-    mask_t *m=mask->impl;pn_free(m->pixels);pn_free(m);mask->impl=NULL;
+    mask_t *m=mask->impl;pn_free(m->shown.pixels);pn_free(m->alpha.pixels);pn_free(m->gray.pixels);pn_free(m);mask->impl=NULL;
 }
 
 static void put(uint8_t *p,uint64_t v,unsigned n){for(unsigned i=0;i<n;i++)p[i]=(uint8_t)(v>>(8*i));}
@@ -457,18 +467,18 @@ pn_status_t pn_wallpaper_rotation_prepare(pn_pool_t *pool,pn_media_t *media,cons
     scan->previous=previous;scan->random=seed?seed:1;scan->mask=underlay!=NULL;
     status=pn_catalog_visit_images(media,&lease,dir,rotation_visit,scan);
     if(status==PN_OK && !scan->next[0].key && !scan->last.key)status=PN_EMPTY;
-    uint8_t *pixels=NULL;
+    uint8_t *pixels=NULL,*opacity=NULL;
     if(status==PN_OK){
-        pixels=pn_alloc_tagged(pool,PN_MEM_UI,(underlay?2u:1u)*PN_WALLPAPER_BYTES);
-        if(!pixels)status=PN_NO_MEMORY;
+        pixels=pn_alloc_tagged(pool,PN_MEM_UI,PN_WALLPAPER_BYTES);
+        if(pixels && underlay)opacity=pn_alloc_tagged(pool,PN_MEM_UI,PN_WALLPAPER_BYTES);
+        if(!pixels || (underlay && !opacity))status=PN_NO_MEMORY;
     }
     pn_frame_t gray,alpha;
     uint64_t selected=0;
     if(status==PN_OK){
         (void)pn_frame_bind(&gray,pixels,PN_WALLPAPER_BYTES,W,H);
-        if(underlay)(void)pn_frame_bind(&alpha,pixels+PN_WALLPAPER_BYTES,PN_WALLPAPER_BYTES,W,H);
-        size_t free_bytes=pool->limit-pool->used;
-        size_t budget=free_bytes>262144?free_bytes-262144:1;
+        if(underlay)(void)pn_frame_bind(&alpha,opacity,PN_WALLPAPER_BYTES,W,H);
+        size_t budget=lock_decode_budget(pool);
         const pn_wallpaper_transform_t transform={.fit=PN_WALLPAPER_CONTAIN};
         for(unsigned i=0;i<=ROTATION_TRIES;i++){
             const rotation_candidate_t *pick=i==ROTATION_TRIES?&scan->last:&scan->next[i];
@@ -485,7 +495,7 @@ pn_status_t pn_wallpaper_rotation_prepare(pn_pool_t *pool,pn_media_t *media,cons
         if(underlay)status=pn_wallpaper_mask_render(&gray,&alpha,frame);
         if(status==PN_OK)*chosen=selected;
     }
-    pn_free(pixels);
+    pn_free(opacity);pn_free(pixels);
     pn_free(scan);
     return status;
 }

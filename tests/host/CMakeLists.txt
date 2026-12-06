@@ -752,6 +752,11 @@ add_executable(test_font_chain test_font_chain.c)
 target_link_libraries(test_font_chain PRIVATE pn_core)
 add_test(NAME font_chain COMMAND test_font_chain ${PN_ROOT}/tests/fixtures/font-fallback.ttf)
 
+add_executable(test_vertical_brackets test_vertical_brackets.c)
+target_include_directories(test_vertical_brackets PRIVATE ${PN_ROOT}/components/pn_reader)
+target_link_libraries(test_vertical_brackets PRIVATE pn_core)
+add_test(NAME vertical_brackets COMMAND test_vertical_brackets)
+
 add_test(NAME font_preferences_restart COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_font_preferences_restart.py $<TARGET_FILE:test_font_preferences> ${PN_ROOT}/assets/fonts/read-pico-ui.ttf)
 
 add_executable(test_font_asset test_font_asset.c)

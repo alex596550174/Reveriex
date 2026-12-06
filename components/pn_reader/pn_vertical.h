@@ -27,5 +27,5 @@ static inline void pn_flow_rect(pn_frame_t *f,bool vertical,int x,int y,int w,in
     if(vertical)pn_frame_rect(f,f->width-y-h,x,h,w,ink);else pn_frame_rect(f,x,y,w,h,ink);
 }
 static inline bool pn_vertical_full_cell(uint32_t cp){return (cp>=0x2000 && cp!=0x200b) || (cp>='0' && cp<='9');}
-/// 绘制一格直排正文或一段侧向西文中的一个字形 / Paint an upright cell or one glyph in a sideways Latin run.
-pn_status_t pn_vertical_glyph(pn_pool_t *,pn_style_fonts_t *,unsigned,pn_font_chain_t *,unsigned,pn_frame_t *,uint32_t,int,int,int,int,bool,bool,uint8_t ink,int reverse);
+/// 绘制直排字格；相邻码点用于匹配括号字面宽度，页界传零。/ Paint a vertical cell using the adjacent codepoints to fit brackets. Pass zero at a page edge.
+pn_status_t pn_vertical_glyph(pn_pool_t *,pn_style_fonts_t *,unsigned,pn_font_chain_t *,unsigned,pn_frame_t *,uint32_t,uint32_t,uint32_t,int,int,int,int,bool,bool,uint8_t ink,int reverse);

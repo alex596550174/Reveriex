@@ -444,7 +444,8 @@ static pn_status_t paint_text(app_t *a,pn_frame_t *frame,const pn_page_glyph_t *
         uint8_t ink=0;int reverse=0;
         if(g->heading)reverse=pn_chapter_reverse_width(a->style.chapter_style,pn_flow_inline(&a->style));
         if(reverse==pn_flow_inline(&a->style)){ink=15;reverse=0;}
-        s=a->style.vertical?pn_vertical_glyph(a->pool,&a->special_fonts,g->heading?0:g->quote?1:2,chain(a),face,&viewport,g->source.codepoint,g->x_64/64,g->baseline,(g->advance_64+63)/64,want_px,italic,prepared,ink,reverse):pn_style_fonts_draw(&a->special_fonts,g->heading?0:g->quote?1:2,chain(a),face,&viewport,g->source.codepoint,g->x_64,g->baseline,italic,prepared,ink,reverse);
+        s=a->style.vertical?pn_vertical_glyph(a->pool,&a->special_fonts,g->heading?0:g->quote?1:2,chain(a),face,&viewport,g->source.codepoint,
+            i?glyphs[i-1].source.codepoint:0,i+1<total?glyphs[i+1].source.codepoint:0,g->x_64/64,g->baseline,(g->advance_64+63)/64,want_px,italic,prepared,ink,reverse):pn_style_fonts_draw(&a->special_fonts,g->heading?0:g->quote?1:2,chain(a),face,&viewport,g->source.codepoint,g->x_64,g->baseline,italic,prepared,ink,reverse);
         if(s==PN_EMPTY){int x=g->x_64/64,y=g->baseline-want_px,size=want_px-4;if(a->style.vertical){y=x;x=viewport.width-g->baseline-want_px/8;}pn_frame_rect(&viewport,x,y,size,1,ink);pn_frame_rect(&viewport,x,y+size,size,1,ink);pn_frame_rect(&viewport,x,y,1,size,ink);pn_frame_rect(&viewport,x+size,y,1,size,ink);(*missing)++;s=PN_OK;}
         else if(s!=PN_OK)break;
     }

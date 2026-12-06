@@ -7,8 +7,6 @@ static uint32_t punctuation(uint32_t c){
     switch(c){
         case 0x201c:return 0xfe41;case 0x201d:return 0xfe42;
         case 0x2018:return 0xfe43;case 0x2019:return 0xfe44;
-        case 0xff08:return 0xfe35;case 0xff09:return 0xfe36;
-        case 0x300a:return 0xfe3d;case 0x300b:return 0xfe3e;
         case 0x300c:return 0xfe41;case 0x300d:return 0xfe42;
         case 0x300e:return 0xfe43;case 0x300f:return 0xfe44;
         case 0x2026:return 0xfe19;case 0x2014:return 0xfe31;
@@ -17,26 +15,85 @@ static uint32_t punctuation(uint32_t c){
         default:return c;
     }
 }
-static void paste_clockwise(pn_frame_t *dst,const pn_frame_t *tile,int x,int y,uint8_t ink,int reverse){
-    for(int j=0;j<tile->height;j++)for(int i=0;i<tile->width;i++){
-        unsigned shade=pn_frame_get(tile,i,j);if(shade==15)continue;
-        int dx=x+tile->height-1-j,dy=y+i;
-        unsigned old=pn_frame_get(dst,dx,dy);
-        unsigned target=dy<reverse?15:ink;
-        pn_frame_pixel(dst,dx,dy,(uint8_t)((old*shade+target*(15-shade)+7)/15));
+static int bracket_direction(uint32_t cp){
+    switch(cp){
+        case 0x300a: case 0x3008: case 0x00ab: case 0x2039: case 0xff08: case '(':return 1;
+        case 0x300b: case 0x3009: case 0x00bb: case 0x203a: case 0xff09: case ')':return -1;
+        default:return 0;
     }
 }
-pn_status_t pn_vertical_glyph(pn_pool_t *pool,pn_style_fonts_t *styles,unsigned role,pn_font_chain_t *chain,unsigned face,pn_frame_t *view,uint32_t cp,int u,int baseline,int advance,int px,bool italic,bool prepared,uint8_t ink,int reverse){
+
+static void blend_pixel(pn_frame_t *dst,int x,int y,unsigned shade,unsigned target){
+    if(shade==15)return;
+    unsigned old=pn_frame_get(dst,x,y);
+    pn_frame_pixel(dst,x,y,(uint8_t)((old*shade+target*(15-shade)+7)/15));
+}
+
+typedef struct {int left,right,top,bottom;} ink_bounds_t;
+
+static ink_bounds_t ink_bounds(const pn_frame_t *tile){
+    ink_bounds_t b={tile->width,-1,tile->height,-1};
+    for(int y=0;y<tile->height;y++)for(int x=0;x<tile->width;x++){
+        if(pn_frame_get(tile,x,y)==15)continue;
+        if(x<b.left)b.left=x;
+        if(x>b.right)b.right=x;
+        if(y<b.top)b.top=y;
+        b.bottom=y;
+    }
+    return b;
+}
+
+static pn_status_t draw_sideways(pn_pool_t *pool,pn_style_fonts_t *styles,unsigned role,pn_font_chain_t *chain,unsigned face,pn_frame_t *view,uint32_t cp,int center,int u,int advance,int px,uint32_t reference,bool italic,bool prepared,uint8_t ink,int reverse){
+    int h=px+px/2,w=advance+px/3+2;if(w<2)w=2;
+    // 同一缓冲先量汉字，再绘标点；两侧预留斜体外伸。/ Reuse one tile for the neighboring Han glyph and the mark, with space for italic overhang.
+    int pad=px/4;
+    if(reference && w<px+2*pad+2)w=px+2*pad+2;
+    size_t bytes=(size_t)((w+1)/2)*h;
+    uint8_t *data=pn_alloc_tagged(pool,PN_MEM_LAYOUT,bytes);if(!data)return PN_NO_MEMORY;
+    pn_frame_t tile={data,w,h,(size_t)(w+1)/2};
+    int left=center-px/2,width=px;
+    pn_status_t s=PN_OK;
+    if(reference){
+        pn_frame_clear(&tile,15);
+        s=pn_style_fonts_draw(styles,role,chain,face,&tile,reference,pad*64,px,italic,prepared,0,0);
+        if(s==PN_OK){
+            ink_bounds_t b=ink_bounds(&tile);
+            if(b.right>=b.left){left+=b.left-pad;width=b.right-b.left+1;}
+        }else if(s==PN_EMPTY)s=PN_OK;
+    }
+    pn_frame_clear(&tile,15);
+    if(s==PN_OK)s=pn_style_fonts_draw(styles,role,chain,face,&tile,cp,0,px,italic,prepared,0,0);
+    if(s==PN_OK && reference){
+        ink_bounds_t b=ink_bounds(&tile);
+        // 只缩放列宽，固定两端并插值灰阶；前后留白和沿列位置沿用原字形。/ Fit only across the column, interpolating gray with fixed endpoints and retaining inline bearings.
+        int span=width>1?width-1:1;
+        for(int x=0;x<width && b.bottom>=b.top;x++){
+            int pos=x*(b.bottom-b.top),row=b.bottom-pos/span,frac=pos%span;
+            for(int i=b.left;i<=b.right;i++){
+                unsigned shade=pn_frame_get(&tile,i,row);
+                if(frac)shade=(shade*(span-frac)+pn_frame_get(&tile,i,row-1)*frac+span/2)/span;
+                blend_pixel(view,left+x,u+i,shade,u+i<reverse?15:ink);
+            }
+        }
+    }else if(s==PN_OK){
+        for(int j=0;j<h;j++)for(int i=0;i<w;i++)
+            blend_pixel(view,center-h/2+h-1-j,u+i,pn_frame_get(&tile,i,j),u+i<reverse?15:ink);
+    }
+    pn_free(data);return s;
+}
+pn_status_t pn_vertical_glyph(pn_pool_t *pool,pn_style_fonts_t *styles,unsigned role,pn_font_chain_t *chain,unsigned face,pn_frame_t *view,uint32_t cp,uint32_t previous,uint32_t next,int u,int baseline,int advance,int px,bool italic,bool prepared,uint8_t ink,int reverse){
     int center=view->width-baseline+px*3/8;
     if(cp==32 || cp==0x3000)return PN_OK;
-    if(role!=0 && cp>=33 && cp<127 && !(cp>='0' && cp<='9')){
-        int h=px+px/2,w=advance+px/3+2;if(w<2)w=2;
-        size_t bytes=(size_t)((w+1)/2)*h;
-        uint8_t *data=pn_alloc_tagged(pool,PN_MEM_LAYOUT,bytes);if(!data)return PN_NO_MEMORY;
-        pn_frame_t tile={data,w,h,(size_t)(w+1)/2};pn_frame_clear(&tile,15);
-        pn_status_t s=pn_style_fonts_draw(styles,role,chain,face,&tile,cp,0,px,italic,prepared,0,0);
-        if(s==PN_OK)paste_clockwise(view,&tile,center-h/2,u,ink,reverse);
-        pn_free(data);return s;
+    int direction=bracket_direction(cp);
+    if(direction || (role!=0 && cp>=33 && cp<127 && !(cp>='0' && cp<='9'))){
+        uint32_t reference=0;
+        if(direction){
+            reference=direction>0?next:previous;
+            // 页界、嵌套标点和西文旁使用同字体的「正」作字面参照。/ Use a representative Han face at page boundaries and beside non-Han text.
+            if(!((reference>=0x3400 && reference<=0x4dbf) || (reference>=0x4e00 && reference<=0x9fff) ||
+                 (reference>=0x20000 && reference<=0x323af)))reference=0x6b63;
+        }
+        return draw_sideways(pool,styles,role,chain,face,view,cp,center,u,advance,px,reference,italic,prepared,ink,reverse);
     }
     uint32_t mapped=punctuation(cp);int x=center-px/2,y=u+px*7/8;
     if((cp>='0' && cp<='9') || (role==0 && cp<127)){

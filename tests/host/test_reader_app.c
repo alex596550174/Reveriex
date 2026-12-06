@@ -141,10 +141,10 @@ int main(void){
     assert(pn_reader_app_style_apply(&app,&legacy,refresh_now++,present,&screen)==PN_OK);
     for(unsigned p=0;p<3;p++){
         const unsigned periods[]={6,14,24};unsigned period=periods[p];pn_reader_app_refresh_period(&app,period);pn_reader_app_refresh_reset(&app);
-        for(unsigned i=1;i<=period;i++){
+        for(unsigned i=1;i<=period*(period==14?3u:1u);i++){
             assert(pn_reader_app_step(&app,PN_APP_OPEN,refresh_now++,present,&screen)==PN_OK && screen.profile==PN_REFRESH_GL16);
             assert(pn_reader_app_step(&app,i%2?PN_APP_NEXT:PN_APP_PREVIOUS,refresh_now++,present,&screen)==PN_OK);
-            assert(screen.profile==(i==period?PN_REFRESH_GC16:PN_REFRESH_GL16));
+            assert(screen.profile==(i%period==0?PN_REFRESH_GC16:PN_REFRESH_GL16));
         }
     }
     // 下调周期保留已计页数；显示owner深清回执可重置，旧排版字段仍无效。/ Lowering the period preserves counted turns; a confirmed physical clean can reset it, with the legacy style field ignored.

@@ -35,9 +35,24 @@ pn_status_t pn_device_touch_normalize(cst836u_touch_t *touch,bool *ending){
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "esp_timer.h"
+#include "esp_log.h"
 #include "device_sleep_peripherals.h"
 typedef struct {const pn_frame_t *frame;pn_refresh_t profile;bool off;const pn_feedback_patch_t *patch;pn_status_t (*native)(void *);void *native_ctx;} display_t;
 static uint64_t now_ms(void){return (uint64_t)(esp_timer_get_time()/1000);}
+// 等显示回执期间保留借帧，调试版记录触控计数用于区分卡屏和输入停报。/ Retain borrowed frames until acknowledged; diagnostic input counters distinguish a stalled scan from silent touch input.
+static bool wait_display_receipt(pn_device_async_t *p){
+#if PN_DEVICE_TEST_CONSOLE
+    uint64_t start=now_ms();
+    while(xSemaphoreTake(p->display_done,pdMS_TO_TICKS(10000))!=pdTRUE){
+        ESP_LOGW("pn-display","Awaiting display receipt ms=%llu view=%u touch=%u errors=%u events=%u",
+                 (unsigned long long)(now_ms()-start),(unsigned)atomic_load(&p->input.view),(unsigned)atomic_load(&p->touch_reads),
+                 (unsigned)atomic_load(&p->touch_errors),(unsigned)atomic_load(&p->events_sent));
+    }
+    return true;
+#else
+    return xSemaphoreTake(p->display_done,portMAX_DELAY)==pdTRUE;
+#endif
+}
 // 空闲只需检查断轨期限（秒级），100ms足够且减少唤醒。/ Idle only checks the rail deadline (seconds), so 100 ms suffices with fewer wakeups.
 static void display_task(void *ctx){pn_device_async_t *p=ctx;for(;;){display_t job;if(xQueueReceive(p->display_queue,&job,pdMS_TO_TICKS(100))==pdTRUE){// 扫描期间行供数依赖CPU，持最高频锁防欠载。/ Line feeding during a scan is CPU-bound, so hold the max lock to avoid underruns.
 #if PN_DEVICE_TEST_CONSOLE
@@ -185,7 +200,7 @@ static pn_status_t submit(pn_device_async_t *p,const pn_frame_t *frame,pn_refres
         // 扫描期间产品任务本会空等：在回执到达前做有界小步（为待确认页排下一页/预热字形），不碰被扫描的帧。
         // The product task would idle during the scan: do bounded steps (lay out/warm the page after the pending one) before the receipt, never touching the scanned frame.
         if(!patch && !native && p->overlap)for(unsigned steps=0;steps<256u && !completed;steps++){completed=xSemaphoreTake(p->display_done,0)==pdTRUE;if(!completed && p->overlap(p->overlap_ctx)!=PN_OK)break;}
-        if(!completed)completed=xSemaphoreTake(p->display_done,portMAX_DELAY)==pdTRUE;
+        if(!completed)completed=wait_display_receipt(p);
         pn_status_t status=completed?p->display_result:PN_IO;pn_profile_end(&span,status);return receipt(p,status,patch!=NULL || native!=NULL);}
 #endif
     pn_device_power_busy(PN_POWER_DISPLAY,true);pn_status_t status=native?native(native_ctx):patch?p->feedback(p->panel_ctx,patch):p->panel(NULL,frame,profile);pn_device_power_busy(PN_POWER_DISPLAY,false);
@@ -234,7 +249,7 @@ bool pn_device_async_pause(pn_device_async_t *p,bool paused){
 }
 bool pn_device_async_off(pn_device_async_t *p){
 #ifdef ESP_PLATFORM
-    if(p->display_active){display_t job={.off=true};if(xQueueSend(p->display_queue,&job,pdMS_TO_TICKS(100))!=pdTRUE)return false;return xSemaphoreTake(p->display_done,portMAX_DELAY)==pdTRUE && p->display_result==PN_OK;}
+    if(p->display_active){display_t job={.off=true};if(xQueueSend(p->display_queue,&job,pdMS_TO_TICKS(100))!=pdTRUE)return false;return wait_display_receipt(p) && p->display_result==PN_OK;}
 #endif
     if(p->off)p->off();
     return true;
