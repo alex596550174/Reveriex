@@ -26,6 +26,12 @@ python tools/agent_workbench.py report codex trial close
 
 开发预览可运行 `python tools/dev.py sdl-run` 后使用 `tools/run_sim.ps1 -Demo`，进入同一入口。要在可见模拟器接收本机事件，将桥接命令改为 `python tools/agent_workbench.py bridge --snapshot-file build-dev/workbench.pnw`。模拟器用文件替换 USB 端口。退出AI看板或锁屏会结束设备接收；刷机、诊断或 USB 传书前先在电脑用 Ctrl+C 结束桥接。
 
+## 1.3.2 正式构建（2026-12-06）
+
+固件源码 `5a4b2b5d28856f69989e4c211a91b75ab8803ab5`。ESP-IDF v6.1 板级应用 5,592,080 字节，6 MiB OTA 槽剩余 699,376 字节（11.12%），SHA-256 为 `e90d6be777c4c144245fefd23218e37e9587cace23f8cd9742658bfd7cea67cf`。独立 CI 应用 5,588,912 字节，两套配置均关闭调试控制台和性能诊断。保留数据升级包、完整安装包和签名 OTA 使用同一板级应用。
+
+竖排左右状态栏点击跳转、旧底部正常翻页及底部返回条还原的真机结果见[真机测试报告](READING_DEVICE_TEST_REPORT.md)。真机验收使用调试固件。
+
 ## 1.3.1 正式构建（2026-12-06）
 
 固件源码 `279c1d5d2ff6ea04ecf333be5092cdc3185e366a`。ESP-IDF v6.1 板级应用 5,591,824 字节，6 MiB OTA 槽剩余 699,632 字节（11.12%），SHA-256 为 `8d52c8d59531a3bed4b4b3804b4b05300d276ea38e7004392e3780212236a88b`。独立 CI 应用 5,588,624 字节，两套配置均关闭调试控制台和性能诊断。保留数据升级包、完整安装包和签名 OTA 使用同一板级应用。
