@@ -17,6 +17,9 @@ typedef struct {
     bool no_keys; ///< 关闭三键翻页（调用方使用）/ Disable key turns (used by callers)
     bool vertical_turn; ///< 上下翻页模式：上滑/点下半屏下一页，下滑/点上半屏上一页 / Vertical turn mode: swipe up or tap bottom half for next, swipe down or tap top half for previous
     bool full_screen; ///< 去上下栏全屏模式：整屏0..1215均响应翻页 / Bar-less full-screen mode: entire 0..1215 height accepts page turns
+    bool vertical_layout; ///< 竖排阅读布局：排除左右状态栏带而非横排上下栏 / Vertical reading layout: exclude side status rails instead of horizontal top/bottom bars
+    uint16_t left_bar; ///< 竖排左侧状态栏排除宽度（px）/ Vertical left status rail exclusion width in px
+    uint16_t right_bar; ///< 竖排右侧状态栏排除宽度（px）/ Vertical right status rail exclusion width in px
     bool use_gestures; ///< 启用自定义屏幕手势、触控区与长按行为（默认false保持旧调用零变）/ Enable custom gestures, tap zones & long-press mode (default false preserves legacy callers)
     pn_gesture_prefs_t gestures; ///< 自定义手势、触控区域与长按模式 / Custom gestures, tap-zone scheme and long-press mode
 } pn_reader_input_config_t;

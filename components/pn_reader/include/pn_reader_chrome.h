@@ -45,6 +45,10 @@ pn_status_t pn_reader_return_bar_render(pn_font_t *ui,pn_font_t *fallback,pn_fra
 pn_status_t pn_reader_custom_bar_refresh(pn_font_t *ui,pn_font_t *fallback,pn_frame_t *frame,const pn_reader_bar_info_t *info,unsigned background);
 /// 状态栏“返回跳转前位置”（始终位于底侧）与点击跳转进度条的命中区判断。/ Check whether (x,y) hits the bottom return-to-origin strip or active status bar.
 int pn_reader_bar_hit(int x,int y,bool hide_bars,bool can_return);
+/// 按当前阅读排版方向计算竖排左右侧栏的命中与输入排除宽度（横排或无侧栏时为 0）。/ Resolve vertical left/right status rail hit and tap-exclusion widths (0 in horizontal or bar-less layouts).
+void pn_reader_bar_rail_insets(const pn_style_t *style,int *left_px,int *right_px);
+/// 按实际阅读排版方向检测状态栏点击跳转（竖排命中可见左右侧栏；双栏时左右侧栏均可触发）与底部返回条。/ Hit-test status bar jump (vertical rails when vertical; both sides in dual mode) and the bottom return strip for the active style.
+int pn_reader_bar_hit_style(int x,int y,const pn_style_t *style,bool can_return);
 /// 工具栏顶部阅读信息条数据；title为书名或章节，basis为0..10000（负值表示未知）。/ Reader toolbar top info bar data: title/chapter and progress 0..10000 (negative when unknown).
 typedef struct {
     const char *title; ///< 书名 / Book title

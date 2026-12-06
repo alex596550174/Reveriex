@@ -8,13 +8,21 @@
  */
 #include "pn_reader_input.h"
 #include <stdlib.h>
-/* 默认按当前激活状态栏留白确定正文区；去上下栏全屏时整屏（y=0..1215）响应。工具栏由调用方的专用命中处理。
- * Body region respects active status bar insets; bar-less full-screen mode accepts the whole 0..1215 screen. */
-static int region(int x,int y,bool full_screen,bool allow_edges){
+/* 默认按当前激活状态栏留白确定正文区；竖排排除左右侧栏带并仅在返回条生效时排除底部。工具栏由调用方的专用命中处理。
+ * Body region respects active status bar insets; vertical layout excludes side rails and only reserves the bottom when the return strip is active. */
+static void body_bounds(const pn_reader_input_config_t *cfg,int *x0,int *x1,int *y0,int *y1){
+    int top_in=0,bot_in=0;
+    pn_status_bar_insets(cfg->full_screen || cfg->vertical_layout,&top_in,&bot_in);
+    *x0=cfg->vertical_layout?(int)cfg->left_bar:0;
+    *x1=cfg->vertical_layout?(684-(int)cfg->right_bar):684;
+    *y0=top_in;
+    *y1=1216-bot_in;
+}
+static int region(const pn_reader_input_config_t *cfg,int x,int y,bool allow_edges){
     if(x<0 || x>=684 || y<0 || y>=1216)return -1;
-    if(full_screen || allow_edges)return 4;
-    int top_in=0,bot_in=0;pn_status_bar_insets(false,&top_in,&bot_in);
-    return y>=top_in && y<1216-bot_in?4:-1;
+    if(cfg->full_screen || allow_edges)return 4;
+    int x0,x1,y0,y1;body_bounds(cfg,&x0,&x1,&y0,&y1);
+    return x>=x0 && x<x1 && y>=y0 && y<y1?4:-1;
 }
 static bool map_gesture_action(uint8_t gact,pn_reader_action_t *out){
     switch(gact){
@@ -96,8 +104,8 @@ static bool feed_impl(pn_reader_input_t *i,unsigned count,int x,int y,bool valid
                     // 自定义屏幕手势已命中 / Custom screen gesture matched.
                 }else if(abs(dx)<=24 && abs(dy)<=24){
                     // 仅正文内部轻点触发阅读区点按（边沿栏留给状态栏命中）/ Plain body tap honors active tap-zone layout.
-                    int top_in=0,bot_in=0;pn_status_bar_insets(i->config.full_screen,&top_in,&bot_in);
-                    if(i->start_y<top_in || i->start_y>=1216-bot_in){submit=false;}
+                    int x0,x1,y0,y1;body_bounds(&i->config,&x0,&x1,&y0,&y1);
+                    if(i->start_x<x0 || i->start_x>=x1 || i->start_y<y0 || i->start_y>=y1){submit=false;}
                     else{
                         tap=true;
                         if(i->config.use_gestures){
@@ -105,7 +113,7 @@ static bool feed_impl(pn_reader_input_t *i,unsigned count,int x,int y,bool valid
                             // Unified gestures & tap zones: all 7 visual tap-zone layouts apply directly without legacy toggle overrides.
                             switch(i->config.gestures.tap_zone){
                                 case PN_TAP_ZONE_TB:{
-                                    int mid_y=top_in+(1216-top_in-bot_in)/2;
+                                    int mid_y=y0+(y1-y0)/2;
                                     action=i->start_y<mid_y?PN_APP_PREVIOUS:PN_APP_NEXT;break;
                                 }
                                 case PN_TAP_ZONE_THREE_COL:
@@ -113,13 +121,13 @@ static bool feed_impl(pn_reader_input_t *i,unsigned count,int x,int y,bool valid
                                     else action=(i->start_x<228)?PN_APP_PREVIOUS:PN_APP_NEXT;
                                     break;
                                 case PN_TAP_ZONE_ONE_HAND_R:{
-                                    int mid_y=top_in+(1216-top_in-bot_in)/2;
+                                    int mid_y=y0+(y1-y0)/2;
                                     if(i->start_x<228)action=PN_APP_PREVIOUS;
                                     else action=i->start_y<mid_y?PN_APP_PREVIOUS:PN_APP_NEXT;
                                     break;
                                 }
                                 case PN_TAP_ZONE_ONE_HAND_L:{
-                                    int mid_y=top_in+(1216-top_in-bot_in)/2;
+                                    int mid_y=y0+(y1-y0)/2;
                                     if(i->start_x>=456)action=PN_APP_PREVIOUS;
                                     else action=i->start_y<mid_y?PN_APP_PREVIOUS:PN_APP_NEXT;
                                     break;
@@ -164,16 +172,16 @@ static bool feed_impl(pn_reader_input_t *i,unsigned count,int x,int y,bool valid
     }
     i->empty_samples=0;if(i->blocked)return false;
     bool allow_edges=i->config.use_gestures;
-    int hit=region(x,y,i->config.full_screen,allow_edges);
+    int hit=region(&i->config,x,y,allow_edges);
     if(!i->down){i->down=true;i->cancelled=hit<0;i->region=hit;i->start_x=x;i->start_y=y;i->down_ms=now_ms;i->long_fired=false;}
     else if(hit!=4)i->cancelled=true;
     i->last_x=x;i->last_y=y;
     if(timed && i->down && !i->cancelled && !i->long_fired && i->region==4){
         uint8_t lp_mode=i->config.use_gestures?i->config.gestures.long_press_mode:PN_LP_DICT;
         if(lp_mode!=PN_LP_OFF){
-            int top_in=0,bot_in=0;pn_status_bar_insets(i->config.full_screen,&top_in,&bot_in);
+            int x0,x1,y0,y1;body_bounds(&i->config,&x0,&x1,&y0,&y1);
             int dx=i->last_x-i->start_x,dy=i->last_y-i->start_y;
-            if(i->start_y>=top_in && i->start_y<1216-bot_in && abs(dx)<=24 && abs(dy)<=24 && now_ms>=i->down_ms && (now_ms-i->down_ms)>=PN_READER_LONG_PRESS_MS){
+            if(i->start_x>=x0 && i->start_x<x1 && i->start_y>=y0 && i->start_y<y1 && abs(dx)<=24 && abs(dy)<=24 && now_ms>=i->down_ms && (now_ms-i->down_ms)>=PN_READER_LONG_PRESS_MS){
                 i->long_fired=true;i->cancelled=true;i->blocked=true;
                 *out=(lp_mode==PN_LP_MENU)?PN_APP_LONG_PRESS_MENU:(lp_mode==PN_LP_HIGHLIGHT)?PN_APP_HIGHLIGHT:PN_APP_LOOKUP;return true;
             }

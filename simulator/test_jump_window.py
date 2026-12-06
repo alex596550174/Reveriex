@@ -19,4 +19,13 @@ with tempfile.TemporaryDirectory() as folder:
     out=run('enter,jump,tap:540:690,tap:300:860,next,mark-return,back,quit')
     assert 'jump_ui command=2 status=0 active=0' in out and 'library_turn pointer=0 status=0' in out,out
     assert 'bookmark_return status=0' not in out,out
-print('jump window: footer entry, draft stepping, confirm with return, and cancel passed')
+    # 竖排双栏：原底部不打开跳转而触发翻页；左右两侧栏均可打开跳转；确认后底部返回条仍可回到跳转前位置。
+    # Vertical dual-rail: old bottom edge turns instead of jumping; both left and right rails open jump; bottom return bar returns cleanly.
+    out=run('enter,styles,tap:330:164,style-apply,tap:500:1190,back,quit')
+    assert 'jump_ui open' not in out and 'library_turn pointer=1 status=0' in out,out
+    out=run('enter,tap:48:600,back,tap:636:600,tap:540:690,tap:300:860,tap:100:1190,back,quit')
+    assert out.count('jump_ui open status=0')==2,out
+    assert 'jump_ui command=1 status=0 active=0' in out,out
+    assert 'jump_ui command=2 status=0 active=0' in out,out
+    assert 'bookmark_return status=0' in out,out
+print('jump window: horizontal & vertical rail entry, draft stepping, confirm with return, and cancel passed')

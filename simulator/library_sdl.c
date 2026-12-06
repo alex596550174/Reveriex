@@ -2357,7 +2357,11 @@ static int library_worker(void *ctx){
             if(command>=0){status=pn_bookmark_ui_event(&s->bookmarks,command,event.type==SDL_TEXTINPUT?event.text.text:NULL,now,present,s);bookmark_report(&s->bookmarks,command,status);cancel_pointer(&input,&tap,(atomic_load(&s->async.mouse)&SDL_BUTTON_LMASK)==0);continue;}
         }
         bool bars_hidden=reading(s) && (s->epub.impl?pn_epub_app_bars_hidden(&s->epub):s->reader.impl?pn_reader_app_bars_hidden(&s->reader):false);
-        input.config=(pn_reader_input_config_t){.left_hand=(s->input_flags&PN_INPUT_LEFT_HAND)!=0,.no_swipe=(s->input_flags&PN_INPUT_NO_SWIPE)!=0,.no_edge_tap=(s->input_flags&PN_INPUT_NO_EDGE_TAP)!=0,.no_keys=(s->input_flags&PN_INPUT_NO_KEYS)!=0,.vertical_turn=s->vertical_turn,.full_screen=bars_hidden,.use_gestures=true,.gestures=s->gestures};
+        pn_style_t read_style={0};
+        bool has_read_style=reading(s) && ((s->epub.impl?pn_epub_app_style_get(&s->epub,&read_style):s->reader.impl?pn_reader_app_style_get(&s->reader,&read_style):PN_EMPTY)==PN_OK);
+        int rail_left=0,rail_right=0;
+        if(has_read_style && read_style.vertical)pn_reader_bar_rail_insets(&read_style,&rail_left,&rail_right);
+        input.config=(pn_reader_input_config_t){.left_hand=(s->input_flags&PN_INPUT_LEFT_HAND)!=0,.no_swipe=(s->input_flags&PN_INPUT_NO_SWIPE)!=0,.no_edge_tap=(s->input_flags&PN_INPUT_NO_EDGE_TAP)!=0,.no_keys=(s->input_flags&PN_INPUT_NO_KEYS)!=0,.vertical_turn=s->vertical_turn,.full_screen=bars_hidden,.vertical_layout=has_read_style && read_style.vertical,.left_bar=(uint16_t)rail_left,.right_bar=(uint16_t)rail_right,.use_gestures=true,.gestures=s->gestures};
         if(s->actions_mode){
             // 书籍操作面板：鼠标松开命中，Esc取消。/ Book actions sheet: mouse release hits, Esc cancels.
             int hit=-1;
@@ -2853,7 +2857,7 @@ static int library_worker(void *ctx){
             if(!s->pointer_down && !navigation_selected)continue;
             int x=motion?event.motion.x:event.button.x,y=motion?event.motion.y:event.button.y;
 
-            int target=s->styles.active?pn_style_ui_hit(&s->styles,x,y):s->bookmarks.mode!=PN_BUI_CLOSED?pn_bookmark_ui_hit(&s->bookmarks,x,y):reading(s)?pn_reader_bar_hit(x,y,bars_hidden,s->epub.impl?pn_epub_app_bookmark_can_return(&s->epub):pn_reader_app_bookmark_can_return(&s->reader)):shelf_hit(s,x,y);
+            int target=s->styles.active?pn_style_ui_hit(&s->styles,x,y):s->bookmarks.mode!=PN_BUI_CLOSED?pn_bookmark_ui_hit(&s->bookmarks,x,y):reading(s)?(has_read_style?pn_reader_bar_hit_style(x,y,&read_style,s->epub.impl?pn_epub_app_bookmark_can_return(&s->epub):pn_reader_app_bookmark_can_return(&s->reader)):pn_reader_bar_hit(x,y,bars_hidden,s->epub.impl?pn_epub_app_bookmark_can_return(&s->epub):pn_reader_app_bookmark_can_return(&s->reader))):shelf_hit(s,x,y);
             (void)pn_tap_feed(&tap,1,target,true,&hit);
             if(reading(s) && s->bookmarks.mode==PN_BUI_CLOSED && !s->styles.active && s->dict_ui.mode==PN_DUI_CLOSED && !s->footnote_ui.active && !s->lp_menu.active){
                 if(pn_reader_input_feed_timed(&input,1,x,y,true,now,&action) && (action==PN_APP_LOOKUP || action==PN_APP_HIGHLIGHT || action==PN_APP_LONG_PRESS_MENU)){turn=true;}

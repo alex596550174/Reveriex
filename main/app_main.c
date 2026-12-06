@@ -1041,6 +1041,18 @@ static pn_status_t list_present(void *ctx,pn_list_stage_t stage,const pn_frame_t
 #endif
 static bool reader_active(void){return reader.impl || epub.impl;}
 static bool reader_bars_hidden(void){return epub.impl?pn_epub_app_bars_hidden(&epub):reader.impl?pn_reader_app_bars_hidden(&reader):false;}
+static bool reader_style_get(pn_style_t *out){
+    if(!out)return false;
+    pn_status_t s=epub.impl?pn_epub_app_style_get(&epub,out):reader.impl?pn_reader_app_style_get(&reader,out):PN_EMPTY;
+    return s==PN_OK;
+}
+static void reader_bar_rails(bool *vertical_layout,uint16_t *left_bar,uint16_t *right_bar){
+    pn_style_t st={0};int l=0,r=0;bool v=false;
+    if(reader_style_get(&st) && st.vertical){v=true;pn_reader_bar_rail_insets(&st,&l,&r);}
+    if(vertical_layout)*vertical_layout=v;
+    if(left_bar)*left_bar=(uint16_t)l;
+    if(right_bar)*right_bar=(uint16_t)r;
+}
 /// 仅阅读翻页的扫描期间为待确认页准备下一页。/ Prepare the page after the pending one only during reading-turn scans.
 static pn_status_t reader_overlap(void *ctx){(void)ctx;
     // 加载页扫描约0.45s CPU原本空等：在此推进开书任务；取消只停重叠，进度保留给事件循环接续。
@@ -1066,7 +1078,7 @@ static pn_status_t reader_overlap(void *ctx){(void)ctx;
     return epub.impl?pn_epub_app_overlap(&epub):pn_reader_app_overlap(&reader);}
 /// 完整准备的首屏开始呈现才识别新翻页，提交成功前不执行。 / Recognize new turns only when a fully prepared first page starts presentation, never executing before its commit.
 static pn_status_t first_reader_present(void *ctx,const pn_frame_t *frame,pn_refresh_t profile){
-    if(opening && !atomic_load(&async_port.first_reader)){pn_device_async_reader_mode(&async_port,vertical_turn,reader_bars_hidden());pn_status_t s=pn_device_async_first_begin(&async_port,input_flags);if(s!=PN_OK)return s;}
+    if(opening && !atomic_load(&async_port.first_reader)){bool vlayout=false;uint16_t lbar=0,rbar=0;reader_bar_rails(&vlayout,&lbar,&rbar);pn_device_async_reader_mode(&async_port,vertical_turn,reader_bars_hidden());pn_device_async_bar_rails(&async_port,vlayout,lbar,rbar);pn_status_t s=pn_device_async_first_begin(&async_port,input_flags);if(s!=PN_OK)return s;}
     return present(ctx,frame,profile);
 }
 /// 当前打开书籍是否启用静态阅读背景（内置或外部背景图，不含已退回“无”的旧编号）。
@@ -4379,7 +4391,8 @@ static int active_hit(int x,int y){
     else if(toolbar_open)hit=pn_reader_toolbar_hit(x,y,tool_unavailable());
     else if(reader_active() && !status_page){
         bool can_ret=epub.impl?pn_epub_app_bookmark_can_return(&epub):pn_reader_app_bookmark_can_return(&reader);
-        hit=pn_reader_bar_hit(x,y,reader_bars_hidden(),can_ret);
+        pn_style_t st={0};
+        hit=reader_style_get(&st)?pn_reader_bar_hit_style(x,y,&st,can_ret):pn_reader_bar_hit(x,y,reader_bars_hidden(),can_ret);
     }
     else if(status_page && y>=1070)hit=9;
     return hit;
@@ -4823,7 +4836,9 @@ static void device_task(void *arg){
         reading_stats_poll(body && !opening && !reader_turn_pending);
         uint32_t view=locked?1:entertainment==PN_SHELF_WORKBENCH_VIEW?31:scoundrel.active?30:tsumego.active?25:klotski.active?24:xiangqi.active?23:nonogram.active?22:minesweeper.active?21:sokoban.active?20:sudoku.active?19:opening?18:fonts.active?2:toc.active?3:styles.active?4:jump_ui.active?5:bookmarks.mode!=PN_BUI_CLOSED?6:dict_ui.mode!=PN_DUI_CLOSED?27:footnote_ui.active?28:lp_menu.active?29:actions_mode?7:settings_ui.impl?8:wallpaper_ui.impl?9:font_manage.impl?10:hub_mode?11:index_mode?12:search_mode?13:toolbar_open?14:body?15:home_mode?16:17;
         if(!opening && shelf_mode && !home_mode && shelf_page)view+=(uint32_t)shelf_page->index*32u;
+        bool vlayout=false;uint16_t lbar=0,rbar=0;reader_bar_rails(&vlayout,&lbar,&rbar);
         pn_device_async_reader_mode(&async_port,vertical_turn,reader_bars_hidden());
+        pn_device_async_bar_rails(&async_port,vlayout,lbar,rbar);
         bool on_root=root_navigation_hit(80,1150)>=0;
         bool eager_nav=!pn_root_swipe_delays_nav(&gesture_prefs);
         pn_device_async_root_view(&async_port,view,body,input_flags,on_root && eager_nav);
@@ -4896,7 +4911,7 @@ static void device_task(void *arg){
             if(!gesture_prefs_loaded && pn_settings_load_gestures(&data_media,"/data/progress",&gesture_prefs)==PN_OK){gesture_prefs_loaded=true;pn_device_async_gestures(&async_port,&gesture_prefs);}
             if(!index_wait_loaded && pn_settings_load_index(&data_media,"/data/progress",&index_wait)==PN_OK)index_wait_loaded=true;
          }} // 读取失败限频重试，不能每10ms重复访问存储。/ Rate-limit failed loads instead of repeating storage reads every 10 ms.
-        input.config=(pn_reader_input_config_t){.left_hand=(input_flags&PN_INPUT_LEFT_HAND)!=0,.no_swipe=(input_flags&PN_INPUT_NO_SWIPE)!=0,.no_edge_tap=(input_flags&PN_INPUT_NO_EDGE_TAP)!=0,.no_keys=(input_flags&PN_INPUT_NO_KEYS)!=0,.vertical_turn=vertical_turn,.full_screen=reader_bars_hidden(),.use_gestures=true,.gestures=gesture_prefs};
+        input.config=(pn_reader_input_config_t){.left_hand=(input_flags&PN_INPUT_LEFT_HAND)!=0,.no_swipe=(input_flags&PN_INPUT_NO_SWIPE)!=0,.no_edge_tap=(input_flags&PN_INPUT_NO_EDGE_TAP)!=0,.no_keys=(input_flags&PN_INPUT_NO_KEYS)!=0,.vertical_turn=vertical_turn,.full_screen=reader_bars_hidden(),.vertical_layout=vlayout,.left_bar=lbar,.right_bar=rbar,.use_gestures=true,.gestures=gesture_prefs};
         if(!transfer.impl && !online_assets.impl && !usb.open && !ota.impl && now-last_card>=250){last_card=now;
             if(sd_media.available && pn_device_card_presence()==PN_STALE_MEDIA){if(reader_active()){if(epub.impl)(void)pn_epub_app_media_lost(&epub);else (void)pn_reader_app_media_lost(&reader);(void)stop_reader();}else (void)pn_media_detach(&sd_media);system_font_release();selected_path[0]=0;pn_reader_input_cancel(&input);message("卡已移除","保留上次阅读位置\n插卡后点下方重试");}}
         if((async_port.input_active && available==PN_OK && queued.kind==PN_DASYNC_POWER) || (!async_port.input_active && now-last_key>=100)){last_key=now;if((async_port.input_active || read_pico_pmu_take_key_short()) && now-boot>=1000){pn_reader_input_cancel(&input);

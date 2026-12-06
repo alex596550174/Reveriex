@@ -243,6 +243,57 @@ int main(void) {
     assert(pn_reader_bar_hit(100, 1190, false, true) == 11);
     assert(pn_reader_bar_hit(100, 20, false, true) == 14);
     assert(pn_reader_bar_hit(500, 20, false, false) == 14);
+    // 竖排阅读状态栏命中：双栏左右均跳转，单栏按实际侧栏命中，底边仅在返回条生效时命中返回。
+    // Vertical status-bar hit testing: dual jumps on both rails, single-bar follows its active rail, bottom hits return only when active.
+    {
+        pn_style_t vstyle = pn_style_default(PN_STYLE_DEFAULT_PIXELS);
+        vstyle.vertical = true;
+        int rl = 0, rr = 0;
+        // 当前为顶部单栏（竖排映射至右侧栏）/ Currently top-only (mapped to right rail in vertical mode).
+        pn_reader_bar_rail_insets(&vstyle, &rl, &rr);
+        assert(rl == 0 && rr > 0);
+        assert(pn_reader_bar_hit_style(684 - rr / 2, 600, &vstyle, false) == 14);
+        assert(pn_reader_bar_hit_style(40, 600, &vstyle, false) == -1);
+        assert(pn_reader_bar_hit_style(342, 1190, &vstyle, false) == -1);
+        assert(pn_reader_bar_hit_style(100, 1190, &vstyle, true) == 11);
+        assert(pn_reader_bar_hit_style(684 - rr / 2, 1190, &vstyle, true) == -1);
+        // 双栏：左右两侧栏均触发跳转，原底部区域不触发跳转 / Dual mode: both left and right rails open jump; old bottom edge does not.
+        pn_status_bar_prefs_t dual = sb_reloaded;
+        dual.position = PN_SBAR_POS_DUAL;
+        pn_status_bar_set_active(&dual);
+        pn_reader_bar_rail_insets(&vstyle, &rl, &rr);
+        assert(rl > 0 && rr > 0);
+        assert(pn_reader_bar_hit_style(rl / 2, 600, &vstyle, false) == 14);
+        assert(pn_reader_bar_hit_style(684 - rr / 2, 600, &vstyle, false) == 14);
+        assert(pn_reader_bar_hit_style(342, 1190, &vstyle, false) == -1);
+        assert(pn_reader_bar_hit_style(342, 20, &vstyle, false) == -1);
+        assert(pn_reader_bar_hit_style(342, 600, &vstyle, false) == -1);
+        assert(pn_reader_bar_hit_style(rl / 2, 1190, &vstyle, true) == 11);
+        // 底部单栏（竖排映射至左侧栏）/ Bottom-only (mapped to left rail in vertical mode).
+        pn_status_bar_prefs_t bot_only = dual;
+        bot_only.position = PN_SBAR_POS_BOTTOM;
+        pn_status_bar_set_active(&bot_only);
+        pn_reader_bar_rail_insets(&vstyle, &rl, &rr);
+        assert(rl > 0 && rr == 0);
+        assert(pn_reader_bar_hit_style(rl / 2, 600, &vstyle, false) == 14);
+        assert(pn_reader_bar_hit_style(650, 600, &vstyle, false) == -1);
+        assert(pn_reader_bar_hit_style(342, 1190, &vstyle, false) == -1);
+        // 关闭或隐藏状态栏时两侧均不触发跳转 / Off or hide_bars disables both rails.
+        pn_status_bar_prefs_t off_bar = dual;
+        off_bar.position = PN_SBAR_POS_OFF;
+        pn_status_bar_set_active(&off_bar);
+        pn_reader_bar_rail_insets(&vstyle, &rl, &rr);
+        assert(rl == 0 && rr == 0);
+        assert(pn_reader_bar_hit_style(40, 600, &vstyle, false) == -1);
+        assert(pn_reader_bar_hit_style(650, 600, &vstyle, false) == -1);
+        pn_status_bar_set_active(&dual);
+        vstyle.hide_bars = 1;
+        pn_reader_bar_rail_insets(&vstyle, &rl, &rr);
+        assert(rl == 0 && rr == 0);
+        assert(pn_reader_bar_hit_style(40, 600, &vstyle, false) == -1);
+        assert(pn_reader_bar_hit_style(650, 600, &vstyle, false) == -1);
+        pn_status_bar_set_active(&sb_reloaded);
+    }
     pn_status_bar_set_return_bar(false);
     assert(pn_settings_ui_event(&set, PN_SETUI_BACK, present, scr) == PN_OK && pn_settings_ui_screen(&set) == 0);
 

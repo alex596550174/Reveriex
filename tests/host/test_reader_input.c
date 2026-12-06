@@ -59,5 +59,26 @@ int main(void){
     assert(!pn_reader_input_feed_timed(&i,1,600,400,true,2000,&a));
     assert(!pn_reader_input_feed_timed(&i,0,0,0,true,2100,&a));
     assert(pn_reader_input_feed_timed(&i,0,0,0,true,2120,&a) && a==PN_APP_NEXT);
-    puts("reader input: release once, long-press lookup, vertical turn, full screen, edges turn, footer ignored, swipe, multitouch and cancellation passed");return 0;
+    /* 竖排布局输入排除：点左右状态栏带不误翻页/不触发长按，点原底部无返回条时正常翻页，有返回条时排除底部。
+     * Vertical layout exclusion: side rail taps never turn or long-press; bottom taps turn unless the return strip is active. */
+    i=(pn_reader_input_t){.config={.vertical_layout=true,.left_bar=82,.right_bar=76,.use_gestures=true,.gestures=pn_gesture_prefs_default()}};
+    pn_status_bar_set_return_bar(false);
+    assert(!pn_reader_input_feed_timed(&i,1,40,600,true,3000,&a));
+    assert(!pn_reader_input_feed_timed(&i,1,40,600,true,3600,&a));
+    assert(!release(&i,&a) && !i.last_tap);
+    assert(!pn_reader_input_feed_timed(&i,1,640,600,true,4000,&a));
+    assert(!release(&i,&a) && !i.last_tap);
+    assert(!pn_reader_input_feed_timed(&i,1,500,1190,true,4500,&a));
+    assert(release(&i,&a) && a==PN_APP_NEXT && i.last_tap);
+    assert(!pn_reader_input_feed_timed(&i,1,200,20,true,4800,&a));
+    assert(release(&i,&a) && a==PN_APP_PREVIOUS && i.last_tap);
+    /* 竖排激活返回条时，底部 56px 不触发翻页；从左侧栏起手的滑动仍保留手势能力。/ Active return bar excludes bottom 56 px; swipes from a rail still work. */
+    pn_status_bar_set_return_bar(true);
+    assert(!pn_reader_input_feed_timed(&i,1,120,1190,true,5000,&a));
+    assert(!release(&i,&a) && !i.last_tap);
+    pn_status_bar_set_return_bar(false);
+    assert(!pn_reader_input_feed_timed(&i,1,40,600,true,5500,&a));
+    assert(!pn_reader_input_feed_timed(&i,1,220,605,true,5550,&a));
+    assert(release(&i,&a) && a==PN_APP_PREVIOUS);
+    puts("reader input: release once, long-press lookup, vertical turn, full screen, vertical rails, edges turn, footer ignored, swipe, multitouch and cancellation passed");return 0;
 }

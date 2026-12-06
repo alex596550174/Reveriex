@@ -190,6 +190,23 @@ pn_status_t pn_reader_custom_bar_render(pn_font_t *ui,pn_font_t *fallback,pn_fra
 pn_status_t pn_reader_custom_bar_refresh(pn_font_t *ui,pn_font_t *fallback,pn_frame_t *frame,const pn_reader_bar_info_t *info,unsigned background){
     return pn_reader_custom_bar_render(ui,fallback,frame,info,background);
 }
+void pn_reader_bar_rail_insets(const pn_style_t *style,int *left_px,int *right_px){
+    int l=0,r=0;
+    if(style && style->vertical && !style->hide_bars){
+        pn_reading_rails_t rails=pn_reading_rails(style,pn_status_bar_active());
+        if(rails.left_w>0){
+            l=rails.left_x+rails.left_w+8;
+            if(l>PN_UI_WIDTH)l=PN_UI_WIDTH;
+        }
+        if(rails.right_w>0){
+            r=PN_UI_WIDTH-(rails.right_x-8);
+            if(r>PN_UI_WIDTH)r=PN_UI_WIDTH;
+            if(r<0)r=0;
+        }
+    }
+    if(left_px)*left_px=l;
+    if(right_px)*right_px=r;
+}
 int pn_reader_bar_hit(int x,int y,bool hide_bars,bool can_return){
     if(x<0 || x>=PN_UI_WIDTH || y<0 || y>=PN_UI_HEIGHT)return -1;
     int top_in=0,bot_in=0;pn_status_bar_insets(hide_bars,&top_in,&bot_in);
@@ -204,6 +221,18 @@ int pn_reader_bar_hit(int x,int y,bool hide_bars,bool can_return){
     if(cfg.position==PN_SBAR_POS_OFF)return -1;
     if(cfg.position==PN_SBAR_POS_TOP && y<top_in+8)return 14;
     if((cfg.position==PN_SBAR_POS_BOTTOM || cfg.position==PN_SBAR_POS_DUAL) && y>=PN_UI_HEIGHT-bot_in-8)return 14;
+    return -1;
+}
+int pn_reader_bar_hit_style(int x,int y,const pn_style_t *style,bool can_return){
+    if(x<0 || x>=PN_UI_WIDTH || y<0 || y>=PN_UI_HEIGHT)return -1;
+    if(!style || !style->vertical)return pn_reader_bar_hit(x,y,style && style->hide_bars,can_return);
+    // 竖排下返回条仍在底部；状态栏移至左右侧栏（双栏时左右均响应点击跳转）。
+    // In vertical mode the return strip stays at the bottom, while status rails sit on the sides (both rails jump in dual mode).
+    if(can_return && y>=PN_UI_HEIGHT-PN_RETURN_BAR_HEIGHT-8)return x<440?11:-1;
+    int left_in=0,right_in=0;
+    pn_reader_bar_rail_insets(style,&left_in,&right_in);
+    if(left_in>0 && x<left_in)return 14;
+    if(right_in>0 && x>=PN_UI_WIDTH-right_in)return 14;
     return -1;
 }
 pn_status_t pn_reader_toolbar_top_render(pn_font_t *ui,pn_frame_t *frame,const pn_toolbar_top_t *top){

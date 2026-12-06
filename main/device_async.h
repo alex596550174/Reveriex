@@ -39,7 +39,7 @@ typedef struct {
     read_pico_handle_t *hardware; ///< 只借用稳定BSP句柄 / Borrow stable BSP handle
     pn_reader_present_fn panel;void *panel_ctx; ///< 仅显示owner调用 / Called only by display owner
     void (*idle)(uint64_t);void (*off)(void); ///< 显示轨owner操作 / Display-rail owner operations
-    atomic_bool paused,body,vertical_turn,full_screen;atomic_uint flags; ///< 输入暂停意图与阅读快照 / Input pause intent and reader snapshot
+    atomic_bool paused,body,vertical_turn,full_screen;atomic_uint flags,bar_rails; ///< 输入暂停意图、阅读快照与竖排侧栏边界 / Input pause intent, reader snapshot and vertical bar rail bounds
     atomic_uint gesture_seq;pn_gesture_prefs_t gestures; ///< 序号锁保护的阅读手势与触控区快照 / Seqlock-protected reader gestures and tap-zone snapshot
     atomic_uint pause_request,pause_ack; ///< 单字包含代次和暂停位，确认必须对应本次请求 / Generation and pause bit in one word; acknowledgement must match this request
     bool input_active,display_active; ///< 已启动端口 / Started ports
@@ -72,6 +72,8 @@ pn_status_t pn_device_async_native(pn_device_async_t *,pn_status_t (*)(void *),v
 void pn_device_async_view(pn_device_async_t *port,uint32_t view,bool body,uint8_t flags);
 /// 发布阅读手势模式（上下翻页与去上下栏全屏热区）。/ Publish reader gesture modes (vertical page turns and full-screen bar-less hit zones).
 void pn_device_async_reader_mode(pn_device_async_t *port,bool vertical_turn,bool full_screen);
+/// 发布当前阅读页的竖排状态栏排除宽度（横排或无侧栏时全零）。/ Publish vertical reading status-rail exclusion widths (all zero in horizontal or bar-less layouts).
+void pn_device_async_bar_rails(pn_device_async_t *port,bool vertical_layout,uint16_t left_bar,uint16_t right_bar);
 /// 发布可视化屏幕手势、触控区域、长按模式与三键映射。/ Publish visual screen gestures, tap zones, long-press mode, and 3-key mapping.
 void pn_device_async_gestures(pn_device_async_t *port,const pn_gesture_prefs_t *gestures);
 /// 在唯一首屏呈现前预备阅读输入，旧触点随上下文变化取消；翻页留待确认。 / Prepare reading input before the sole first-page presentation, cancelling old contacts and holding turns for confirmation.

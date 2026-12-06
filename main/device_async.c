@@ -119,7 +119,8 @@ static void input_task(void *ctx){
                 else if(ke==PN_KEY_SHORT && key==PN_KEY_3 && key_first && keys_enabled){pn_device_input_event_t e={.kind=PN_DASYNC_ACTION,.at=now,.action=PN_APP_NEXT};send(p,&e,true,false);}
             }else if(ke!=PN_KEY_NONE && (!body || keys_enabled || key==PN_KEY_2)){pn_device_input_event_t e={.kind=PN_DASYNC_KEY,.at=now,.key=key,.key_event=ke};send(p,&e,body || key==PN_KEY_1 || key==PN_KEY_2,key==PN_KEY_2 || (!body && key==PN_KEY_1));}
             if(!keys.down){key_opening=false;key_first=false;}
-            reader.config=(pn_reader_input_config_t){.left_hand=(flags&PN_INPUT_LEFT_HAND)!=0,.no_swipe=(flags&PN_INPUT_NO_SWIPE)!=0,.no_edge_tap=(flags&PN_INPUT_NO_EDGE_TAP)!=0,.no_keys=true,.vertical_turn=atomic_load(&p->vertical_turn),.full_screen=atomic_load(&p->full_screen),.use_gestures=true,.gestures=gcopy};
+            unsigned rails=atomic_load(&p->bar_rails);
+            reader.config=(pn_reader_input_config_t){.left_hand=(flags&PN_INPUT_LEFT_HAND)!=0,.no_swipe=(flags&PN_INPUT_NO_SWIPE)!=0,.no_edge_tap=(flags&PN_INPUT_NO_EDGE_TAP)!=0,.no_keys=true,.vertical_turn=atomic_load(&p->vertical_turn),.full_screen=atomic_load(&p->full_screen),.vertical_layout=(rails&1u)!=0,.left_bar=(uint16_t)((rails>>1)&0x3ffu),.right_bar=(uint16_t)((rails>>11)&0x3ffu),.use_gestures=true,.gestures=gcopy};
             pn_reader_action_t action=PN_APP_OPEN;
             if(body){
                 if(pn_reader_input_feed_timed(&reader,touch.count,touch.x,touch.y,valid,now,&action)){
@@ -177,7 +178,7 @@ static void input_task(void *ctx){
 }
 #endif
 void pn_device_async_start(pn_device_async_t *p,read_pico_handle_t *hardware,pn_reader_present_fn panel,void (*idle)(uint64_t),void (*off)(void)){
-    memset(p,0,sizeof *p);pn_async_init(&p->input);atomic_init(&p->paused,false);atomic_init(&p->pause_request,0);atomic_init(&p->pause_ack,0);atomic_init(&p->body,false);atomic_init(&p->vertical_turn,false);atomic_init(&p->full_screen,false);atomic_init(&p->flags,0);atomic_init(&p->gesture_seq,0);p->gestures=pn_gesture_prefs_default();atomic_init(&p->first_reader,false);p->hardware=hardware;p->panel=panel;p->idle=idle;p->off=off;
+    memset(p,0,sizeof *p);pn_async_init(&p->input);atomic_init(&p->paused,false);atomic_init(&p->pause_request,0);atomic_init(&p->pause_ack,0);atomic_init(&p->body,false);atomic_init(&p->vertical_turn,false);atomic_init(&p->full_screen,false);atomic_init(&p->flags,0);atomic_init(&p->bar_rails,0);atomic_init(&p->gesture_seq,0);p->gestures=pn_gesture_prefs_default();atomic_init(&p->first_reader,false);p->hardware=hardware;p->panel=panel;p->idle=idle;p->off=off;
 #ifdef ESP_PLATFORM
     p->display_queue=xQueueCreate(1,sizeof(display_t));p->display_done=xSemaphoreCreateBinary();
     TaskHandle_t display_handle=NULL;
@@ -212,6 +213,11 @@ pn_status_t pn_device_async_native(pn_device_async_t *p,pn_status_t (*native)(vo
 void pn_device_async_root_view(pn_device_async_t *p,uint32_t view,bool body,uint8_t flags,bool root){atomic_store(&p->flags,flags);atomic_store(&p->body,body);pn_async_set_view(&p->input,(view&0xffffu)|(p->revision<<16),root);}
 void pn_device_async_view(pn_device_async_t *p,uint32_t view,bool body,uint8_t flags){pn_device_async_root_view(p,view,body,flags,false);}
 void pn_device_async_reader_mode(pn_device_async_t *p,bool vertical_turn,bool full_screen){if(!p)return;atomic_store(&p->vertical_turn,vertical_turn);atomic_store(&p->full_screen,full_screen);}
+void pn_device_async_bar_rails(pn_device_async_t *p,bool vertical_layout,uint16_t left_bar,uint16_t right_bar){
+    if(!p)return;
+    unsigned packed=(vertical_layout?1u:0u)|(((unsigned)left_bar&0x3ffu)<<1)|(((unsigned)right_bar&0x3ffu)<<11);
+    atomic_store(&p->bar_rails,packed);
+}
 void pn_device_async_gestures(pn_device_async_t *p,const pn_gesture_prefs_t *gestures){
     if(!p || !gestures)return;
     unsigned seq=atomic_load_explicit(&p->gesture_seq,memory_order_relaxed);
