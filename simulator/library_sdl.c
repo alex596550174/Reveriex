@@ -935,7 +935,7 @@ static void file_manager_compat_after_delete(library_t *s,unsigned cat,const cha
         s->covers_dirty=true;
     }
 }
-static pn_status_t open_file_manager(library_t *s){
+static pn_status_t open_file_manager(library_t *s,const char *confirm_folder){
     file_manager_close(s);
     s->file_manager=pn_alloc_tagged(s->pool,PN_MEM_UI,sizeof *s->file_manager);
     if(!s->file_manager)return PN_NO_MEMORY;
@@ -963,7 +963,19 @@ static pn_status_t open_file_manager(library_t *s){
         snprintf(sibling,sizeof sibling,"%.*s/masks",(int)(slash-s->directory),s->directory);
         pn_file_manager_set_dir(s->file_manager,PN_FM_CAT_MASKS,sibling);
     }
+    if(confirm_folder && !pn_file_manager_confirm_folder(s->file_manager,confirm_folder)){
+        file_manager_close(s);
+        return PN_INVALID;
+    }
     s->hub=false;s->files_open=true;
+    if(confirm_folder){
+        // 长按可在空闲轮询中成立。先呈现目标确认页，松手不能取消首帧。/ A hold may mature during idle polling. Present the requested confirmation before processing the release.
+        pn_cancel_scope_t shield;pn_cancel_enter(&shield,NULL,NULL);
+        pn_status_t shown=file_manager_paint(s);
+        pn_cancel_leave(&shield);
+        if(shown!=PN_OK)file_manager_close(s);
+        return shown;
+    }
     return file_manager_refresh(s);
 }
 /* 传书一级页：模拟器没有无线传书，只显示原因，支持存储卡文件管理。/ Transfer root tab: the simulator has no wireless transfer, only shows the reason, and enables storage file management. */
@@ -1886,8 +1898,8 @@ static int library_worker(void *ctx){
          else if(!got && shelf_gesture.down && (atomic_load(&s->async.mouse)&SDL_BUTTON_LMASK))consumed=pn_shelf_gesture_feed(&shelf_gesture,active,!s->home,1,shelf_gesture.last_x,shelf_gesture.last_y,true,shelf_gesture.hit,now,&command);
          else if(got && event.type==SDL_WINDOWEVENT && event.window.event==SDL_WINDOWEVENT_FOCUS_LOST)shelf_gesture=(pn_shelf_gesture_t){.blocked=(atomic_load(&s->async.mouse)&SDL_BUTTON_LMASK)!=0};
          if(command==PN_SHELF_DELETE_FOLDER && s->shelf_folder_index && s->shelf_folder_index<=s->shelf_folder_count && !s->shelf_folders[s->shelf_folder_index-1].is_external){
-             status=open_file_manager(s);
-             if(status==PN_OK && pn_file_manager_confirm_folder(s->file_manager,s->shelf_folders[s->shelf_folder_index-1].path))status=file_manager_paint(s);
+             status=open_file_manager(s,s->shelf_folders[s->shelf_folder_index-1].path);
+             printf("shelf folder confirmation status=%d\n",(int)status);
          }else if(command>=PN_SHELF_MORE && command<PN_SHELF_MORE+PN_CATALOG_PAGE_MAX){open_actions(s,command-PN_SHELF_MORE);printf("shelf long press book=%d\n",command-PN_SHELF_MORE);}
          else if((command==PN_SHELF_NEXT && s->page->more) || (command==PN_SHELF_PREVIOUS && s->page->index>0)){status=page(s,command==PN_SHELF_PREVIOUS,false);printf("shelf swipe command=%d index=%zu status=%d\n",command,s->page->index,(int)status);}
          if(consumed){feedback_restore(s);s->feedback_tap=(pn_tap_t){0};tap=(pn_tap_t){0};pn_reader_input_cancel(&input);s->pointer_down=pointer && event.type!=SDL_MOUSEBUTTONUP;continue;}}
@@ -2612,7 +2624,7 @@ static int library_worker(void *ctx){
             if(event.type==SDL_QUIT){running=false;continue;}
             if(event.type==SDL_KEYDOWN && !event.key.repeat && event.key.keysym.sym==SDLK_ESCAPE)hit=PN_HUB_SHELF;
             else if(event.type==SDL_MOUSEBUTTONUP && event.button.button==SDL_BUTTON_LEFT){pn_transfer_hub_info_t info=hub_info(s);hit=pn_transfer_hub_hit(&info,event.button.x,event.button.y);}
-            if(hit==PN_HUB_STORAGE){status=open_file_manager(s);}
+            if(hit==PN_HUB_STORAGE){status=open_file_manager(s,NULL);}
             else if(hit==PN_HUB_SHELF || hit==PN_HUB_HOME){s->hub=false;s->home=hit==PN_HUB_HOME;status=page(s,false,true);}
             else if(hit==PN_HUB_SETTINGS){s->hub=false;status=open_settings(s);}
             if(hit>=0)printf("hub command=%d status=%d\n",hit,(int)status);

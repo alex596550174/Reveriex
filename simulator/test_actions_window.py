@@ -50,8 +50,10 @@ with tempfile.TemporaryDirectory() as folder:
     # 新书库默认收起目录入口，点标题展开后才能操作目录。/ A new shelf hides the folder control until its title is tapped.
     run(folder_hold+',window-close')
     assert sample.exists()
-    run('tap:72:100,'+folder_hold+',tap:150:940,window-close')
+    out=run('tap:72:100,'+folder_hold+',tap:150:940,window-close')
+    assert 'shelf folder confirmation status=0' in out,out
     assert sample.exists() and (books/'c.txt').exists()
     out=run(folder_hold+',tap:500:940,window-close')
+    assert 'shelf folder confirmation status=0' in out,out
     assert not nested.parent.exists() and (books/'c.txt').exists(),out
 print('actions window: long press sheet, favorites toggle and page, confirmed delete (with and without system font) and unobstructed cover passed')
