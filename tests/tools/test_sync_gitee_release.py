@@ -1,11 +1,14 @@
 """发布镜像的完整性、重试与鉴权边界。 / Release mirror integrity, retry, and authentication boundaries."""
 import hashlib
 import base64
+import io
 import json
 import pathlib
 import sys
 import tempfile
 import unittest
+import urllib.error
+import urllib.parse
 import struct
 import zipfile
 import subprocess
@@ -46,6 +49,78 @@ class FakeAPI:
         if "/attach_files?" in path:
             self.page_calls.append(path)
             return self.attachments
+        return {"private": False, "default_branch": "master"}
+
+
+class PruningFakeAPI:
+    """模拟多发行版与分页删除流程，绝不访问真实 Gitee。 / Simulate multi-release pagination and pruning without touching real Gitee."""
+    def __init__(self, releases, release_attachments=None, extra_full_pages=False):
+        self.releases = [dict(item) for item in releases]
+        self.release_attachments = {
+            str(rid): [dict(att) for att in atts]
+            for rid, atts in (release_attachments or {}).items()
+        }
+        self.extra_full_pages = extra_full_pages
+        self.calls = []
+        self.writes = []
+        self.release_page_calls = []
+        self.next_id = 5000
+
+    def _paginate(self, items, query):
+        params = urllib.parse.parse_qs(query)
+        page = int(params["page"][0])
+        per_page = int(params["per_page"][0])
+        start = (page - 1) * per_page
+        return list(items[start:start + per_page])
+
+    def request(self, path, method="GET", payload=None, attachment=None):
+        self.calls.append((method, path, payload, attachment))
+        if method == "DELETE":
+            self.writes.append((method, path, payload, attachment))
+            if "/attach_files/" in path:
+                rid = path.split("/releases/", 1)[1].split("/attach_files/", 1)[0]
+                aid = path.rsplit("/", 1)[1]
+                self.release_attachments[rid] = [
+                    x for x in self.release_attachments.get(rid, []) if str(x.get("id")) != aid
+                ]
+                return None
+            rid = path.rsplit("/releases/", 1)[1]
+            self.releases = [x for x in self.releases if str(x.get("id")) != rid]
+            self.release_attachments.pop(rid, None)
+            return None
+        if method == "POST":
+            self.writes.append((method, path, payload, attachment))
+            if attachment is not None:
+                rid = path.split("/releases/", 1)[1].split("/attach_files", 1)[0]
+                self.next_id += 1
+                result = {
+                    "id": self.next_id,
+                    "name": attachment.name,
+                    "browser_download_url": f"https://gitee.com/files/{attachment.name}",
+                }
+                self.release_attachments.setdefault(rid, []).append(result)
+                return result
+            self.next_id += 1
+            created = {"id": self.next_id, "tag_name": payload["tag_name"], "body": payload.get("body", "")}
+            self.releases.append(created)
+            return created
+        if "/releases/tags/" in path:
+            tag = path.rsplit("/releases/tags/", 1)[1]
+            for item in self.releases:
+                if item.get("tag_name") == tag:
+                    return dict(item)
+            return None
+        if "/attach_files?" in path:
+            base, query = path.split("?", 1)
+            rid = base.split("/releases/", 1)[1].split("/attach_files", 1)[0]
+            return self._paginate(self.release_attachments.get(rid, []), query)
+        if "/releases?" in path:
+            _, query = path.split("?", 1)
+            self.release_page_calls.append(path)
+            if self.extra_full_pages:
+                page = int(urllib.parse.parse_qs(query)["page"][0])
+                return [{"id": page * 1000 + i, "tag_name": f"v0.{page}.{i}"} for i in range(100)]
+            return self._paginate(self.releases, query)
         return {"private": False, "default_branch": "master"}
 
 
@@ -369,6 +444,213 @@ class MirrorTests(unittest.TestCase):
                 mirror.stable_replacements(root,mirror.Bundle('v0.8.0','b'*40,(mirror.Asset('PicoNano-ota-manifest.bin',wrong),mirror.Asset('SHA256SUMS',b'new sums'))),'a'*40)
             with self.assertRaisesRegex(ValueError,'different previous'):
                 mirror.stable_replacements(root,previous,'a'*40)
+
+    def test_prune_keeps_five_newest_semver_releases_and_preserves_non_semver_tags(self):
+        """保留最近 5 个语义化版本（含 v1.0.10 > v1.0.9），绝不删除 share-assets 等非版本标签。
+        Keep the 5 newest semantic version releases (including v1.0.10 > v1.0.9) and never delete non-semver tags like share-assets."""
+        bundle = mirror.Bundle("v1.0.10", "a" * 40, (mirror.Asset("app.zip", b"pkg"), mirror.Asset("SHA256SUMS", b"sums")))
+        releases = [
+            {"id": 10, "tag_name": "v1.0.10"},
+            {"id": 9, "tag_name": "v1.0.9"},
+            {"id": 8, "tag_name": "v1.0.8"},
+            {"id": 7, "tag_name": "v1.0.7"},
+            {"id": 6, "tag_name": "v1.0.6"},
+            {"id": 5, "tag_name": "v1.0.5"},
+            {"id": 4, "tag_name": "v1.0.4"},
+            {"id": 3, "tag_name": "v0.9.12"},
+            {"id": 900, "tag_name": "share-assets"},
+            {"id": 901, "tag_name": "v1.0.0-diag"},
+            {"id": 902, "tag_name": "v1.0.0-rc1"},
+            {"id": 903, "tag_name": "latest"},
+        ]
+        attachments = {
+            "10": [{"id": 100, "name": "app.zip"}, {"id": 101, "name": "SHA256SUMS"}],
+            "5": [{"id": 501, "name": "old5-a.zip"}, {"id": 502, "name": "old5-b.zip"}],
+            "4": [{"id": 401, "name": "old4.zip"}],
+            "3": [],
+            "900": [{"id": 9001, "name": "share-manifest.json"}],
+        }
+        api = PruningFakeAPI(releases, attachments)
+        with patch.object(mirror, "verify_asset", side_effect=self.verify):
+            report = mirror.sync(bundle, "owner/repo", self.github, api, keep_recent_releases=5)
+        remaining_tags = {item["tag_name"] for item in api.releases}
+        self.assertEqual(
+            remaining_tags,
+            {"v1.0.10", "v1.0.9", "v1.0.8", "v1.0.7", "v1.0.6", "share-assets", "v1.0.0-diag", "v1.0.0-rc1", "latest"},
+        )
+        self.assertEqual(api.release_attachments["900"], [{"id": 9001, "name": "share-manifest.json"}])
+        self.assertEqual(
+            report["pruned_releases"],
+            [
+                {"tag": "v0.9.12", "id": 3, "deleted_attachments": 0},
+                {"tag": "v1.0.4", "id": 4, "deleted_attachments": 1},
+                {"tag": "v1.0.5", "id": 5, "deleted_attachments": 2},
+            ],
+        )
+
+    def test_backfill_older_release_never_deletes_current_bundle_tag(self):
+        """补同步旧版时始终将 bundle.tag 纳入保留集合，不删目标 tag，也不删最近 5 个新版本。
+        Backfilling an older release keeps bundle.tag as well as the 5 newest semantic releases."""
+        bundle = mirror.Bundle("v0.8.0", "a" * 40, (mirror.Asset("app.zip", b"pkg"), mirror.Asset("SHA256SUMS", b"sums")))
+        releases = [
+            {"id": 110, "tag_name": "v1.0.10"},
+            {"id": 109, "tag_name": "v1.0.9"},
+            {"id": 108, "tag_name": "v1.0.8"},
+            {"id": 107, "tag_name": "v1.0.7"},
+            {"id": 106, "tag_name": "v1.0.6"},
+            {"id": 105, "tag_name": "v1.0.5"},
+            {"id": 80, "tag_name": "v0.8.0"},
+            {"id": 900, "tag_name": "share-assets"},
+        ]
+        attachments = {
+            "80": [{"id": 801, "name": "app.zip"}, {"id": 802, "name": "SHA256SUMS"}],
+            "105": [{"id": 1051, "name": "old.zip"}],
+        }
+        api = PruningFakeAPI(releases, attachments)
+        with patch.object(mirror, "verify_asset", side_effect=self.verify):
+            report = mirror.sync(bundle, "owner/repo", self.github, api, keep_recent_releases=5)
+        remaining_tags = {item["tag_name"] for item in api.releases}
+        self.assertEqual(remaining_tags, {"v1.0.10", "v1.0.9", "v1.0.8", "v1.0.7", "v1.0.6", "v0.8.0", "share-assets"})
+        self.assertEqual(report["pruned_releases"], [{"tag": "v1.0.5", "id": 105, "deleted_attachments": 1}])
+
+    def test_verify_only_never_prunes_old_releases(self):
+        """verify-only 模式绝不执行清理，也不拉取发行版删除列表。 / Verify-only mode never prunes or deletes any release."""
+        bundle = mirror.Bundle("v1.0.10", "a" * 40, (mirror.Asset("app.zip", b"pkg"), mirror.Asset("SHA256SUMS", b"sums")))
+        releases = [{"id": i, "tag_name": f"v1.0.{i}"} for i in range(1, 11)] + [{"id": 900, "tag_name": "share-assets"}]
+        attachments = {"10": [{"id": 100, "name": "app.zip"}, {"id": 101, "name": "SHA256SUMS"}], "1": [{"id": 11, "name": "old.zip"}]}
+        api = PruningFakeAPI(releases, attachments)
+        with patch.object(mirror, "verify_asset", side_effect=self.verify):
+            report = mirror.sync(bundle, "owner/repo", self.github, api, verify_only=True, keep_recent_releases=5)
+        self.assertEqual(api.writes, [])
+        self.assertEqual(api.release_page_calls, [])
+        self.assertEqual(len(api.releases), 11)
+        self.assertEqual(report["pruned_releases"], [])
+
+    def test_prune_deletes_old_attachments_and_releases_before_uploading_missing_assets(self):
+        """先删除旧版附件，再删除旧版发行版，且全部清理都在上传缺失附件之前完成。
+        Delete each old release's attachments before its release record, and complete all pruning before uploading missing assets."""
+        bundle = mirror.Bundle("v1.0.10", "a" * 40, (mirror.Asset("app.zip", b"pkg"), mirror.Asset("SHA256SUMS", b"sums")))
+        releases = [
+            {"id": 9, "tag_name": "v1.0.9"},
+            {"id": 8, "tag_name": "v1.0.8"},
+            {"id": 7, "tag_name": "v1.0.7"},
+            {"id": 6, "tag_name": "v1.0.6"},
+            {"id": 5, "tag_name": "v1.0.5"},
+            {"id": 4, "tag_name": "v1.0.4"},
+        ]
+        attachments = {
+            "4": [{"id": 401, "name": "a.zip"}, {"id": 402, "name": "b.zip"}],
+            "5": [{"id": 501, "name": "c.zip"}],
+        }
+        api = PruningFakeAPI(releases, attachments)
+        with patch.object(mirror, "verify_asset", side_effect=self.verify):
+            report = mirror.sync(bundle, "owner/repo", self.github, api, keep_recent_releases=5)
+        # 顺序：创建新发行版 -> 删 v1.0.4 附件 -> 删 v1.0.4 -> 删 v1.0.5 附件 -> 删 v1.0.5 -> 上传缺失附件。
+        # Sequence: create new release -> delete v1.0.4 assets -> delete v1.0.4 -> delete v1.0.5 assets -> delete v1.0.5 -> upload missing assets.
+        write_ops = [(method, path, att.name if att else None) for method, path, _, att in api.writes]
+        self.assertEqual(write_ops[0], ("POST", "/repos/owner/repo/releases", None))
+        expected_deletes = [
+            ("DELETE", "/repos/owner/repo/releases/4/attach_files/401", None),
+            ("DELETE", "/repos/owner/repo/releases/4/attach_files/402", None),
+            ("DELETE", "/repos/owner/repo/releases/4", None),
+            ("DELETE", "/repos/owner/repo/releases/5/attach_files/501", None),
+            ("DELETE", "/repos/owner/repo/releases/5", None),
+        ]
+        self.assertEqual(write_ops[1:6], expected_deletes)
+        upload_ops = write_ops[6:]
+        self.assertEqual(len(upload_ops), 2)
+        self.assertTrue(all(op[0] == "POST" and "/attach_files" in op[1] for op in upload_ops))
+        self.assertEqual([item["tag"] for item in report["pruned_releases"]], ["v1.0.4", "v1.0.5"])
+
+    def test_release_listing_uses_bounded_pagination(self):
+        """发行版分页支持多页汇总，并在超过 101 页上限时停止且不执行任何删除。
+        Release listing aggregates multiple pages and stops with zero deletions if bounded pagination is exceeded."""
+        bundle = mirror.Bundle("v2.0.0", "a" * 40, (mirror.Asset("app.zip", b"pkg"), mirror.Asset("SHA256SUMS", b"sums")))
+        # 100 个非语义化标签占满第 1 页，旧语义化版本落在第 2 页。
+        # 100 non-semver releases fill page 1; older semver releases appear on page 2.
+        releases = [{"id": 1000 + i, "tag_name": f"note-{i}"} for i in range(100)] + [
+            {"id": 200, "tag_name": "v2.0.0"},
+            {"id": 199, "tag_name": "v1.9.9"},
+            {"id": 198, "tag_name": "v1.9.8"},
+            {"id": 197, "tag_name": "v1.9.7"},
+            {"id": 196, "tag_name": "v1.9.6"},
+            {"id": 195, "tag_name": "v1.9.5"},
+        ]
+        attachments = {
+            "200": [{"id": 2001, "name": "app.zip"}, {"id": 2002, "name": "SHA256SUMS"}],
+            "195": [{"id": 1951, "name": "old.zip"}],
+        }
+        api = PruningFakeAPI(releases, attachments)
+        with patch.object(mirror, "verify_asset", side_effect=self.verify):
+            report = mirror.sync(bundle, "owner/repo", self.github, api, keep_recent_releases=5)
+        self.assertEqual(
+            api.release_page_calls,
+            ["/repos/owner/repo/releases?page=1&per_page=100", "/repos/owner/repo/releases?page=2&per_page=100"],
+        )
+        self.assertEqual(report["pruned_releases"], [{"tag": "v1.9.5", "id": 195, "deleted_attachments": 1}])
+
+        overflow_api = PruningFakeAPI([{"id": 200, "tag_name": "v2.0.0"}], {"200": attachments["200"]}, extra_full_pages=True)
+        with patch.object(mirror, "verify_asset", side_effect=self.verify):
+            with self.assertRaisesRegex(ValueError, "release pagination exceeded"):
+                mirror.sync(bundle, "owner/repo", self.github, overflow_api, keep_recent_releases=5)
+        self.assertEqual(len(overflow_api.release_page_calls), 101)
+        self.assertEqual(overflow_api.writes, [])
+
+    def test_prune_validation_conflict_guard_and_secret_safe_delete_errors(self):
+        """冲突先于清理停止、非法ID拒绝删除、负数参数被拒绝，且 DELETE 错误不回显令牌或正文。
+        Conflicts halt before pruning, invalid IDs and negative counts are rejected, and DELETE errors never echo tokens or bodies."""
+        bundle = mirror.Bundle("v1.0.10", "a" * 40, (mirror.Asset("app.zip", b"pkg"), mirror.Asset("SHA256SUMS", b"sums")))
+        releases = [{"id": i, "tag_name": f"v1.0.{i}"} for i in range(4, 11)]
+        api = PruningFakeAPI(releases, {"10": [{"id": 100, "name": "SHA256SUMS"}]})
+        with patch.object(mirror, "verify_asset", side_effect=ValueError("digest mismatch")):
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                mirror.sync(bundle, "owner/repo", self.github, api, keep_recent_releases=5)
+        self.assertEqual(api.writes, [])
+        self.assertEqual(api.release_page_calls, [])
+
+        bad_id_releases = [{"id": 10, "tag_name": "v1.0.10"}, {"id": 9, "tag_name": "v1.0.9"}, {"id": "../bad", "tag_name": "v1.0.1"}]
+        bad_api = PruningFakeAPI(bad_id_releases, {"10": [{"id": 100, "name": "app.zip"}, {"id": 101, "name": "SHA256SUMS"}]})
+        with patch.object(mirror, "verify_asset", side_effect=self.verify):
+            with self.assertRaisesRegex(ValueError, "invalid scoped ID"):
+                mirror.sync(bundle, "owner/repo", self.github, bad_api, keep_recent_releases=2)
+        self.assertEqual(bad_api.writes, [])
+
+        with self.assertRaisesRegex(ValueError, "non-negative integer"):
+            mirror.sync(bundle, "owner/repo", self.github, api, keep_recent_releases=-1)
+
+        real_api = mirror.API("https://gitee.com/api/v5", "private-token")
+        http_err = urllib.error.HTTPError(
+            "https://gitee.com/api/v5/repos/owner/repo/releases/4",
+            500,
+            "Internal Server Error",
+            {},
+            io.BytesIO(b"server-body leaking private-token"),
+        )
+        real_api.opener = MagicMock()
+        real_api.opener.open.side_effect = http_err
+        with self.assertRaisesRegex(ValueError, r"Release API gitee\.com DELETE failed \(HTTP 500\)") as caught:
+            real_api.request("/repos/owner/repo/releases/4", "DELETE")
+        self.assertNotIn("private-token", str(caught.exception))
+        self.assertNotIn("server-body", str(caught.exception))
+
+    def test_cli_keep_recent_releases_argument(self):
+        """CLI 默认 0 不启用，传正整数透传给 sync，传负数返回错误码。 / CLI defaults to 0, forwards positive counts to sync, and rejects negative values."""
+        with patch.object(sys, "argv", ["sync_gitee_release.py", "--tag", "v0.8.0", "--keep-recent-releases", "-1"]):
+            self.assertEqual(mirror.main(), 1)
+        with patch.object(sys, "argv", ["sync_gitee_release.py", "--tag", "v0.8.0", "--apply", "--keep-recent-releases", "5"]), \
+                patch.dict("os.environ", {"GITEE_TOKEN": "private-token"}), \
+                patch.object(mirror, "read_bundle", return_value=self.bundle), \
+                patch.object(mirror, "github_release", return_value=self.github), \
+                patch.object(mirror, "sync", return_value={"tag": "v0.8.0", "assets": [], "pruned_releases": []}) as sync_mock:
+            self.assertEqual(mirror.main(), 0)
+            self.assertEqual(sync_mock.call_args.args[6], 5)
+        with patch.object(sys, "argv", ["sync_gitee_release.py", "--tag", "v0.8.0", "--apply"]), \
+                patch.dict("os.environ", {"GITEE_TOKEN": "private-token"}), \
+                patch.object(mirror, "read_bundle", return_value=self.bundle), \
+                patch.object(mirror, "github_release", return_value=self.github), \
+                patch.object(mirror, "sync", return_value={"tag": "v0.8.0", "assets": [], "pruned_releases": []}) as sync_mock:
+            self.assertEqual(mirror.main(), 0)
+            self.assertEqual(sync_mock.call_args.args[6], 0)
 
 
 if __name__ == "__main__":

@@ -22,6 +22,10 @@ import urllib.request
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 TAG = re.compile(r"v(\d+\.\d+\.\d+)")
+SEMVER_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$", re.ASCII)
+SCOPED_ID = re.compile(r"[A-Za-z0-9_-]{1,128}", re.ASCII)
+MAX_PAGES = 101
+PAGE_SIZE = 100
 
 
 @dataclasses.dataclass(frozen=True)
@@ -333,8 +337,90 @@ def stable_replacements(root, bundle, previous_source):
     return {name:(old[name],Asset(backup,old[name].content)) for name,backup in names.items()}
 
 
-def sync(bundle, repository, github, api, verify_only=False, replacements=None):
-    """幂等上传，冲突停止，完成后匿名下载核验。 / Upload idempotently, stop on conflicts, then verify anonymous downloads."""
+def parse_semver_tag(tag):
+    """仅解析标准语义化版本标签 vMAJOR.MINOR.PATCH。 / Parse only canonical semantic version tags vMAJOR.MINOR.PATCH."""
+    if not isinstance(tag, str):
+        return None
+    match = SEMVER_TAG.fullmatch(tag)
+    if not match:
+        return None
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+
+
+def validate_scoped_id(value, label):
+    """校验远端资源ID格式，防止路径注入。 / Validate remote resource IDs to prevent path injection."""
+    if isinstance(value, bool) or value is None or not SCOPED_ID.fullmatch(str(value)):
+        raise ValueError(f"{label} has an invalid scoped ID")
+    return str(value)
+
+
+def list_pages(api, endpoint, label):
+    """有界分页拉取 Gitee 列表端点。 / Fetch a Gitee list endpoint with bounded pagination."""
+    items = []
+    for page in range(1, MAX_PAGES + 1):
+        batch = api.request(f"{endpoint}?page={page}&per_page={PAGE_SIZE}")
+        if not isinstance(batch, list):
+            raise ValueError(f"Invalid Gitee {label} list")
+        items.extend(batch)
+        if len(batch) < PAGE_SIZE:
+            return items
+    raise ValueError(f"Gitee {label} pagination exceeded the bounded limit")
+
+
+def prune_old_releases(api, prefix, current_tag, keep_recent_releases, current_release_id=None):
+    """仅按语义化版本清理超出保留数的旧发行版；先删附件再删发行版，绝不触碰非版本标签或当前标签。
+    Prune excess semantic-version releases oldest-first: delete attachments before each release, never touching non-semver tags or the current tag."""
+    if isinstance(keep_recent_releases, bool) or not isinstance(keep_recent_releases, int) or keep_recent_releases <= 0:
+        return []
+    releases = list_pages(api, f"{prefix}/releases", "release")
+    semver_items = []
+    for item in releases:
+        if not isinstance(item, dict):
+            raise ValueError("Invalid Gitee release entry")
+        tag_name = item.get("tag_name")
+        semver = parse_semver_tag(tag_name)
+        if semver is not None:
+            semver_items.append((semver, tag_name, item))
+    semver_tags = {tag for _, tag, _ in semver_items}
+    if parse_semver_tag(current_tag) is not None:
+        semver_tags.add(current_tag)
+    ranked_tags = sorted(semver_tags, key=parse_semver_tag, reverse=True)
+    keep_tags = set(ranked_tags[:keep_recent_releases])
+    keep_tags.add(current_tag)
+    current_id_str = None if current_release_id is None else str(current_release_id)
+    to_prune = [
+        (semver, tag_name, item)
+        for semver, tag_name, item in semver_items
+        if tag_name not in keep_tags and (current_id_str is None or str(item.get("id", "")) != current_id_str)
+    ]
+    # 按语义化版本升序（最旧优先）清理，顺序确定且中断时优先释放最老版本。
+    # Prune oldest semantic versions first for deterministic ordering and safe partial progress.
+    to_prune.sort(key=lambda entry: (entry[0], str(entry[2].get("id", ""))))
+    validated = []
+    for semver, tag_name, item in to_prune:
+        rid = validate_scoped_id(item.get("id"), "Old Gitee release")
+        validated.append((semver, tag_name, item["id"], rid))
+    pruned = []
+    for _, tag_name, raw_id, rid in validated:
+        attach_endpoint = f"{prefix}/releases/{rid}/attach_files"
+        attachments = list_pages(api, attach_endpoint, "attachment")
+        attachment_ids = []
+        for attachment in attachments:
+            if not isinstance(attachment, dict):
+                raise ValueError("Invalid Gitee attachment entry")
+            attachment_ids.append(validate_scoped_id(attachment.get("id"), "Old Gitee release attachment"))
+        for aid in attachment_ids:
+            api.request(f"{attach_endpoint}/{aid}", "DELETE")
+        print(f"Prune Gitee release: {tag_name}", flush=True)
+        api.request(f"{prefix}/releases/{rid}", "DELETE")
+        pruned.append({"tag": tag_name, "id": raw_id, "deleted_attachments": len(attachment_ids)})
+    return pruned
+
+
+def sync(bundle, repository, github, api, verify_only=False, replacements=None, keep_recent_releases=0):
+    """幂等上传，冲突停止，按需先清理旧版，完成后匿名下载核验。 / Upload idempotently, stop on conflicts, optionally prune old releases first, then verify anonymous downloads."""
+    if isinstance(keep_recent_releases, bool) or not isinstance(keep_recent_releases, int) or keep_recent_releases < 0:
+        raise ValueError("keep_recent_releases must be a non-negative integer")
     replacements = replacements or {}
     if verify_only and replacements:
         raise ValueError("Read-only verification cannot replace attachments")
@@ -357,18 +443,10 @@ def sync(bundle, repository, github, api, verify_only=False, replacements=None):
             "prerelease": bool(github.get("prerelease")),
         })
     endpoint = f"{prefix}/releases/{release['id']}/attach_files"
-    remote = []
-    for page in range(1, 102):
-        batch = api.request(f"{endpoint}?page={page}&per_page=100")
-        if not isinstance(batch, list):
-            raise ValueError("Invalid Gitee attachment list")
-        remote.extend(batch)
-        if len(batch) < 100:
-            break
-    else:
-        raise ValueError("Gitee attachment pagination exceeded the bounded limit")
+    remote = list_pages(api, endpoint, "attachment")
     report = {"tag": bundle.tag, "source_commit": bundle.source_commit,
-              "url": f"https://gitee.com/{repository}/releases/tag/{bundle.tag}", "assets": []}
+              "url": f"https://gitee.com/{repository}/releases/tag/{bundle.tag}", "assets": [],
+              "pruned_releases": []}
     # 先检查全部已存在附件，避免发现冲突之前上传其他包。 / Check all existing attachments before uploading any missing package.
     missing, conflicts = [], []
     for asset in bundle.assets:
@@ -383,7 +461,7 @@ def sync(bundle, repository, github, api, verify_only=False, replacements=None):
                     raise
                 old, backup = replacements[asset.name]
                 verify_asset(old, matches[0])
-                if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", str(matches[0].get("id", ""))):
+                if not SCOPED_ID.fullmatch(str(matches[0].get("id", ""))):
                     raise ValueError("Stable attachment has an invalid scoped ID")
                 saved = [x for x in remote if x["name"] == backup.name]
                 if len(saved)>1:
@@ -395,6 +473,12 @@ def sync(bundle, repository, github, api, verify_only=False, replacements=None):
             missing.append(asset)
     if verify_only and missing:
         raise ValueError("Gitee release is missing required attachments")
+    # 在上传缺失附件前按需清理旧版发行版以释放 Gitee 配额；verify-only 绝不执行清理。
+    # Optionally prune excess older releases before uploading missing attachments to free Gitee quota; never prune in verify-only mode.
+    if not verify_only and keep_recent_releases > 0:
+        report["pruned_releases"] = prune_old_releases(
+            api, prefix, bundle.tag, keep_recent_releases, current_release_id=release["id"]
+        )
     # 离线网页包最大，先完成 USB、OTA 和校验附件。/ Complete USB, OTA and checksums before the large offline installer.
     for asset in sorted(missing, key=lambda item: item.name.startswith("PicoNano-web-installer-")):
         print(f"Upload Gitee: {asset.name}", flush=True)
@@ -498,6 +582,7 @@ def main():
     parser.add_argument("--initialize-guides", action="store_true", help="With --apply, replace Gitee README.md/README.en.md with download guides once")
     parser.add_argument("--replace-stable-from", help="With --apply only: archived same-version source SHA; preserve old stable bytes before replacing manifest/checksums")
     parser.add_argument("--wait-for-assets", type=int, default=0, help="Wait 0-300 seconds in 10-second intervals for GitHub asset uploads")
+    parser.add_argument("--keep-recent-releases", type=int, default=0, help="With --apply, keep only the N newest semantic version releases on Gitee (0 disables pruning)")
     parser.add_argument("--report", type=pathlib.Path, help="Write a non-secret JSON verification report")
     args = parser.parse_args()
     try:
@@ -507,6 +592,8 @@ def main():
             raise ValueError("Stable replacement requires --apply")
         if not 0 <= args.wait_for_assets <= 300 or args.wait_for_assets % 10:
             raise ValueError("Asset wait must be 0-300 seconds in 10-second intervals")
+        if args.keep_recent_releases < 0:
+            raise ValueError("Keep-recent-releases must be a non-negative integer")
         if any(not REPOSITORY.fullmatch(x) for x in (args.gitee_repo, args.github_repo)):
             raise ValueError("Repository must be owner/name")
         bundle = read_bundle(ROOT, args.tag)
@@ -519,7 +606,7 @@ def main():
             github = github_release(bundle, args.github_repo, args.wait_for_assets)
             api = API("https://gitee.com/api/v5", token)
             replacement = stable_replacements(ROOT,bundle,args.replace_stable_from) if args.replace_stable_from else None
-            report = sync(bundle, args.gitee_repo, github, api, args.verify_only,replacement)
+            report = sync(bundle, args.gitee_repo, github, api, args.verify_only, replacement, args.keep_recent_releases)
             if args.initialize_guides:
                 report["guides"] = initialize_guides(api, args.gitee_repo, args.github_repo)
             report["mode"] = "verified"

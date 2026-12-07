@@ -66,7 +66,7 @@ jobs:
             exit 0
           fi
           for attempt in 1 2 3; do
-            if python3 tools/sync_gitee_release.py --tag "$RELEASE_TAG" --apply --wait-for-assets 180 --report build-dev/gitee-mirror.json; then
+            if python3 tools/sync_gitee_release.py --tag "$RELEASE_TAG" --apply --wait-for-assets 180 --keep-recent-releases 5 --report build-dev/gitee-mirror.json; then
               exit 0
             fi
             if [[ "$attempt" == 3 ]]; then exit 1; fi
