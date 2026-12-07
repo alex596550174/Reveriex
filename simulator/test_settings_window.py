@@ -32,11 +32,11 @@ with tempfile.TemporaryDirectory() as folder:
     out=run('settings,tap:100:550,tap:496:162,tap:186:162,back,back,quit','--font-dir',str(fonts))
     assert 'settings closed request=3' in out and 'font_manage command=11 status=0' in out and 'font_manage command=1 status=0 screen=0 active=0' in out,out
     assert 'settings closed request=0' in out.split('font_manage command=1 ')[1],out
-    # V2 锁屏与唤醒双页签：点「锁屏与唤醒」打开锁屏与唤醒 Tab 0，顶栏切 Tab 1 进入「壁纸与遮罩」，再切回 Tab 0，返回回到设置首页。
-    # V2 Lock & Wake 2-tab handoff: Lock <-> Wallpaper seamlessly, Back returns to Settings root.
-    out=run('settings,tap:100:638,tap:496:162,tap:186:162,back,back,quit','--wallpaper-dir',str(wallpapers))
-    assert 'settings command=860 status=0' in out and 'settings closed request=2' in out and 'wallpaper_ui command=25 status=0' in out,out
-    assert 'settings command=1 status=0' in out,out
+    # V2 锁屏与唤醒双页签：点「锁屏与唤醒」默认直达右侧「壁纸与遮罩」页签，顶栏切左 Tab 0 进入「锁屏与唤醒」参数页，再切回 Tab 1，返回回到设置首页。
+    # V2 Lock & Wake 2-tab handoff: defaults to Wallpaper & Mask tab, switches left to Lock & Wake and back, Back returns to Settings root.
+    out=run('settings,tap:100:638,tap:186:162,tap:496:162,back,back,quit','--wallpaper-dir',str(wallpapers))
+    assert out.count('settings closed request=2')==2 and 'wallpaper_ui command=25 status=0' in out and 'wallpaper_ui command=1 status=0 screen=0 active=0' in out,out
+    assert 'settings closed request=0' in out.split('wallpaper_ui command=1 ')[1],out
     # V2 全局排版（样式与显示）→ 正文字体：独立非双页签模式打开，点右半页签位不切换界面，返回回到全局排版而非设置首页。
     # V2 Global Typesetting (Style tab) -> Body Font: standalone non-tabbed font manager, returning back to Global Typesetting.
     out=run('settings,tap:100:230,tap:500:420,tap:180:560,tap:496:162,back,back,back,quit','--font-dir',str(fonts))

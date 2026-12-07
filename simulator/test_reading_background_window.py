@@ -50,10 +50,10 @@ with tempfile.TemporaryDirectory() as folder:
   assert all(b==255 for b in margined[:4*684]) and all(b==255 for b in margined[1212*684:]) and all(margined[y*684]==255 and margined[y*684+683]==255 for y in range(1216)),kind
   assert run('bg-margins-reopen','')[0]==margined,kind
   # 400 px 的上下正文和背景留白，保存后从书库重开核对整帧。/ Reopen 400 px text and paper margins and compare the entire reading frame.
-  margin_page='styles,tap:590:710,tap:590:1030,'
+  margin_page='styles,tap:500:775,tap:590:1030,'
   run('text-margins-400',margin_page+'tap:280:550,'*10+'tap:600:550,'*10+'tap:500:1150,')
   tall,_=run('bg-margins-400',margin_page+'tap:280:820,'*10+'tap:600:820,'*10+'tap:500:1150,')
   assert tall[:400*684]==bytes([255])*(400*684) and tall[816*684:]==bytes([255])*(400*684),kind
   assert min(tall[400*684:816*684])<128 and run('bg-margins-400-reopen','')[0]==tall,kind
-  run('bg-margins-reset','styles,tap:590:710,tap:600:90,tap:500:1150,')
+  run('bg-margins-reset','styles,tap:500:775,tap:600:90,tap:500:1150,')
   print(kind,'paper: IDs 4/7, preview/apply/reopen/turns, bar-less & 4-side body/bg margins; all eight legacy IDs preserve nondefault typesetting and original journal bytes')

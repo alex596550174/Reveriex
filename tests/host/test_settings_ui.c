@@ -1,6 +1,7 @@
 /* 翻页记录与设置页：默认、开关保存、不能全关、子页请求、占用失败、无存储。/ Page-turn record and settings page: defaults, saved toggles, not all off, sub-page requests, busy failures, no storage. */
 #define _POSIX_C_SOURCE 200809L
 #include "pn_settings_ui.h"
+#include "pn_layout_picker.h"
 #include "pn_style_fonts.h"
 #include "pn_wallpaper.h"
 #include "pn_widgets.h"
@@ -116,13 +117,14 @@ int main(int argc,char **argv){
     assert(pn_media_release(&media,&lease)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==0);
 
-    /* V2 一级页：阅读（全局排版、翻页与按键、阅读状态栏）、外观与屏幕（字体与界面、锁屏与唤醒、屏幕刷新）、设备与系统（WiFi 网络、时间、更新与关于）；3 组 8 行、热区互不重叠。
-     * V2 Root page: 3 groups, 8 rows (Reading / Appearance & Screen / Device & System), single page without scrolling. */
-    assert(pn_settings_ui_hit(&ui,100,170)==-1 && pn_settings_ui_hit(&ui,100,230)==PN_SETUI_GLOBAL_STYLE && pn_settings_ui_hit(&ui,100,318)==PN_SETUI_KEYS && pn_settings_ui_hit(&ui,100,406)==PN_SETUI_STATUS_BAR && pn_settings_ui_hit(&ui,100,475)==-1 && pn_settings_ui_hit(&ui,100,550)==PN_SETUI_FONTS && pn_settings_ui_hit(&ui,100,638)==PN_SETUI_LOCK && pn_settings_ui_hit(&ui,100,726)==PN_SETUI_REFRESH && pn_settings_ui_hit(&ui,100,795)==-1 && pn_settings_ui_hit(&ui,100,870)==PN_SETUI_WIFI && pn_settings_ui_hit(&ui,100,958)==PN_SETUI_ABOUT && pn_settings_ui_hit(&ui,100,1040)==-1 && pn_settings_ui_hit(&ui,100,60)==-1 && pn_settings_ui_hit(&ui,560,100)==-1);
+    /* V2 一级页：阅读（全局排版、翻页与按键、阅读状态栏）、外观与屏幕（字体与界面、锁屏与唤醒默认进壁纸与遮罩、屏幕刷新）、设备与系统（WiFi 网络、时间、更新与关于）；3 组 8 行、热区互不重叠。
+     * V2 Root page: 3 groups, 8 rows (Reading / Appearance & Screen / Device & System), single page without scrolling; Lock & Wake defaults to Wallpaper & Mask tab. */
+    assert(pn_settings_ui_hit(&ui,100,170)==-1 && pn_settings_ui_hit(&ui,100,230)==PN_SETUI_GLOBAL_STYLE && pn_settings_ui_hit(&ui,100,318)==PN_SETUI_KEYS && pn_settings_ui_hit(&ui,100,406)==PN_SETUI_STATUS_BAR && pn_settings_ui_hit(&ui,100,475)==-1 && pn_settings_ui_hit(&ui,100,550)==PN_SETUI_FONTS && pn_settings_ui_hit(&ui,100,638)==PN_SETUI_WALLPAPER && pn_settings_ui_hit(&ui,100,726)==PN_SETUI_REFRESH && pn_settings_ui_hit(&ui,100,795)==-1 && pn_settings_ui_hit(&ui,100,870)==PN_SETUI_WIFI && pn_settings_ui_hit(&ui,100,958)==PN_SETUI_ABOUT && pn_settings_ui_hit(&ui,100,1040)==-1 && pn_settings_ui_hit(&ui,100,60)==-1 && pn_settings_ui_hit(&ui,560,100)==-1);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_WALLPAPER,present,NULL)==PN_OK && ui.request==PN_SETUI_WALLPAPER && ui.active);ui.request=0;
     {
         static const int root_cmds[]={
             PN_SETUI_GLOBAL_STYLE,PN_SETUI_KEYS,PN_SETUI_STATUS_BAR,
-            PN_SETUI_FONTS,PN_SETUI_LOCK,PN_SETUI_REFRESH,
+            PN_SETUI_FONTS,PN_SETUI_WALLPAPER,PN_SETUI_REFRESH,
             PN_SETUI_WIFI,PN_SETUI_ABOUT,
             PN_SETUI_HOME,PN_SETUI_SHELF,PN_SETUI_TRANSFER
         };
@@ -136,24 +138,51 @@ int main(int argc,char **argv){
     // 负字间距、全局半屏阅读线微调与全屏预览、以及章节标题子页立即持久化。/ Negative tracking, global guide micro-editor, full-screen preview and chapter sub-page save immediately.
     assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_ADJ+10,present,NULL)==PN_OK);
     assert(pn_settings_ui_hit(&ui,300,200)==PN_SETUI_GSTYLE_PREVIEW && pn_settings_ui_hit(&ui,330,161)==PN_SETUI_GSTYLE_PREVIEW);
-    assert(pn_settings_ui_hit(&ui,440,500)==PN_SETUI_DIRECTION_H && pn_settings_ui_hit(&ui,570,500)==PN_SETUI_DIRECTION_V);
-    assert(pn_settings_ui_hit(&ui,590,710)==PN_SETUI_GSTYLE_MARGINS && pn_settings_ui_hit(&ui,590,770)==PN_SETUI_GSTYLE_ADJ+7);
+    /* 基础排版 5×2 网格：阅读方向|字号、行距|段距、边距|边距详调、首行缩进|字间距、字重|清晰度。
+     * Basic tab 5x2 grid: Direction|Size, Line|Para, Margin|MarginDetails, Indent|Tracking, Weight|Clarity. */
+    assert(pn_settings_ui_hit(&ui,100,535)==PN_SETUI_DIRECTION_H && pn_settings_ui_hit(&ui,250,535)==PN_SETUI_DIRECTION_V);
+    assert(pn_settings_ui_hit(&ui,100,485)==-1 && pn_settings_ui_hit(&ui,182,535)==-1);
+    assert(pn_settings_ui_hit(&ui,500,775)==PN_SETUI_GSTYLE_MARGINS && pn_settings_ui_hit(&ui,360,725)==PN_SETUI_GSTYLE_MARGINS && pn_settings_ui_hit(&ui,640,825)==PN_SETUI_GSTYLE_MARGINS);
+    assert(pn_settings_ui_hit(&ui,260,735)==-1 && pn_settings_ui_hit(&ui,260,785)==PN_SETUI_GSTYLE_ADJ+7);
     assert(pn_settings_ui_event(&ui,PN_SETUI_DIRECTION_V,present,NULL)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_PREVIEW,present,NULL)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_DIRECTION_H,present,NULL)==PN_OK);
-    /* 基础排版页步进卡片热区与标签/中段隔离检查。/ Verify basic-tab stepper hit regions are separated from labels and value bands. */
-    for(int row=0;row<4;row++){
-        int top=554+row*136;
-        for(int col=0;col<2;col++){
-            int left=32+col*320,cmd=PN_SETUI_GSTYLE_ADJ+(row*2+col)*2;
-            assert(pn_settings_ui_hit(&ui,left+40,top+20)==-1);
-            assert(pn_settings_ui_hit(&ui,left+150,top+80)==-1);
-            assert(pn_settings_ui_hit(&ui,left+40,top+80)==cmd);
-            assert(pn_settings_ui_hit(&ui,left+260,top+80)==cmd+1);
-            if(row==1 && col==1)assert(pn_settings_ui_hit(&ui,left+230,top+20)==PN_SETUI_GSTYLE_MARGINS);
-        }
-        assert(pn_settings_ui_hit(&ui,340,top+60)==-1);
+    /* 基础排版页 5×2 半宽步进卡片热区与标签/中段隔离检查。/ Verify 5x2 basic-tab stepper hit regions are separated from labels and value bands. */
+    {static const struct {int row,col,cmd;} step_map[8]={
+        {0,1,PN_SETUI_GSTYLE_ADJ},    {1,0,PN_SETUI_GSTYLE_ADJ+2},
+        {1,1,PN_SETUI_GSTYLE_ADJ+4},  {2,0,PN_SETUI_GSTYLE_ADJ+6},
+        {3,0,PN_SETUI_GSTYLE_ADJ+8},  {3,1,PN_SETUI_GSTYLE_ADJ+10},
+        {4,0,PN_SETUI_GSTYLE_ADJ+12}, {4,1,PN_SETUI_GSTYLE_ADJ+14}
+     };
+     for(int i=0;i<8;i++){
+         int left=32+step_map[i].col*320,top=466+step_map[i].row*126,cmd=step_map[i].cmd;
+         assert(pn_settings_ui_hit(&ui,left+40,top+20)==-1);
+         assert(pn_settings_ui_hit(&ui,left+150,top+72)==-1);
+         assert(pn_settings_ui_hit(&ui,left+40,top+72)==cmd);
+         assert(pn_settings_ui_hit(&ui,left+260,top+72)==cmd+1);
+     }
+     for(int row=0;row<5;row++)assert(pn_settings_ui_hit(&ui,340,466+row*126+56)==-1);
+    }
+    /* 我的排版方案：16 槽位 2 列×8 行全显、空槽按需写盘且与底部按钮无重叠。
+     * Named layout picker: 16 slots in a 2x8 grid, lazy empty slots on disk, disjoint from footer buttons. */
+    {assert(pn_settings_ui_hit(&ui,580,350)==PN_LPICK_OPEN && pn_settings_ui_event(&ui,PN_LPICK_OPEN,present,NULL)==PN_OK);
+     for(int i=0;i<PN_LAYOUT_SLOTS;i++){
+         int sx=32+(i%2)*318,sy=196+(i/2)*96;
+         assert(pn_settings_ui_hit(&ui,sx+20,sy+20)==PN_LPICK_SLOT+i);
+         assert(pn_settings_ui_hit(&ui,sx+280,sy+64)==PN_LPICK_SLOT+i);
+         assert(pn_settings_ui_hit(&ui,340,sy+42)==-1);
+     }
+     assert(pn_settings_ui_hit(&ui,150,956)==-1 && pn_settings_ui_hit(&ui,330,1110)==PN_LPICK_SAVE);
+     /* 保存至第 16 号槽位并核对空槽 1..15 未落盘。/ Save into slot 16 and verify unused slots 1..15 remain empty on disk. */
+     assert(pn_settings_ui_event(&ui,PN_LPICK_SLOT+15,present,NULL)==PN_OK);
+     assert(pn_settings_ui_event(&ui,PN_LPICK_SAVE,present,NULL)==PN_OK);
+     assert(pn_settings_ui_event(&ui,PN_LPICK_CONFIRM,present,NULL)==PN_OK);
+     char sname[PN_LAYOUT_NAME]={0};
+     assert(pn_layout_name(&media,root,15,sname)==PN_OK && !strcmp(sname,"排版16"));
+     for(unsigned i=0;i<15;i++)assert(pn_layout_name(&media,root,i,sname)==PN_EMPTY);
+     assert(pn_settings_ui_hit(&ui,120,1110)==PN_LPICK_RENAME && pn_settings_ui_hit(&ui,540,1110)==PN_LPICK_LOAD);
+     assert(pn_settings_ui_event(&ui,PN_LPICK_BACK,present,NULL)==PN_OK);
     }
     /* 切换到「样式与显示」分页核对全部八张分组卡片及返回保持分页。/ Switch to Style & Display tab and verify all 8 grouped cards and tab retention. */
     assert(pn_settings_ui_hit(&ui,180,420)==PN_SETUI_GSTYLE_TAB && pn_settings_ui_hit(&ui,500,420)==PN_SETUI_GSTYLE_TAB+1);

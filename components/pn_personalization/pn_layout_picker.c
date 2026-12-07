@@ -6,7 +6,25 @@
 #include <stdio.h>
 #include <string.h>
 
-enum {LIST_Y=208,ROW=112,FOOT=1076,KB=716,EDIT_BUTTON=578};
+enum {
+    LIST_X = 32,
+    LIST_Y = 196,
+    SLOT_COLS = 2,
+    SLOT_ROWS = (PN_LAYOUT_SLOTS + SLOT_COLS - 1) / SLOT_COLS,
+    SLOT_W = 302,
+    SLOT_H = 84,
+    SLOT_COL_PITCH = 318, ///< 302 + 16px 列距 / 302 px cell + 16 px column gap
+    SLOT_ROW_PITCH = 96,  ///< 84 + 12px 行距 / 84 px cell + 12 px row gap
+    NOTICE_Y = 1028,
+    FOOT = 1076,
+    KB = 716,
+    EDIT_BUTTON = 578
+};
+/// 槽位格同源几何坐标（绘制与命中复用）。/ Shared slot-cell rectangle for drawing and hit testing.
+static void slot_rect(unsigned index,int *x,int *y){
+    *x=LIST_X+(int)(index%SLOT_COLS)*SLOT_COL_PITCH;
+    *y=LIST_Y+(int)(index/SLOT_COLS)*SLOT_ROW_PITCH;
+}
 static pn_status_t verify_assets(const pn_layout_profile_t *v,pn_pool_t *pool,pn_media_t *assets,pn_media_t *state,const char *root){
     const pn_style_t *s=&v->style;
     bool special=pn_style_font_selected(&s->chapter_font) || ((s->quote_flags&PN_STYLE_QUOTE_ENABLED) && pn_style_font_selected(&s->quote_font));
@@ -93,8 +111,14 @@ int pn_layout_picker_hit(const pn_layout_picker_t *p,int x,int y){
     if(p->editing){
         int k=pn_keyboard_hit(&p->kb,KB,x,y);if(k!=PN_KB_NONE)return PN_LPICK_KEY+k;
         if(y>=EDIT_BUTTON && y<EDIT_BUTTON+88 && x>=32 && x<652)return x<240?PN_LPICK_CLEAR:x>=256?PN_LPICK_CONFIRM:-1;
-    }else if(x>=32 && x<652){
-        if(y>=LIST_Y && y<LIST_Y+ROW*PN_LAYOUT_SLOTS && (y-LIST_Y)%ROW<ROW-12)return PN_LPICK_SLOT+(y-LIST_Y)/ROW;
+    }else if(x>=LIST_X && x<LIST_X+620){
+        if(y>=LIST_Y && y<LIST_Y+SLOT_ROWS*SLOT_ROW_PITCH){
+            unsigned col=(unsigned)(x-LIST_X)/SLOT_COL_PITCH;
+            unsigned row=(unsigned)(y-LIST_Y)/SLOT_ROW_PITCH;
+            int dx=(x-LIST_X)%SLOT_COL_PITCH,dy=(y-LIST_Y)%SLOT_ROW_PITCH;
+            unsigned idx=row*SLOT_COLS+col;
+            if(col<SLOT_COLS && idx<PN_LAYOUT_SLOTS && dx<SLOT_W && dy<SLOT_H)return PN_LPICK_SLOT+(int)idx;
+        }
         if(y>=FOOT && y<FOOT+88){
             if(x<220)return p->names[p->slot][0]?PN_LPICK_RENAME:-1;
             if(x>=232 && x<430)return PN_LPICK_SAVE;
@@ -115,13 +139,17 @@ pn_status_t pn_layout_picker_draw(const pn_layout_picker_t *p,pn_font_t *font,pn
         if(s==PN_OK)s=pn_w_button(font,f,label,256,EDIT_BUTTON,396,88,PN_W_SELECTED);
         if(s==PN_OK)s=pn_keyboard_render(&p->kb,font,f,KB);
     }else{
-        if(s==PN_OK)s=pn_w_group(font,f,book?"载入到本书":"载入为全局默认",176);
+        if(s==PN_OK)s=pn_w_group(font,f,book?"载入到本书":"载入为全局默认",172);
+        if(s==PN_OK)s=pn_font_size(font,24);
         for(unsigned i=0;i<PN_LAYOUT_SLOTS && s==PN_OK;i++){
-            char empty[48];snprintf(empty,sizeof empty,"排版%u · 空位",i+1);
-            s=pn_w_button(font,f,*p->names[i]?p->names[i]:empty,32,LIST_Y+i*ROW,620,ROW-12,p->slot==i?PN_W_SELECTED:0);
+            int sx=0,sy=0;slot_rect(i,&sx,&sy);
+            char empty[48];snprintf(empty,sizeof empty,"排版%u · 空",i+1);
+            s=pn_w_button(font,f,*p->names[i]?p->names[i]:empty,sx,sy,SLOT_W,SLOT_H,p->slot==i?PN_W_SELECTED:0);
         }
-        if(s==PN_OK && p->notice)s=pn_w_text(font,f,p->notice,32,990,620,PN_ALIGN_CENTER);
+        if(s==PN_OK)s=pn_font_size(font,24);
+        if(s==PN_OK && p->notice)s=pn_w_text(font,f,p->notice,32,NOTICE_Y,620,PN_ALIGN_CENTER);
         bool used=*p->names[p->slot]!=0;
+        if(s==PN_OK)s=pn_font_size(font,26);
         if(s==PN_OK)s=pn_w_button(font,f,"改名",32,FOOT,188,88,used?0:PN_W_DISABLED);
         if(s==PN_OK)s=pn_w_button(font,f,"保存当前",232,FOOT,198,88,p->ready?0:PN_W_DISABLED);
         if(s==PN_OK)s=pn_w_button(font,f,"载入",442,FOOT,210,88,used?PN_W_SELECTED:PN_W_DISABLED);
