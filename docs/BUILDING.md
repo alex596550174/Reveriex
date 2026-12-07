@@ -26,6 +26,12 @@ python tools/agent_workbench.py report codex trial close
 
 开发预览可运行 `python tools/dev.py sdl-run` 后使用 `tools/run_sim.ps1 -Demo`，进入同一入口。要在可见模拟器接收本机事件，将桥接命令改为 `python tools/agent_workbench.py bridge --snapshot-file build-dev/workbench.pnw`。模拟器用文件替换 USB 端口。退出AI看板或锁屏会结束设备接收；刷机、诊断或 USB 传书前先在电脑用 Ctrl+C 结束桥接。
 
+## 1.3.4 正式构建（2026-12-07）
+
+固件源码 `bd422421386abdc40284c7ebc2a6f32c75e7c7ec`。ESP-IDF v6.1 板级应用 5,602,432 字节，6 MiB OTA 槽剩余 689,024 字节（10.95%），SHA-256 为 `44ebfb805de445fb51ff8c7bce617ecc06313a2deca909bad19ede5490365e9f`。独立 CI 应用 5,599,232 字节（SHA-256 `2418eb9db896ab5dee75ed7ee668f6780c5e0da5a3a18a75e1291b10e53f9c69`），两套配置均关闭调试控制台和性能诊断。保留数据升级包、完整安装包和签名 OTA 使用同一板级应用，沿用已资格引导与原 P-256 公钥。
+
+本次包含四项界面交互精修（排版方案 16 槽 2×8 网格、书库 2×4 分页目录弹窗、「锁屏与唤醒」默认直达壁纸与遮罩页签、本书与全局排版「阅读方向|字号」与「边距|边距详调」5×2 网格）及 Gitee 镜像自动保留最近 5 个语义化版本；按用户要求保留已连接真机当前 `1.3.3-diag` 调试固件原样不变，未将 `1.3.4` 正式包刷入真机，`hardware_acceptance` 与 `verifiedOnHardware` 保持 `false`。
+
 ## 1.3.3 正式构建（2026-12-07）
 
 固件源码 `1b0af2be86be38edf390b72c4f9de62954f6d695`。ESP-IDF v6.1 板级应用 5,600,992 字节，6 MiB OTA 槽剩余 690,464 字节（10.97%），SHA-256 为 `a2a62663f2c989caa10adaace120bbc4918f89e9ff2b9d2ab19106459d08164a`。独立 CI 应用 5,597,840 字节（SHA-256 `7b060388fffa93da1e8a6d7405b416b18151879de62d55bf5a1bb00bc5320c69`），两套配置均关闭调试控制台和性能诊断。保留数据升级包、完整安装包和签名 OTA 使用同一板级应用，沿用已资格引导与原 P-256 公钥。
