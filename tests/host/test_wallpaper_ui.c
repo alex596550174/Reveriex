@@ -140,7 +140,11 @@ int main(int argc,char **argv){
             if(y<my0[found])my0[found]=y;
             if(y>my1[found])my1[found]=y;
         }
-        for(int i=0;i<NW;i++){assert(mx0[i]>=0 && mx1[i]<684 && my0[i]>=0 && my1[i]<1216);assert(mx1[i]-mx0[i]+2>=36 && my1[i]-my0[i]+2>=36);}
+        for(int i=0;i<NW;i++){
+            assert(mx0[i]>=0 && mx1[i]<684 && my0[i]>=0 && my1[i]<1216);
+            assert(mx1[i]-mx0[i]+2>=36 && my1[i]-my0[i]+2>=36);
+            if(wui_cmds[i]==PN_WUI_TAB_LOCK || wui_cmds[i]==PN_WUI_TAB_WALLPAPER)assert(my1[i]-my0[i]+2>=72);
+        }
         for(int i=0;i<NW;i++)for(int j=i+1;j<NW;j++)assert(mx1[i]<mx0[j]||mx1[j]<mx0[i]||my1[i]<my0[j]||my1[j]<my0[i]);
     }
     assert(pn_wallpaper_ui_event(&ui,PN_WUI_TAB_WALLPAPER,present,NULL)==PN_OK && ui.request==0);

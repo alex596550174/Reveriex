@@ -94,8 +94,8 @@ static void load_record(fm_t *f,bool system){
 static void load_global(fm_t *f){load_record(f,false);load_record(f,true);}
 /// 当前系统字体是否为该文件。/ Whether the current system font is this file.
 static bool is_system(const fm_t *f,const char *path){return f->system_known && f->system_set && f->system.primary.kind==PN_FONT_FILE && !strcmp(f->system.primary.path,path);}
-static int fm_default_card_y(const fm_t *f){return f->tabbed?238:184;}
-static int fm_list_row_y(const fm_t *f){return f->tabbed?488:434;}
+static int fm_default_card_y(const fm_t *f){return f->tabbed?256:184;}
+static int fm_list_row_y(const fm_t *f){return f->tabbed?508:434;}
 static size_t fm_list_rows(const fm_t *f){return f->tabbed?5u:6u;}
 static pn_status_t load_page(fm_t *f,const char *cursor,bool previous){
     pn_catalog_page_t *next=pn_alloc_tagged(f->pool,PN_MEM_UI,sizeof *next);
@@ -182,7 +182,7 @@ static pn_status_t scroll_rows(fm_t *f){
     }
     // 容器边框固定在viewport，不能把分页末行的圆角当作行内容一起移动。
     // Keep container borders fixed to the viewport; paging-page bottom corners must never move with a row.
-    pn_w_round_stroke(&f->canvas,32,view_y,620,rows*PN_W_CARD_ROW_H,PN_UI_CARD_RADIUS,2.0f,PN_UI_CARD_STROKE);
+    pn_w_round_stroke(&f->canvas,32,view_y,620,rows*PN_W_CARD_ROW_H,18,1.5f,9);
     pn_cache_unpin(&f->row_owner);return status;
 }
 /* 版式：列表行高使用共享控件常量，底部上一页/下一页；详情页下半部为名称与两个按钮；确认页为说明与取消/确认。
@@ -219,9 +219,9 @@ static pn_status_t draw_screen(fm_t *f,pn_font_manage_screen_t screen){
         pn_w_card(&f->canvas,default_y,2);
         if(s==PN_OK)s=pn_w_card_row(&f->ui,&f->canvas,system_name,"系统字体 · 界面与菜单",NULL,PN_ICON_FONT,0u,default_y,false);
         if(s==PN_OK)s=pn_w_card_row(&f->ui,&f->canvas,reading_name,"阅读字体 · 未单独设置的书",NULL,PN_ICON_FONT,0u,default_y+PN_W_CARD_ROW_H,true);
-        if(s==PN_OK){int original=f->ui.pixels;s=pn_font_size(&f->ui,26);
-            if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,"重置",RESET_X,default_y+22,100,56,f->system_set && f->system.primary.kind==PN_FONT_FILE?0u:PN_W_DISABLED);
-            if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,"重置",RESET_X,default_y+PN_W_CARD_ROW_H+22,100,56,f->global_set && f->global.primary.kind==PN_FONT_FILE?0u:PN_W_DISABLED);
+        if(s==PN_OK){int original=f->ui.pixels;s=pn_font_size(&f->ui,24);
+            if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,"重置",RESET_X,default_y+24,100,52,f->system_set && f->system.primary.kind==PN_FONT_FILE?0u:PN_W_DISABLED);
+            if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,"重置",RESET_X,default_y+PN_W_CARD_ROW_H+24,100,52,f->global_set && f->global.primary.kind==PN_FONT_FILE?0u:PN_W_DISABLED);
             pn_status_t restored=pn_font_size(&f->ui,original);if(s==PN_OK)s=restored;}
         if(s==PN_OK)s=pn_w_group(&f->ui,&f->canvas,"TF卡字体（备选，点开可设为系统或阅读字体）",list_y-14);
         size_t shown=f->page.count<rows?f->page.count:rows;
@@ -233,15 +233,15 @@ static pn_status_t draw_screen(fm_t *f,pn_font_manage_screen_t screen){
             s=pn_w_card_row(&f->ui,&f->canvas,pn_brand_label(item->name),line,NULL,PN_ICON_FONT,PN_ROW_CHEVRON,y,i+1==shown);
             // 默认标记只在副标题“· 阅读默认”，不另画会压住长文件名的对勾。/ The default mark lives in the “· 阅读默认” subtitle, without a check icon that overlapped long names.
             if(s==PN_OK)sample_tile(f,i,y);}
-        if(s==PN_OK && !f->page.count){int original=f->ui.pixels;s=pn_font_size(&f->ui,30);if(s==PN_OK)s=pn_w_text_lines(&f->ui,&f->canvas,"还没有安装字体。用“传书”把 TTF 或 OTF 字体放进 fonts 目录。",PN_UI_MARGIN,list_y+48,620,3,44,NULL);pn_status_t restored=pn_font_size(&f->ui,original);if(s==PN_OK)s=restored;}
-        if(s==PN_OK && *f->message){int original=f->ui.pixels;s=pn_font_size(&f->ui,28);if(s==PN_OK)s=pn_w_text(&f->ui,&f->canvas,f->message,PN_UI_MARGIN,PAGER_Y-14,620,PN_ALIGN_LEFT);pn_status_t restored=pn_font_size(&f->ui,original);if(s==PN_OK)s=restored;}
-        if(s==PN_OK){int original=f->ui.pixels;s=pn_font_size(&f->ui,30);
+        if(s==PN_OK && !f->page.count)s=pn_w_callout(&f->ui,&f->canvas,"还没有安装字体。用“传书”把 TTF 或 OTF 字体放进 fonts 目录。",list_y,92,2u);
+        if(s==PN_OK && *f->message){int original=f->ui.pixels;s=pn_font_size(&f->ui,22);if(s==PN_OK)s=pn_w_text_ex(&f->ui,&f->canvas,f->message,PN_UI_MARGIN,PAGER_Y-16,620,PN_ALIGN_LEFT,4,false);pn_status_t restored=pn_font_size(&f->ui,original);if(s==PN_OK)s=restored;}
+        if(s==PN_OK){int original=f->ui.pixels;
             char count[128];if(f->motion.impl){size_t end=((size_t)f->render_offset+rows*PN_W_CARD_ROW_H+PN_W_CARD_ROW_H-1)/PN_W_CARD_ROW_H;if(end>f->page.total)end=f->page.total;snprintf(count,sizeof count,"共 %zu 款 · %zu–%zu",f->page.total,(size_t)f->render_offset/PN_W_CARD_ROW_H+1,end);}else if(f->page.total)snprintf(count,sizeof count,"共 %zu 款 · %zu / %zu",f->page.total,f->page.index/rows+1,(f->page.total+rows-1)/rows);else snprintf(count,sizeof count,"共 0 款");
-            if(s==PN_OK)s=pn_font_size(&f->ui,24);
-            if(s==PN_OK)s=pn_w_text(&f->ui,&f->canvas,count,228,PAGER_Y+50,228,PN_ALIGN_CENTER);
-            if(s==PN_OK)s=pn_font_size(&f->ui,30);
-            if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,"上一页",32,PAGER_Y,196,80,0u);
-            if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,"下一页",456,PAGER_Y,196,80,0u);
+            s=pn_font_size(&f->ui,23);
+            if(s==PN_OK)s=pn_w_text_ex(&f->ui,&f->canvas,count,228,PAGER_Y+46,228,PN_ALIGN_CENTER,4,false);
+            if(s==PN_OK)s=pn_font_size(&f->ui,26);
+            if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,"上一页",32,PAGER_Y,196,76,0u);
+            if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,"下一页",456,PAGER_Y,196,76,0u);
             pn_status_t restored=pn_font_size(&f->ui,original);if(s==PN_OK)s=restored;}
     }else if(screen==PN_FMU_DETAIL){
         pn_font_t *body=pn_font_asset_font(&f->asset);int original=f->ui.pixels;
@@ -429,7 +429,7 @@ int pn_font_manage_hit(const pn_font_manage_t *ui,int x,int y){
         size_t rows=fm_list_rows(f),vis=f->page.count<rows?f->page.count:rows;
         if(x>=RESET_X && y>=default_y && y<default_y+2*PN_W_CARD_ROW_H)return y<default_y+PN_W_CARD_ROW_H?PN_FMU_RESET_SYSTEM:PN_FMU_RESET_READING;
         if(y>=list_y && y<list_y+(int)rows*PN_W_CARD_ROW_H){int row=(y-list_y+(f->motion.impl?pn_list_motion_stats(&f->motion).offset:0))/PN_W_CARD_ROW_H;return row<(int)(f->motion.impl?f->page.total:vis)?PN_FMU_ROW+row:-1;}
-        if(y>=PAGER_Y && y<PAGER_Y+80)return x<228?PN_FMU_PREVIOUS:x>=456?PN_FMU_NEXT:-1;
+        if(y>=PAGER_Y && y<PAGER_Y+76)return x<228?PN_FMU_PREVIOUS:x>=456?PN_FMU_NEXT:-1;
         return -1;
     }
     if(x<32 || x>=652)return -1;

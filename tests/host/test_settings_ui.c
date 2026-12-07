@@ -15,7 +15,7 @@ static unsigned last_sens_ink;
 static pn_status_t present(void *ctx,const pn_frame_t *frame,pn_refresh_t profile){
     (void)ctx;(void)profile;presents++;
     last_sens_ink=0;
-    for(int y=884;y<970;y+=2)for(int x=32;x<652;x+=2)if(pn_frame_get(frame,x,y)<=3)last_sens_ink++;
+    for(int y=710;y<796;y+=2)for(int x=32;x<652;x+=2)if(pn_frame_get(frame,x,y)<=3)last_sens_ink++;
     if(capture){FILE *f=fopen(capture,"wb");assert(f);fprintf(f,"P5 684 1216 15 ");for(int y=0;y<1216;y++)for(int x=0;x<684;x++)fputc(pn_frame_get(frame,x,y),f);fclose(f);}
     return PN_OK;
 }
@@ -41,6 +41,13 @@ static void scan_settings_hitboxes(const pn_settings_ui_t *ui,const int *expecte
     for(size_t i=0;i<count;i++){
         assert(min_x[i]>=0 && max_x[i]<684 && min_y[i]>=0 && max_y[i]<1216);
         assert(max_x[i]-min_x[i]+2>=36 && max_y[i]-min_y[i]+2>=36);
+        int cmd=expected[i];
+        bool is_top_tab=(cmd>=PN_SETUI_KEYS_TAB && cmd<PN_SETUI_KEYS_TAB+4)
+            || (cmd>=PN_SETUI_ABOUT_TAB && cmd<PN_SETUI_ABOUT_TAB+2)
+            || cmd==PN_SETUI_LOCK_TAB || cmd==PN_SETUI_FONTS_TAB
+            || (pn_settings_ui_screen(ui)==4 && cmd==PN_SETUI_FONTS)
+            || (pn_settings_ui_screen(ui)==5 && cmd==PN_SETUI_WALLPAPER);
+        if(is_top_tab)assert(max_y[i]-min_y[i]+2>=72);
     }
     for(size_t i=0;i<count;i++){
         for(size_t j=i+1;j<count;j++){
@@ -244,16 +251,16 @@ int main(int argc,char **argv){
         };
         scan_settings_hitboxes(&ui,refresh_cmds,sizeof refresh_cmds/sizeof refresh_cmds[0]);
     }
-    assert(pn_settings_ui_hit(&ui,100,180)!=PN_SETUI_FULL_REFRESH && pn_settings_ui_hit(&ui,420,665)<0);
-    assert(!ui.gestures.root_ripple && pn_settings_ui_hit(&ui,500,794)==PN_SETUI_ROOT_EFFECT+1);
+    assert(pn_settings_ui_hit(&ui,100,170)!=PN_SETUI_FULL_REFRESH && pn_settings_ui_hit(&ui,420,665)<0);
+    assert(!ui.gestures.root_ripple && pn_settings_ui_hit(&ui,500,562)==PN_SETUI_ROOT_EFFECT+1);
     assert(pn_settings_ui_event(&ui,PN_SETUI_ROOT_EFFECT+1,present,NULL)==PN_OK && ui.gestures.root_ripple);
 
-    assert(pn_settings_ui_hit(&ui,100,278)==PN_SETUI_LEVEL+1 && pn_settings_ui_hit(&ui,340,278)==PN_SETUI_LEVEL && pn_settings_ui_hit(&ui,560,278)==PN_SETUI_LEVEL+2 && pn_settings_ui_hit(&ui,550,180)==PN_SETUI_FULL_REFRESH);
+    assert(pn_settings_ui_hit(&ui,100,256)==PN_SETUI_LEVEL+1 && pn_settings_ui_hit(&ui,340,256)==PN_SETUI_LEVEL && pn_settings_ui_hit(&ui,560,256)==PN_SETUI_LEVEL+2 && pn_settings_ui_hit(&ui,550,170)==PN_SETUI_FULL_REFRESH);
     assert(pn_settings_ui_event(&ui,PN_SETUI_LEVEL+1,present,NULL)==PN_OK && (ui.flags&PN_INPUT_REFRESH_MASK)==0x10 && pn_settings_refresh_pages(ui.flags)==6);
     assert(pn_settings_ui_event(&ui,PN_SETUI_FULL_REFRESH,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_LEVEL,present,NULL)==PN_OK && pn_settings_refresh_pages(ui.flags)==14);
     assert(pn_settings_ui_event(&ui,PN_SETUI_TURN+2,present,NULL)==PN_EMPTY && !(ui.flags&PN_INPUT_TURN_MASK));
     /* 翻页效果：直接/高清/水波纹/极速四段，分别保存为样式 0/1/3/2。/ Turn effect: direct/crisp/ripple/fast 4 segments saving as style 0/1/3/2. */
-    assert(pn_settings_ui_hit(&ui,100,530)==PN_SETUI_TURN && pn_settings_ui_hit(&ui,260,530)==PN_SETUI_TURN_CRISP && pn_settings_ui_hit(&ui,420,530)==PN_SETUI_TURN+1 && pn_settings_ui_hit(&ui,580,530)==PN_SETUI_TURN_FAST);
+    assert(pn_settings_ui_hit(&ui,100,412)==PN_SETUI_TURN && pn_settings_ui_hit(&ui,260,412)==PN_SETUI_TURN_CRISP && pn_settings_ui_hit(&ui,420,412)==PN_SETUI_TURN+1 && pn_settings_ui_hit(&ui,580,412)==PN_SETUI_TURN_FAST);
     assert(pn_settings_ui_event(&ui,PN_SETUI_TURN_CRISP,present,NULL)==PN_OK && ((ui.flags&PN_INPUT_TURN_MASK)>>6)==1u && pn_settings_load_flags(&media,root,&flags)==PN_OK && flags==ui.flags);
     assert(pn_settings_ui_event(&ui,PN_SETUI_TURN_FAST,present,NULL)==PN_OK && ((ui.flags&PN_INPUT_TURN_MASK)>>6)==2u && pn_settings_load_flags(&media,root,&flags)==PN_OK && flags==ui.flags);
     assert(pn_settings_ui_event(&ui,PN_SETUI_TURN+1,present,NULL)==PN_OK && (ui.flags&PN_INPUT_TURN_MASK)==PN_INPUT_TURN_MASK && pn_settings_load_flags(&media,root,&flags)==PN_OK && flags==ui.flags);
@@ -275,10 +282,10 @@ int main(int argc,char **argv){
     }
     assert(ui.auto_lock_minutes==PN_AUTO_LOCK_DEFAULT_MIN);
     assert(pn_settings_auto_lock_ms(0u)==0u && pn_settings_auto_lock_ms(1u)==60000u && pn_settings_auto_lock_ms(5u)==300000u && pn_settings_auto_lock_ms(30u)==1800000u && pn_settings_auto_lock_ms(999u)==300000u);
-    assert(pn_settings_ui_hit(&ui,85,296)==PN_SETUI_AUTO_LOCK && pn_settings_ui_hit(&ui,210,296)==PN_SETUI_AUTO_LOCK+1 && pn_settings_ui_hit(&ui,340,296)==PN_SETUI_AUTO_LOCK+2 && pn_settings_ui_hit(&ui,468,296)==PN_SETUI_AUTO_LOCK+3 && pn_settings_ui_hit(&ui,595,296)==PN_SETUI_AUTO_LOCK+4);
-    assert(!ui.gestures.double_tap_wake && pn_settings_ui_hit(&ui,200,536)==PN_SETUI_DOUBLE_TAP_WAKE);
+    assert(pn_settings_ui_hit(&ui,85,308)==PN_SETUI_AUTO_LOCK && pn_settings_ui_hit(&ui,210,308)==PN_SETUI_AUTO_LOCK+1 && pn_settings_ui_hit(&ui,340,308)==PN_SETUI_AUTO_LOCK+2 && pn_settings_ui_hit(&ui,468,308)==PN_SETUI_AUTO_LOCK+3 && pn_settings_ui_hit(&ui,595,308)==PN_SETUI_AUTO_LOCK+4);
+    assert(!ui.gestures.double_tap_wake && pn_settings_ui_hit(&ui,200,472)==PN_SETUI_DOUBLE_TAP_WAKE);
     assert(pn_settings_ui_event(&ui,PN_SETUI_DOUBLE_TAP_WAKE,present,NULL)==PN_OK && ui.gestures.double_tap_wake);
-    assert(!ui.gestures.middle_hold_wake && pn_settings_ui_hit(&ui,200,636)==PN_SETUI_MIDDLE_HOLD_WAKE);
+    assert(!ui.gestures.middle_hold_wake && pn_settings_ui_hit(&ui,200,572)==PN_SETUI_MIDDLE_HOLD_WAKE);
     assert(pn_settings_ui_event(&ui,PN_SETUI_MIDDLE_HOLD_WAKE,present,NULL)==PN_OK && ui.gestures.middle_hold_wake && ui.gestures.double_tap_wake);
     assert(pn_settings_ui_hit(&ui,496,162)==PN_SETUI_WALLPAPER && pn_settings_ui_event(&ui,PN_SETUI_WALLPAPER,present,NULL)==PN_OK && ui.request==PN_SETUI_WALLPAPER);ui.request=0;
     {uint16_t al=99u;assert(pn_settings_load_auto_lock(&media,root,&al)==PN_OK && al==5u);
@@ -381,12 +388,12 @@ int main(int argc,char **argv){
     }
     assert(!ui.gestures.shake_turn && ui.gestures.shake_sensitivity==PN_SHAKE_SENS_MED);
     unsigned dimmed_sens_ink=last_sens_ink;
-    assert(pn_settings_ui_hit(&ui,200,772)==PN_SETUI_SHAKE_TOGGLE && pn_settings_ui_hit(&ui,100,926)==PN_SETUI_SHAKE_SENS && pn_settings_ui_hit(&ui,270,926)==PN_SETUI_SHAKE_SENS+1 && pn_settings_ui_hit(&ui,420,926)==PN_SETUI_SHAKE_SENS+2);
+    assert(pn_settings_ui_hit(&ui,200,604)==PN_SETUI_SHAKE_TOGGLE && pn_settings_ui_hit(&ui,100,752)==PN_SETUI_SHAKE_SENS && pn_settings_ui_hit(&ui,270,752)==PN_SETUI_SHAKE_SENS+1 && pn_settings_ui_hit(&ui,420,752)==PN_SETUI_SHAKE_SENS+2);
     assert(pn_settings_ui_event(&ui,PN_SETUI_SHAKE_TOGGLE,present,NULL)==PN_OK && ui.gestures.shake_turn==1u);
     assert(last_sens_ink>dimmed_sens_ink+200u); // 开启体感翻页后灵敏度胶囊恢复墨黑高亮。/ Enabling shake-turn restores solid ink capsule on sensitivity bar.
     assert(pn_settings_ui_event(&ui,PN_SETUI_SHAKE_SENS+PN_SHAKE_SENS_HIGH,present,NULL)==PN_OK && ui.gestures.shake_sensitivity==PN_SHAKE_SENS_HIGH);
     {pn_gesture_prefs_t gr={0};assert(pn_settings_load_gestures(&media,root,&gr)==PN_OK && gr.double_tap_wake && gr.shake_turn==1u && gr.shake_sensitivity==PN_SHAKE_SENS_HIGH);}
-    assert(pn_settings_ui_hit(&ui,579,926)==PN_SETUI_SHAKE_SENS+PN_SHAKE_SENS_VERY_HIGH);
+    assert(pn_settings_ui_hit(&ui,579,752)==PN_SETUI_SHAKE_SENS+PN_SHAKE_SENS_VERY_HIGH);
     assert(pn_settings_ui_event(&ui,PN_SETUI_SHAKE_SENS+PN_SHAKE_SENS_VERY_HIGH,present,NULL)==PN_OK);
     {pn_gesture_prefs_t saved={0};assert(pn_settings_load_gestures(&media,root,&saved)==PN_OK && saved.shake_sensitivity==PN_SHAKE_SENS_VERY_HIGH && saved.root_ripple);}
     // 禁止把点按/滑动/三键全部关闭（至少保留一种翻页方式）。/ Refuse disabling tap + swipe + keys all at once.
@@ -431,16 +438,16 @@ int main(int argc,char **argv){
         };
         scan_settings_hitboxes(&ui,app_cmds,sizeof app_cmds/sizeof app_cmds[0]);
     }
-    assert(pn_settings_ui_hit(&ui,186,162)==PN_SETUI_FONTS && pn_settings_ui_hit(&ui,496,162)==PN_SETUI_FONTS_TAB);
-    assert(pn_settings_ui_hit(&ui,590,264)==PN_SETUI_SYSTEM_SIZE+2);
-    assert(pn_settings_ui_hit(&ui,590,326)==PN_SETUI_SYSTEM_DEPTH+2);
+    assert(pn_settings_ui_hit(&ui,186,169)==PN_SETUI_FONTS && pn_settings_ui_hit(&ui,496,169)==PN_SETUI_FONTS_TAB);
+    assert(pn_settings_ui_hit(&ui,590,284)==PN_SETUI_SYSTEM_SIZE+2);
+    assert(pn_settings_ui_hit(&ui,590,348)==PN_SETUI_SYSTEM_DEPTH+2);
     assert(pn_settings_ui_event(&ui,PN_SETUI_SYSTEM_DEPTH+2,present,NULL)==PN_OK);
     pn_home_prefs_t appearance;
     assert(pn_home_prefs_load_dir(&media,root,&appearance)==PN_OK && appearance.ui_depth==2 && appearance.ui_size==0);
     assert(pn_settings_ui_event(&ui,PN_SETUI_SYSTEM_DEPTH+1,present,NULL)==PN_OK);
-    assert(pn_settings_ui_hit(&ui,310,432)==PN_SETUI_COLUMNS && pn_settings_ui_hit(&ui,550,432)==PN_SETUI_COLUMNS+1);
-    assert(pn_settings_ui_hit(&ui,100,578)==PN_SETUI_STYLE && pn_settings_ui_hit(&ui,330,578)==PN_SETUI_STYLE+1 && pn_settings_ui_hit(&ui,550,578)==PN_SETUI_STYLE+2 && pn_settings_ui_hit(&ui,100,735)==PN_SETUI_STYLE+3 && pn_settings_ui_hit(&ui,550,735)==PN_SETUI_STYLE_PAPER);
-    assert(pn_settings_ui_hit(&ui,340,656)==-1 && pn_settings_ui_event(&ui,PN_SETUI_COLUMNS+1,present,NULL)==PN_OK && ui.shelf.columns==4);
+    assert(pn_settings_ui_hit(&ui,310,456)==PN_SETUI_COLUMNS && pn_settings_ui_hit(&ui,550,456)==PN_SETUI_COLUMNS+1);
+    assert(pn_settings_ui_hit(&ui,100,570)==PN_SETUI_STYLE && pn_settings_ui_hit(&ui,330,570)==PN_SETUI_STYLE+1 && pn_settings_ui_hit(&ui,550,570)==PN_SETUI_STYLE+2 && pn_settings_ui_hit(&ui,100,724)==PN_SETUI_STYLE+3 && pn_settings_ui_hit(&ui,550,724)==PN_SETUI_STYLE_PAPER);
+    assert(pn_settings_ui_hit(&ui,340,646)==-1 && pn_settings_ui_event(&ui,PN_SETUI_COLUMNS+1,present,NULL)==PN_OK && ui.shelf.columns==4);
     for(int i=0;i<PN_SHELF_STYLE_COUNT;i++)assert(pn_settings_ui_event(&ui,i==PN_SHELF_PAPER?PN_SETUI_STYLE_PAPER:PN_SETUI_STYLE+i,present,NULL)==PN_OK && ui.shelf.style==i);
     pn_shelf_prefs_t prefs;assert(pn_settings_load_shelf(&media,root,&prefs)==PN_OK && prefs.columns==4 && prefs.style==PN_SHELF_PAPER);
     assert(pn_media_acquire(&media,PN_MEDIA_WRITE,&writer)==PN_OK);

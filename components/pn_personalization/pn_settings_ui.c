@@ -101,49 +101,51 @@ uint64_t pn_settings_auto_lock_ms(uint16_t minutes){
  * Layout: V2 flattened 2-layer Settings root (3 groups, 8 rows) and unified tabbed sub-pages. */
 #define ROW_H PN_W_CARD_ROW_H
 #define MAIN_ROW_H 88
-#define READ_GROUP_Y 172
-#define READ_CARD_Y 186
-#define LOOK_GROUP_Y 492
-#define LOOK_CARD_Y 506
-#define SYS_GROUP_Y 812
-#define SYS_CARD_Y 826
+#define READ_GROUP_Y 174
+#define READ_CARD_Y 188
+#define LOOK_GROUP_Y 494
+#define LOOK_CARD_Y 508
+#define SYS_GROUP_Y 814
+#define SYS_CARD_Y 828
 #define TAB_Y 1104
 #define TAB_H 112
 /* 屏幕刷新页坐标（职责纯化，专注墨水屏刷新）。/ Screen Refresh page coordinates (dedicated to e-ink refresh). */
-#define FULL_X 442
-#define FULL_Y 152
+#define FULL_X 456
+#define FULL_Y 144
 #define FULL_W (PN_UI_WIDTH-PN_UI_MARGIN-FULL_X)
-#define FULL_H 58
-#define LEVEL_Y 234
+#define FULL_H 52
+#define LEVEL_Y 212
 #define LEVEL_H 88
-#define TURN_Y 486
+#define TURN_Y 368
 #define TURN_H 88
-#define EFFECT_Y 754
-#define EFFECT_H 80
-/* 锁屏与唤醒页坐标（Tab 0：自动锁屏 + 唤醒开关 + 提示卡）。/ Lock & Wake page coordinates (Tab 0). */
-#define LOCK_Y 254
+#define EFFECT_Y 524
+#define EFFECT_H 76
+#define REF_TIP_Y 638
+#define REF_TIP_H 132
+/* 锁屏与唤醒页坐标（Tab 0：自动锁屏 + 唤醒开关 + 统一引导条）。/ Lock & Wake page coordinates (Tab 0). */
+#define LOCK_Y 266
 #define LOCK_H 86
-#define LOCK_WAKE_Y 486
-#define LOCK_TIP_Y 736
-#define LOCK_TIP_H 152
+#define LOCK_WAKE_Y 422
+#define LOCK_TIP_Y 660
+#define LOCK_TIP_H 128
 /* 时间、更新与关于页坐标（Tab 0 时间与更新，Tab 1 设备与存储）。/ Time, Update & About page coordinates. */
-#define TU_TIME_CARD_Y 210
-#define TU_TIME_CARD_H 286
+#define TU_TIME_CARD_Y 226
+#define TU_TIME_CARD_H 264
 #define TU_TIME_BTN_X 54
-#define TU_TIME_BTN_Y 412
+#define TU_TIME_BTN_Y 408
 #define TU_TIME_BTN_W 576
-#define TU_TIME_BTN_H 66
-#define TU_UPD_CARD_Y 516
-#define TU_UPD_CARD_H 584
+#define TU_TIME_BTN_H 64
+#define TU_UPD_CARD_Y 510
+#define TU_UPD_CARD_H 546
 #define TU_UPD_BTN_X 54
-#define TU_UPD_BTN_Y 876
+#define TU_UPD_BTN_Y 858
 #define TU_UPD_BTN_W 576
-#define TU_UPD_BTN_H 76
-#define TU_UPD_CANCEL_Y 970
-#define TU_UPD_CANCEL_H 72
-#define ABOUT_Y 250
-#define ABOUT_INFO_Y 694
-#define ABOUT_INFO_H 136
+#define TU_UPD_BTN_H 68
+#define TU_UPD_CANCEL_Y 942
+#define TU_UPD_CANCEL_H 64
+#define ABOUT_Y 264
+#define ABOUT_INFO_Y 696
+#define ABOUT_INFO_H 120
 static bool ota_locked(const su_t *u){return u->update.running || u->update.install || u->update.reboot;}
 static const char *const key2_long_names[PN_KEY2_LONG_COUNT];
 static const char *const tap_zone_names[PN_TAP_ZONE_COUNT];
@@ -165,10 +167,11 @@ static void short_version_token(const char *src,char *out,size_t cap){
     }
     out[n]=0;
 }
-#define WIFI_CARD_Y 196
-#define WIFI_ADD_Y 530
-#define WIFI_EDIT_Y 634
-#define WIFI_FORGET_Y 738
+#define WIFI_CARD_Y 188
+#define WIFI_ADD_Y 524
+#define WIFI_EDIT_Y 616
+#define WIFI_FORGET_Y 708
+#define WIFI_BTN_H 76
 #define FIELD_Y 152
 #define FIELD_H 96
 #define EDIT_BTN_Y 588
@@ -183,19 +186,19 @@ static pn_status_t note(su_t *u,const char *text,int baseline){
 static void draw_main_card(pn_frame_t *f,int y,int rows){
     if(!f || rows<=0)return;
     int h=rows*MAIN_ROW_H,w=PN_UI_WIDTH-2*PN_UI_MARGIN;
-    pn_w_round_fill(f,PN_UI_MARGIN+2,y+2,w-4,h,20,PN_UI_SELECT);
-    pn_w_round_fill(f,PN_UI_MARGIN,y,w,h,20,PN_UI_PAPER);
-    pn_w_round_stroke(f,PN_UI_MARGIN,y,w,h,20,1.5f,9);
+    pn_w_round_fill(f,PN_UI_MARGIN+2,y+2,w-4,h,18,PN_UI_SELECT);
+    pn_w_round_fill(f,PN_UI_MARGIN,y,w,h,18,PN_UI_PAPER);
+    pn_w_round_stroke(f,PN_UI_MARGIN,y,w,h,18,1.5f,9);
 }
 static pn_status_t draw_main_row(pn_font_t *font,pn_frame_t *f,const char *label,const char *subtitle,pn_icon_t icon,int y,bool last){
     int original=font->pixels,text_x=110,room=PN_UI_WIDTH-PN_UI_MARGIN-48-text_x;
     pn_w_round_fill(f,50,y+22,44,44,13,PN_UI_SURFACE);
     pn_w_icon(f,icon,60,y+32,24,PN_UI_INK);
     pn_status_t s=pn_font_size(font,PN_W_ROOT_LABEL_PX);
-    if(s==PN_OK)s=pn_w_text_ex(font,f,label,text_x,y+39,room,PN_ALIGN_LEFT,PN_UI_INK,false);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,label,text_x,y+39,room,PN_ALIGN_LEFT,PN_UI_INK,true);
     if(s==PN_OK && subtitle && *subtitle){s=pn_font_size(font,PN_W_ROOT_NOTE_PX);if(s==PN_OK)s=pn_w_text_ex(font,f,subtitle,text_x,y+71,room,PN_ALIGN_LEFT,5,false);}
     pn_w_icon(f,PN_ICON_CHEVRON,PN_UI_WIDTH-PN_UI_MARGIN-18-24,y+32,24,6);
-    if(!last)pn_frame_rect(f,text_x,y+MAIN_ROW_H-1,PN_UI_WIDTH-PN_UI_MARGIN-20-text_x,1,PN_UI_SELECT);
+    if(!last)pn_frame_rect(f,text_x,y+MAIN_ROW_H-1,PN_UI_WIDTH-PN_UI_MARGIN-24-text_x,1,PN_UI_SELECT);
     pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;
 }
 static pn_status_t draw_main(pn_settings_ui_t *ui,su_t *u){
@@ -283,33 +286,32 @@ static pn_status_t draw_main(pn_settings_ui_t *ui,su_t *u){
     pn_profile_end(&span,s);
     return s;
 }
-/* 锁屏与唤醒（Tab 0：自动锁屏时间 + 锁屏唤醒方式 + 按键提示；Tab 1 由 pn_wallpaper_ui 承接）。
- * Lock & Wake (Tab 0: auto-lock timeout + wake toggles + tip card; Tab 1 is served by pn_wallpaper_ui). */
+/* 锁屏与唤醒（Tab 0：自动锁屏时间 + 锁屏唤醒方式 + 统一引导条；Tab 1 由 pn_wallpaper_ui 承接）。
+ * Lock & Wake (Tab 0: auto-lock timeout + wake toggles + unified guidance callout; Tab 1 is served by pn_wallpaper_ui). */
 static pn_status_t draw_auto_lock(pn_settings_ui_t *ui,su_t *u);
-static pn_status_t draw_auto_lock_note(pn_settings_ui_t *ui,su_t *u);
+static pn_status_t draw_lock_callout(pn_settings_ui_t *ui,su_t *u){
+    char text[224];
+    if(ui->auto_lock_minutes==PN_AUTO_LOCK_NEVER)
+        snprintf(text,sizeof text,"已关闭自动锁屏，随时可按电源键手动锁屏。阅读中长按中键动作可在「翻页与按键 → 屏下三键」调整。");
+    else
+        snprintf(text,sizeof text,"无操作 %u 分钟后自动锁屏，按电源键随时唤醒。阅读中长按中键动作可在「翻页与按键 → 屏下三键」调整。",(unsigned)ui->auto_lock_minutes);
+    return pn_w_callout(&u->font,&u->canvas,text,LOCK_TIP_Y,LOCK_TIP_H,3u);
+}
 static pn_status_t draw_lock(pn_settings_ui_t *ui,su_t *u){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
     static const char *const tabs[2]={"锁屏与唤醒","壁纸与遮罩"};
     pn_status_t s=pn_w_header(font,f,"< 设置","锁屏与唤醒",NULL);
     if(s==PN_OK)s=pn_w_tabs(font,f,tabs,2u,0u,PN_W_TABS_Y,PN_W_TABS_H);
-    if(s==PN_OK)s=pn_w_group(font,f,"自动锁屏时间",LOCK_Y-18);
+    if(s==PN_OK)s=pn_w_group(font,f,"自动锁屏时间",LOCK_Y-14);
     if(s==PN_OK)s=draw_auto_lock(ui,u);
-    if(s==PN_OK)s=draw_auto_lock_note(ui,u);
-    if(s==PN_OK)s=pn_w_group(font,f,"锁屏唤醒方式",LOCK_WAKE_Y-18);
+    if(s==PN_OK)s=pn_w_group(font,f,"锁屏唤醒方式",LOCK_WAKE_Y-14);
     pn_w_card(f,LOCK_WAKE_Y,2);
     if(s==PN_OK)s=pn_w_card_row(font,f,"双击屏幕唤醒","锁屏时双击屏幕解锁，开启后更耗电",NULL,-1,
         ui->gestures.double_tap_wake?PN_ROW_ON:PN_ROW_OFF,LOCK_WAKE_Y,false);
     if(s==PN_OK)s=pn_w_card_row(font,f,"长按中键唤醒","锁屏时长按中键并松手解锁，开启后更耗电",NULL,-1,
         ui->gestures.middle_hold_wake?PN_ROW_ON:PN_ROW_OFF,LOCK_WAKE_Y+ROW_H,true);
-    // 底部温馨提示卡。/ Bottom helpful tip card.
-    pn_w_round_fill(f,PN_UI_MARGIN,LOCK_TIP_Y,620,LOCK_TIP_H,16,PN_UI_SURFACE);
-    pn_w_round_stroke(f,PN_UI_MARGIN,LOCK_TIP_Y,620,LOCK_TIP_H,16,1.5f,10);
-    pn_w_icon(f,PN_ICON_INFO,52,LOCK_TIP_Y+24,26,5);
-    int orig=font->pixels;
-    if(s==PN_OK){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_text_ex(font,f,"锁屏与按键提示",90,LOCK_TIP_Y+45,530,PN_ALIGN_LEFT,PN_UI_INK,true);}
-    if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_lines_ex(font,f,"随时可按顶部电源键锁屏或唤醒；阅读中长按中键动作可在「翻页与按键 → 屏下三键」调整。",52,LOCK_TIP_Y+86,580,2,34,PN_UI_MUTED,false);}
-    pn_status_t r=pn_font_size(font,orig);if(s==PN_OK)s=r;
-    if(s==PN_OK && *u->message)s=note(u,u->message,LOCK_TIP_Y+LOCK_TIP_H+48);
+    if(s==PN_OK)s=draw_lock_callout(ui,u);
+    if(s==PN_OK && *u->message)s=note(u,u->message,LOCK_TIP_Y+LOCK_TIP_H+42);
     return s;
 }
 static pn_status_t draw_levels(pn_settings_ui_t *ui,su_t *u){
@@ -339,35 +341,32 @@ static pn_status_t draw_auto_lock(pn_settings_ui_t *ui,su_t *u){
     static const char *const labels[5]={"1","5","10","30","从不"},*const notes[5]={"分钟","分钟","分钟","分钟","不锁屏"};
     return pn_w_segments(&u->font,&u->canvas,labels,notes,5,auto_lock_slot_of(ui->auto_lock_minutes),LOCK_Y,LOCK_H);
 }
-static pn_status_t draw_auto_lock_note(pn_settings_ui_t *ui,su_t *u){
-    char text[96];
-    if(ui->auto_lock_minutes==PN_AUTO_LOCK_NEVER)snprintf(text,sizeof text,"已关闭自动锁屏，仍可按电源键手动锁屏。");
-    else snprintf(text,sizeof text,"无操作 %u 分钟后自动锁屏，按电源键随时唤醒。",(unsigned)ui->auto_lock_minutes);
-    return note(u,text,LOCK_Y+LOCK_H+42);
+static pn_status_t draw_refresh_callout(pn_settings_ui_t *ui,su_t *u){
+    char tip[224];
+    snprintf(tip,sizeof tip,"%s自动清残影只计实际翻页；主界面效果用于四页切换。",turn_note_text(ui->flags));
+    return pn_w_callout(&u->font,&u->canvas,tip,REF_TIP_Y,REF_TIP_H,3u);
 }
 static pn_status_t draw_root_effect(pn_settings_ui_t *ui,su_t *u){
     static const char *const options[]={"直接","柔和水波纹"};
-    pn_status_t s=pn_w_group(&u->font,&u->canvas,"主界面切换效果",EFFECT_Y-18);
+    pn_status_t s=pn_w_group(&u->font,&u->canvas,"主界面切换效果",EFFECT_Y-14);
     if(s==PN_OK)s=pn_w_segments(&u->font,&u->canvas,options,NULL,2,ui->gestures.root_ripple,EFFECT_Y,EFFECT_H);
-    if(s==PN_OK)s=note(u,"用于首页、书库、传书和设置之间的切换。",EFFECT_Y+EFFECT_H+46);
     return s;
 }
 static pn_status_t draw_refresh(pn_settings_ui_t *ui,su_t *u){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
     pn_status_t s=pn_w_header(font,f,"< 设置","屏幕刷新",NULL);
-    if(s==PN_OK)s=pn_w_group(font,f,"自动清残影",FULL_Y+FULL_H/2+9);
+    if(s==PN_OK)s=pn_w_group(font,f,"自动清残影",FULL_Y+FULL_H/2+8);
     if(s==PN_OK){
-        int original=font->pixels;s=pn_font_size(font,25);
+        int original=font->pixels;s=pn_font_size(font,24);
         if(s==PN_OK)s=pn_w_button(font,f,"立即整屏刷新",FULL_X,FULL_Y,FULL_W,FULL_H,0);
         pn_status_t restored=pn_font_size(font,original);if(s==PN_OK)s=restored;
     }
     if(s==PN_OK)s=draw_levels(ui,u);
-    if(s==PN_OK)s=note(u,"只计实际翻页。间隔越短，残影越少、闪屏越频繁。",LEVEL_Y+LEVEL_H+46);
-    if(s==PN_OK)s=pn_w_group(font,f,"阅读翻页刷新方式",TURN_Y-18);
+    if(s==PN_OK)s=pn_w_group(font,f,"阅读翻页刷新方式",TURN_Y-14);
     if(s==PN_OK)s=draw_turns(ui,u);
-    if(s==PN_OK)s=note(u,turn_note_text(ui->flags),TURN_Y+TURN_H+46);
     if(s==PN_OK)s=draw_root_effect(ui,u);
-    if(s==PN_OK && *u->message)s=note(u,u->message,980);
+    if(s==PN_OK)s=draw_refresh_callout(ui,u);
+    if(s==PN_OK && *u->message)s=note(u,u->message,REF_TIP_Y+REF_TIP_H+42);
     return s;
 }
 /* 时间、更新与关于（2 页签直达：Tab 0 时间与更新，Tab 1 设备与存储；OTA 激活期锁定页签与退出）。
@@ -380,17 +379,18 @@ static pn_status_t draw_about_time_update(su_t *u){
     pn_w_round_fill(f,PN_UI_MARGIN+2,TU_TIME_CARD_Y+2,616,TU_TIME_CARD_H,18,PN_UI_SELECT);
     pn_w_round_fill(f,PN_UI_MARGIN,TU_TIME_CARD_Y,620,TU_TIME_CARD_H,18,PN_UI_PAPER);
     pn_w_round_stroke(f,PN_UI_MARGIN,TU_TIME_CARD_Y,620,TU_TIME_CARD_H,18,1.5f,9);
-    pn_status_t s=pn_font_size(font,24);
-    if(s==PN_OK)s=pn_w_text_ex(font,f,"日期与时间",54,TU_TIME_CARD_Y+38,280,PN_ALIGN_LEFT,5,true);
-    if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,f,"北京时间 · UTC+8",340,TU_TIME_CARD_Y+38,290,PN_ALIGN_RIGHT,5,false);}
-    pn_frame_rect(f,54,TU_TIME_CARD_Y+54,576,1,PN_UI_SELECT);
-    if(s==PN_OK){s=pn_font_size(font,36);if(s==PN_OK)s=pn_w_text_ex(font,f,*u->time.datetime?u->time.datetime:"时间尚未校准",54,TU_TIME_CARD_Y+112,576,PN_ALIGN_CENTER,PN_UI_INK,true);}
+    pn_w_round_fill(f,54,TU_TIME_CARD_Y+20,4,18,2,PN_UI_INK);
+    pn_status_t s=pn_font_size(font,23);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,"日期与时间",68,TU_TIME_CARD_Y+37,270,PN_ALIGN_LEFT,PN_UI_MUTED,true);
+    if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,f,"北京时间 · UTC+8",340,TU_TIME_CARD_Y+37,290,PN_ALIGN_RIGHT,5,false);}
+    pn_frame_rect(f,54,TU_TIME_CARD_Y+52,576,1,PN_UI_SELECT);
+    if(s==PN_OK){s=pn_font_size(font,34);if(s==PN_OK)s=pn_w_text_ex(font,f,*u->time.datetime?u->time.datetime:"时间尚未校准",54,TU_TIME_CARD_Y+104,576,PN_ALIGN_CENTER,PN_UI_INK,true);}
     const char *time_msg=u->time.running
         ?(*u->time.message?u->time.message:"正在连接已保存的 WiFi 获取北京时间…")
         :(*u->time.message?u->time.message:(u->time.available?"使用已保存的家庭 WiFi 校准设备时钟。":"未保存家庭 WiFi，请先在「WiFi 网络」设置后再校时。"));
-    if(s==PN_OK){s=pn_font_size(font,21);if(s==PN_OK)s=pn_w_text_lines_centered_ex(font,f,time_msg,54,TU_TIME_CARD_Y+152,576,2,28,u->time.running?PN_UI_INK:5,u->time.running,NULL);}
+    if(s==PN_OK){s=pn_font_size(font,21);if(s==PN_OK)s=pn_w_text_lines_centered_ex(font,f,time_msg,54,TU_TIME_CARD_Y+142,576,2,28,u->time.running?PN_UI_INK:5,u->time.running,NULL);}
     if(s==PN_OK){
-        s=pn_font_size(font,28);
+        s=pn_font_size(font,26);
         bool time_btn_on=!locked && (u->time.running || u->time.available);
         if(s==PN_OK)s=pn_w_button(font,f,u->time.running?"结束对时":"立即联网校时",TU_TIME_BTN_X,TU_TIME_BTN_Y,TU_TIME_BTN_W,TU_TIME_BTN_H,time_btn_on?PN_W_SELECTED:PN_W_DISABLED);
     }
@@ -399,20 +399,21 @@ static pn_status_t draw_about_time_update(su_t *u){
     pn_w_round_fill(f,PN_UI_MARGIN+2,TU_UPD_CARD_Y+2,616,TU_UPD_CARD_H,18,PN_UI_SELECT);
     pn_w_round_fill(f,PN_UI_MARGIN,TU_UPD_CARD_Y,620,TU_UPD_CARD_H,18,PN_UI_PAPER);
     pn_w_round_stroke(f,PN_UI_MARGIN,TU_UPD_CARD_Y,620,TU_UPD_CARD_H,18,1.5f,9);
-    if(s==PN_OK){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_text_ex(font,f,"系统更新",54,TU_UPD_CARD_Y+38,240,PN_ALIGN_LEFT,5,true);}
+    pn_w_round_fill(f,54,TU_UPD_CARD_Y+20,4,18,2,PN_UI_INK);
+    if(s==PN_OK){s=pn_font_size(font,23);if(s==PN_OK)s=pn_w_text_ex(font,f,"系统更新",68,TU_UPD_CARD_Y+37,240,PN_ALIGN_LEFT,PN_UI_MUTED,true);}
     char ver_badge[36];short_version_token(u->about.version,ver_badge,sizeof ver_badge);
     char cur_lbl[48];snprintf(cur_lbl,sizeof cur_lbl,"当前 %s",*ver_badge?ver_badge:"PicoNano");
-    if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,f,cur_lbl,310,TU_UPD_CARD_Y+38,320,PN_ALIGN_RIGHT,5,false);}
-    pn_frame_rect(f,54,TU_UPD_CARD_Y+54,576,1,PN_UI_SELECT);
+    if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,f,cur_lbl,310,TU_UPD_CARD_Y+37,320,PN_ALIGN_RIGHT,5,false);}
+    pn_frame_rect(f,54,TU_UPD_CARD_Y+52,576,1,PN_UI_SELECT);
     const char *upd_title=*u->update.version?u->update.version:(u->update.running?"正在处理固件更新":"PicoNano 固件更新");
-    if(s==PN_OK){s=pn_font_size(font,28);if(s==PN_OK)s=pn_w_text_ex(font,f,upd_title,54,TU_UPD_CARD_Y+100,576,PN_ALIGN_LEFT,PN_UI_INK,true);}
+    if(s==PN_OK){s=pn_font_size(font,27);if(s==PN_OK)s=pn_w_text_ex(font,f,upd_title,54,TU_UPD_CARD_Y+96,576,PN_ALIGN_LEFT,PN_UI_INK,true);}
     const char *upd_msg=*u->update.message?u->update.message:(u->update.running?"正在连接 Gitee 检查或写入签名固件…":"连接已保存的家庭 WiFi，检查 Gitee 签名正式更新。");
     if(s==PN_OK){
-        s=pn_font_size(font,23);
-        if(s==PN_OK)s=pn_w_text_lines_ex(font,f,upd_msg,54,TU_UPD_CARD_Y+152,576,u->update.running?3u:4u,34,u->update.running?PN_UI_INK:PN_UI_MUTED,false);
+        s=pn_font_size(font,22);
+        if(s==PN_OK)s=pn_w_text_lines_ex(font,f,upd_msg,54,TU_UPD_CARD_Y+144,576,u->update.running?3u:4u,32,u->update.running?PN_UI_INK:4,false);
     }
     if(s==PN_OK && u->update.running){
-        int bar_x=54,bar_y=784,bar_w=576,bar_h=14;
+        int bar_x=54,bar_y=776,bar_w=576,bar_h=14;
         pn_w_round_fill(f,bar_x,bar_y,bar_w,bar_h,7,PN_UI_SELECT);
         if(u->update.determinate){
             unsigned pct=u->update.percent>100u?100u:u->update.percent;
@@ -420,28 +421,27 @@ static pn_status_t draw_about_time_update(su_t *u){
             if(fill>0)pn_w_round_fill(f,bar_x,bar_y,fill,bar_h,7,PN_UI_INK);
             char pct_txt[24];snprintf(pct_txt,sizeof pct_txt,"写入进度 %u%%",pct);
             s=pn_font_size(font,22);
-            if(s==PN_OK)s=pn_w_text_ex(font,f,pct_txt,bar_x,bar_y+42,bar_w,PN_ALIGN_RIGHT,PN_UI_INK,true);
+            if(s==PN_OK)s=pn_w_text_ex(font,f,pct_txt,bar_x,bar_y+40,bar_w,PN_ALIGN_RIGHT,PN_UI_INK,true);
         }else{
             pn_w_round_fill(f,bar_x+180,bar_y,216,bar_h,7,PN_UI_STROKE);
             s=pn_font_size(font,22);
-            if(s==PN_OK)s=pn_w_text_ex(font,f,"正在处理中，请保持供电…",bar_x,bar_y+42,bar_w,PN_ALIGN_CENTER,5,false);
+            if(s==PN_OK)s=pn_w_text_ex(font,f,"正在处理中，请保持供电…",bar_x,bar_y+40,bar_w,PN_ALIGN_CENTER,5,false);
         }
     }
     const char *primary_lbl=u->update.running?"正在处理…":u->update.reboot?"重启并完成升级":u->update.install?"安装这个版本":"检查更新";
     bool primary_on=!u->update.running && (u->update.available || u->update.install || u->update.reboot);
-    if(s==PN_OK){s=pn_font_size(font,30);if(s==PN_OK)s=pn_w_button(font,f,primary_lbl,TU_UPD_BTN_X,TU_UPD_BTN_Y,TU_UPD_BTN_W,TU_UPD_BTN_H,primary_on?PN_W_SELECTED:PN_W_DISABLED);}
-    if(s==PN_OK && locked){s=pn_font_size(font,28);if(s==PN_OK)s=pn_w_button(font,f,"取消更新",TU_UPD_BTN_X,TU_UPD_CANCEL_Y,TU_UPD_BTN_W,TU_UPD_CANCEL_H,0u);}
+    if(s==PN_OK){s=pn_font_size(font,26);if(s==PN_OK)s=pn_w_button(font,f,primary_lbl,TU_UPD_BTN_X,TU_UPD_BTN_Y,TU_UPD_BTN_W,TU_UPD_BTN_H,primary_on?PN_W_SELECTED:PN_W_DISABLED);}
+    if(s==PN_OK && locked){s=pn_font_size(font,25);if(s==PN_OK)s=pn_w_button(font,f,"取消更新",TU_UPD_BTN_X,TU_UPD_CANCEL_Y,TU_UPD_BTN_W,TU_UPD_CANCEL_H,0u);}
     if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,f,"更新会保留阅读记录与设置，请保持供电。",54,TU_UPD_CARD_Y+TU_UPD_CARD_H-18,576,PN_ALIGN_CENTER,5,false);}
     if(s==PN_OK){
-        s=pn_font_size(font,20);
-        const char *foot=locked?"更新流程进行中，需先点击「取消更新」才可切换或离开。":"对时期间可正常操作其他设置；更新前请先完成联网校时。";
-        if(s==PN_OK)s=pn_w_text_ex(font,f,foot,PN_UI_MARGIN,1148,620,PN_ALIGN_CENTER,locked?PN_UI_INK:5,locked);
+        const char *foot=locked?"更新流程进行中，需先点击「取消更新」才可切换或离开。":"对时期间可操作其他设置；更新前请先联网校时。";
+        s=pn_w_callout(font,f,foot,1074,96,2u);
     }
     pn_status_t r=pn_font_size(font,orig);return s==PN_OK?r:s;
 }
 static pn_status_t draw_about_device(su_t *u){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
-    pn_status_t s=pn_w_group(font,f,"设备与存储信息",ABOUT_Y-16);
+    pn_status_t s=pn_w_group(font,f,"设备与存储信息",ABOUT_Y-14);
     const char *rows[4][2]={
         {PN_BRAND_NAME,*u->about.version?u->about.version:"版本未知"},
         {"屏幕规格",*u->about.screen?u->about.screen:"4.7 英寸 · 684×1216 · 16 级灰阶"},
@@ -450,13 +450,8 @@ static pn_status_t draw_about_device(su_t *u){
     };
     pn_w_card(f,ABOUT_Y,4);
     for(int i=0;i<4 && s==PN_OK;i++)s=pn_w_card_row(font,f,rows[i][0],rows[i][1],NULL,-1,0u,ABOUT_Y+i*ROW_H,i==3);
-    // 底部版权与本地存储说明卡。/ Bottom brand & local-storage info card.
-    pn_w_round_fill(f,PN_UI_MARGIN,ABOUT_INFO_Y,620,ABOUT_INFO_H,16,PN_UI_SURFACE);
-    pn_w_round_stroke(f,PN_UI_MARGIN,ABOUT_INFO_Y,620,ABOUT_INFO_H,16,1.5f,10);
-    int orig=font->pixels;
-    if(s==PN_OK){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_text_ex(font,f,"PicoNano 独立墨水屏阅读器",52,ABOUT_INFO_Y+40,580,PN_ALIGN_LEFT,PN_UI_INK,true);}
-    if(s==PN_OK){s=pn_font_size(font,21);if(s==PN_OK)s=pn_w_text_lines_ex(font,f,"HarmonyOS Sans 字体 · 阅读记录与设置本地保存。\n所有用户数据仅存储于本机，不上传云端。",52,ABOUT_INFO_Y+76,580,3,30,PN_UI_MUTED,false);}
-    pn_status_t r=pn_font_size(font,orig);return s==PN_OK?r:s;
+    if(s==PN_OK)s=pn_w_callout(font,f,"PicoNano 独立墨水屏阅读器 · HarmonyOS Sans 字体。阅读记录与设置仅保存在本机，不上传云端。",ABOUT_INFO_Y,ABOUT_INFO_H,3u);
+    return s;
 }
 static pn_status_t draw_about(pn_settings_ui_t *ui,su_t *u){
     (void)ui;
@@ -477,15 +472,23 @@ static pn_status_t draw_wifi(su_t *u){
     if(!rows && s==PN_OK)s=pn_w_card_row(font,f,"尚未保存",NULL,NULL,PN_ICON_WIFI,0u,WIFI_CARD_Y,true);
     for(unsigned i=0;i<rows && s==PN_OK;i++){
         bool active=i==u->networks.active;
+        int ry=WIFI_CARD_Y+(int)i*ROW_H;
         s=pn_w_card_row(font,f,u->networks.names[i],active?"传书、对时、更新使用此网络":"点按切换到此网络",
-            active?"当前":NULL,PN_ICON_WIFI,0u,WIFI_CARD_Y+(int)i*ROW_H,i+1==rows);
+            NULL,PN_ICON_WIFI,0u,ry,i+1==rows);
+        if(s==PN_OK && active){
+            pn_w_round_fill(f,560,ry+32,68,36,10,PN_UI_INK);
+            int orig=font->pixels;
+            s=pn_font_size(font,20);
+            if(s==PN_OK)s=pn_w_text_ex(font,f,"当前",560,ry+57,68,PN_ALIGN_CENTER,PN_UI_PAPER,true);
+            pn_status_t r=pn_font_size(font,orig);if(s==PN_OK)s=r;
+        }
     }
-    if(s==PN_OK)s=pn_font_size(font,32);
-    if(s==PN_OK)s=pn_w_button(font,f,"扫描附近网络",PN_UI_MARGIN,WIFI_ADD_Y,302,88,rows==PN_NETWORK_MAX?PN_W_DISABLED:PN_W_SELECTED);
-    if(s==PN_OK)s=pn_w_button(font,f,"手动输入",350,WIFI_ADD_Y,302,88,rows==PN_NETWORK_MAX?PN_W_DISABLED:0);
-    if(s==PN_OK && rows)s=pn_w_button(font,f,"编辑当前网络",PN_UI_MARGIN,WIFI_EDIT_Y,620,88,0u);
-    if(s==PN_OK && rows)s=pn_w_button(font,f,u->forget_armed?"再点一次确认忘记":"忘记当前网络",PN_UI_MARGIN,WIFI_FORGET_Y,620,88,0u);
-    if(s==PN_OK)s=note(u,*u->message?u->message:"最多保存 3 个网络。密码仅保存在本机内部存储。",894);
+    if(s==PN_OK)s=pn_font_size(font,26);
+    if(s==PN_OK)s=pn_w_button(font,f,"扫描附近网络",PN_UI_MARGIN,WIFI_ADD_Y,302,WIFI_BTN_H,rows==PN_NETWORK_MAX?PN_W_DISABLED:PN_W_SELECTED);
+    if(s==PN_OK)s=pn_w_button(font,f,"手动输入",350,WIFI_ADD_Y,302,WIFI_BTN_H,rows==PN_NETWORK_MAX?PN_W_DISABLED:0);
+    if(s==PN_OK && rows)s=pn_w_button(font,f,"编辑当前网络",PN_UI_MARGIN,WIFI_EDIT_Y,620,WIFI_BTN_H,0u);
+    if(s==PN_OK && rows)s=pn_w_button(font,f,u->forget_armed?"再点一次确认忘记":"忘记当前网络",PN_UI_MARGIN,WIFI_FORGET_Y,620,WIFI_BTN_H,0u);
+    if(s==PN_OK)s=pn_w_callout(font,f,*u->message?u->message:"最多保存 3 个网络。密码仅保存在本机内部存储。",820,92,2u);
     return s;
 }
 static pn_status_t draw_scan(su_t *u){
@@ -527,21 +530,21 @@ static pn_status_t draw_wifi_edit(su_t *u,const pn_keyboard_t *before){
     return s;
 }
 /* 设置中直接预览静态样式；无贴图、无动画或额外封面解码。/ Preview static styles in settings without textures, animation or extra cover decoding. */
-enum { AP_SIZE_Y=238, AP_DEPTH_Y=300, AP_DENSITY_Y=406, AP_CONTROL_H=52, AP_STYLE_H=142, AP_HOME_Y=860 };
+enum { AP_SIZE_Y=258, AP_DEPTH_Y=322, AP_DENSITY_Y=430, AP_CONTROL_H=52, AP_STYLE_H=138, AP_HOME_Y=850 };
 typedef struct { int x,y,w; } style_tile_t;
 static const style_tile_t style_tiles[PN_SHELF_STYLE_COUNT]={
-    [PN_SHELF_DEFAULT]={32,508,196},[PN_SHELF_MINIMAL]={244,508,196},[PN_SHELF_WOOD]={456,508,196},
-    [PN_SHELF_SPINES]={32,664,302},[PN_SHELF_PAPER]={350,664,302}
+    [PN_SHELF_DEFAULT]={32,502,196},[PN_SHELF_MINIMAL]={244,502,196},[PN_SHELF_WOOD]={456,502,196},
+    [PN_SHELF_SPINES]={32,654,302},[PN_SHELF_PAPER]={350,654,302}
 };
 static bool shelf_control(int command){
     return (command>=PN_SETUI_COLUMNS && command<=PN_SETUI_STYLE+PN_SHELF_SPINES) || command==PN_SETUI_STYLE_PAPER;
 }
-/* 行内精致分段胶囊（与新版排版页阅读方向控件视觉完全统一）。/ Compact inline segmented pill matching the redesigned typesetting controls. */
+/* 行内精致分段胶囊（与共享分页签/分段控件保持完全一致的纸墨语言）。/ Compact inline segmented pill matching the shared tab/segment paper-ink language. */
 static pn_status_t draw_inline_seg(pn_font_t *font,pn_frame_t *f,const char *const *labels,unsigned count,int selected,int x,int y,int w,int h){
     int orig=font->pixels;
-    pn_w_round_fill(f,x,y,w,h,12,PN_UI_SURFACE);
-    pn_w_round_stroke(f,x,y,w,h,12,1.5f,10);
-    int pad=3,inner_w=w-2*pad,inner_h=h-2*pad;
+    pn_w_round_fill(f,x,y,w,h,14,PN_UI_SURFACE);
+    pn_w_round_stroke(f,x,y,w,h,14,1.5f,10);
+    int pad=4,inner_w=w-2*pad,inner_h=h-2*pad;
     pn_status_t s=pn_font_size(font,24);
     int baseline=y+h/2+9;
     for(unsigned i=0;i<count && s==PN_OK;i++){
@@ -549,20 +552,21 @@ static pn_status_t draw_inline_seg(pn_font_t *font,pn_frame_t *f,const char *con
         int x1=x+pad+(int)(inner_w*(int)(i+1)/(int)count);
         int cw=x1-x0;
         bool on=(int)i==selected;
-        if(on)pn_w_round_fill(f,x0+1,y+pad,cw-2,inner_h,9,PN_UI_INK);
-        else if(i+1<count && (int)(i+1)!=selected)pn_frame_rect(f,x1,y+11,1,h-22,PN_UI_SELECT);
-        s=pn_w_text_ex(font,f,labels[i],x0+4,baseline,cw-8,PN_ALIGN_CENTER,on?PN_UI_PAPER:4u,on);
+        if(on)pn_w_round_fill(f,x0+1,y+pad,cw-2,inner_h,10,PN_UI_INK);
+        else if(i+1<count && (int)(i+1)!=selected)pn_frame_rect(f,x1,y+12,1,h-24,PN_UI_RULE);
+        s=pn_w_text_ex(font,f,labels[i],x0+4,baseline,cw-8,PN_ALIGN_CENTER,on?PN_UI_PAPER:2u,on);
     }
     pn_status_t r=pn_font_size(font,orig);return s==PN_OK?r:s;
 }
 static pn_status_t draw_columns(pn_settings_ui_t *ui,su_t *u){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
-    pn_status_t s=pn_font_size(font,25);
-    if(s==PN_OK)s=pn_w_text_ex(font,f,"每行本数",32,AP_DENSITY_Y+35,164,PN_ALIGN_LEFT,PN_UI_INK,false);
+    pn_status_t s=pn_font_size(font,26);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,"每行本数",32,AP_DENSITY_Y+35,164,PN_ALIGN_LEFT,PN_UI_INK,true);
     if(ui->shelf.style==PN_SHELF_SPINES){
-        pn_w_round_fill(f,206,AP_DENSITY_Y,446,AP_CONTROL_H,12,PN_UI_SURFACE);
-        pn_w_round_stroke(f,206,AP_DENSITY_Y,446,AP_CONTROL_H,12,1.5f,PN_UI_SELECT);
-        if(s==PN_OK)s=pn_w_text_ex(font,f,"书脊模式固定 8 本",214,AP_DENSITY_Y+35,430,PN_ALIGN_CENTER,5,false);
+        pn_w_round_fill(f,206,AP_DENSITY_Y,446,AP_CONTROL_H,14,PN_UI_SURFACE);
+        pn_w_round_stroke(f,206,AP_DENSITY_Y,446,AP_CONTROL_H,14,1.0f,12);
+        if(s==PN_OK)s=pn_font_size(font,22);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,"书脊模式固定 8 本",214,AP_DENSITY_Y+34,430,PN_ALIGN_CENTER,5,false);
         return s;
     }
     static const char *const cols[2]={"3 本","4 本"};
@@ -571,13 +575,17 @@ static pn_status_t draw_columns(pn_settings_ui_t *ui,su_t *u){
 static pn_status_t draw_style(pn_settings_ui_t *ui,su_t *u,unsigned i){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
     style_tile_t tile=style_tiles[i];bool selected=ui->shelf.style==i;
-    pn_w_round_fill(f,tile.x,tile.y,tile.w,AP_STYLE_H,14,PN_UI_PAPER);
-    pn_w_round_stroke(f,tile.x,tile.y,tile.w,AP_STYLE_H,14,selected?3.0f:1.5f,selected?PN_UI_INK:9);
+    pn_w_round_fill(f,tile.x+2,tile.y+2,tile.w-4,AP_STYLE_H,16,PN_UI_SELECT);
+    pn_w_round_fill(f,tile.x,tile.y,tile.w,AP_STYLE_H,16,PN_UI_PAPER);
+    pn_w_round_stroke(f,tile.x,tile.y,tile.w,AP_STYLE_H,16,selected?2.5f:1.5f,selected?PN_UI_INK:9);
     int preview_w=i==PN_SHELF_SPINES?tile.w-32:156;
-    pn_shelf_style_preview(f,i,ui->shelf.columns,tile.x+(tile.w-preview_w)/2,tile.y+12,preview_w,84);
-    pn_status_t s=pn_font_size(font,25);
-    if(s==PN_OK)s=pn_w_text_ex(font,f,style_names[i],tile.x+16,tile.y+124,tile.w-58,PN_ALIGN_LEFT,PN_UI_INK,selected);
-    if(selected)pn_w_icon(f,PN_ICON_CHECK,tile.x+tile.w-38,tile.y+102,24,PN_UI_INK);
+    pn_shelf_style_preview(f,i,ui->shelf.columns,tile.x+(tile.w-preview_w)/2,tile.y+12,preview_w,82);
+    if(selected){
+        pn_w_dot(f,(float)(tile.x+tile.w-22),(float)(tile.y+114),12.5f,PN_UI_INK);
+        pn_w_icon(f,PN_ICON_CHECK,tile.x+tile.w-30,tile.y+106,16,PN_UI_PAPER);
+    }
+    pn_status_t s=pn_font_size(font,24);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,style_names[i],tile.x+12,tile.y+122,tile.w-24,PN_ALIGN_CENTER,PN_UI_INK,true);
     return s;
 }
 static const char *const motto_presets[6]={"腹有诗书气自华","开卷有益","行万里路，读万卷书","静以修身，俭以养德","且将新火试新茶","山高月小，水落石出"};
@@ -587,21 +595,19 @@ static pn_status_t draw_appearance(pn_settings_ui_t *ui,su_t *u){
     static const char *const sizes[3]={"小","标准","大"},*const depths[3]={"浅","标准","深"};
     pn_status_t s=pn_w_header(font,f,"< 设置","字体与界面",NULL);
     if(s==PN_OK)s=pn_w_tabs(font,f,tabs,2u,1u,PN_W_TABS_Y,PN_W_TABS_H);
-    if(s==PN_OK)s=pn_w_group(font,f,"系统界面文字",AP_SIZE_Y-16);
+    if(s==PN_OK)s=pn_w_group(font,f,"系统界面文字",AP_SIZE_Y-14);
     for(int row=0;row<2 && s==PN_OK;row++){
         int y=row?AP_DEPTH_Y:AP_SIZE_Y;
         uint8_t value=row?ui->home.ui_depth:ui->home.ui_size;
         int sel=value==1?0:value==2?2:1;
-        s=pn_font_size(font,25);
-        if(s==PN_OK)s=pn_w_text_ex(font,f,row?"文字深浅":"字号",32,y+35,164,PN_ALIGN_LEFT,PN_UI_INK,false);
+        s=pn_font_size(font,26);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,row?"文字深浅":"字号",32,y+35,164,PN_ALIGN_LEFT,PN_UI_INK,true);
         if(s==PN_OK)s=draw_inline_seg(font,f,row?depths:sizes,3u,sel,206,y,446,AP_CONTROL_H);
     }
-    if(s==PN_OK)s=pn_w_group(font,f,"书架外观",AP_DENSITY_Y-16);
+    if(s==PN_OK)s=pn_w_group(font,f,"书架外观",AP_DENSITY_Y-14);
     if(s==PN_OK)s=draw_columns(ui,u);
-    if(s==PN_OK)s=pn_font_size(font,24);
-    if(s==PN_OK)s=pn_w_text_ex(font,f,"书架样式",32,492,260,PN_ALIGN_LEFT,5,true);
     for(unsigned i=0;i<PN_SHELF_STYLE_COUNT && s==PN_OK;i++)s=draw_style(ui,u,i);
-    if(s==PN_OK)s=pn_w_group(font,f,"主页个性设置",AP_HOME_Y-16);
+    if(s==PN_OK)s=pn_w_group(font,f,"主页个性设置",AP_HOME_Y-14);
     pn_w_card(f,AP_HOME_Y,2);
     if(s==PN_OK)s=pn_w_card_row(font,f,"左上角文案",*ui->home.header?ui->home.header:"默认：PicoNano",NULL,PN_ICON_FONT,PN_ROW_CHEVRON,AP_HOME_Y,false);
     if(s==PN_OK)s=pn_w_card_row(font,f,"首页横幅",*ui->home.banner?ui->home.banner:"默认山水",NULL,PN_ICON_IMAGE,PN_ROW_CHEVRON,AP_HOME_Y+ROW_H,true);
@@ -612,13 +618,7 @@ static pn_status_t draw_global_style(pn_settings_ui_t *ui,su_t *u){
     pn_typeset_panel_t panel={.body=pn_font_asset_font(&u->sample_body),.sample_fallback=pn_font_asset_font(&u->sample_fallback),.bar_summary=pn_status_bar_ui_summary(&ui->status_bar,false),.font_label="管理全局字体",.selected_command=-1,.tab=u->global_style_tab};
     pn_status_t status=pn_typeset_panel_draw(&u->font,&u->canvas,&u->global_style,&panel);
     if(status==PN_OK){
-        pn_w_round_fill(&u->canvas,32,1120,620,68,14,PN_UI_SURFACE);
-        pn_w_round_stroke(&u->canvas,32,1120,620,68,14,1.5f,11);
-        int orig=u->font.pixels;
-        status=pn_font_size(&u->font,22);
-        if(status==PN_OK)status=pn_w_text_ex(&u->font,&u->canvas,*u->message?u->message:"全局排版自动保存 · 对未单独设置的书籍生效",44,1162,596,PN_ALIGN_CENTER,*u->message?PN_UI_INK:5,*u->message!=0);
-        pn_status_t restored=pn_font_size(&u->font,orig);
-        if(status==PN_OK)status=restored;
+        status=pn_w_callout(&u->font,&u->canvas,*u->message?u->message:"全局排版自动保存，对未单独设置的书籍生效。",1118,70,2u);
     }
     return status;
 }
@@ -1403,20 +1403,24 @@ static pn_status_t show_controls(pn_settings_ui_t *ui,su_t *u,uint8_t old_flags,
     }else if(u->screen==SCREEN_REFRESH && (command==PN_SETUI_TURN || command==PN_SETUI_TURN+1 || command==PN_SETUI_TURN_CRISP || command==PN_SETUI_TURN_FAST)){
         changed=old_flags!=ui->flags;
         if(changed){
-            pn_frame_rect(&u->canvas,26,TURN_Y-6,632,EFFECT_Y-60-(TURN_Y-6),PN_UI_PAPER);
+            pn_frame_rect(&u->canvas,30,TURN_Y-2,624,TURN_H+4,PN_UI_PAPER);
             s=draw_turns(ui,u);
-            if(s==PN_OK)s=note(u,turn_note_text(ui->flags),TURN_Y+TURN_H+46);
+            if(s==PN_OK){pn_frame_rect(&u->canvas,30,REF_TIP_Y-2,624,REF_TIP_H+4,PN_UI_PAPER);s=draw_refresh_callout(ui,u);}
         }
     }else if(u->screen==SCREEN_REFRESH && command>=PN_SETUI_LEVEL && command<PN_SETUI_LEVEL+3){
-        changed=old_flags!=ui->flags;if(changed){pn_frame_rect(&u->canvas,26,LEVEL_Y-6,632,LEVEL_H+12,PN_UI_PAPER);s=draw_levels(ui,u);}
+        changed=old_flags!=ui->flags;if(changed){pn_frame_rect(&u->canvas,30,LEVEL_Y-2,624,LEVEL_H+4,PN_UI_PAPER);s=draw_levels(ui,u);}
     }else if(u->screen==SCREEN_LOCK && command>=PN_SETUI_AUTO_LOCK && command<PN_SETUI_AUTO_LOCK+5){
         changed=old_auto_lock!=ui->auto_lock_minutes;
-        if(changed){pn_frame_rect(&u->canvas,26,LOCK_Y-6,632,LOCK_H+102,PN_UI_PAPER);s=draw_auto_lock(ui,u);if(s==PN_OK)s=draw_auto_lock_note(ui,u);}
+        if(changed){
+            pn_frame_rect(&u->canvas,30,LOCK_Y-2,624,LOCK_H+4,PN_UI_PAPER);
+            s=draw_auto_lock(ui,u);
+            if(s==PN_OK){pn_frame_rect(&u->canvas,30,LOCK_TIP_Y-2,624,LOCK_TIP_H+4,PN_UI_PAPER);s=draw_lock_callout(ui,u);}
+        }
     }else if(u->screen==SCREEN_APPEARANCE && shelf_control(command)){
         bool columns=old_shelf.columns!=ui->shelf.columns;changed=columns || old_shelf.style!=ui->shelf.style;
         if(columns || (old_shelf.style==PN_SHELF_SPINES)!=(ui->shelf.style==PN_SHELF_SPINES)){pn_frame_rect(&u->canvas,32,AP_DENSITY_Y,620,AP_CONTROL_H,PN_UI_PAPER);s=draw_columns(ui,u);}
         for(unsigned i=0;i<PN_SHELF_STYLE_COUNT && s==PN_OK && changed;i++)if(columns || old_shelf.style==i || ui->shelf.style==i){
-            style_tile_t tile=style_tiles[i];pn_frame_rect(&u->canvas,tile.x,tile.y,tile.w,AP_STYLE_H,PN_UI_PAPER);s=draw_style(ui,u,i);}
+            style_tile_t tile=style_tiles[i];pn_frame_rect(&u->canvas,tile.x,tile.y,tile.w,AP_STYLE_H+3,PN_UI_PAPER);s=draw_style(ui,u,i);}
     }else return show(ui,present,ctx);
     pn_w_status_snapshot_t snapshot=pn_w_status_snapshot();
     // 状态带变化不迫使其他静态内容重画，失败仍废弃本次画布的有效标记。
@@ -2022,18 +2026,18 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
                 pn_status_t ps=PN_OK;
                 pn_w_font_scope_t scope={0};(void)pn_w_font_scope_begin(&scope,u->pool,NULL);
                 if(u->keys_tab==KEYS_TAB_KEYS && prev_g.key_map!=ui->gestures.key_map){
-                    partial_ok=true;pn_frame_rect(&u->canvas,26,KT_KEY_MAP_Y-6,632,KT_KEY_MAP_H+12,PN_UI_PAPER);
+                    partial_ok=true;pn_frame_rect(&u->canvas,30,KT_KEY_MAP_Y-2,624,KT_KEY_MAP_H+4,PN_UI_PAPER);
                     ps=pn_w_segments(&u->font,&u->canvas,key_map_names,key_map_notes,PN_KEY_MAP_COUNT,(int)ui->gestures.key_map,KT_KEY_MAP_Y,KT_KEY_MAP_H);
                 }else if(u->keys_tab==KEYS_TAB_KEYS && prev_g.key2_short_action!=ui->gestures.key2_short_action){
-                    partial_ok=true;pn_frame_rect(&u->canvas,26,KT_KEY2_SHORT_Y-6,632,KT_KEY2_SHORT_H+12,PN_UI_PAPER);
+                    partial_ok=true;pn_frame_rect(&u->canvas,30,KT_KEY2_SHORT_Y-2,624,KT_KEY2_SHORT_H+4,PN_UI_PAPER);
                     ps=pn_w_segments(&u->font,&u->canvas,key2_short_names,key2_short_notes,5,(int)ui->gestures.key2_short_action,KT_KEY2_SHORT_Y,KT_KEY2_SHORT_H);
                     if(ps==PN_OK)ps=draw_keys_tip_summary(&u->font,&u->canvas,&ui->gestures);
                 }else if(u->keys_tab==KEYS_TAB_KEYS && prev_g.key2_long_action!=ui->gestures.key2_long_action){
-                    partial_ok=true;pn_frame_rect(&u->canvas,26,KT_KEY2_LONG_Y-6,632,KT_KEY2_LONG_H+12,PN_UI_PAPER);
+                    partial_ok=true;pn_frame_rect(&u->canvas,30,KT_KEY2_LONG_Y-2,624,KT_KEY2_LONG_H+4,PN_UI_PAPER);
                     ps=pn_w_segments(&u->font,&u->canvas,key2_long_names,key2_long_notes,PN_KEY2_LONG_COUNT,(int)ui->gestures.key2_long_action,KT_KEY2_LONG_Y,KT_KEY2_LONG_H);
                     if(ps==PN_OK)ps=draw_keys_tip_summary(&u->font,&u->canvas,&ui->gestures);
                 }else if(u->keys_tab==KEYS_TAB_HIGHLIGHT && prev_g.long_press_mode!=ui->gestures.long_press_mode){
-                    partial_ok=true;pn_frame_rect(&u->canvas,26,HL_LP_Y-6,632,HL_LP_H+12,PN_UI_PAPER);
+                    partial_ok=true;pn_frame_rect(&u->canvas,30,HL_LP_Y-2,624,HL_LP_H+4,PN_UI_PAPER);
                     ps=pn_w_segments(&u->font,&u->canvas,lp_disp_names,lp_disp_notes,PN_LP_COUNT,lp_disp_index(ui->gestures.long_press_mode),HL_LP_Y,HL_LP_H);
                 }else if(u->keys_tab==KEYS_TAB_HIGHLIGHT && prev_g.auto_turn_sec!=ui->gestures.auto_turn_sec){
                     partial_ok=true;ps=draw_auto_turn_box(&u->font,&u->canvas,&ui->gestures);
@@ -2540,12 +2544,12 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
     }
     if(u->screen==SCREEN_WIFI){
         if(y>=WIFI_CARD_Y && y<WIFI_CARD_Y+(int)u->networks.count*ROW_H)return PN_SETUI_WIFI_SELECT+(y-WIFI_CARD_Y)/ROW_H;
-        if(y>=WIFI_ADD_Y && y<WIFI_ADD_Y+88 && u->networks.count<PN_NETWORK_MAX){
+        if(y>=WIFI_ADD_Y && y<WIFI_ADD_Y+WIFI_BTN_H && u->networks.count<PN_NETWORK_MAX){
             if(x>=32 && x<334)return PN_SETUI_WIFI_SCAN;
             if(x>=350 && x<652)return u->networks.count?PN_SETUI_WIFI_ADD:PN_SETUI_WIFI_EDIT;
         }
-        if(*u->lan && y>=WIFI_EDIT_Y && y<WIFI_EDIT_Y+88)return PN_SETUI_WIFI_EDIT;
-        if(*u->lan && y>=WIFI_FORGET_Y && y<WIFI_FORGET_Y+88)return PN_SETUI_WIFI_FORGET;
+        if(*u->lan && y>=WIFI_EDIT_Y && y<WIFI_EDIT_Y+WIFI_BTN_H)return PN_SETUI_WIFI_EDIT;
+        if(*u->lan && y>=WIFI_FORGET_Y && y<WIFI_FORGET_Y+WIFI_BTN_H)return PN_SETUI_WIFI_FORGET;
         return -1;
     }
     if(u->screen==SCREEN_ABOUT){
@@ -2584,18 +2588,18 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
         int tab=pn_w_tabs_hit(2u,PN_W_TABS_Y,PN_W_TABS_H,x,y);
         if(tab==0)return PN_SETUI_LOCK_TAB;
         if(tab==1)return PN_SETUI_WALLPAPER;
-        int cell=pn_w_segments_hit(5,LOCK_Y-6,LOCK_H+12,x,y);if(cell>=0)return PN_SETUI_AUTO_LOCK+cell;
+        int cell=pn_w_segments_hit(5,LOCK_Y,LOCK_H,x,y);if(cell>=0)return PN_SETUI_AUTO_LOCK+cell;
         if(y>=LOCK_WAKE_Y && y<LOCK_WAKE_Y+ROW_H && x>=32 && x<652)return PN_SETUI_DOUBLE_TAP_WAKE;
         if(y>=LOCK_WAKE_Y+ROW_H && y<LOCK_WAKE_Y+2*ROW_H && x>=32 && x<652)return PN_SETUI_MIDDLE_HOLD_WAKE;
         return -1;
     }
     if(u->screen==SCREEN_REFRESH){
         static const int order[3]={1,0,2};
-        int cell=pn_w_segments_hit(3,LEVEL_Y-6,LEVEL_H+12,x,y);if(cell>=0)return PN_SETUI_LEVEL+order[cell];
+        int cell=pn_w_segments_hit(3,LEVEL_Y,LEVEL_H,x,y);if(cell>=0)return PN_SETUI_LEVEL+order[cell];
         if(x>=FULL_X && x<FULL_X+FULL_W && y>=FULL_Y && y<FULL_Y+FULL_H)return PN_SETUI_FULL_REFRESH;
         static const int turn_cmds[4]={PN_SETUI_TURN,PN_SETUI_TURN_CRISP,PN_SETUI_TURN+1,PN_SETUI_TURN_FAST};
-        cell=pn_w_segments_hit(4,TURN_Y-6,TURN_H+12,x,y);if(cell>=0)return turn_cmds[cell];
-        cell=pn_w_segments_hit(2,EFFECT_Y-6,EFFECT_H+12,x,y);if(cell>=0)return PN_SETUI_ROOT_EFFECT+cell;
+        cell=pn_w_segments_hit(4,TURN_Y,TURN_H,x,y);if(cell>=0)return turn_cmds[cell];
+        cell=pn_w_segments_hit(2,EFFECT_Y,EFFECT_H,x,y);if(cell>=0)return PN_SETUI_ROOT_EFFECT+cell;
         return -1;
     }
     return -1;

@@ -177,8 +177,9 @@ pn_status_t pn_w_segments_ex(pn_font_t *font,pn_frame_t *frame,const char *const
 int pn_w_segments_hit(unsigned count,int y,int height,int x,int hit_y);
 #define PN_W_TABS_X PN_UI_MARGIN ///< 共享顶部分页签左边界 / Shared top tab bar left edge
 #define PN_W_TABS_W (PN_UI_WIDTH-2*PN_UI_MARGIN) ///< 共享顶部分页签总宽（620px）/ Shared top tab bar width (620 px)
-#define PN_W_TABS_Y 136 ///< 共享顶部分页签默认顶边（紧随顶栏细线下方）/ Default top Y of shared top tab bar below header rule
-#define PN_W_TABS_H 54 ///< 共享顶部分页签高度（54px）/ Shared top tab bar height (54 px)
+#define PN_W_TABS_Y 132 ///< 共享顶部分页签默认顶边（紧随顶栏细线下方）/ Default top Y of shared top tab bar below header rule
+#define PN_W_TABS_H 74 ///< 共享顶部分页签视觉高度（74px，配合上下触控容差达82px）/ Shared top tab bar visual height (74 px; 82 px with vertical hit forgiveness)
+#define PN_W_TABS_HIT_PAD 4 ///< 共享顶部分页签上下触控容差（像素，上沿不越过顶栏）/ Vertical touch forgiveness for shared top tab bar (px, clamped below header)
 /// 共享顶部分页签（2或4页签）：圆角浅灰底槽、墨黑选中胶囊配加粗白字，disabled_mask按位灰化禁用项。
 /// Shared top tab bar (2 or 4 tabs): rounded light-gray track, solid ink active capsule with bold white text, and bitmask-dimmed disabled tabs.
 pn_status_t pn_w_tabs_ex(pn_font_t *font,pn_frame_t *frame,const char *const *labels,unsigned count,unsigned active,unsigned disabled_mask,int y,int height);
@@ -187,6 +188,9 @@ pn_status_t pn_w_tabs(pn_font_t *font,pn_frame_t *frame,const char *const *label
 /// 共享顶部分页签命中：返回0..count-1或-1；disabled_mask置位的页签返回-1。/ Shared top tab bar hit test: returns 0..count-1 or -1; disabled tabs return -1.
 int pn_w_tabs_hit_ex(unsigned count,unsigned disabled_mask,int y,int height,int x,int hit_y);
 int pn_w_tabs_hit(unsigned count,int y,int height,int x,int hit_y);
+/// 引导说明横条：圆角雾面底、左侧细竖条、信息图标与自动居中折行说明（只绘制）。
+/// Guidance callout banner: rounded fog surface, left vertical accent bar, info icon and vertically centered wrapped copy (drawing only).
+pn_status_t pn_w_callout(pn_font_t *font,pn_frame_t *frame,const char *text,int y,int height,unsigned max_lines);
 /// 顶栏命中：1返回，2右侧按钮，0空白。has_action为假时右侧不命中。/ Header hit test: 1 back, 2 the right button, 0 blank; no right-side hit when has_action is false.
 int pn_w_header_hit(int x,int y,bool has_action);
 /// 小节标题（28px，下方细线）。baseline是文字基线。/ Section title (28 px with a rule below); baseline is the text baseline.
@@ -195,7 +199,7 @@ pn_status_t pn_w_section(pn_font_t *font,pn_frame_t *frame,const char *title,int
 #define PN_ROW_ON 2u ///< 行尾画“开”的开关 / A toggle in the on position
 #define PN_ROW_OFF 4u ///< 行尾画“关”的开关 / A toggle in the off position
 #define PN_ROW_ROOT_TEXT 8u ///< 一级设置与传书行使用同一字号 / Shared label and subtitle sizes on Settings and Transfer
-#define PN_W_ROOT_LABEL_PX 28 ///< 一级菜单主文字 / Root menu label size
+#define PN_W_ROOT_LABEL_PX 27 ///< 一级菜单主文字 / Root menu label size
 #define PN_W_ROOT_NOTE_PX 21 ///< 一级菜单副文字 / Root menu subtitle size
 #define PN_W_ROOT_CARD_Y 182 ///< 首个菜单卡片顶边 / Top of the first root menu card
 /// 绘制设置或传书一级页的大标题。/ Draw the title of the Settings or Transfer root tab.

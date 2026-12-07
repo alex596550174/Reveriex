@@ -119,7 +119,11 @@ int main(int argc,char **argv){
             if(y<my0[found])my0[found]=y;
             if(y>my1[found])my1[found]=y;
         }
-        for(int i=0;i<NF;i++){assert(mx0[i]>=0 && mx1[i]<684 && my0[i]>=0 && my1[i]<1216);assert(mx1[i]-mx0[i]+2>=36 && my1[i]-my0[i]+2>=36);}
+        for(int i=0;i<NF;i++){
+            assert(mx0[i]>=0 && mx1[i]<684 && my0[i]>=0 && my1[i]<1216);
+            assert(mx1[i]-mx0[i]+2>=36 && my1[i]-my0[i]+2>=36);
+            if(fmu_cmds[i]==PN_FMU_TAB_FONTS || fmu_cmds[i]==PN_FMU_TAB_APPEARANCE)assert(my1[i]-my0[i]+2>=72);
+        }
         for(int i=0;i<NF;i++)for(int j=i+1;j<NF;j++)assert(mx1[i]<mx0[j]||mx1[j]<mx0[i]||my1[i]<my0[j]||my1[j]<my0[i]);
     }
     assert(pn_font_manage_event(&ui,PN_FMU_TAB_FONTS,present,NULL)==PN_OK && ui.request==0);

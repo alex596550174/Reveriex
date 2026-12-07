@@ -197,7 +197,7 @@ static pn_status_t sized_button(ui_t *u,const char *label,int x,int y,int w,int 
 }
 typedef struct {int summary_y,summary_px,mode_y,mode_h,mode_px,action_y,action_h,action_px,sec_y,grid_y,grid_pitch,card_h,pager_y,pager_h,msg_y;} wui_layout_t;
 static wui_layout_t wui_layout(bool tabbed){
-    if(tabbed)return (wui_layout_t){224,24,240,58,26,310,52,25,402,426,316,298,1068,76,1188};
+    if(tabbed)return (wui_layout_t){1052,20,224,60,26,298,56,25,398,414,310,294,1074,74,1190};
     return (wui_layout_t){168,28,MODE_BUTTON_Y,80,30,294,56,30,IMAGE_SECTION_Y,IMAGE_ROW_Y,IMAGE_PITCH,300,PAGER_Y,80,1196};
 }
 static pn_status_t draw(ui_t *u,pn_wallpaper_screen_t screen){
@@ -210,14 +210,16 @@ static pn_status_t draw(ui_t *u,pn_wallpaper_screen_t screen){
             static const char *const tabs[2]={"锁屏与唤醒","壁纸与遮罩"};
             s=pn_w_tabs(&u->font,&u->canvas,tabs,2u,1u,PN_W_TABS_Y,PN_W_TABS_H);
         }
+        const char *wall=u->rotation&PN_WALLPAPER_ROTATE_WALL?"随机轮播":u->saved_known?mode_name(&u->saved):"系统默认";
+        const char *mask=u->rotation&PN_WALLPAPER_ROTATE_MASK?"随机轮播":u->saved_mask_known && u->saved_mask.mode==PN_LOCK_MASK?"已开启":"已关闭";
+        snprintf(line,sizeof line,"壁纸：%s · 阅读遮罩：%s",wall,mask);
+        if(s==PN_OK && !u->tabbed)s=line_text(u,line,lo.summary_px,lo.summary_y,PN_ALIGN_LEFT);
+        static const char *const names[3]={"壁纸","遮罩","书签"};
+        int mode_idx=u->chosen==PN_LOCK_MASK?1:u->chosen==PN_LOCK_BOOKMARK?2:0;
         if(s==PN_OK){
-            const char *wall=u->rotation&PN_WALLPAPER_ROTATE_WALL?"随机轮播":u->saved_known?mode_name(&u->saved):"系统默认";
-            const char *mask=u->rotation&PN_WALLPAPER_ROTATE_MASK?"随机轮播":u->saved_mask_known && u->saved_mask.mode==PN_LOCK_MASK?"已开启":"已关闭";
-            snprintf(line,sizeof line,"壁纸：%s · 阅读遮罩：%s",wall,mask);
-            s=line_text(u,line,lo.summary_px,lo.summary_y,PN_ALIGN_LEFT);
+            if(u->tabbed)s=pn_w_segments(&u->font,&u->canvas,names,NULL,3u,mode_idx,lo.mode_y,lo.mode_h);
+            else for(int i=0;i<3 && s==PN_OK;i++)s=sized_button_px(u,names[i],lo.mode_px,32+i*212,lo.mode_y,196,lo.mode_h,i==mode_idx?PN_W_SELECTED:0u);
         }
-        const char *names[]={"壁纸","遮罩","书签"};
-        for(int i=0;i<3 && s==PN_OK;i++)s=sized_button_px(u,names[i],lo.mode_px,32+i*212,lo.mode_y,196,lo.mode_h,u->chosen==(i==0?PN_LOCK_CUSTOM:i==1?PN_LOCK_MASK:PN_LOCK_BOOKMARK)?PN_W_SELECTED:0u);
         bool images=u->chosen!=PN_LOCK_BOOKMARK;
         bool rotating=images && (u->rotation&rotation_flag(u));
         const char *reset=u->chosen==PN_LOCK_MASK?(rotating?"清除备用遮罩":"关闭阅读遮罩"):(rotating?"重置备用壁纸":"重置为系统默认");
@@ -225,27 +227,47 @@ static pn_status_t draw(ui_t *u,pn_wallpaper_screen_t screen){
         if(s==PN_OK && images)s=sized_button_px(u,rotating?"随机轮播：开":"随机轮播：关",lo.action_px,352,lo.action_y,300,lo.action_h,rotating?PN_W_SELECTED:0u);
         const char *sec_title=u->chosen==PN_LOCK_MASK?(u->page.count?(u->thumb_next<u->page.count && u->thumb_next<IMAGE_ROWS?"选择阅读遮罩 · 预览准备中":"选择阅读遮罩"):"暂无遮罩图，请传至「阅读遮罩」目录"):(u->page.count?(u->thumb_next<u->page.count && u->thumb_next<IMAGE_ROWS?"选择锁屏壁纸 · 预览准备中":"选择锁屏壁纸"):"暂无壁纸图，请传至「锁屏壁纸」目录");
         if(rotating && u->page.count)sec_title=u->chosen==PN_LOCK_MASK?"每次阅读锁屏换图 · 点图选择备用遮罩":"每次锁屏换图 · 点图选择备用壁纸";
-        const char *bookmark_note=u->rotation&PN_WALLPAPER_ROTATE_WALL?"壁纸轮播开启时，书签作为备用锁屏":"书签自动使用本地阅读数据，无需选择图片";
-        if(s==PN_OK)s=pn_w_section(&u->font,&u->canvas,images?sec_title:bookmark_note,lo.sec_y);
+        const char *bookmark_note=u->rotation&PN_WALLPAPER_ROTATE_WALL?"壁纸轮播开启时，书签作为备用锁屏。":"书签自动使用本地阅读数据，无需选择图片。";
+        if(s==PN_OK){
+            if(u->tabbed)s=pn_w_group(&u->font,&u->canvas,images?sec_title:"书签锁屏说明",lo.sec_y);
+            else s=pn_w_section(&u->font,&u->canvas,images?sec_title:bookmark_note,lo.sec_y);
+        }
+        if(s==PN_OK && u->tabbed && !images){
+            char bnote[192];
+            snprintf(bnote,sizeof bnote,"%s 当前壁纸：%s · 阅读遮罩：%s。",bookmark_note,wall,mask);
+            s=pn_w_callout(&u->font,&u->canvas,bnote,lo.grid_y,110,3u);
+        }
         int saved_px=u->font.pixels;
         for(size_t i=0;images && i<u->page.count && i<IMAGE_ROWS && s==PN_OK;i++){
             int x=32+(int)(i%3)*212,y=lo.grid_y+(int)(i/3)*lo.grid_pitch;
             bool selected=(u->chosen==PN_LOCK_MASK && u->saved_mask_known && u->saved_mask.mode==PN_LOCK_MASK && !strcmp(u->saved_mask.source,u->page.items[i].path))
                 || (u->chosen==PN_LOCK_CUSTOM && u->saved_known && u->saved.mode==PN_LOCK_CUSTOM && !strcmp(u->saved.source,u->page.items[i].path));
-            pn_w_round_stroke(&u->canvas,x,y,196,lo.card_h,10,selected?3.0f:1.0f,selected?PN_UI_INK:PN_UI_RULE);
+            pn_w_round_fill(&u->canvas,x+2,y+2,192,lo.card_h,14,PN_UI_SELECT);
+            pn_w_round_fill(&u->canvas,x,y,196,lo.card_h,14,PN_UI_PAPER);
+            pn_w_round_stroke(&u->canvas,x,y,196,lo.card_h,14,selected?2.5f:1.5f,selected?PN_UI_INK:9);
             if(u->thumb_valid[i]){
                 pn_frame_t thumb={u->thumbs[i],TW,TH,TW/2};
-                const int dw=132,dh=234,dx=x+(196-dw)/2,dy=y+12;
+                const int dw=132,dh=230,dx=x+(196-dw)/2,dy=y+12;
                 for(int row=0;row<dh;row++)for(int col=0;col<dw;col++)pn_frame_pixel(&u->canvas,dx+col,dy+row,pn_frame_get(&thumb,col*TW/dw,row*TH/dh));
             }
-            else pn_w_icon(&u->canvas,i>=u->thumb_next?PN_ICON_LOADING:PN_ICON_IMAGE,x+72,y+104,52,PN_UI_MUTED);
+            else pn_w_icon(&u->canvas,i>=u->thumb_next?PN_ICON_LOADING:PN_ICON_IMAGE,x+72,y+102,52,PN_UI_MUTED);
+            if(selected){
+                pn_w_dot(&u->canvas,(float)(x+176),(float)(y+20),13.0f,PN_UI_INK);
+                pn_w_icon(&u->canvas,PN_ICON_CHECK,x+168,y+12,16,PN_UI_PAPER);
+            }
             char label[PN_CATALOG_NAME_MAX];strip_image_ext(u->page.items[i].name,label,sizeof label);
-            if(pn_font_size(&u->font,20)==PN_OK)s=pn_w_text_ex(&u->font,&u->canvas,label,x+8,y+lo.card_h-20,180,PN_ALIGN_CENTER,PN_UI_INK,selected);
+            if(pn_font_size(&u->font,20)==PN_OK)s=pn_w_text_ex(&u->font,&u->canvas,label,x+8,y+lo.card_h-18,180,PN_ALIGN_CENTER,PN_UI_INK,selected);
         }
         (void)pn_font_size(&u->font,saved_px);
-        if(s==PN_OK && *u->message)s=line_text(u,u->message,22,lo.msg_y,PN_ALIGN_LEFT);
-        if(s==PN_OK && images)s=sized_button_px(u,"上一页",28,32,lo.pager_y,196,lo.pager_h,0u);
-        if(s==PN_OK && images)s=sized_button_px(u,"下一页",28,456,lo.pager_y,196,lo.pager_h,0u);
+        if(s==PN_OK && u->tabbed && images){
+            int orig=u->font.pixels;
+            s=pn_font_size(&u->font,lo.summary_px);
+            if(s==PN_OK)s=pn_w_text_ex(&u->font,&u->canvas,line,PN_UI_MARGIN,lo.summary_y,620,PN_ALIGN_CENTER,5,false);
+            pn_status_t r=pn_font_size(&u->font,orig);if(s==PN_OK)s=r;
+        }
+        if(s==PN_OK && *u->message)s=line_text(u,u->message,21,lo.msg_y,PN_ALIGN_LEFT);
+        if(s==PN_OK && images)s=sized_button_px(u,"上一页",26,32,lo.pager_y,196,lo.pager_h,0u);
+        if(s==PN_OK && images)s=sized_button_px(u,"下一页",26,456,lo.pager_y,196,lo.pager_h,0u);
     }else{
         bool custom=u->draft.mode==PN_LOCK_CUSTOM || u->draft.mode==PN_LOCK_MASK,cover=custom && u->draft.transform.fit==PN_WALLPAPER_COVER;
         s=pn_w_header(&u->font,&u->canvas,"< 返回","预览",u->has_store?"应用":"应用");
@@ -491,7 +513,13 @@ int pn_wallpaper_ui_hit(const pn_wallpaper_ui_t *ui,int x,int y){
             if(tab==1)return PN_WUI_TAB_WALLPAPER;
         }
         if(x<32 || x>=652)return -1;
-        if(y>=lo.mode_y && y<lo.mode_y+lo.mode_h){int column=(x-32)/212;if((x-32)%212>=196)return -1;return column==0?PN_WUI_WALLPAPER:column==1?PN_WUI_MASK:PN_WUI_BOOKMARK;}
+        if(u->tabbed){
+            int m=pn_w_segments_hit(3u,lo.mode_y,lo.mode_h,x,y);
+            if(m>=0)return m==0?PN_WUI_WALLPAPER:m==1?PN_WUI_MASK:PN_WUI_BOOKMARK;
+        }else if(y>=lo.mode_y && y<lo.mode_y+lo.mode_h){
+            int column=(x-32)/212;if((x-32)%212>=196)return -1;
+            return column==0?PN_WUI_WALLPAPER:column==1?PN_WUI_MASK:PN_WUI_BOOKMARK;
+        }
         if(y>=lo.action_y && y<lo.action_y+lo.action_h){
             if(u->chosen==PN_LOCK_BOOKMARK || x<332)return PN_WUI_DEFAULT;
             if(x>=352)return PN_WUI_ROTATION;

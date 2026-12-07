@@ -39,17 +39,18 @@ int pn_margin_step_mult(uint8_t m){return (m==5u || m==10u)?(int)m:1;}
 pn_status_t pn_margin_step_bar(pn_font_t *font,pn_frame_t *frame,int y,int base,uint8_t mult_raw){
     int mult=pn_margin_step_mult(mult_raw);
     char lbl[32];snprintf(lbl,sizeof lbl,"步进 %d px",base*mult);
-    pn_status_t s=pn_font_size(font,24);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,lbl,32,y+38,240,PN_ALIGN_LEFT,mult>1?PN_UI_INK:PN_UI_MUTED,mult>1);
+    pn_status_t s=pn_font_size(font,23);
+    if(s==PN_OK)s=pn_w_text_ex(font,frame,lbl,32,y+38,240,PN_ALIGN_LEFT,mult>1?PN_UI_INK:5,mult>1);
     static const char *const ml[3]={"×1","×5","×10"};
     static const int mv[3]={1,5,10};
-    pn_w_round_stroke(frame,292,y,360,58,12,1.5f,PN_UI_INK);
+    pn_w_round_fill(frame,292,y,360,58,14,PN_UI_SURFACE);
+    pn_w_round_stroke(frame,292,y,360,58,14,1.5f,10);
     if(s==PN_OK)s=pn_font_size(font,24);
     for(int i=0;i<3 && s==PN_OK;i++){
         int cx=292+i*120;bool sel=(mult==mv[i]);
-        if(sel)pn_w_round_fill(frame,cx+3,y+3,114,52,9,PN_UI_INK);
-        s=pn_w_text_ex(font,frame,ml[i],cx+4,y+38,112,PN_ALIGN_CENTER,sel?PN_UI_PAPER:PN_UI_INK,sel);
-        if(i<2 && !sel && mult!=mv[i+1])pn_frame_rect(frame,cx+120,y+12,1,34,11);
+        if(sel)pn_w_round_fill(frame,cx+4,y+4,112,50,10,PN_UI_INK);
+        s=pn_w_text_ex(font,frame,ml[i],cx+4,y+38,112,PN_ALIGN_CENTER,sel?PN_UI_PAPER:2,sel);
+        if(i<2 && !sel && mult!=mv[i+1])pn_frame_rect(frame,cx+120,y+15,1,28,PN_UI_RULE);
     }
     return s;
 }
@@ -93,11 +94,11 @@ enum {
     PRESET_Y = 322,
     PRESET_H = 56,
 
-    /* 分类页签（基础排版 / 样式与显示）/ Category tab bar */
+    /* 分类页签（基础排版 / 样式与显示，统一圆角雾面轨道风格）/ Category tab bar (unified rounded fog-track style) */
     TAB_X = 32,
-    TAB_Y = 394,
+    TAB_Y = 388,
     TAB_W = 620,
-    TAB_H = 54,
+    TAB_H = 64,
     TAB_HALF_W = 310,
 
     /* 分页 0：阅读方向独立卡片 / Tab 0: dedicated reading direction card */
@@ -171,18 +172,10 @@ static int style_row_top(unsigned row){
     return tops[row<4u?row:3u];
 }
 
-/// 绘制分类页签栏（基础排版 / 样式与显示）。/ Draw the category tab bar (Basic / Style & Display).
+/// 绘制分类页签栏（基础排版 / 样式与显示，复用共享雾面胶囊分页签语言）。/ Draw the category tab bar using the shared fog-track capsule style.
 static pn_status_t draw_tab_bar(pn_font_t *font,pn_frame_t *f,unsigned tab){
     static const char *const titles[PN_TYPESET_TAB_COUNT]={"基础排版","样式与显示"};
-    pn_frame_rect(f,TAB_X,TAB_Y+TAB_H-2,TAB_W,2,PN_UI_SELECT);
-    pn_status_t s=pn_font_size(font,26);
-    for(unsigned i=0;i<PN_TYPESET_TAB_COUNT && s==PN_OK;i++){
-        int tx=TAB_X+(int)i*TAB_HALF_W;
-        bool active=(i==tab);
-        s=pn_w_text_ex(font,f,titles[i],tx+8,TAB_Y+36,TAB_HALF_W-16,PN_ALIGN_CENTER,active?PN_UI_INK:5,active);
-        if(active)pn_frame_rect(f,tx+45,TAB_Y+TAB_H-4,TAB_HALF_W-90,4,PN_UI_INK);
-    }
-    return s;
+    return pn_w_tabs(font,f,titles,PN_TYPESET_TAB_COUNT,tab,TAB_Y,TAB_H);
 }
 
 /// 绘制独立阅读方向卡片（左标题，右横排/竖排二选一分段）。/ Draw the dedicated reading-direction card with left label and right segmented toggle.
@@ -322,18 +315,7 @@ pn_status_t pn_typeset_panel_draw(pn_font_t *font,pn_frame_t *f,const pn_style_t
     }
     int chosen=st->pixels==44 && st->line_percent==145 && st->gap_percent==40 && st->margin==32?0:st->pixels==36 && st->line_percent==125 && st->gap_percent==20 && st->margin==24?1:st->pixels==56 && st->line_percent==160 && st->gap_percent==40 && st->margin==32?2:-1;
     if(st->indent_em!=2)chosen=-1;
-    if(s==PN_OK){
-        // 预设分段与 pn_w_segments_hit 共用几何，采用 26px 字号避免大系统字号下“我的方案”被截断。
-        // Presets bar shares geometry with pn_w_segments_hit and uses 26px text so "我的方案" never truncates under Large system text.
-        int gap=12,pw=(PN_UI_WIDTH-2*PN_UI_MARGIN-gap*3)/4;
-        pn_w_round_fill(f,PN_UI_MARGIN-6,PRESET_Y-6,PN_UI_WIDTH-2*PN_UI_MARGIN+12,PRESET_H+12,PN_UI_CHIP_RADIUS,PN_UI_SURFACE);
-        s=pn_font_size(font,26);
-        for(unsigned i=0;i<4u && s==PN_OK;i++){
-            int px=PN_UI_MARGIN+(int)i*(pw+gap);bool on=(int)i==chosen;
-            s=pn_w_text_ex(font,f,gpresets[i],px+4,PRESET_Y+PRESET_H/2+9,pw-8,PN_ALIGN_CENTER,PN_UI_INK,on);
-            if(on)pn_w_invert_round(f,px,PRESET_Y,pw,PRESET_H,PN_UI_CHIP_RADIUS-6);
-        }
-    }
+    if(s==PN_OK)s=pn_w_segments(font,f,gpresets,NULL,4u,chosen,PRESET_Y,PRESET_H);
     if(s==PN_OK)s=draw_tab_bar(font,f,tab);
 
     if(tab==PN_TYPESET_TAB_BASIC){

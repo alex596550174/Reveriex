@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory() as folder:
         output=run("enter,lock,"+gestures+",window-close",*opts)
         return [line for line in output.splitlines() if "lock_preview wake status=" in line]
     assert wake_sequence(pair+",enter")==["lock_preview wake status=0 source=key"]
-    enable="settings,tap:100:638,tap:200:536,back,back,window-close"
+    enable="settings,tap:100:638,tap:200:472,back,back,window-close"
     assert "settings command=609 status=0" in run(enable,*opts)
     assert wake_sequence("tap:260:410,wait:550,tap:265:414,enter")==["lock_preview wake status=0 source=key"]
     assert wake_sequence(pair)==["lock_preview wake status=0 source=double-tap"]
@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert wake_sequence(pair+",enter")==["lock_preview wake status=0 source=key"]
 
     assert wake_sequence("key-middle-long,enter")==["lock_preview wake status=0 source=key"]
-    assert "settings command=610 status=0" in run(enable.replace("200:536","200:636"),*opts)
+    assert "settings command=610 status=0" in run(enable.replace("200:472","200:572"),*opts)
     assert wake_sequence("key-middle-long")==["lock_preview wake status=0 source=middle-hold"]
 
     # 选图→铺满→Enter应用→Esc返回书架。/ Choose image → cover → Enter apply → Esc back to shelf.
