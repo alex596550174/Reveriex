@@ -27,9 +27,29 @@ static unsigned oracle_band(bool reverse,int row,int column){
     for(unsigned b=1;b<8;b++){double r=floor(320.0+(far-320.0)*b/8.0);if(d2>=r*r)band=b;}
     return band;
 }
+static void reader_stagger_test(const EpdWaveformPhases *gc){
+    uint8_t text[E0470_GC16_FRAMES*64u];
+    assert(!pn_reader_ripple_text_wave(gc->luts,(unsigned)gc->phases,text,sizeof text-1u));
+    assert(pn_reader_ripple_text_wave(gc->luts,(unsigned)gc->phases,text,sizeof text));
+    EpdWaveformPhases masked=*gc;masked.luts=text;
+    int last_white=-1;
+    for(int phase=0;phase<gc->phases;phase++)if(e0470_phase_action(gc,phase,15,15)==2)last_white=phase;
+    assert(last_white>=0);
+    for(int phase=0;phase<gc->phases;phase++)for(unsigned to=0;to<16;to++)for(unsigned from=0;from<16;from++){
+        int expected=to!=from?e0470_phase_action(gc,phase,to,from):(to==15 && phase==last_white?2:0);
+        assert(e0470_phase_action(&masked,phase,to,from)==expected);
+    }
+    for(unsigned row=0;row<H;row++){
+        unsigned band=pn_reader_ripple_band(row,false);
+        assert(band==row*8u/H && pn_reader_ripple_band(row,true)==7u-band);
+    }
+    assert(gc->phases==36 && gc->phases+(PN_RIPPLE_BANDS-1u)*PN_READER_RIPPLE_BAND_GAP==43);
+    assert(PN_READER_RIPPLE_TICK_US==11090u && pn_reader_ripple_band(H,false)==8);
+}
 int main(void){
     e0470_waveform_init();
     const EpdWaveformPhases *gc=e0470_waveform_phases(&E0470_WAVEFORM,2);assert(gc && !gc->phase_times);
+    reader_stagger_test(gc);
     uint8_t *difference=aligned_alloc(16,(size_t)W*H),*out=malloc(W/4+2),*lut=malloc(1024);
     pn_device_ripple_memory_t memory={.tables=aligned_alloc(16,PN_RIPPLE_BANDS*1024),.rows={malloc(sizeof(pn_ripple_row_t)*H),malloc(sizeof(pn_ripple_row_t)*H)}};
     assert(difference && out && lut && memory.tables && memory.rows[0] && memory.rows[1]);

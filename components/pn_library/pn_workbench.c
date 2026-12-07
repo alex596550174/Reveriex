@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "pn_workbench.h"
+#include "pn_brand.h"
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
@@ -167,7 +168,7 @@ void pn_wb_tick(pn_workbench_t *w,uint64_t now){
 void pn_wb_command(pn_workbench_t *w,int action,uint64_t now){
     if(action==PN_WB_DEMO && !w->online && (!w->count || w->demo)){
         if(!w->demo){
-            (void)pn_wb_receive(w,"PNW1\t0|00000001|2|PicoNano\t1|00000002|4|Studio\t2|00000003|3|Tools\t3|00000004|1|Notes",now);
+            (void)pn_wb_receive(w,"PNW1\t0|00000001|2|" PN_BRAND_NAME "\t1|00000002|4|Studio\t2|00000003|3|Tools\t3|00000004|1|Notes",now);
             w->demo=true;w->online=false;
         }else{
             for(unsigned i=0;i<w->count;i++)w->slots[i].visible_state=w->slots[i].state=(w->slots[i].state+1)%10;
@@ -383,7 +384,7 @@ pn_status_t pn_wb_render_update(const pn_workbench_t *w,const pn_workbench_t *ol
             box(out,500,185,680,220,15);
             label(&p,w->online?"等待工作事件":"连接电脑",500,197,640,48);
             label(&p,w->online?"请在电脑上开始一个会话":w->unavailable?"串口未就绪，请重新进入":"使用 USB 数据线连接电脑",500,281,680,30);
-            if(!w->online)label(&p,"打开电脑端 PicoNano AI看板",500,345,680,28);
+            if(!w->online)label(&p,"打开电脑端 " PN_BRAND_NAME " AI看板",500,345,680,28);
             note(damage,500,185,680,220);
         }
     }else if(w->detail)draw_card(&p,damage,w,old,w->selected);

@@ -871,9 +871,9 @@ pn_status_t pn_file_manager_render(const pn_file_manager_t *fm,pn_font_t *font,p
         if(s==PN_OK)s=draw_paging_ex(font,frame,fm->browse_page,fm->browse_total,PN_FM_BROWSE_PAGE_SIZE);
     }
     if(s==PN_OK && fm->deleting){
-        for(int y=0;y<frame->height;y+=2)for(int x=0;x<frame->width;x+=2){uint8_t px=pn_frame_get(frame,x,y);pn_frame_pixel(frame,x,y,px>11u?11u:px);}
-        s=pn_w_loading(font,frame,"正在处理文件","正在更新存储卡，请稍候",-1,450);
-        pn_w_round_stroke(frame,PN_UI_MARGIN,450,frame->width-2*PN_UI_MARGIN,300,PN_UI_CARD_RADIUS,2.5f,PN_UI_INK);
+        pn_frame_rect(frame,PN_UI_MARGIN,1040,frame->width-2*PN_UI_MARGIN,60,15);
+        s=pn_font_size(font,24);
+        if(s==PN_OK)s=pn_w_text_ex(font,frame,"正在更新存储卡，请勿拔卡",PN_UI_MARGIN,1078,frame->width-2*PN_UI_MARGIN,PN_ALIGN_CENTER,PN_UI_MUTED,false);
     }
     pn_status_t restored=pn_font_size(font,original);
     return s==PN_OK?restored:s;

@@ -5,6 +5,7 @@
  * 冻结：用户选择仅针对阅读正文；按简化字体需求使用系统缺字回退，不暴露备用配置。
  * Frozen: user choices affect reading text only; the simplified product uses automatic fallback without exposing secondary-font configuration.
  */
+#include "pn_cancel.h"
 #include "pn_brand.h"
 #include "pn_font_ui.h"
 #include "pn_widgets.h"
@@ -70,7 +71,7 @@ static pn_status_t paint(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_
  if(status==PN_OK && u->mode==0){
   bool system=s->current.primary.kind==PN_FONT_RESIDENT;
   status=font_card(font,frame,s->inherited?"当前：跟随全局字体":"恢复全局字体（当前：本书独立）",s->inherited?"已使用全局默认 · 点选下方仅对本书生效":"点此清除本书独立设置，恢复跟随全局默认",INHERIT_Y,DEFAULT_H,s->inherited,!s->inherited,false);
-  if(status==PN_OK)status=font_card(font,frame,"系统字体",system && !s->inherited?"本书独立指定 · 自动补字":"仅设置本书 · 自动补字",RESIDENT_Y,DEFAULT_H,system && !s->inherited,false,true);
+  if(status==PN_OK)status=font_card(font,frame,PN_FONT_DEFAULT_NAME,system && !s->inherited?"本书独立指定 · 自动补字":"仅设置本书 · 自动补字",RESIDENT_Y,DEFAULT_H,system && !s->inherited,false,true);
   char count[128];snprintf(count,sizeof count,"已安装 %zu 款",s->page.total);
   if(status==PN_OK)status=label(font,frame,"外置字体",32,TARGET_Y,300,26,PN_UI_MUTED,PN_ALIGN_LEFT);
   if(status==PN_OK)status=label(font,frame,count,352,TARGET_Y,300,24,PN_UI_MUTED,PN_ALIGN_RIGHT);
@@ -131,23 +132,14 @@ static pn_status_t cancel_font(ui_t *s,uint64_t now,pn_reader_present_fn present
  return s->epub?pn_epub_app_font_cancel(s->epub,now,present,ctx):pn_reader_app_font_cancel(s->reader,now,present,ctx);
 }
 static bool confirmed(ui_t *s){return s->epub?pn_epub_app_last_confirmed(s->epub):pn_reader_app_last_confirmed(s->reader);}
-// 先取得等待画面的回执，再开始完整验证与重排。/ Obtain the busy-frame receipt before full validation and reflow.
-static pn_status_t busy_paint(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_t *frame){
- (void)ctx;(void)metadata;pn_frame_clear(frame,PN_UI_PAPER);
- pn_status_t status=pn_w_header(font,frame,"","阅读字体",NULL);
- return status==PN_OK?pn_w_loading(font,frame,"正在处理字体","正在完整校验或重新排版，请稍候",-1,-1):status;
-}
-static pn_status_t busy_notice(pn_font_ui_t *u,pn_reader_present_fn present,void *ctx){
- ui_t *s=u->impl;u->presented=false;
- return s->epub?pn_epub_app_overlay(s->epub,busy_paint,u,present,ctx,PN_REFRESH_GL16):pn_reader_app_overlay(s->reader,busy_paint,u,present,ctx,PN_REFRESH_GL16);
-}
+
 pn_status_t pn_font_ui_event(pn_font_ui_t *u,int command,uint64_t now,pn_reader_present_fn present,void *ctx){
  if(!u || !u->impl || !u->active)return PN_INVALID;
  ui_t *s=u->impl;if(!u->presented && command!=PN_FUI_RETRY)return PN_BUSY;pn_status_t status=PN_OK;s->notice=NULL;s->success_notice=false;
  if(!s->ready && command!=PN_FUI_BACK && command!=PN_FUI_CANCEL && command!=PN_FUI_RETRY)return PN_BUSY;
  if(command==PN_FUI_RETRY){if(!s->ready)status=preferences(s);if(s->ready && u->mode==0)status=page(u,s->cursor,false);if(status!=PN_OK)s->notice="字体目录读取失败，可重试";return pn_font_ui_present(u,present,ctx);}if(command==PN_FUI_FORM)return pn_font_ui_present(u,present,ctx);
  if(command==PN_FUI_CANCEL || (command==PN_FUI_BACK && u->mode==0)){status=cancel_font(s,now,present,ctx);if(confirmed(s)){u->return_presented=s->return_paint!=NULL;u->active=false;return status;}}
- else if(command==PN_FUI_RESTORE_DEFAULT){status=busy_notice(u,present,ctx);if(status!=PN_OK){(void)pn_font_ui_present(u,present,ctx);return status;}status=inherit_font(s,now,present,ctx);if(status==PN_OK){u->return_presented=s->return_paint!=NULL;u->active=false;return status;}}
+ else if(command==PN_FUI_RESTORE_DEFAULT){status=pn_cancel_checkpoint();if(status!=PN_OK){(void)pn_font_ui_present(u,present,ctx);return status;}status=inherit_font(s,now,present,ctx);if(status==PN_OK){u->return_presented=s->return_paint!=NULL;u->active=false;return status;}}
  else if(command==PN_FUI_DEFAULT && u->mode==1){status=s->epub?pn_epub_app_font_default(s->epub,&s->draft):pn_reader_app_font_default(s->reader,&s->draft);if(status==PN_OK){s->notice="全局已保存，跟随默认的书重开后生效";s->success_notice=true;}}
  else if(command==PN_FUI_BACK){u->mode=0;}
  else if(command==PN_FUI_PRIMARY){u->mode=0;}
@@ -155,11 +147,11 @@ pn_status_t pn_font_ui_event(pn_font_ui_t *u,int command,uint64_t now,pn_reader_
  else if(command==PN_FUI_NEXT || command==PN_FUI_PREVIOUS){char cursor[PN_CATALOG_NAME_MAX];if(!s->page.count || (command==PN_FUI_NEXT && !s->page.more))status=PN_EMPTY;else{strcpy(cursor,s->page.items[command==PN_FUI_NEXT?s->page.count-1:0].name);status=page(u,cursor,command==PN_FUI_PREVIOUS);}}
  else if(command==PN_FUI_UP || command==PN_FUI_DOWN){int next=(int)u->selected+(command==PN_FUI_UP?-1:1);if(next>=0 && (size_t)next<s->page.count){u->selected=(unsigned)next;s->focus_visible=true;}else status=PN_EMPTY;}
  else if(command==PN_FUI_RESIDENT){s->draft=(pn_font_preferences_t){0};s->info=(pn_font_info_t){0};s->checked=s->missing=0;u->mode=1;}
- else if(command==PN_FUI_SELECT || (command>=PN_FUI_ROW && command<PN_FUI_ROW+6) || (command>=PN_FUI_INFO && command<PN_FUI_INFO+6)){bool direct=command>=PN_FUI_ROW && command<PN_FUI_ROW+6;unsigned row=command==PN_FUI_SELECT?u->selected:direct?(unsigned)(command-PN_FUI_ROW):(unsigned)(command-PN_FUI_INFO);if(row>=s->page.count)status=PN_EMPTY;else{status=busy_notice(u,present,ctx);if(status!=PN_OK){(void)pn_font_ui_present(u,present,ctx);return status;}pn_font_reference_t ref;pn_font_info_t info;unsigned checked,missing;status=s->epub?pn_epub_app_fonts_probe(s->epub,&s->page.items[row],&ref,&info,&checked,&missing):pn_reader_app_fonts_probe(s->reader,&s->page.items[row],&ref,&info,&checked,&missing);if(status==PN_OK){u->selected=row;s->draft=(pn_font_preferences_t){.primary=ref};s->info=info;s->checked=checked;s->missing=missing;u->mode=1;
+ else if(command==PN_FUI_SELECT || (command>=PN_FUI_ROW && command<PN_FUI_ROW+6) || (command>=PN_FUI_INFO && command<PN_FUI_INFO+6)){bool direct=command>=PN_FUI_ROW && command<PN_FUI_ROW+6;unsigned row=command==PN_FUI_SELECT?u->selected:direct?(unsigned)(command-PN_FUI_ROW):(unsigned)(command-PN_FUI_INFO);if(row>=s->page.count)status=PN_EMPTY;else{status=pn_cancel_checkpoint();if(status!=PN_OK){(void)pn_font_ui_present(u,present,ctx);return status;}pn_font_reference_t ref;pn_font_info_t info;unsigned checked,missing;status=s->epub?pn_epub_app_fonts_probe(s->epub,&s->page.items[row],&ref,&info,&checked,&missing):pn_reader_app_fonts_probe(s->reader,&s->page.items[row],&ref,&info,&checked,&missing);if(status==PN_OK){u->selected=row;s->draft=(pn_font_preferences_t){.primary=ref};s->info=info;s->checked=checked;s->missing=missing;u->mode=1;
    // 点行即应用到本书并返回排版页看效果；右侧箭头才进详情。/ Tapping a row applies it to this book and returns to typesetting to show the result; only the chevron opens details.
    if(direct){status=apply_font(s,&s->draft,now,present,ctx);if(status==PN_OK){u->return_presented=s->return_paint!=NULL;u->active=false;return status;}u->mode=0;}}}}
- else if(command==PN_FUI_PREVIEW && u->mode==1){status=busy_notice(u,present,ctx);if(status!=PN_OK){(void)pn_font_ui_present(u,present,ctx);return status;}status=s->epub?pn_epub_app_font_preview(s->epub,&s->draft,now,present,ctx):pn_reader_app_font_preview(s->reader,&s->draft,now,present,ctx);if(confirmed(s)){u->preview=true;u->presented=true;return status;}}
- else if(command==PN_FUI_APPLY && u->mode==1){status=busy_notice(u,present,ctx);if(status!=PN_OK){(void)pn_font_ui_present(u,present,ctx);return status;}status=apply_font(s,&s->draft,now,present,ctx);if(status==PN_OK){u->return_presented=s->return_paint!=NULL;u->active=false;return status;}}
+ else if(command==PN_FUI_PREVIEW && u->mode==1){status=pn_cancel_checkpoint();if(status!=PN_OK){(void)pn_font_ui_present(u,present,ctx);return status;}status=s->epub?pn_epub_app_font_preview(s->epub,&s->draft,now,present,ctx):pn_reader_app_font_preview(s->reader,&s->draft,now,present,ctx);if(confirmed(s)){u->preview=true;u->presented=true;return status;}}
+ else if(command==PN_FUI_APPLY && u->mode==1){status=pn_cancel_checkpoint();if(status!=PN_OK){(void)pn_font_ui_present(u,present,ctx);return status;}status=apply_font(s,&s->draft,now,present,ctx);if(status==PN_OK){u->return_presented=s->return_paint!=NULL;u->active=false;return status;}}
  else status=PN_INVALID;
  if(status!=PN_OK && status!=PN_EMPTY)s->notice="操作失败，选择仍保留";
  pn_status_t drawn=pn_font_ui_present(u,present,ctx);return drawn!=PN_OK?drawn:status;

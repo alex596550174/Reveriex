@@ -7,6 +7,7 @@
  * Frozen: changes enter drafts first; write failures never dismiss the UI.
  */
 #define _POSIX_C_SOURCE 200809L
+#include "pn_cancel.h"
 #include "pn_chapter_art.h"
 #include "pn_brand.h"
 #include "pn_style_ui.h"
@@ -42,16 +43,16 @@ static pn_status_t draw_scope_pill(pn_font_t *font,pn_frame_t *frame,int x,int y
 /// 共享面板的八个步进项对应的单书字段。/ Book field IDs for the eight shared steppers.
 static const unsigned panel_fields[]={0,1,2,5,3,4,9,10};
 typedef struct {unsigned pixels,line,gap,indent,margin;} preset_t;
-static const preset_t presets[3]={{PN_STYLE_DEFAULT_PIXELS,145,40,2,32},{36,125,20,2,24},{56,160,40,2,32}};
-static unsigned field_value(const pn_style_t *s,unsigned i){switch(i){case 0:return s->pixels;case 1:return s->line_percent;case 2:return s->gap_percent;case 3:return s->indent_em;case 4:return (unsigned)((int)s->tracking_percent+20);case 5:return s->margin;case 6:return s->reading_line;case 8:return s->reading_line_shade;case 9:return (unsigned)(s->weight-PN_WEIGHT_MIN);case 10:return s->clarity;case 11:return s->background;case 12:return s->hide_images;default:return (unsigned)(s->reading_line_offset+8);}}
-static void field_set(pn_style_t *s,unsigned i,unsigned v){switch(i){case 0:s->pixels=(uint16_t)v;break;case 1:s->line_percent=(uint16_t)v;break;case 2:s->gap_percent=(uint16_t)v;break;case 3:s->indent_em=(uint16_t)v;break;case 4:s->tracking_percent=(int16_t)((int)v-20);break;case 5:s->margin=(uint16_t)v;break;case 6:s->reading_line=(uint16_t)v;break;case 8:s->reading_line_shade=(uint16_t)v;break;case 9:s->weight=(int16_t)((int)v+PN_WEIGHT_MIN);break;case 10:s->clarity=(uint16_t)v;break;case 11:s->background=(uint16_t)v;memset(s->background_name,0,sizeof s->background_name);memset(&s->background_identity,0,sizeof s->background_identity);break;case 12:s->hide_images=(uint16_t)v;break;default:s->reading_line_offset=(int16_t)((int)v-8);break;}}
+static const preset_t presets[3]={{PN_STYLE_DEFAULT_PIXELS,160,0,2,32},{36,125,0,2,24},{56,160,0,2,32}};
+static unsigned field_value(const pn_style_t *s,unsigned i){switch(i){case 0:return s->pixels;case 1:return s->line_percent;case 2:return pn_style_paragraph_lines(s);case 3:return s->indent_em;case 4:return (unsigned)((int)s->tracking_percent+20);case 5:return s->margin;case 6:return s->reading_line;case 8:return s->reading_line_shade;case 9:return (unsigned)(s->weight-PN_WEIGHT_MIN);case 10:return s->clarity;case 11:return s->background;case 12:return s->hide_images;default:return (unsigned)(s->reading_line_offset+8);}}
+static void field_set(pn_style_t *s,unsigned i,unsigned v){switch(i){case 0:s->pixels=(uint16_t)v;break;case 1:s->line_percent=(uint16_t)v;break;case 2:pn_style_set_paragraph_lines(s,v);break;case 3:s->indent_em=(uint16_t)v;break;case 4:s->tracking_percent=(int16_t)((int)v-20);break;case 5:s->margin=(uint16_t)v;break;case 6:s->reading_line=(uint16_t)v;break;case 8:s->reading_line_shade=(uint16_t)v;break;case 9:s->weight=(int16_t)((int)v+PN_WEIGHT_MIN);break;case 10:s->clarity=(uint16_t)v;break;case 11:s->background=(uint16_t)v;memset(s->background_name,0,sizeof s->background_name);memset(&s->background_identity,0,sizeof s->background_identity);break;case 12:s->hide_images=(uint16_t)v;break;default:s->reading_line_offset=(int16_t)((int)v-8);break;}}
 static pn_font_t *body_font(const pn_style_ui_t *u){
     pn_font_t *font=u->epub?pn_epub_app_body_font(u->epub):u->reader?pn_reader_app_body_font(u->reader):NULL;
     return font && font->impl?font:NULL;
 }
 /* 当前字体名：文件取不含扩展名的文件名，否则“默认字体”。/ Current font name: a file's base name without extension, otherwise "default font". */
 static void font_name(pn_style_ui_t *u,char *out,size_t cap){
-    snprintf(out,cap,"系统字体");
+    snprintf(out,cap,"%s",PN_FONT_DEFAULT_NAME);
     pn_font_preferences_t prefs;char directory[300];
     pn_status_t status=u->epub?pn_epub_app_fonts_get(u->epub,&prefs,directory,sizeof directory):u->reader?pn_reader_app_fonts_get(u->reader,&prefs,directory,sizeof directory):PN_INVALID;
     if(status==PN_OK && prefs.primary.kind==PN_FONT_FILE && cap>1){
@@ -404,12 +405,6 @@ pn_status_t pn_style_ui_open(pn_style_ui_t *u,pn_reader_app_t *reader,pn_reader_
     if(!u || !reader || !reader->impl)return PN_INVALID;
     memset(u,0,sizeof *u);u->reader=reader;u->sbar_pick_slot=-1;pn_status_t status=pn_reader_app_style_get(reader,&u->draft);if(status!=PN_OK)return status;u->active=true;return pn_style_ui_present(u,present,ctx);
 }
-// 与字体和壁纸共用静态等待视觉；不修改阅读像素或校验流程。/ Share static busy visuals with fonts and wallpaper without changing reading pixels or validation.
-static pn_status_t busy_paint(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_t *frame){
-    (void)ctx;(void)metadata;pn_frame_clear(frame,PN_UI_PAPER);
-    pn_status_t s=pn_w_header(font,frame,"","排版设置",NULL);
-    return s==PN_OK?pn_w_loading(font,frame,"正在重新排版","正在准备阅读页面，请稍候",-1,-1):s;
-}
 static pn_status_t capture_book_layout(void *ctx,pn_layout_profile_t *v){
     pn_style_ui_t *u=ctx;
     v->style=u->draft;v->bars=pn_status_bar_active();
@@ -489,7 +484,7 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
         return PN_EMPTY;
     }
     if(!u->backgrounds && !u->margins && !u->chapter_page && !u->quote_page && !u->status_bar_page && (command==PN_SUI_PREVIEW || command==PN_SUI_APPLY || command==PN_SUI_USE_GLOBAL || (command==PN_SUI_CANCEL && (u->did_preview || u->status_bar_changed)))){
-        u->presented=false;status=overlay(u,busy_paint,present,ctx);
+        u->presented=false;status=pn_cancel_checkpoint();
         if(status!=PN_OK){(void)pn_style_ui_present(u,present,ctx);return status;}
     }
     if(u->status_bar_page){
@@ -617,7 +612,7 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
             pn_status_t drawn=pn_style_ui_present(u,present,ctx);return drawn!=PN_OK?drawn:status;
         }
         if(command==PN_SUI_PREVIEW || command==PN_SUI_APPLY){
-            u->presented=false;status=overlay(u,busy_paint,present,ctx);
+            u->presented=false;status=pn_cancel_checkpoint();
             if(status!=PN_OK){(void)pn_style_ui_present(u,present,ctx);return status;}
             if(command==PN_SUI_PREVIEW){status=preview(u,now,present,ctx);if(confirmed(u)){u->preview=true;u->did_preview=true;u->presented=true;return status;}}
             else{status=apply(u,now,present,ctx);u->application_failed=status!=PN_OK && confirmed(u);if(status==PN_OK){pn_background_gallery_close(&u->gallery);u->active=false;return status;}}
@@ -695,7 +690,7 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
             pn_status_t drawn=pn_style_ui_present(u,present,ctx);return drawn!=PN_OK?drawn:status;
         }
         if(command==PN_SUI_PREVIEW || command==PN_SUI_APPLY){
-            u->presented=false;status=overlay(u,busy_paint,present,ctx);
+            u->presented=false;status=pn_cancel_checkpoint();
             if(status!=PN_OK){(void)pn_style_ui_present(u,present,ctx);return status;}
             if(command==PN_SUI_PREVIEW){status=preview(u,now,present,ctx);if(confirmed(u)){u->preview=true;u->did_preview=true;u->presented=true;return status;}}
             else{status=apply(u,now,present,ctx);u->application_failed=status!=PN_OK && confirmed(u);if(status==PN_OK){pn_background_gallery_close(&u->gallery);u->active=false;return status;}}
@@ -722,7 +717,7 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
         else if(command>=PN_SUI_BACKGROUND_ITEM && command<=PN_SUI_BACKGROUND_ITEM+PN_READING_BACKGROUND_LEGACY_MAX && pn_reading_background_resolve((unsigned)(command-PN_SUI_BACKGROUND_ITEM))==(unsigned)(command-PN_SUI_BACKGROUND_ITEM)){field_set(&u->draft,11,(unsigned)(command-PN_SUI_BACKGROUND_ITEM));u->backgrounds=false;u->selected=11;}
         else if(command==PN_SUI_BACKGROUND_PREVIOUS || command==PN_SUI_BACKGROUND_NEXT){bool previous=command==PN_SUI_BACKGROUND_PREVIOUS;if(!pn_background_gallery_can_page(&u->gallery,previous))return PN_EMPTY;status=pn_background_gallery_page(&u->gallery,previous);}
         else if(command>=PN_SUI_BACKGROUND_EXTERNAL && command<PN_SUI_BACKGROUND_EXTERNAL+6){
-            u->presented=false;status=overlay(u,busy_paint,present,ctx);
+            u->presented=false;status=pn_cancel_checkpoint();
             if(status==PN_OK)status=pn_background_gallery_choose(&u->gallery,(unsigned)(command-PN_SUI_BACKGROUND_EXTERNAL),&u->draft);
             if(status==PN_OK){u->backgrounds=false;u->selected=11;}else u->notice="背景未能读取，请重试";
         }else return PN_EMPTY;
@@ -768,17 +763,18 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
     }
     if(command==PN_SUI_FONTS){if(u->application_failed){u->notice="请先应用或取消排版";(void)pn_style_ui_present(u,present,ctx);return PN_BUSY;}if(u->did_preview){status=cancel(u,now,present,ctx);if(status!=PN_OK)return status;u->did_preview=false;}u->request_fonts=true;return PN_OK;}
     if(command>=PN_SUI_FIELD && command<PN_SUI_FIELD+PN_SUI_FIELDS*2){
-        static const unsigned steps[]={2,5,5,1,5,2,1,2,1,1,1,1,1},minimum[]={28,100,0,0,0,16,0,0,0,0,0,0,0},maximum[]={PN_STYLE_BODY_MAX_PIXELS,220,100,2,70,80,3,16,3,PN_WEIGHT_MAX-PN_WEIGHT_MIN,3,8,1};
+        static const unsigned steps[]={2,5,1,1,5,2,1,2,1,1,1,1,1},minimum[]={28,100,0,0,0,16,0,0,0,0,0,0,0},maximum[]={PN_STYLE_BODY_MAX_PIXELS,220,PN_STYLE_PARAGRAPH_MAX_LINES,2,70,80,3,16,3,PN_WEIGHT_MAX-PN_WEIGHT_MIN,3,8,1};
         unsigned field=(unsigned)(command-PN_SUI_FIELD)/2;bool up=(command-PN_SUI_FIELD)&1;unsigned v=field_value(&u->draft,field);u->selected=field;u->more=false;
         // 页边距只有窄/中/宽三档。/ Margins have just three levels: narrow, medium and wide.
         // 左右切换的档位项（边距、阅读线、深浅、字重、清晰度）首尾循环，不在两端卡住；数值项仍在上下限停住。
         // Option fields switched with left/right (margin, reading line, shade, weight, sharpness) wrap around instead of sticking at either end; numeric fields still stop at their limits.
         if(field==5){unsigned level=v<=20?0u:v<=32?1u:2u;static const unsigned margins[3]={20,32,48};level=up?(level+1u)%3u:(level+2u)%3u;pn_style_set_margins_lr(&u->draft,(int)margins[level]);}
-        else if(field==11){unsigned slot=0;while(slot<PN_READING_BACKGROUND_COUNT && pn_reading_background_id(slot)!=pn_reading_background_resolve(v))slot++;slot=up?(slot+1u)%(PN_READING_BACKGROUND_COUNT+1u):(slot+PN_READING_BACKGROUND_COUNT)%(PN_READING_BACKGROUND_COUNT+1u);field_set(&u->draft,field,pn_reading_background_id(slot));}
+        else if(field==2 && !up && !v && u->draft.gap_percent)pn_style_set_paragraph_lines(&u->draft,0);
+        else if(field==11)field_set(&u->draft,field,PN_READING_BACKGROUND_NONE);
         else if(field==6 || field==8 || field==10 || field==12){unsigned span=maximum[field]-minimum[field]+1u,offset=v-minimum[field];offset=up?(offset+1u)%span:(offset+span-1u)%span;field_set(&u->draft,field,minimum[field]+offset);}
         else{
         if(up && v+steps[field]<=maximum[field])v+=steps[field];else if(!up && v>=minimum[field]+steps[field])v-=steps[field];else status=PN_EMPTY;
-        field_set(&u->draft,field,v);}
+        if(status==PN_OK)field_set(&u->draft,field,v);}
     }else if(command==PN_SUI_INDENT){u->draft.indent_em=u->draft.indent_em?0:2;u->selected=3;
     }else if(command==PN_SUI_MORE){u->more=false;u->selected=4;
     }else if(command==PN_SUI_BACK_MAIN){u->more=false;u->selected=0;
@@ -799,7 +795,7 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
         pn_status_t drawn=pn_style_ui_present(u,present,ctx);return drawn!=PN_OK?drawn:status;
     }else if(command>=PN_SUI_PRESET && command<PN_SUI_PRESET+3){
         const preset_t *chosen=&presets[command-PN_SUI_PRESET];
-        u->draft.pixels=(uint16_t)chosen->pixels;u->draft.line_percent=(uint16_t)chosen->line;u->draft.gap_percent=(uint16_t)chosen->gap;u->draft.indent_em=(uint16_t)chosen->indent;pn_style_set_margins_lr(&u->draft,(int)chosen->margin);u->draft.tracking_percent=0;
+        u->draft.pixels=(uint16_t)chosen->pixels;u->draft.line_percent=(uint16_t)chosen->line;pn_style_set_paragraph_lines(&u->draft,chosen->gap);u->draft.indent_em=(uint16_t)chosen->indent;pn_style_set_margins_lr(&u->draft,(int)chosen->margin);u->draft.tracking_percent=0;
     }else if(command==PN_SUI_PREVIEW){status=preview(u,now,present,ctx);if(confirmed(u)){u->preview=true;u->did_preview=true;u->presented=true;return status;}}
     else if(command==PN_SUI_APPLY){status=apply(u,now,present,ctx);u->application_failed=status!=PN_OK && confirmed(u);if(status==PN_OK){u->active=false;return status;}}
     else if(command==PN_SUI_CANCEL){

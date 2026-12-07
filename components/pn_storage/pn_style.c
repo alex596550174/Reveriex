@@ -11,7 +11,7 @@
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
-enum { LEGACY_VERTICAL_MAX=200, PNTS_DOUBLE_MARGIN_UNITS=0x100, PNTS_VERTICAL_RL=0x200 };
+enum { LEGACY_VERTICAL_MAX=200, PNTS_DOUBLE_MARGIN_UNITS=0x100, PNTS_VERTICAL_RL=0x200, PNTS_WHOLE_PARAGRAPH_LINES=0x400, LEGACY_GAP_MAX=100 };
 static bool large_margins(const pn_style_t *s){
     return s->margin_top>LEGACY_VERTICAL_MAX || s->margin_bottom>LEGACY_VERTICAL_MAX ||
            s->bg_margin_top>LEGACY_VERTICAL_MAX || s->bg_margin_bottom>LEGACY_VERTICAL_MAX;
@@ -38,7 +38,20 @@ static bool external_type_load(pn_style_t *s,unsigned code){
     bits|=(code%3u)<<7;code/=3u;
     return type_options_load(s,bits|(code<<9));
 }
-pn_style_t pn_style_default(int pixels){return (pn_style_t){.pixels=(uint16_t)pixels,.line_percent=145,.gap_percent=40,.indent_em=2,.margin=32,.gl_before_clear=12,.reading_line_shade=1};}
+pn_style_t pn_style_default(int pixels){return (pn_style_t){.pixels=(uint16_t)pixels,.line_percent=160,.gap_percent=0,.indent_em=2,.margin=32,.gl_before_clear=12,.reading_line_shade=1};}
+unsigned pn_style_paragraph_lines(const pn_style_t *s){
+    if(s->gap_percent>LEGACY_GAP_MAX)return s->gap_percent-LEGACY_GAP_MAX;
+    unsigned pitch=s->line_percent?s->line_percent:100u;
+    return (s->gap_percent+pitch/2u)/pitch;
+}
+void pn_style_set_paragraph_lines(pn_style_t *s,unsigned lines){
+    if(lines>PN_STYLE_PARAGRAPH_MAX_LINES)lines=PN_STYLE_PARAGRAPH_MAX_LINES;
+    s->gap_percent=(uint16_t)(lines?LEGACY_GAP_MAX+lines:0u);
+}
+int pn_style_paragraph_gap(const pn_style_t *s,int pixels,int pitch){
+    if(s->gap_percent>LEGACY_GAP_MAX)return (int)pn_style_paragraph_lines(s)*pitch;
+    return pixels*s->gap_percent/100;
+}
 const char *pn_style_face_label(unsigned face){return face==1?"备用优先":face==2?"内置中文":"跟随正文";}
 pn_status_t pn_style_adjust_type(pn_style_t *s,unsigned field,bool increase){
     if(!s)return PN_INVALID;
@@ -76,7 +89,7 @@ pn_status_t pn_style_validate(const pn_style_t *s){
         (s->quote_scale_percent && (s->quote_scale_percent<80 || s->quote_scale_percent>140 || s->quote_scale_percent%5)))return PN_INVALID;
     int left=pn_style_margin_left(s),right=pn_style_margin_right(s);
     int top=s->margin_top,bottom=s->margin_bottom;
-    if(s->hide_images>1 || s->hide_bars>1 || s->pixels<28 || s->pixels>PN_STYLE_BODY_MAX_PIXELS || s->line_percent<100 || s->line_percent>220 || s->gap_percent>100 || s->indent_em>2)return PN_INVALID;
+    if(s->hide_images>1 || s->hide_bars>1 || s->pixels<28 || s->pixels>PN_STYLE_BODY_MAX_PIXELS || s->line_percent<100 || s->line_percent>220 || s->gap_percent>LEGACY_GAP_MAX+PN_STYLE_PARAGRAPH_MAX_LINES || s->indent_em>2)return PN_INVALID;
     if(left<0 || left>160 || (left&1) || right<0 || right>160 || (right&1) || pn_style_body_width(s)<200)return PN_INVALID;
     if(top<0 || top>PN_STYLE_VERTICAL_MARGIN_MAX || (top&1) || bottom<0 || bottom>PN_STYLE_VERTICAL_MARGIN_MAX || (bottom&1))return PN_INVALID;
     if(s->bg_margin_top>PN_STYLE_VERTICAL_MARGIN_MAX || (s->bg_margin_top&1) || s->bg_margin_bottom>PN_STYLE_VERTICAL_MARGIN_MAX || (s->bg_margin_bottom&1) || s->bg_margin_left>160 || (s->bg_margin_left&1) || s->bg_margin_right>160 || (s->bg_margin_right&1))return PN_INVALID;
@@ -158,6 +171,7 @@ pn_status_t pn_style_save(const pn_journal_io_t *io,const pn_book_id_t *book,con
     if(s->chapter_style>PN_CHAPTER_RAIL){put(bytes+4,get(bytes+4)+4u);bytes[59]=s->chapter_style;}
     // 大边距版本按双像素编码四个纵向值，保留外部背景文件名及字体摘要容量。/ Flag 2 px units for the four vertical fields without shrinking external names or font references.
     if(s->vertical)put(bytes+4,get(bytes+4)|PNTS_VERTICAL_RL);
+    if(s->gap_percent>LEGACY_GAP_MAX)put(bytes+4,get(bytes+4)|PNTS_WHOLE_PARAGRAPH_LINES);
     if(margin_unit==2)put(bytes+4,get(bytes+4)|PNTS_DOUBLE_MARGIN_UNITS);
     return pn_journal_save(io,bytes,size);
 }
@@ -167,6 +181,8 @@ pn_status_t pn_style_load(const pn_journal_io_t *io,const pn_book_id_t *book,pn_
     const uint8_t *p=record.payload;if(record.size<64 || memcmp(p,"PNTS",4))return PN_CORRUPT;
     unsigned version=get(p+4),header=get(p+6);
     bool vertical=(version&PNTS_VERTICAL_RL)!=0;version&=~PNTS_VERTICAL_RL;
+    bool whole_paragraph_lines=(version&PNTS_WHOLE_PARAGRAPH_LINES)!=0;version&=~PNTS_WHOLE_PARAGRAPH_LINES;
+    if(whole_paragraph_lines!=(get(p+44)>LEGACY_GAP_MAX))return PN_CORRUPT;
     unsigned margin_unit=(version&PNTS_DOUBLE_MARGIN_UNITS)?2u:1u;version&=~PNTS_DOUBLE_MARGIN_UNITS;
     if((version<1 || version>24) || (version<7 && header!=0))return PN_UNSUPPORTED;
     bool decorated=version>=21;
@@ -233,7 +249,8 @@ pn_status_t pn_style_load(const pn_journal_io_t *io,const pn_book_id_t *book,pn_
     if(type_external && !external_type_load(&value,external_code))return PN_CORRUPT;
     if(decorated){
         if(value.chapter_style!=PN_CHAPTER_RAIL)return PN_CORRUPT;
-        value.chapter_style=p[59]==PN_CHAPTER_RETIRED_13?PN_CHAPTER_ORIGINAL:p[59];
+        if(p[59]>=PN_CHAPTER_STYLE_COUNT)return PN_CORRUPT;
+        value.chapter_style=pn_chapter_style_available(p[59])?p[59]:PN_CHAPTER_ORIGINAL;
     }
     if(font_refs){memcpy(value.chapter_font.sha256,p+expected_size,32);memcpy(value.quote_font.sha256,p+expected_size+32,32);}
     // schema5只为非标准字重写入，schema6只为非标准清晰度写入。/ Schema 5 is written only for non-regular weights, schema 6 only for non-standard sharpness.

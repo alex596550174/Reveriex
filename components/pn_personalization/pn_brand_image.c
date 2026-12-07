@@ -1,11 +1,15 @@
 /* SPDX-License-Identifier: Apache-2.0
- * 中文：开机与默认壁纸共用原生灰阶品牌图。
- * English: native grayscale brand art shared by boot and default wallpaper.
+ * 中文：开机版本与纯白默认锁屏。
+ * English: boot version and plain default lock screen.
  */
 #include "pn_brand_image.h"
 #include <string.h>
-#include "pn_builtin_art.h"
-pn_status_t pn_brand_image_render(pn_frame_t *frame){return pn_boot_art_draw(NULL,frame);}
+
+pn_status_t pn_brand_image_render(pn_frame_t *frame){
+    if(!frame || !frame->pixels || frame->width!=684 || frame->height!=1216 || frame->stride!=342)return PN_INVALID;
+    pn_frame_clear(frame,15);
+    return PN_OK;
+}
 // 5×7点阵，每行低5位自左向右；width为实际列数。/ 5×7 glyphs, low five bits per row from left to right; width is the used column count.
 typedef struct {char c;uint8_t width,rows[7];} glyph_t;
 static const glyph_t glyphs[]={

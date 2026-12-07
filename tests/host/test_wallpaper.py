@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory() as folder:
     (root/'wp').mkdir()
     for args in (['store',str(root/'wp')],['lock',str(root/'lock')]):
         r=subprocess.run([binary,*args],capture_output=True,timeout=120);assert r.returncode==0,(args,r.stdout,r.stderr)
-    default=pgm(root/'lock-0.pgm');assert 0 in default and len(set(default))>2
+    default=pgm(root/'lock-0.pgm');assert set(default)=={15}
     # 独立构造旧v1自定义记录，确认升级不丢失已应用图片。/ Independently construct a legacy v1 custom record to verify applied wallpapers survive upgrades.
     legacy=root/'legacy';legacy.mkdir();source=b'/missing/legacy.png'
     header=b'PNWP'+struct.pack('<H6BQQqH',1,1,0,0,0,1,0,77,123,0,len(source))

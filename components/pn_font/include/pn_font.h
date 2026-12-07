@@ -50,6 +50,11 @@ pn_status_t pn_font_size(pn_font_t *font,int pixels);
 /// 字符度量26.6；缺字返回EMPTY以便上层fallback。
 /// Character 26.6 advance; missing glyph returns EMPTY for higher-level fallback.
 pn_status_t pn_font_advance(void *font,uint32_t codepoint,int32_t *advance);
+/// 字形墨迹在基线上下的像素范围，复用字宽表。/ Actual glyph ink above and below the baseline, sharing the advance cache.
+pn_status_t pn_font_ink_bounds(pn_font_t *,uint32_t,int *,int *);
+/// 字形轮廓的26.6墨迹边界，Y轴向上。/ Glyph outline ink bounds in 26.6 units, with Y increasing upwards.
+typedef struct {int16_t x_min,x_max,y_min,y_max;} pn_font_outline_t;
+pn_status_t pn_font_outline(pn_font_t *,uint32_t,pn_font_outline_t *);
 /// 当前ascender/descender，错误不更改输出。
 /// Current ascender/descender; errors preserve output.
 pn_status_t pn_font_vertical(pn_font_t *font,int *ascent,int *descent);
@@ -65,12 +70,15 @@ pn_status_t pn_font_warm(pn_font_t *,uint32_t codepoint,int32_t x_64);
 /// 可选绘制到独立预备帧，同时复用/补充同一字形缓存；调用方提供speculative范围，不抢占其他缓存。
 /// Paint an independent prepared frame while reusing/populating the same glyph cache; callers provide a speculative scope without evicting other caches.
 pn_status_t pn_font_prerender(pn_font_t *,pn_frame_t *,uint32_t,int32_t,int,pn_font_render_t);
+/// 以 ReverieOS 样式绘制缺封面，独立于用户配置的字体。 / Draw the ReverieOS missing-cover design independently of user font settings.
+pn_status_t pn_font_missing_cover(pn_font_t *,pn_frame_t *,const char *title,int x,int y,int w,int h);
 /// 常驻子集源，不分配、不访问卡；没有完整中文fallback承诺。
 /// Resident HarmonyOS UI primary with a separate resident CJK subset fallback; no card access.
+#define PN_FONT_DEFAULT_NAME "寒蝉端黑宋"
 pn_text_source_t pn_font_builtin_source(void);
 /// 固定Flash界面主字体，忽略已配置的外置系统字体；应急反馈不等待TF。/ Fixed Flash UI primary, ignoring configured external system fonts so emergency feedback never waits for TF.
 pn_text_source_t pn_font_resident_ui_source(void);
-/// 内置HarmonyOS默认主字体；汉字由独立回退链绘制，不访问存储卡。/ Resident HarmonyOS primary; CJK uses a separate fallback chain, without card access.
+/// 内置默认正文字体，不访问存储卡。/ Resident default reading font, without card access.
 pn_text_source_t pn_font_reading_source(void);
 /// 校验引擎实际捕获的保留源；仅接受已验证文件或固件内置源，不画字形。/ Verify the engine's captured retained source; accept only verified files or firmware-resident sources, without drawing glyphs.
 pn_status_t pn_font_verify_retained(const pn_font_t *);

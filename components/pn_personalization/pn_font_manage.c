@@ -211,9 +211,9 @@ static pn_status_t draw_screen(fm_t *f,pn_font_manage_screen_t screen){
         // 单书字体优先于阅读字体；所选文件被删时自动回到固件字体。/ Per-book fonts override the reading font; deleted files fall back to the firmware face automatically.
         char system_name[PN_CATALOG_NAME_MAX],reading_name[PN_CATALOG_NAME_MAX];
         const char *label;
-        if(!f->system_known)label="记录暂时无法读取";else if(f->system_set && f->system.primary.kind==PN_FONT_FILE){const char *slash=strrchr(f->system.primary.path,'/');label=slash?slash+1:f->system.primary.path;}else label="固件字体";
+        if(!f->system_known)label="记录暂时无法读取";else if(f->system_set && f->system.primary.kind==PN_FONT_FILE){const char *slash=strrchr(f->system.primary.path,'/');label=slash?slash+1:f->system.primary.path;}else label=PN_FONT_DEFAULT_NAME;
         snprintf(system_name,sizeof system_name,"%.*s",(int)sizeof system_name-1,pn_brand_label(label));
-        if(!f->global_known)label="记录暂时无法读取";else if(f->global_set && f->global.primary.kind==PN_FONT_FILE){const char *slash=strrchr(f->global.primary.path,'/');label=slash?slash+1:f->global.primary.path;}else label="固件字体";
+        if(!f->global_known)label="记录暂时无法读取";else if(f->global_set && f->global.primary.kind==PN_FONT_FILE){const char *slash=strrchr(f->global.primary.path,'/');label=slash?slash+1:f->global.primary.path;}else label=PN_FONT_DEFAULT_NAME;
         snprintf(reading_name,sizeof reading_name,"%.*s",(int)sizeof reading_name-1,pn_brand_label(label));
         if(s==PN_OK)s=pn_w_group(&f->ui,&f->canvas,"当前字体",default_y-14);
         pn_w_card(&f->canvas,default_y,2);
@@ -365,14 +365,6 @@ static pn_status_t remove_font(pn_font_manage_t *ui){
     else snprintf(f->message,sizeof f->message,"删除失败（%d），文件保留",(int)status);
     return status;
 }
-// 显示回执成功后才做整文件验证或写入。/ Require a display receipt before full-file validation or writes.
-static pn_status_t show_busy(pn_font_manage_t *ui,pn_font_manage_present_fn present,void *ctx,const char *title){
-    fm_t *f=ui->impl;f->busy=true;ui->presented=false;pn_frame_clear(&f->canvas,PN_UI_PAPER);
-    pn_status_t s=pn_w_header(&f->ui,&f->canvas,"",f->tabbed?"字体与界面":"字体管理",NULL);
-    if(s==PN_OK)s=pn_w_loading(&f->ui,&f->canvas,title,"请稍候，完成后将自动返回",-1,-1);
-    if(s==PN_OK)s=present(ctx,&f->canvas,PN_REFRESH_GL16);
-    return s;
-}
 pn_status_t pn_font_manage_event(pn_font_manage_t *ui,int command,pn_font_manage_present_fn present,void *ctx){
     if(!ui || !ui->impl || !ui->active || !present)return PN_INVALID;
     fm_t *f=ui->impl;if(f->busy)return PN_BUSY;pn_status_t status=pn_list_motion_abort(&f->motion);if(status!=PN_OK)return status;
@@ -380,7 +372,10 @@ pn_status_t pn_font_manage_event(pn_font_manage_t *ui,int command,pn_font_manage
     bool inspect_font=ui->screen==PN_FMU_LIST && command>=PN_FMU_ROW && command<PN_FMU_ROW+(int)(f->motion.impl?f->page.total:vis);
     bool save_font=ui->screen==PN_FMU_DETAIL && (command==PN_FMU_DEFAULT || command==PN_FMU_SYSTEM);
     bool delete_font=ui->screen==PN_FMU_CONFIRMING && command==PN_FMU_CONFIRM;
-    if(inspect_font || save_font || delete_font){status=show_busy(ui,present,ctx,inspect_font?"正在校验字体":delete_font?"正在删除字体":"正在保存字体设置");
+    if(inspect_font || save_font || delete_font){
+        f->busy=true;ui->presented=false;status=pn_cancel_checkpoint();
+        // 复用已显示界面取得回执，无需重画等待图。/ Require a receipt on the current frame without drawing a loading screen.
+        if(status==PN_OK)status=present(ctx,&f->canvas,PN_REFRESH_GL16);
         if(status!=PN_OK){f->busy=false;(void)show(ui,present,ctx);return status;}}
     if(ui->screen==PN_FMU_LIST){
         f->message[0]=0;

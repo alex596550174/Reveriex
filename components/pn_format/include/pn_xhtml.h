@@ -12,9 +12,11 @@
 typedef enum {PN_XHTML_TEXT=0,PN_XHTML_BLOCK_OPEN,PN_XHTML_BLOCK_CLOSE,PN_XHTML_BREAK,PN_XHTML_ANCHOR,PN_XHTML_IMAGE,PN_XHTML_LINK_OPEN,PN_XHTML_LINK_CLOSE} pn_xhtml_event_kind_t;
 typedef enum {PN_XHTML_NO_BLOCK=0,PN_XHTML_CONTAINER,PN_XHTML_PARAGRAPH,PN_XHTML_HEADING,PN_XHTML_LIST_ITEM,PN_XHTML_PREFORMATTED} pn_xhtml_block_t;
 typedef enum {
-    PN_XHTML_ALIGN_LEFT=0, ///< 左对齐 / Left alignment
+    PN_XHTML_ALIGN_DEFAULT=0, ///< 未指定源对齐 / No source alignment specified
     PN_XHTML_ALIGN_CENTER, ///< 居中 / Center alignment
-    PN_XHTML_ALIGN_RIGHT ///< 右对齐 / Right alignment
+    PN_XHTML_ALIGN_RIGHT, ///< 右对齐 / Right alignment
+    PN_XHTML_ALIGN_LEFT, ///< 显式左对齐 / Explicit left alignment
+    PN_XHTML_ALIGN_JUSTIFY ///< 显式两端对齐 / Explicit justification
 } pn_xhtml_align_t;
 typedef struct {
     uint32_t value; ///< 千分之一像素或千分之一百分数；0为自动 / Thousandths of pixels or percent; zero means auto
@@ -77,8 +79,8 @@ void pn_xhtml_cache_close(pn_epub_t *);
 /// 显示确认后提升同路径/盐的完整已验证备用模型；只交换槽位，保留两份记录，忙时稍后重试，无IO。/ After display confirmation promote a fully verified alternate matching path/salt; swap slots retaining both models, retry when busy, without IO.
 pn_status_t pn_xhtml_cache_select(pn_epub_t *,const char *,const uint8_t[16]);
 #define PN_XHTML_SNAPSHOT_MAX (384u*1024u) ///< 含头的可重建序列化上限 / Rebuildable serialized size including header
-#define PN_XHTML_SNAPSHOT_STRICT_VERSION 9u ///< 含完整事件计数的严格模型 / Strict model with full event counts
-#define PN_XHTML_SNAPSHOT_COMPAT_VERSION 10u ///< 含完整事件计数的兼容模型 / Compatibility model with full event counts
+#define PN_XHTML_SNAPSHOT_STRICT_VERSION 11u ///< 保留显式对齐的严格模型 / Strict model retaining explicit alignment
+#define PN_XHTML_SNAPSHOT_COMPAT_VERSION 12u ///< 保留显式对齐的兼容模型 / Compatibility model retaining explicit alignment
 #define PN_XHTML_SNAPSHOT_HEADER_BYTES 152u ///< 固定小端包头长度 / Fixed little-endian packet header size
 /// 只筛选包头的版本/书/章节/长度/头CRC，不证明载荷或模型有效；命中仍须完整解码校验。
 /// Filter only header version/book/chapter/size/header CRC; a match still requires full payload/model validation.

@@ -52,7 +52,7 @@ pn_status_t pn_book_actions_render(const pn_book_actions_t *a,pn_font_t *font,pn
             // 删除进行中：柔化底层确认页并叠加居中loading卡片遮罩，防止重复点击。
             // Deleting in progress: softly dim the confirmation backdrop and overlay a centered loading card to prevent duplicate taps.
             for(int y=0;y<frame->height;y+=2)for(int x=0;x<frame->width;x+=2){uint8_t px=pn_frame_get(frame,x,y);pn_frame_pixel(frame,x,y,px>11u?11u:px);}
-            s=pn_w_loading(font,frame,"正在删除图书","正在移除文件，请稍候",-1,450);
+            s=pn_w_wait_status(font,frame,"正在删除图书","正在移除文件，请稍候",-1,450);
             pn_w_round_stroke(frame,PN_UI_MARGIN,450,frame->width-2*PN_UI_MARGIN,300,PN_UI_CARD_RADIUS,2.5f,PN_UI_INK);
         }
     }else{

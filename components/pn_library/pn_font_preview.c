@@ -54,11 +54,28 @@ pn_status_t pn_font_preview_draw_bounded(pn_font_t *ui,pn_font_t *body,const pn_
     int original=body->pixels;status=pn_font_size(body,ui->pixels);
     if(status==PN_OK)status=draw_string(ui,body,frame,*info->family?pn_brand_label(info->family):"未提供名称",32,136,620,96);
     pn_status_t restored=pn_font_size(body,original);if(status==PN_OK)status=restored;if(status!=PN_OK)return status;
-    char label[256];snprintf(label,sizeof label,"样式：%s",style_name(info->style));status=draw_string(ui,NULL,frame,label,32,236,620,60);if(status!=PN_OK)return status;
-    if(info->weight)snprintf(label,sizeof label,"%s  字重 %u  字形 %" PRIu32,info->variable?"可变字体":"静态字体",info->weight,info->glyphs);else snprintf(label,sizeof label,"%s  字重未知  字形 %" PRIu32,info->variable?"可变字体":"静态字体",info->glyphs);
-    status=draw_string(ui,NULL,frame,label,32,296,620,60);if(status!=PN_OK)return status;
-    snprintf(label,sizeof label,"文件 %llu 字节",(unsigned long long)bytes);status=draw_string(ui,NULL,frame,label,32,356,620,60);if(status!=PN_OK)return status;
-    snprintf(label,sizeof label,"样例检测：缺字 %u / %u",missing,checked);status=draw_string(ui,NULL,frame,label,32,416,620,60);if(status!=PN_OK)return status;
+    // 资料行只有60px，按界面字体的实际上下度量缩放。/ Metadata rows are 60 px high; fit the actual interface font metrics.
+    int detail_px=ui->pixels,ascent,descent;
+    status=pn_font_vertical(ui,&ascent,&descent);
+    if(status!=PN_OK)return status;
+    if(ascent+descent>60){
+        int fitted=detail_px*58/(ascent+descent);
+        status=pn_font_size(ui,fitted>=8?fitted:8);
+        if(status!=PN_OK)return status;
+    }
+    char label[256];
+    snprintf(label,sizeof label,"样式：%s",style_name(info->style));
+    status=draw_string(ui,NULL,frame,label,32,236,620,60);
+    if(info->weight)snprintf(label,sizeof label,"%s  字重 %u  字形 %" PRIu32,info->variable?"可变字体":"静态字体",info->weight,info->glyphs);
+    else snprintf(label,sizeof label,"%s  字重未知  字形 %" PRIu32,info->variable?"可变字体":"静态字体",info->glyphs);
+    if(status==PN_OK)status=draw_string(ui,NULL,frame,label,32,296,620,60);
+    snprintf(label,sizeof label,"文件 %llu 字节",(unsigned long long)bytes);
+    if(status==PN_OK)status=draw_string(ui,NULL,frame,label,32,356,620,60);
+    snprintf(label,sizeof label,"样例检测：缺字 %u / %u",missing,checked);
+    if(status==PN_OK)status=draw_string(ui,NULL,frame,label,32,416,620,60);
+    restored=pn_font_size(ui,detail_px);
+    if(status==PN_OK)status=restored;
+    if(status!=PN_OK)return status;
     // 样例只排完整行；整页时保留底部说明，受限时由调用方绘制其下内容。/ The sample lays out whole lines only; the full page keeps the footer note, bounded callers draw what lies below.
     status=draw_string(body,NULL,frame,sample,32,480,620,bottom-480);if(status!=PN_OK || bottom<1068)return status;pn_frame_rect(frame,32,1080,620,1,8);
     status=draw_string(ui,NULL,frame,"样例检查不代表全部字符",32,1110,620,70);return status;

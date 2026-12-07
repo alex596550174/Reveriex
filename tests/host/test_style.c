@@ -9,8 +9,17 @@
 int main(void){char root[]="/tmp/pn-style-XXXXXX";assert(mkdtemp(root));char a[384],b[384];snprintf(a,sizeof a,"%s/a",root);snprintf(b,sizeof b,"%s/b",root);
     pn_media_t media;pn_media_init(&media);assert(pn_media_attach(&media,1)==PN_OK);pn_media_lease_t lease;assert(pn_media_acquire(&media,PN_MEDIA_WRITE,&lease)==PN_OK);pn_journal_files_t files;pn_journal_io_t io;assert(pn_journal_files_init(&files,&media,&lease,a,b,&io)==PN_OK);
     pn_book_id_t book={{42}};pn_style_t s=pn_style_default(PN_STYLE_DEFAULT_PIXELS),loaded;assert(pn_style_validate(&s)==PN_OK);
-    assert(s.pixels==44 && s.line_percent==145 && s.gap_percent==40 && s.indent_em==2 && s.margin==32);
-    assert(pn_style_load(&io,&book,&loaded)==PN_EMPTY);s=(pn_style_t){.pixels=56,.line_percent=180,.gap_percent=50,.indent_em=2,.margin=64,.gl_before_clear=0,.tracking_percent=15,.reading_line=2,.reading_line_offset=-8,.reading_line_shade=3,.weight=PN_WEIGHT_MIN};assert(pn_style_save(&io,&book,&s)==PN_OK);assert(pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&s,&loaded,sizeof s));
+    assert(s.pixels==44 && s.line_percent==160 && s.gap_percent==0 && s.indent_em==2 && s.margin==32);
+    assert(pn_style_load(&io,&book,&loaded)==PN_EMPTY);
+    for(unsigned lines=0;lines<=PN_STYLE_PARAGRAPH_MAX_LINES;lines++){
+        pn_style_set_paragraph_lines(&s,lines);
+        assert(pn_style_save(&io,&book,&s)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK);
+        assert(pn_style_paragraph_lines(&loaded)==lines);
+        assert(pn_style_paragraph_gap(&loaded,44,71)==(int)lines*71);
+        assert(pn_style_paragraph_gap(&loaded,44,55)==(int)lines*55);
+    }
+    s=(pn_style_t){.pixels=56,.line_percent=180,.gap_percent=50,.indent_em=2,.margin=64,.gl_before_clear=0,.tracking_percent=15,.reading_line=2,.reading_line_offset=-8,.reading_line_shade=3,.weight=PN_WEIGHT_MIN};assert(pn_style_save(&io,&book,&s)==PN_OK);assert(pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&s,&loaded,sizeof s));
+    assert(pn_style_paragraph_gap(&loaded,56,101)==28);
     // schema4深浅往返；schema3同载荷按浅读取，越界深浅拒绝保存。/ Schema 4 darkness round-trips; the same payload as schema 3 loads light, and out-of-range darkness is rejected.
     // 非标准字重写schema5（60..61），标准字重仍写schema4；schema5标准字重或越界字重拒绝。/ Non-regular weights write schema 5 (60..61) while regular stays schema 4; schema 5 with regular or out-of-range weights is refused.
     {pn_record_t v5;assert(pn_journal_load(&io,&v5)==PN_OK && v5.payload[4]==5 && (int16_t)(v5.payload[60]|v5.payload[61]<<8)==-1);v5.payload[60]=v5.payload[61]=0;assert(pn_journal_save(&io,v5.payload,v5.size)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_UNSUPPORTED);
@@ -29,7 +38,7 @@ int main(void){char root[]="/tmp/pn-style-XXXXXX";assert(mkdtemp(root));char a[3
         assert(pn_style_save(&io,&book,&paper)==PN_OK);
         pn_record_t original;assert(pn_journal_load(&io,&original)==PN_OK);
         assert(pn_style_load(&io,&book,&loaded)==PN_OK);
-        pn_style_t expected=paper;expected.background=(uint16_t)(background==4 || background==7?background:0);
+        pn_style_t expected=paper;expected.background=PN_READING_BACKGROUND_NONE;
         assert(!memcmp(&expected,&loaded,sizeof loaded));
         pn_record_t v7;assert(pn_journal_load(&io,&v7)==PN_OK && v7.size==64 && v7.payload[4]==7 && v7.payload[6]==background);
         assert(v7.sequence==original.sequence && !memcmp(v7.payload,original.payload,v7.size));
@@ -68,7 +77,8 @@ int main(void){char root[]="/tmp/pn-style-XXXXXX";assert(mkdtemp(root));char a[3
     s.pixels=PN_STYLE_BODY_MAX_PIXELS+1;assert(pn_style_validate(&s)==PN_INVALID);
     // 图片默认显示；新schema只在隐藏时使用，草稿/坏标志/外部背景完整往返。/ Images default to shown; use new schemas only when hidden and round-trip drafts, bad flags and external paper.
     {pn_style_t visible=pn_style_default(44),hidden=visible;assert(!visible.hide_images);hidden.hide_images=1;hidden.background=7;
-     assert(!pn_style_same_typesetting(&visible,&hidden));assert(pn_style_save(&io,&book,&hidden)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&hidden,&loaded,sizeof hidden));
+     pn_style_t migrated=hidden;migrated.background=PN_READING_BACKGROUND_NONE;
+     assert(!pn_style_same_typesetting(&visible,&hidden));assert(pn_style_save(&io,&book,&hidden)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&migrated,&loaded,sizeof migrated));
      pn_record_t record;assert(pn_journal_load(&io,&record)==PN_OK && record.payload[4]==9 && record.payload[7]==1);
      record.payload[7]|=2;assert(pn_journal_save(&io,record.payload,record.size)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_UNSUPPORTED);
      hidden.background=PN_READING_BACKGROUND_EXTERNAL;strcpy(hidden.background_name,"original.png");hidden.background_identity.sha256[0]=1;
@@ -80,7 +90,8 @@ int main(void){char root[]="/tmp/pn-style-XXXXXX";assert(mkdtemp(root));char a[3
     {pn_style_t ext=pn_style_default(44);ext.hide_bars=1;ext.margin_top=24;ext.margin_bottom=36;pn_style_set_margin_left(&ext,40);pn_style_set_margin_right(&ext,56);ext.bg_margin_top=12;ext.bg_margin_bottom=16;ext.bg_margin_left=20;ext.bg_margin_right=28;ext.background=7;
      assert(pn_style_margin_left(&ext)==40 && pn_style_margin_right(&ext)==56 && pn_style_body_top(&ext)==24 && pn_style_body_height(&ext)==1216-24-36 && pn_style_body_width(&ext)==684-40-56);
      assert(pn_style_has_extended_layout(&ext) && pn_style_has_bg_margins(&ext) && !pn_style_same_typesetting(&s,&ext));
-     assert(pn_style_save(&io,&book,&ext)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&ext,&loaded,sizeof ext));
+     pn_style_t resolved=ext;resolved.background=PN_READING_BACKGROUND_NONE;
+     assert(pn_style_save(&io,&book,&ext)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&resolved,&loaded,sizeof resolved));
      pn_record_t v11;assert(pn_journal_load(&io,&v11)==PN_OK && v11.size==72 && v11.payload[4]==11 && (v11.payload[7]&2)!=0);
      v11.payload[7]|=4;assert(pn_journal_save(&io,v11.payload,v11.size)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_UNSUPPORTED);
      ext.background=PN_READING_BACKGROUND_EXTERNAL;strcpy(ext.background_name,"margin-bg.png");ext.background_identity.sha256[0]=77;
@@ -151,13 +162,19 @@ int main(void){char root[]="/tmp/pn-style-XXXXXX";assert(mkdtemp(root));char a[3
             if(id==PN_CHAPTER_FAULT){
                 // 旧编号可出现在四种载荷中，字体和其余版式字段须逐字节保留。/ All four payloads can contain the retired ID; preserve every other style field.
                 assert(PN_CHAPTER_FAULT==14 && PN_CHAPTER_RETIRED_13==13);
-                style_record.payload[59]=13;
-                assert(pn_journal_save(&io,style_record.payload,style_record.size)==PN_OK);
+                const unsigned removed[]={PN_CHAPTER_RETIRED_13,PN_CHAPTER_DRYBRUSH,PN_CHAPTER_RIDGE,
+                                          PN_CHAPTER_TIDE,PN_CHAPTER_ENGRAVED_WAVE,PN_CHAPTER_RAIN};
                 pn_style_t expected=design;expected.chapter_style=PN_CHAPTER_ORIGINAL;
-                assert(pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&loaded,&expected,sizeof expected));
+                for(size_t i=0;i<sizeof removed/sizeof *removed;i++){
+                    style_record.payload[59]=(uint8_t)removed[i];
+                    assert(pn_journal_save(&io,style_record.payload,style_record.size)==PN_OK);
+                    assert(pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&loaded,&expected,sizeof expected));
+                }
             }
             pn_style_t next=design;
-            assert(pn_style_adjust_type(&next,0,true)==PN_OK && next.chapter_style==(id==PN_CHAPTER_RAIN?PN_CHAPTER_FAULT:(id+1)%PN_CHAPTER_STYLE_COUNT));
+            unsigned next_id=(id+1)%PN_CHAPTER_STYLE_COUNT;
+            while(!pn_chapter_style_available(next_id))next_id=(next_id+1)%PN_CHAPTER_STYLE_COUNT;
+            assert(pn_style_adjust_type(&next,0,true)==PN_OK && next.chapter_style==next_id);
             assert(pn_style_adjust_type(&next,0,false)==PN_OK && pn_style_same_typesetting(&next,&design));
         }
     }

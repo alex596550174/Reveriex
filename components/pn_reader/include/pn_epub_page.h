@@ -25,6 +25,7 @@ typedef struct {
     int32_t advance_64; ///< 26.6字形宽度 / Glyph width in 26.6 units
     int ascent,descent,line_height; ///< 垂直度量；line_height为0则使用配置 / Vertical metrics; zero line_height uses configuration
     int pixels; ///< 当前字形像素字号，绘制须复用 / Glyph pixel size to reuse for drawing
+    pn_punct_box_t punct_ink; ///< 标点的行内墨迹范围 / Inline punctuation ink
 } pn_epub_metrics_t;
 typedef struct {
     void *ctx; ///< 字体/图片适配owner / Font/image adapter owner

@@ -15,6 +15,30 @@ static uint32_t punctuation(uint32_t c){
         default:return c;
     }
 }
+pn_status_t pn_flow_punct_ink(pn_style_fonts_t *styles,unsigned role,pn_font_chain_t *chain,unsigned face,
+                              uint32_t cp,int pixels,bool vertical,bool italic,int weight,pn_punct_box_t *out){
+    *out=(pn_punct_box_t){0};
+    uint32_t mapped=vertical?punctuation(cp):cp;
+    pn_font_choice_t choice;
+    pn_status_t status=pn_style_fonts_choose(styles,role,chain,face,mapped,&choice);
+    if(status==PN_EMPTY && mapped!=cp){mapped=cp;status=pn_style_fonts_choose(styles,role,chain,face,cp,&choice);}
+    if(status==PN_EMPTY)return PN_OK;
+    if(status!=PN_OK)return status;
+    pn_font_outline_t ink;
+    status=pn_font_outline(choice.font,mapped,&ink);
+    if(status==PN_EMPTY)return PN_OK;
+    if(status!=PN_OK)return status;
+    int pad=pn_layout_ink_pad(pixels,weight)*64;
+    if(vertical && ink.y_max>ink.y_min){
+        int baseline=pixels*7/8*64;
+        *out=(pn_punct_box_t){baseline-ink.y_max-pad,baseline-ink.y_min+pad,pixels*64};
+    }else if(!vertical && ink.x_max>ink.x_min){
+        int slant=italic?pixels*64/4:0;
+        *out=(pn_punct_box_t){ink.x_min-pad-slant,ink.x_max+pad+slant,pixels*64};
+    }
+    return PN_OK;
+}
+
 static int bracket_direction(uint32_t cp){
     switch(cp){
         case 0x300a: case 0x3008: case 0x00ab: case 0x2039: case 0xff08: case '(':return 1;

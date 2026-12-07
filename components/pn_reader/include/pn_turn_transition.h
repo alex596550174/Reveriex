@@ -8,7 +8,7 @@ typedef enum {
     PN_TURN_CRISP=1, ///< 高清无闪（完整48相GL16+仅变化像素+静默白推）/ Crisp flash-free (full 48-phase GL16 + changed-only + white-push)
     PN_TURN_CURL=2, ///< 兼容旧名；现为极速二值（20相DU快翻）/ Legacy alias; now fast binary (20-phase DU turn)
     PN_TURN_FAST=2, ///< 极速翻页（20相DU二值快翻，周期GC16保洁）/ Fast turn (20-phase DU binary, periodic GC16 clean)
-    PN_TURN_RIPPLE=3 ///< 水波纹：弧形错峰+仅变化像素+静默白推，清理页波纹GC16 / Ripple: arc-staggered + changed-only + white-push, GC16 ripple on clean
+    PN_TURN_RIPPLE=3 ///< 水波纹：ThingsOS 直带错峰，清理页整刷 / Ripple: ThingsOS staggered bands with full cleaning turns
 } pn_turn_style_t;
 typedef struct {
     pn_pool_t *pool; ///< 保留调用兼容，无动画分配 / Retained for call compatibility, no animation allocation

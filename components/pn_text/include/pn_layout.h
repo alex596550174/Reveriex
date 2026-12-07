@@ -25,6 +25,20 @@ typedef uint32_t (*pn_layout_codepoint_fn)(const void *nodes,size_t index);
 /// 在放得下的前缀中取最靠右的可断点；整行无断点时按行宽推进。/ Find the rightmost legal boundary, hard-wrapping only if the entire prefix is unbreakable.
 size_t pn_layout_wrap_cut(const void *nodes,size_t begin,size_t limit,uint32_t following,pn_layout_codepoint_fn codepoint);
 
+/// 标点字形沿行进方向的墨迹范围（26.6）；空范围表示没有可靠度量。/ Punctuation ink along the inline axis (26.6); an empty range means metrics are unavailable.
+typedef struct {int16_t start,end,em;} pn_punct_box_t;
+typedef struct {uint32_t cp;int32_t advance;pn_punct_box_t ink;} pn_layout_punct_t;
+/// 是否需要为此标点测量轮廓。/ Whether this punctuation requires outline metrics.
+bool pn_layout_punct_measured(uint32_t cp);
+/// 按 W3C 相邻标点与行首规则求字形原点。/ Position a glyph according to W3C adjacent-punctuation and line-start rules.
+int32_t pn_layout_punct_origin(int32_t x,pn_layout_punct_t before,pn_layout_punct_t glyph,bool line_start);
+/// 行尾先压缩空白，再视需要将一个点号悬挂在有实际余量的边距内。/ Trim trailing space before letting one otherwise overflowing stop or comma hang into the available margin.
+bool pn_layout_punct_fits(pn_layout_punct_t glyph,int32_t x,int32_t right,int32_t margin);
+/// 首尾对齐时保留标点的紧邻关系及西文词内间距。/ Keep adjacent punctuation and Latin word interiors intact when justifying.
+bool pn_layout_justify_gap(uint32_t left,uint32_t right,bool has_wide);
+/// 行末已压缩的宽度；悬挂部分不计入对齐。/ Trimmed line-end edge, excluding any hanging part from alignment.
+int32_t pn_layout_punct_edge(pn_layout_punct_t glyph,int32_t x,int32_t right);
+
 typedef struct {
     void *ctx; ///< 字体上下文 / Font context
     pn_status_t (*advance)(void *,uint32_t,int32_t *); ///< 26.6像素度量，含空白 / 26.6 pixel advance including whitespace
@@ -33,6 +47,8 @@ typedef struct {
     int heading_ascent; ///< 可选：TXT章节标题上伸，0同正文 / Optional TXT chapter heading ascent, 0 uses body
     pn_status_t (*quote_advance)(void *,uint32_t,int32_t *); ///< 可选：引号文字的字宽 / Optional quote-glyph advance
     int quote_line_height,quote_ascent; ///< 引号段需要的垂直度量 / Vertical metrics required by quote paragraphs
+    pn_status_t (*ink_bounds)(void *,uint32_t,bool,int *,int *); ///< 正文与引号字形基线上下的墨迹范围 / Ink above and below the baseline for body or quoted glyphs
+    pn_status_t (*punct_ink)(void *,uint32_t,bool,pn_punct_box_t *); ///< 正文字体的标点墨迹度量 / Body punctuation ink metrics
 } pn_font_metrics_t;
 typedef struct {
     int width; ///< 正文区域宽度，不含边距 / Content width excluding margins
@@ -47,7 +63,39 @@ typedef struct {
     uint8_t chapter_gap; ///< 章节标题段后间距：0默认、1紧凑、2宽松、3宽敞 / Chapter heading trailing gap: 0 default, 1 compact, 2 loose, 3 wide
     bool chapter_style_txt; ///< 是否启用TXT独立章节行识别与标题排版 / Enable TXT standalone chapter-line detection and heading layout
     uint8_t chapter_style; ///< 章节装饰及留白 / Chapter design and insets
+    bool baseline_grid; ///< 横排正文共享从页顶起算的基线 / Horizontal body rows share a page-anchored baseline grid
+    bool punctuation_spacing; ///< 中文标点压缩及条件悬挂 / CJK punctuation trimming and conditional hanging
+    bool balance_body; ///< 按实际墨迹平衡横排正文区域两端 / Balance the horizontal body viewport by its ink bounds
+    int balance_bias; ///< 版心外上下可见留白之差 / Difference between visible gaps outside the block edges
+    int hanging_margin; ///< 允许使用的行尾边距像素 / Available inline-end margin in pixels
 } pn_layout_t;
+/// 125% 起沿用字号比例。更紧的档位在紧凑档与带标点余量的最密网格间插值。/ Follow size ratios from 125%; interpolate tighter settings down to the densest grid with room for punctuation.
+static inline int pn_layout_body_pitch(int pixels,int percent){
+    if(percent>=125)return pixels*percent/100;
+    int minimum=(pixels*9+7)/8,compact=pixels*125/100;
+    return minimum+((compact-minimum)*(percent-100)+12)/25;
+}
+/// 基线留出约八分之一字高给下伸。/ Reserve about one eighth of an em below the baseline.
+static inline int pn_layout_body_ascent(int pixels,int pitch){return (pixels*7+4)/8+(pitch-pixels)/2;}
+/// 墨迹在正文区域上下的留白相等，半像素差向页首取整。/ Equalize the ink gaps at both block edges, rounding half pixels towards the block start.
+static inline int pn_layout_balance_offset(int height,int first,int last,int bias){
+    int spare=height-(last-first);
+    if(spare<0)return 0;
+    int start=(spare+bias)/2;
+    if(start<0)start=0;
+    if(start>spare)start=spare;
+    return start-first;
+}
+/// 为合成加粗预留轮廓扩张的像素。/ Reserve the pixels added by synthetic weight.
+static inline int pn_layout_ink_pad(int pixels,int weight){return weight>0?(pixels*weight+191)/192:0;}
+/// 特殊行之后回到网格，零散段距积满一行后留白。/ Return to the grid after an exceptional row and accumulate fractional paragraph gaps into full rows.
+static inline int pn_layout_grid_advance(const pn_layout_t *layout,int end,int gap,int *carry){
+    if(!layout->baseline_grid)return end+gap;
+    int pitch=layout->line_height;
+    int extra=*carry+gap;
+    *carry=extra%pitch;
+    return ((end+pitch-1)/pitch + extra/pitch)*pitch;
+}
 typedef struct {
     pn_text_char_t source; ///< 字符与原文件范围 / Character and original range
     int32_t x_64; ///< 行内26.6位置 / Horizontal 26.6 position
@@ -56,6 +104,7 @@ typedef struct {
     uint8_t heading; ///< 正文为零；长题名可移到章号行下 / Zero for body; long titles can move below the number line
     uint8_t quote; ///< 位于已配对双引号内部 / Inside a matched double-quote span
     uint16_t chapter_mark; ///< 保留源锚点的章号标记 / Ordinal presentation attached to the source anchor
+    pn_punct_box_t punct_ink; ///< 标点墨迹，尺寸不变，仅调整空白 / Punctuation ink, used to adjust spacing without scaling
 } pn_page_glyph_t;
 
 enum { PN_TXT_WIDE_HEADING=2 }; ///< 整栏题名行 / Full-column title row
@@ -67,8 +116,10 @@ size_t pn_chapter_prefix(const uint32_t *chars,size_t count,uint16_t *mark);
 enum { PN_CHAPTER_PREFIX_LIMIT=48, PN_CHAPTER_LABEL_BYTES=3*PN_CHAPTER_PREFIX_LIMIT+1 };
 /// 将已识别的源章号转为 UTF-8，仅去除两端分隔符。/ Encode a recognized source ordinal in UTF-8, trimming surrounding separators only.
 void pn_chapter_label(const uint32_t *chars,size_t count,char out[PN_CHAPTER_LABEL_BYTES]);
-/// 满页末行留出一小段行距，防止阅读线紧贴版心底边。/ Leave a fraction of one line below a filled page so guides clear the bottom edge.
-static inline int pn_layout_bottom_air(int line_height){return line_height<64?line_height/8:8;}
+/// 汉字间额外分摊不超过四分之一字宽；英文词间距沿用原阈值。/ Limit extra CJK spacing to a quarter of a glyph; keep the existing limit for Latin word spacing.
+static inline bool pn_layout_justify_fits(int32_t slack,size_t gaps,int32_t wide_advance){
+    return gaps && (!wide_advance || (int64_t)slack*4<=(int64_t)wide_advance*(int64_t)gaps);
+}
 /// 安全叠加字间距（负字间距保留正向步进下限，防止窄字重叠或死循环）。/ Safely apply letter spacing (negative tracking preserves a positive advance floor against overlap or loops).
 static inline int32_t pn_layout_tracked_advance(int32_t advance_64,int32_t letter_spacing_64){
     if(advance_64<=0)return advance_64;

@@ -333,7 +333,7 @@ static pn_status_t render_connecting(pn_font_t *font, pn_frame_t *frame, const p
     pn_status_t s = pn_w_header(font, frame, "< 返回", "在线下载", NULL);
     const char *title = (view->status_title && *view->status_title) ? view->status_title : "正在连接网络";
     const char *sub = (view->status_line && *view->status_line) ? view->status_line : "正在获取共享素材目录，请稍候…";
-    if (s == PN_OK) s = pn_w_loading(font, frame, title, sub, -1, -1);
+    if (s == PN_OK) s = pn_w_wait_status(font, frame, title, sub, -1, -1);
     if (s == PN_OK && view->can_retry) {
         if (pn_font_size(font, 30) == PN_OK) {
             s = pn_w_button(font, frame, "重新连接", PN_UI_MARGIN + 120, RETRY_BTN_Y, 380, 84, PN_W_SELECTED);

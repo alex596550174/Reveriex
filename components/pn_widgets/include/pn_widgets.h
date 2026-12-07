@@ -107,26 +107,9 @@ void pn_w_round_outline(pn_frame_t *frame,int x,int y,int width,int height,int r
 /// 画带文字的圆角按钮，文字居中；字号由调用者先设定。
 /// Draw a rounded button with centered text; the caller sets the font size first.
 pn_status_t pn_w_button(pn_font_t *font,pn_frame_t *frame,const char *label,int x,int y,int width,int height,unsigned style);
-#define PN_UI_LOADING_HEIGHT 320 ///< 含上下留白的等待框高度 / Waiting panel height including vertical padding
-/// 熊猫等待画面，y<0时居中，percent仅表示真实进度，恢复字号。/ Panda waiting view; y<0 centers it; percent is measured progress only; restores font size.
-pn_status_t pn_w_loading(pn_font_t *font,pn_frame_t *frame,const char *title,const char *detail,int percent,int y);
-/// 同一画面的四个吃竹子姿态；只绘制，刷新时机由控制层决定。/ Four bamboo-eating poses of the same view; drawing only, controllers schedule presentation.
-pn_status_t pn_w_loading_phase(pn_font_t *font,pn_frame_t *frame,const char *title,const char *detail,int percent,int y,unsigned phase);
-/// 原创64×36像素熊猫竹林，整数4倍绘制为256×144；无解码或堆分配。/ Original 64x36 pixel panda grove drawn at integer 4x scale, 256x144; no decoding or allocation.
-void pn_w_loading_panda(pn_frame_t *frame,int x,int y,unsigned phase);
-/// 仅替换等待插画区域，y 为框顶，负值时整框居中。/ Replace only the artwork; y is the panel top, negative to center the panel.
-void pn_w_loading_pose(pn_frame_t *frame,int y,unsigned phase);
-/// 低频动画时钟，控制层持有；不触碰画布或硬件。/ Slow animation clock owned by controllers; touches neither canvas nor hardware.
-typedef struct {
-    uint64_t last_ms; ///< 上一次获准刷新时刻 / Last admitted presentation time
-    unsigned phase; ///< 当前姿态0..3 / Current pose 0..3
-    bool active; ///< 本次等待允许动画 / Animation is enabled for this wait
-    bool advanced; ///< 已呈现首次低头 / Has admitted the initial bite
-} pn_loading_motion_t;
-/// 新等待从静止姿态开始，100ms后可尝试首次低头；任务完成不等待动画。/ Start at rest; admit the initial bite after 100ms, without holding completed work for animation.
-void pn_loading_motion_begin(pn_loading_motion_t *motion,uint64_t now_ms);
-/// 首次后以750ms间隔推进一个姿态，不追赶漏帧；失败由控制层关闭active。/ After the initial bite, advance one pose at 750ms intervals without catch-up; controllers disable active on failure.
-bool pn_loading_motion_poll(pn_loading_motion_t *motion,uint64_t now_ms);
+/// 现有界面内的简短操作状态。 / Brief operation status inside an existing screen.
+pn_status_t pn_w_wait_status(pn_font_t *font,pn_frame_t *frame,const char *title,const char *detail,int percent,int y);
+
 /// 底栏：count个等宽入口，active高亮上沿；disabled位图中为1的入口灰化。
 /// Bottom bar: equal entries with an active top edge; disabled entries are gray.
 pn_status_t pn_w_tabbar(pn_font_t *font,pn_frame_t *frame,const char *const *labels,unsigned count,unsigned active,unsigned disabled,int y,int height);
@@ -156,13 +139,13 @@ pn_w_status_snapshot_t pn_w_status_snapshot(void);
 /// 拟玻璃面板：静态下沿灰影＋雾面＋细描边。/ Faux-glass panel: a static under-edge shade, fog surface and hairline.
 void pn_w_glass(pn_frame_t *frame,int x,int y,int width,int height,int radius);
 #define PN_W_BRAND_MAX 64 ///< 状态带左上角自定义文案上限（含NUL）/ Max length of custom top-left status label (including NUL)
-/// 设置/读取全局状态带左上角文案（NULL或空串回退产品名PicoNano）；所有使用状态带的页面同步生效。
-/// Set or read global top-left status-band label (NULL or empty falls back to PicoNano); applies across every page using the status band.
+/// 设置/读取全局状态带左上角文案（NULL或空串回退产品名ReverieOS）；所有使用状态带的页面同步生效。
+/// Set or read global top-left status-band label (NULL or empty falls back to ReverieOS); applies across every page using the status band.
 void pn_w_set_brand(const char *text);
 const char *pn_w_brand(void);
 /// 状态带（y=0..49）：左侧全局自定义文案或产品名，右侧时间/无线/电量。/ Status band (y=0..49): global custom label or product name on the left, clock/wifi/battery on the right.
 pn_status_t pn_w_status(pn_font_t *font,pn_frame_t *frame);
-/// 带显式左侧文案的状态带（空或NULL时使用全局自定义文案或回退PicoNano）。/ Status band with explicit left text (empty/NULL uses global custom label or falls back to PicoNano).
+/// 带显式左侧文案的状态带（空或NULL时使用全局自定义文案或回退ReverieOS）。/ Status band with explicit left text (empty/NULL uses global custom label or falls back to ReverieOS).
 pn_status_t pn_w_status_named(pn_font_t *font,pn_frame_t *frame,const char *left_text);
 /// 设置/读取状态带电量（0–100，<0表示未知不显示）。/ Set or read the status-band battery (0–100, negative means unknown and hidden).
 void pn_w_set_battery(int percent);

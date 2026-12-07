@@ -1,6 +1,7 @@
 /* 中文：真实设备handler、JSON和上传worker；SDK传输API显式stub。/ English: real device handler, JSON and upload worker with explicitly stubbed SDK transport APIs. */
 #define _POSIX_C_SOURCE 200809L
 #include "device_transfer_http.h"
+#include "pn_brand.h"
 #include "esp_http_server.h"
 #include "esp_httpd_priv.h"
 #include "cJSON.h"
@@ -78,7 +79,7 @@ int main(void){
  pn_upload_files_options_t options={.root=root};pn_transfer_worker_t worker={0};assert(pn_transfer_worker_open(&worker,&media,&options,6u*1024u*1024u,NULL,NULL,NULL)==PN_OK);
  pn_device_transfer_http_t server={0};assert(pn_device_transfer_http_open(&server,&worker,"192.168.4.1",80)==PN_OK && server.impl && starts==1);assert(pn_device_transfer_http_install(&server,&install_sink)==PN_OK);
  int sockets[2];assert(socketpair(AF_UNIX,SOCK_STREAM,0,sockets)==0);assert(open_socket(&route,sockets[0])==ESP_OK);assert(write(sockets[1],"a",1)==1);char received;assert(receive(&route,sockets[0],&received,1,0)==1 && received=='a');
- cJSON *json=request(HTTP_GET,"/api/v1/status",NULL,0,NULL,NULL);assert(code==200 && !connection_close && json && !strcmp(cJSON_GetObjectItemCaseSensitive(json,"name")->valuestring,"PicoNano"));cJSON_Delete(json);
+ cJSON *json=request(HTTP_GET,"/api/v1/status",NULL,0,NULL,NULL);assert(code==200 && !connection_close && json && !strcmp(cJSON_GetObjectItemCaseSensitive(json,"name")->valuestring,PN_BRAND_NAME));cJSON_Delete(json);
  pn_device_wifi_state_t radio={.phase=PN_WIFI_READY,.rssi_known=true,.rssi=-61,.disconnects=2,.reconnects=1,.last_disconnect_reason=201};strcpy(radio.ap_password,"private");
  assert(pn_device_transfer_http_diagnostics(&server,&radio)==PN_OK);json=request(HTTP_GET,"/api/v1/status",NULL,0,NULL,NULL);
  assert(code==200 && cJSON_GetObjectItemCaseSensitive(json,"rssi_dbm")->valueint==-61 && cJSON_GetObjectItemCaseSensitive(json,"disconnects")->valueint==2 && cJSON_GetObjectItemCaseSensitive(json,"last_disconnect_reason")->valueint==201 && !strstr(response,"private"));cJSON_Delete(json);

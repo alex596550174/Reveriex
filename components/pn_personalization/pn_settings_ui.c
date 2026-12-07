@@ -402,10 +402,10 @@ static pn_status_t draw_about_time_update(su_t *u){
     pn_w_round_fill(f,54,TU_UPD_CARD_Y+20,4,18,2,PN_UI_INK);
     if(s==PN_OK){s=pn_font_size(font,23);if(s==PN_OK)s=pn_w_text_ex(font,f,"系统更新",68,TU_UPD_CARD_Y+37,240,PN_ALIGN_LEFT,PN_UI_MUTED,true);}
     char ver_badge[36];short_version_token(u->about.version,ver_badge,sizeof ver_badge);
-    char cur_lbl[48];snprintf(cur_lbl,sizeof cur_lbl,"当前 %s",*ver_badge?ver_badge:"PicoNano");
+    char cur_lbl[48];snprintf(cur_lbl,sizeof cur_lbl,"当前 %s",*ver_badge?ver_badge:PN_BRAND_NAME);
     if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,f,cur_lbl,310,TU_UPD_CARD_Y+37,320,PN_ALIGN_RIGHT,5,false);}
     pn_frame_rect(f,54,TU_UPD_CARD_Y+52,576,1,PN_UI_SELECT);
-    const char *upd_title=*u->update.version?u->update.version:(u->update.running?"正在处理固件更新":"PicoNano 固件更新");
+    const char *upd_title=*u->update.version?u->update.version:(u->update.running?"正在处理固件更新":PN_BRAND_NAME " 固件更新");
     if(s==PN_OK){s=pn_font_size(font,27);if(s==PN_OK)s=pn_w_text_ex(font,f,upd_title,54,TU_UPD_CARD_Y+96,576,PN_ALIGN_LEFT,PN_UI_INK,true);}
     const char *upd_msg=*u->update.message?u->update.message:(u->update.running?"正在连接 Gitee 检查或写入签名固件…":"连接已保存的家庭 WiFi，检查 Gitee 签名正式更新。");
     if(s==PN_OK){
@@ -450,7 +450,7 @@ static pn_status_t draw_about_device(su_t *u){
     };
     pn_w_card(f,ABOUT_Y,4);
     for(int i=0;i<4 && s==PN_OK;i++)s=pn_w_card_row(font,f,rows[i][0],rows[i][1],NULL,-1,0u,ABOUT_Y+i*ROW_H,i==3);
-    if(s==PN_OK)s=pn_w_callout(font,f,"PicoNano 独立墨水屏阅读器 · HarmonyOS Sans 字体。阅读记录与设置仅保存在本机，不上传云端。",ABOUT_INFO_Y,ABOUT_INFO_H,3u);
+    if(s==PN_OK)s=pn_w_callout(font,f,PN_BRAND_NAME " 独立墨水屏阅读器 · 默认字体 " PN_FONT_DEFAULT_NAME "。阅读记录与设置仅保存在本机，不上传云端。",ABOUT_INFO_Y,ABOUT_INFO_H,3u);
     return s;
 }
 static pn_status_t draw_about(pn_settings_ui_t *ui,su_t *u){
@@ -525,7 +525,7 @@ static pn_status_t draw_wifi_edit(su_t *u,const pn_keyboard_t *before){
     if(s==PN_OK)s=pn_w_button(font,f,"清空",PN_UI_MARGIN,EDIT_BTN_Y,196,88,(*value || *u->kb.pinyin) && !u->testing?0u:PN_W_DISABLED);
     if(s==PN_OK && pw)s=pn_w_button(font,f,u->testing?"取消测试":u->reveal?"隐藏密码":"显示密码",240,EDIT_BTN_Y,196,88,0u);
     if(s==PN_OK)s=pn_w_button(font,f,u->testing?"连接中…":pw?"测试并保存":"下一步",448,EDIT_BTN_Y,204,88,u->testing?PN_W_DISABLED:PN_W_SELECTED);
-    if(s==PN_OK && u->testing)s=pn_w_loading(font,f,"正在连接网络",u->message,-1,720);
+    if(s==PN_OK && u->testing)s=pn_w_wait_status(font,f,"正在连接网络",u->message,-1,720);
     if(s==PN_OK && !u->testing)s=pn_keyboard_render_changed(&u->kb,before,font,f,KB_Y);
     return s;
 }
@@ -609,8 +609,8 @@ static pn_status_t draw_appearance(pn_settings_ui_t *ui,su_t *u){
     for(unsigned i=0;i<PN_SHELF_STYLE_COUNT && s==PN_OK;i++)s=draw_style(ui,u,i);
     if(s==PN_OK)s=pn_w_group(font,f,"主页个性设置",AP_HOME_Y-14);
     pn_w_card(f,AP_HOME_Y,2);
-    if(s==PN_OK)s=pn_w_card_row(font,f,"左上角文案",*ui->home.header?ui->home.header:"默认：PicoNano",NULL,PN_ICON_FONT,PN_ROW_CHEVRON,AP_HOME_Y,false);
-    if(s==PN_OK)s=pn_w_card_row(font,f,"首页横幅",*ui->home.banner?ui->home.banner:"默认山水",NULL,PN_ICON_IMAGE,PN_ROW_CHEVRON,AP_HOME_Y+ROW_H,true);
+    if(s==PN_OK)s=pn_w_card_row(font,f,"左上角文案",*ui->home.header?ui->home.header:"默认：" PN_BRAND_NAME,NULL,PN_ICON_FONT,PN_ROW_CHEVRON,AP_HOME_Y,false);
+    if(s==PN_OK)s=pn_w_card_row(font,f,"首页横幅",*ui->home.banner?ui->home.banner:"无横幅",NULL,PN_ICON_IMAGE,PN_ROW_CHEVRON,AP_HOME_Y+ROW_H,true);
     if(s==PN_OK && *u->message)s=note(u,u->message,AP_HOME_Y+2*ROW_H+48);
     return s;
 }
@@ -942,10 +942,11 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
         s=pn_font_size(body,bpx);
         if(s==PN_OK)(void)pn_font_weight(body,st->weight);
         if(s==PN_OK)(void)pn_font_clarity(body,st->clarity);
-        int ascent=bpx*4/5,descent=bpx/5;(void)pn_font_vertical(body,&ascent,&descent);
-        int pitch=(bpx*(int)st->line_percent+99)/100;if(pitch<ascent+descent)pitch=ascent+descent;
+        int ascent=pn_layout_body_ascent(bpx,bpx),descent=bpx-ascent;
+        int pitch=pn_layout_body_pitch(bpx,st->line_percent);
         int gap=pitch-ascent-descent;if(gap<0)gap=0;
-        int para_gap=bpx*(int)st->gap_percent/100;
+        int para_gap=pn_style_paragraph_gap(st,bpx,pitch),paragraph_space=0;
+        const pn_layout_t sample={.line_height=pitch,.baseline_grid=true};
         int indent=bpx*(int)st->indent_em;
         int tracking=bpx*64*(int)st->tracking_percent/100;
         bool follow=st->reading_line_follow!=0;
@@ -967,7 +968,7 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
                 }
             }
             if(!used)break;
-            y+=(int)used*pitch+para_gap;
+            y+=pn_layout_grid_advance(&sample,(int)used*pitch,para_gap,&paragraph_space);
         }
     }
     }
@@ -1120,7 +1121,7 @@ static pn_status_t draw_home_motto(pn_settings_ui_t *ui,su_t *u){
     }
     if(s==PN_OK)s=pn_font_size(font,30);
     if(s==PN_OK)s=pn_w_button(font,f,"自定义键盘输入",PN_UI_MARGIN,712,620,88,PN_W_SELECTED);
-    if(s==PN_OK)s=pn_w_button(font,f,"恢复默认（PicoNano）",PN_UI_MARGIN,822,620,88,0u);
+    if(s==PN_OK)s=pn_w_button(font,f,"恢复默认（" PN_BRAND_NAME "）",PN_UI_MARGIN,822,620,88,0u);
     if(s==PN_OK)s=pn_w_button(font,f,"从我的摘录中选择",PN_UI_MARGIN,932,620,88,0u);
     if(s==PN_OK)s=note(u,"所有页面状态栏左上角同步显示此文案，支持选用阅读摘录或键盘输入。",1054);
     if(s==PN_OK && *u->message)s=note(u,u->message,1138);
@@ -1189,7 +1190,7 @@ static pn_status_t draw_home_motto_edit(su_t *u,const pn_keyboard_t *before){
         if(!*u->motto_draft)s=pn_w_text_ex(font,f,"输入自定义座右铭或签名",56,FIELD_Y+60,560,PN_ALIGN_LEFT,PN_UI_MUTED,false);
         else s=pn_w_input_text(font,f,u->motto_draft,56,FIELD_Y+60,560);
     }
-    if(s==PN_OK)s=note(u,"支持中文全拼、英文、数字与标点，留空保存将恢复默认 PicoNano。",FIELD_Y+FIELD_H+64);
+    if(s==PN_OK)s=note(u,"支持中文全拼、英文、数字与标点，留空保存将恢复默认 " PN_BRAND_NAME "。",FIELD_Y+FIELD_H+64);
     if(s==PN_OK && *u->message)s=note(u,u->message,FIELD_Y+FIELD_H+140);
     if(s==PN_OK)s=pn_font_size(font,30);
     if(s==PN_OK)s=pn_w_button(font,f,"清空",PN_UI_MARGIN,EDIT_BTN_Y,296,88,(*u->motto_draft || *u->kb.pinyin)?0u:PN_W_DISABLED);
@@ -1251,21 +1252,13 @@ static pn_status_t draw_home_banner(pn_settings_ui_t *ui,su_t *u){
             for(int x=0;x<pw;x++){int sx=x*PN_HOME_BANNER_WIDTH/pw;pn_frame_pixel(f,px+x,py+y,pn_frame_get(&u->banner_preview,sx,sy));}
         }
         pn_w_mask_corners(f,px,py,pw,ph,16,PN_UI_PAPER);
-    }else{
-        // 默认远山预览剪影。/ Default mountain preview silhouette.
-        static const int pts[][2]={{280,130},{360,64},{410,92},{468,36},{530,84},{580,62},{620,104}};
-        for(size_t i=1;i<sizeof pts/sizeof *pts;i++)for(int x=pts[i-1][0];x<pts[i][0];x++){
-            int y=pts[i-1][1]+(pts[i][1]-pts[i-1][1])*(x-pts[i-1][0])/(pts[i][0]-pts[i-1][0]);
-            pn_frame_rect(f,px+x,py+y,1,ph-y,14);
-        }
-        pn_w_mask_corners(f,px,py,pw,ph,16,PN_UI_PAPER);
     }
     pn_w_round_stroke(f,px,py,pw,ph,16,1.5f,9);
     if(s==PN_OK){s=pn_font_size(font,34);if(s==PN_OK)s=pn_w_text_ex(font,f,"读书",px+24,py+74,260,PN_ALIGN_LEFT,PN_UI_INK,true);}
     if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,f,"拾起上次的阅读",px+24,py+108,260,PN_ALIGN_LEFT,5,false);}
-    if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,f,*ui->home.banner?ui->home.banner:"默认山水效果",px+280,py+34,316,PN_ALIGN_RIGHT,4,true);}
+    if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,f,*ui->home.banner?ui->home.banner:"无横幅",px+280,py+34,316,PN_ALIGN_RIGHT,4,true);}
     if(s==PN_OK)s=pn_font_size(font,26);
-    if(s==PN_OK)s=pn_w_button(font,f,*ui->home.banner?"恢复默认山水背景":"当前已使用默认山水背景",PN_UI_MARGIN,288,620,68,*ui->home.banner?0u:PN_W_SELECTED);
+    if(s==PN_OK)s=pn_w_button(font,f,*ui->home.banner?"移除自定义横幅":"当前未使用横幅",PN_UI_MARGIN,288,620,68,*ui->home.banner?0u:PN_W_SELECTED);
     if(s==PN_OK)s=pn_w_group(font,f,"从横幅目录选择图片（点击即预览并应用）",394);
     if(!u->banner_count){
         if(s==PN_OK)s=note(u,"横幅目录（piconano/banners）暂无可用图片（支持 PNG/JPG）。通过传书选择「首页横幅」上传即可在此选用。",444);
@@ -2095,14 +2088,18 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         else if(command==PN_SETUI_GSTYLE_BARS){next.hide_bars=next.hide_bars?0:1;}
         else if(command==PN_SETUI_GSTYLE_IMAGES){next.hide_images=next.hide_images?0:1;}
         else if(command>=PN_SETUI_GSTYLE_PRESET && command<PN_SETUI_GSTYLE_PRESET+3){
-            static const uint16_t p_px[3]={44,36,56},p_ln[3]={145,125,160},p_gp[3]={40,20,40},p_mg[3]={32,24,32};
+            static const uint16_t p_px[3]={44,36,56},p_ln[3]={160,125,160},p_mg[3]={32,24,32};
             unsigned idx=(unsigned)(command-PN_SETUI_GSTYLE_PRESET);
-            next.pixels=p_px[idx];next.line_percent=p_ln[idx];next.gap_percent=p_gp[idx];next.indent_em=2;pn_style_set_margins_lr(&next,(int)p_mg[idx]);next.tracking_percent=0;
+            next.pixels=p_px[idx];next.line_percent=p_ln[idx];pn_style_set_paragraph_lines(&next,0);next.indent_em=2;pn_style_set_margins_lr(&next,(int)p_mg[idx]);next.tracking_percent=0;
         }else if(command>=PN_SETUI_GSTYLE_ADJ && command<PN_SETUI_GSTYLE_ADJ+16){
             unsigned item=(unsigned)(command-PN_SETUI_GSTYLE_ADJ)/2;bool up=((command-PN_SETUI_GSTYLE_ADJ)&1)!=0;
             if(item==0){int v=(int)next.pixels+(up?2:-2);if(v>=28 && v<=PN_STYLE_BODY_MAX_PIXELS)next.pixels=(uint16_t)v;}
             else if(item==1){int v=(int)next.line_percent+(up?5:-5);if(v>=100 && v<=220)next.line_percent=(uint16_t)v;}
-            else if(item==2){int v=(int)next.gap_percent+(up?5:-5);if(v>=0 && v<=100)next.gap_percent=(uint16_t)v;}
+            else if(item==2){
+                unsigned lines=pn_style_paragraph_lines(&next);
+                if(up && lines<PN_STYLE_PARAGRAPH_MAX_LINES)pn_style_set_paragraph_lines(&next,lines+1);
+                if(!up)pn_style_set_paragraph_lines(&next,lines?lines-1:0);
+            }
             else if(item==3){unsigned level=next.margin<=20?0u:next.margin<=32?1u:2u;static const int ms[3]={20,32,48};level=up?(level+1u)%3u:(level+2u)%3u;pn_style_set_margins_lr(&next,ms[level]);}
             else if(item==4){int v=(int)next.indent_em+(up?1:-1);if(v>=0 && v<=2)next.indent_em=(uint16_t)v;}
             else if(item==5){int v=(int)next.tracking_percent+(up?5:-5);if(v>=-20 && v<=50)next.tracking_percent=(int16_t)v;}

@@ -12,7 +12,7 @@ static uint32_t snap_crc(const uint8_t *p,size_t n){return pn_crc32_update(0,p,n
 bool pn_xhtml_snapshot_header_matches(const uint8_t *data,size_t header_size,size_t packet_size,const pn_book_id_t *book,const char *path){
     if(!data || header_size<SNAP_HEADER || packet_size<SNAP_HEADER || packet_size>PN_XHTML_SNAPSHOT_MAX || !book || !path || !*path || strlen(path)>=PN_ZIP_PATH_MAX)return false;
     unsigned version=(unsigned)snap_get(data+4,4);pn_book_id_t key;
-    // 旧包没有跨段和直双引号标记，必须从 XHTML 重建。/ Old packets lack cross-paragraph and straight-quote marks and must be rebuilt from XHTML.
+    // 旧包无法区分默认和显式左对齐，必须从 XHTML 重建。/ Old packets conflate default and explicit left alignment and must be rebuilt from XHTML.
     return !memcmp(data,"PNSM",4) && (version==PN_XHTML_SNAPSHOT_STRICT_VERSION || version==PN_XHTML_SNAPSHOT_COMPAT_VERSION) && !memcmp(data+8,book->sha256,32) &&
         pn_identity_bytes((const uint8_t *)path,strlen(path),&key)==PN_OK && !memcmp(data+40,key.sha256,32) &&
         snap_get(data+140,4)==packet_size-SNAP_HEADER && snap_get(data+148,4)==snap_crc(data,148);
@@ -31,7 +31,7 @@ static void snap_style_put(uint8_t *p,const pn_xhtml_style_t *s){
 }
 static bool snap_style_get(const uint8_t *p,pn_xhtml_style_t *s){
     *s=(pn_xhtml_style_t){0};pn_xhtml_length_t *values[]={&s->width,&s->height,&s->max_width,&s->max_height};for(unsigned i=0;i<4;i++){if(p[5*i+4]>1 || snap_get(p+5*i,4)>10000999u)return false;*values[i]=(pn_xhtml_length_t){(uint32_t)snap_get(p+5*i,4),p[5*i+4]!=0};}
-    if(p[20]>PN_XHTML_ALIGN_RIGHT || p[21]>63 || p[22]>6)return false;
+    if(p[20]>PN_XHTML_ALIGN_JUSTIFY || p[21]>63 || p[22]>6)return false;
     for(unsigned i=23;i<SNAP_STYLE;i++)if(p[i])return false;
     s->align=(pn_xhtml_align_t)p[20];s->bold=(p[21]&1)!=0;s->italic=(p[21]&2)!=0;s->pre=(p[21]&4)!=0;s->hidden=(p[21]&8)!=0;s->sup=(p[21]&16)!=0;s->quote=(p[21]&32)!=0;s->heading=p[22];return true;
 }

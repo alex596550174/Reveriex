@@ -9,13 +9,80 @@
 #include "pn_layout.h"
 #include "pn_quote.h"
 static pn_status_t failure(pn_text_page_t *page,pn_status_t status){page->valid=false;page->count=0;return status;}
-static bool opening(uint32_t c){return c=='(' || c=='[' || c=='{' || c==0x2018 || c==0x201c || c==0x3008 || c==0x300a || c==0x300c || c==0x300e || c==0x3010 || c==0x3014 || c==0xff08;}
-static bool closing(uint32_t c){return c==')' || c==']' || c=='}' || c==',' || c=='.' || c=='!' || c=='?' || c==':' || c==';' || c==0x2019 || c==0x201d || c==0x2026 || c==0x3001 || c==0x3002 || c==0x3009 || c==0x300b || c==0x300d || c==0x300f || c==0x3011 || c==0x3015 || c==0xff09 || c==0xff0c || c==0xff01 || c==0xff1a || c==0xff1b || c==0xff1f;}
+static bool cjk_open(uint32_t c){
+    switch(c){
+        case 0x2018:case 0x201c:case 0x3008:case 0x300a:case 0x300c:case 0x300e:
+        case 0x3010:case 0x3014:case 0x3016:case 0x3018:case 0x301a:
+        case 0xff08:case 0xff3b:case 0xff5b:case 0xff5f:return true;
+        default:return false;
+    }
+}
+static bool cjk_close(uint32_t c){
+    switch(c){
+        case 0x2019:case 0x201d:case 0x3001:case 0x3002:case 0x3009:case 0x300b:
+        case 0x300d:case 0x300f:case 0x3011:case 0x3015:case 0x3017:case 0x3019:
+        case 0x301b:case 0xff01:case 0xff09:case 0xff0c:case 0xff0e:case 0xff1a:
+        case 0xff1b:case 0xff1f:case 0xff3d:case 0xff5d:case 0xff60:return true;
+        default:return false;
+    }
+}
+static bool opening(uint32_t c){return cjk_open(c) || c=='(' || c=='[' || c=='{';}
+static bool middle_dot(uint32_t c){return c==0xb7 || c==0x30fb;}
+static bool hangable(uint32_t c){
+    return c==0x3001 || c==0x3002 || c==0xff0c || c==0xff0e || c==0xfe50 ||
+        c==0xfe51 || c==0xfe52 || c==0xff61 || c==0xff64;
+}
+static bool closing(uint32_t c){
+    return cjk_close(c) || middle_dot(c) || hangable(c) || c==')' || c==']' || c=='}' ||
+        c==',' || c=='.' || c=='!' || c=='?' || c==':' || c==';' || c==0x2026 || c==0x2025;
+}
+static bool joined(uint32_t left,uint32_t right){
+    return (left==right && (left==0x2014 || left==0x2e3a || left==0x2026 || left==0x2025)) ||
+        (pn_layout_word_char(left) && pn_layout_word_char(right));
+}
+bool pn_layout_punct_measured(uint32_t cp){return cjk_open(cp) || cjk_close(cp) || hangable(cp);}
+static int32_t trim_space(int32_t space,int32_t advance){
+    int32_t half=advance/2;
+    // 至少保留1像素安全距离，避免hinting、字重与取整后相碰。/ Keep a one-pixel guard for hinting, weight and fractional positioning.
+    space-=64;
+    return space<=0?0:space<half?space:half;
+}
+static int32_t trailing(pn_layout_punct_t glyph){
+    return cjk_close(glyph.cp) && glyph.ink.end>glyph.ink.start &&
+        glyph.advance>=glyph.ink.em-64 && glyph.advance<=glyph.ink.em+64?
+        trim_space(glyph.advance-glyph.ink.end,glyph.advance):0;
+}
+int32_t pn_layout_punct_origin(int32_t x,pn_layout_punct_t before,pn_layout_punct_t glyph,bool line_start){
+    bool start=cjk_open(glyph.cp) && (line_start || opening(before.cp) || middle_dot(before.cp) ||
+        before.cp==0x3000 || (cjk_close(before.cp) && before.advance>=glyph.advance));
+    bool end=cjk_close(glyph.cp) || middle_dot(glyph.cp) || glyph.cp==0x3000 ||
+        glyph.cp==')' || glyph.cp==']' || glyph.cp=='}' || (cjk_open(glyph.cp) && glyph.advance>before.advance);
+    if(start && glyph.ink.end>glyph.ink.start && glyph.advance>=glyph.ink.em-64 && glyph.advance<=glyph.ink.em+64)
+        x-=trim_space(glyph.ink.start,glyph.advance);
+    else if(!line_start && end)x-=trailing(before);
+    return x;
+}
+bool pn_layout_punct_fits(pn_layout_punct_t glyph,int32_t x,int32_t right,int32_t margin){
+    if(x+glyph.advance-trailing(glyph)<=right)return true;
+    // 先用版内空白；只让放不下的一个点号越界，居中的港台横排点号保留在版内。/ Use in-measure space first; permit a single overflowing stop, excluding centered horizontal punctuation.
+    return margin>0 && x<=right && hangable(glyph.cp) && glyph.ink.end>glyph.ink.start &&
+        glyph.ink.start<=glyph.advance/4 && x+glyph.ink.end+64<=right+margin;
+}
+int32_t pn_layout_punct_edge(pn_layout_punct_t glyph,int32_t x,int32_t right){
+    int32_t edge=x+glyph.advance-trailing(glyph);
+    return glyph.ink.end>glyph.ink.start && hangable(glyph.cp) && edge>right?right:edge;
+}
+bool pn_layout_justify_gap(uint32_t left,uint32_t right,bool has_wide){
+    if(!has_wide)return left==' ' || left==9;
+    return !opening(left) && !closing(right) && !joined(left,right) &&
+        !(cjk_close(left) && (cjk_open(right) || right==0x3000)) &&
+        !((left==0x3000 || middle_dot(left)) && cjk_open(right));
+}
 static bool wide_glyph(uint32_t c){return (c>=0x2e80 && c<=0x9fff) || (c>=0xf900 && c<=0xfaff) || (c>=0xfe30 && c<=0xfe6f) || (c>=0xff00 && c<=0xffef) || (c>=0x20000 && c<=0x2fa1f) || (c>=0x2010 && c<=0x203f);}
 size_t pn_layout_wrap_cut(const void *nodes,size_t begin,size_t limit,uint32_t following,pn_layout_codepoint_fn codepoint){
     for(size_t cut=limit;cut>begin;cut--){
         uint32_t left=codepoint(nodes,cut-1);
-        if(!opening(left) && !closing(following) && !(pn_layout_word_char(left) && pn_layout_word_char(following)))return cut;
+        if(!opening(left) && !closing(following) && !joined(left,following))return cut;
         following=left;
     }
     return limit;
@@ -77,13 +144,17 @@ bool pn_text_is_chapter_line(const uint32_t *cps,size_t count){
     if(n>=5 && s[0]==0x6b63 && s[1]==0x6587 && (is_ws(s[2]) || s[2]==':' || s[2]==0xff1a || s[2]=='-')){
         s+=3;n-=3;while(n && is_ws(*s)){s++;n--;}
     }
-    // 跳过可选前导括号【[
-    if((s[0]==0x3010 || s[0]=='[') && n>=4){s++;n--;}
+    uint32_t bracket_close=0;
+    // 允许章号外有一对括号。/ Allow a paired bracket around the chapter number.
+    if((s[0]==0x3010 || s[0]=='[' || s[0]==0xff3b) && n>=4){
+        bracket_close=s[0]==0x3010?0x3011:s[0]=='['?']':0xff3d;
+        s++;n--;
+    }
     if(s[0]==0x7b2c){ // 第
         size_t i=1;while(i<n && i<=8 && is_zh_num(s[i]))i++;
         if(i>1 && i<n && is_zh_unit(s[i])){
-            if(!ends_quote)return true;
-            return i+1<n && separator(s[i+1]);
+            if(bracket_close && i+1<n && s[i+1]==bracket_close)return true;
+            return i+1==n || separator(s[i+1]);
         }
     }
     if(s[0]==0x5377 && n>=2 && is_volume_suffix(s[1])){ // 卷一 / 卷上 / 卷下
@@ -271,30 +342,114 @@ static bool in_quote(const quote_spans_t *quotes,uint64_t offset){
 }
 /// 自动折行两端对齐：保持英文单词完整，均分右侧余量使各行右沿齐平。
 /// Full-justify wrapped lines: keep Latin words intact and distribute right slack so every wrapped line ends flush.
-static void justify_line(pn_page_glyph_t *glyphs,size_t line_start,size_t cut,int width){
+static pn_layout_punct_t txt_punct(const pn_page_glyph_t *glyph){
+    return (pn_layout_punct_t){glyph->source.codepoint,glyph->advance_64,glyph->punct_ink};
+}
+static void justify_line(pn_page_glyph_t *glyphs,size_t line_start,size_t cut,const pn_layout_t *layout){
+    int width=layout->width;
     size_t vis_end=cut;
     while(vis_end>line_start && (glyphs[vis_end-1].source.codepoint==' ' || glyphs[vis_end-1].source.codepoint==9 || glyphs[vis_end-1].source.codepoint==10))vis_end--;
     if(vis_end<=line_start+1)return;
     size_t first=line_start,last=vis_end-1;
     while(first<last && (glyphs[first].source.codepoint==' ' || glyphs[first].source.codepoint==9 || glyphs[first].source.codepoint==0x3000))first++;
     if(first>=last)return;
-    int32_t line_right=glyphs[last].x_64+glyphs[last].advance_64;
+    int32_t line_right=layout->punctuation_spacing?pn_layout_punct_edge(txt_punct(&glyphs[last]),glyphs[last].x_64,width*64):
+        glyphs[last].x_64+glyphs[last].advance_64;
     int32_t extra=width*64-line_right;
     if(extra<=0 || extra>width*32)return;
-    bool has_wide=false;
-    for(size_t i=first;i<=last;i++)if(wide_glyph(glyphs[i].source.codepoint)){has_wide=true;break;}
+    int32_t wide_advance=0;
+    for(size_t i=first;i<=last;i++)if(wide_glyph(glyphs[i].source.codepoint) && glyphs[i].advance_64>wide_advance)
+        wide_advance=glyphs[i].advance_64;
+    bool has_wide=wide_advance>0;
     size_t gaps=0;
     for(size_t i=first+1;i<=last;i++){
         uint32_t prev=glyphs[i-1].source.codepoint,curr=glyphs[i].source.codepoint;
-        if(has_wide?!(pn_layout_word_char(prev) && pn_layout_word_char(curr)):(prev==' ' || prev==9))gaps++;
+        if(layout->punctuation_spacing?pn_layout_justify_gap(prev,curr,has_wide):has_wide?!joined(prev,curr):(prev==' ' || prev==9))gaps++;
     }
-    if(!gaps)return;
+    if(!pn_layout_justify_fits(extra,gaps,wide_advance))return;
     size_t seen=0;
     for(size_t i=first+1;i<=last;i++){
         uint32_t prev=glyphs[i-1].source.codepoint,curr=glyphs[i].source.codepoint;
-        if(has_wide?!(pn_layout_word_char(prev) && pn_layout_word_char(curr)):(prev==' ' || prev==9))seen++;
+        if(layout->punctuation_spacing?pn_layout_justify_gap(prev,curr,has_wide):has_wide?!joined(prev,curr):(prev==' ' || prev==9))seen++;
         if(seen)glyphs[i].x_64+=(int32_t)(((int64_t)extra*(int64_t)seen+(int64_t)gaps/2)/(int64_t)gaps);
     }
+}
+/// 按实际留在本行的字形应用引号行高；失败时调用方把整行留给下一页。
+/// Apply quote metrics to the glyphs kept on this row; defer the whole row if it exceeds the page.
+static int finish_quote_row(pn_page_glyph_t *glyphs,size_t start,size_t end,const pn_layout_t *layout,
+                            int quote_height,int quote_ascent,int y){
+    bool plain=false,quoted=false;
+    for(size_t i=start;i<end;i++){
+        const pn_page_glyph_t *g=&glyphs[i];
+        if(g->source.codepoint==10 || !g->advance_64)continue;
+        if(g->quote)quoted=true;else plain=true;
+    }
+    if(!quoted)return layout->line_height;
+    int ascent=quote_ascent,descent=quote_height-quote_ascent;
+    if(plain){
+        int body_descent=layout->line_height-layout->ascent;
+        if(layout->ascent>ascent)ascent=layout->ascent;
+        if(body_descent>descent)descent=body_descent;
+    }
+    int height=ascent+descent;
+    if(height<layout->line_height)height=layout->line_height;
+    if(height>layout->height-y)return 0;
+    for(size_t i=start;i<end;i++)glyphs[i].baseline=y+ascent;
+    return height;
+}
+/// 量已确定留在本行的字形，避免折到下一行的高字形撑开本行。/ Measure only the glyphs retained on this row after wrapping.
+static pn_status_t finish_body_row(pn_page_glyph_t *glyphs,size_t start,size_t end,const pn_layout_t *layout,
+                                   const pn_font_metrics_t *metrics,int y,int *row_height){
+    int ascent=layout->ascent,descent=0;
+    for(size_t i=start;i<end;i++){
+        const pn_page_glyph_t *g=&glyphs[i];
+        uint32_t cp=g->source.codepoint;
+        if(is_ws(cp) || cp==10 || cp==0xa0)continue;
+        int above,below;
+        pn_status_t status=metrics->ink_bounds(metrics->ctx,cp,g->quote,&above,&below);
+        if(status!=PN_OK)return status;
+        if(above<0 || below<0 || above>4096 || below>4096)return PN_INVALID;
+        if(above>ascent)ascent=above;
+        if(below>descent)descent=below;
+    }
+    int height=ascent+descent;
+    if(height<layout->line_height)height=layout->line_height;
+    if(height>layout->height-y){*row_height=0;return PN_OK;}
+    for(size_t i=start;i<end;i++)glyphs[i].baseline=y+ascent;
+    *row_height=height;
+    return PN_OK;
+}
+/// 用首末可见行的实际墨迹居中整页；同页行距与源范围保持不变。/ Center the page by the ink of its first and last visible rows, keeping line pitch and source ranges.
+static pn_status_t balance_text_page(pn_text_page_t *page,const pn_layout_t *layout,const pn_font_metrics_t *metrics,
+                                     int heading_ascent,int heading_height){
+    size_t first=page->count,last=0;
+    for(size_t i=0;i<page->count;i++){
+        const pn_page_glyph_t *g=&page->glyphs[i];
+        uint32_t cp=g->source.codepoint;
+        if(g->heading && layout->chapter_style)return PN_OK;
+        if(cp==10 || cp==0xa0 || is_ws(cp) || !g->advance_64)continue;
+        if(first==page->count)first=i;
+        last=i;
+    }
+    if(first==page->count)return PN_OK;
+    int first_baseline=page->glyphs[first].baseline,last_baseline=page->glyphs[last].baseline;
+    int top=first_baseline,bottom=last_baseline;
+    for(size_t i=first;i<=last;i++){
+        const pn_page_glyph_t *g=&page->glyphs[i];
+        if(g->baseline!=first_baseline && g->baseline!=last_baseline)continue;
+        uint32_t cp=g->source.codepoint;
+        if(cp==10 || cp==0xa0 || is_ws(cp) || !g->advance_64)continue;
+        int above=heading_ascent,below=heading_height-heading_ascent;
+        if(!g->heading){
+            pn_status_t status=metrics->ink_bounds(metrics->ctx,cp,g->quote,&above,&below);
+            if(status!=PN_OK)return status;
+        }
+        if(g->baseline==first_baseline && g->baseline-above<top)top=g->baseline-above;
+        if(g->baseline==last_baseline && g->baseline+below>bottom)bottom=g->baseline+below;
+    }
+    int shift=pn_layout_balance_offset(layout->height,top,bottom,layout->balance_bias);
+    for(size_t i=0;i<page->count;i++)page->glyphs[i].baseline+=shift;
+    return PN_OK;
 }
 /// 探测到第一个放不下的字即可确定整栏版式。/ Stop measuring as soon as a title exceeds the short design.
 static pn_status_t title_width_mode(const pn_text_reader_t *reader,const pn_layout_t *layout,const pn_font_metrics_t *metrics,
@@ -322,14 +477,16 @@ pn_status_t pn_text_paginate_ending_at(pn_text_reader_t *reader,const pn_layout_
         !page->capacity || page->capacity>PN_PAGE_GLYPHS_MAX || layout->width<1 || layout->width>4096 ||
         layout->height<1 || layout->height>4096 || layout->line_height<1 || layout->line_height>layout->height ||
         layout->ascent<0 || layout->ascent>layout->line_height || layout->indent<0 || layout->indent>=layout->width ||
-        layout->paragraph_gap<0 || layout->paragraph_gap>4096 || layout->letter_spacing_64<-2048 || layout->letter_spacing_64>4096)return PN_INVALID;
+        layout->paragraph_gap<0 || layout->paragraph_gap>4096 || layout->letter_spacing_64<-2048 || layout->letter_spacing_64>4096 ||
+        ((layout->baseline_grid || layout->balance_body) && !metrics->ink_bounds))return PN_INVALID;
     pn_text_reader_t work=*reader;page->begin=work.cursor;
-    int y=0;
+    int y=0,paragraph_space=0;
     int h_lh=(metrics->heading_line_height>0 && metrics->heading_line_height<=layout->height)?metrics->heading_line_height:layout->line_height;
     int h_asc=(metrics->heading_ascent>0 && metrics->heading_ascent<=h_lh)?metrics->heading_ascent:layout->ascent;
     int q_lh=metrics->quote_line_height>0?metrics->quote_line_height:layout->line_height;
     if(q_lh>layout->height)q_lh=layout->height;
-    int q_asc=metrics->quote_ascent>0 && metrics->quote_ascent<=q_lh?metrics->quote_ascent:layout->ascent;
+    int q_asc=metrics->quote_ascent>0 && metrics->quote_ascent<=q_lh?metrics->quote_ascent:
+        (layout->ascent<q_lh?layout->ascent:q_lh);
     pn_text_reader_t line=work;
     bool known_line=paragraph;
     if(!paragraph && (metrics->quote_advance || layout->chapter_style)){
@@ -348,8 +505,8 @@ pn_status_t pn_text_paginate_ending_at(pn_text_reader_t *reader,const pn_layout_
         if(s!=PN_OK)return failure(page,s);
         if(in_heading)quotes.count=0;
     }
-    int cur_lh=in_heading?h_lh:quotes.count?q_lh:layout->line_height;
-    int cur_asc=in_heading?h_asc:quotes.count?q_asc:layout->ascent;
+    int cur_lh=in_heading?h_lh:layout->line_height;
+    int cur_asc=in_heading?h_asc:layout->ascent;
     bool decorated=layout->chapter_style>PN_CHAPTER_RAIL;
     const pn_press_geometry_t *plate=pn_press_geometry(layout->chapter_style);
     pn_press_geometry_t broad=pn_chapter_wide_plate(layout->chapter_style);
@@ -368,9 +525,8 @@ pn_status_t pn_text_paginate_ending_at(pn_text_reader_t *reader,const pn_layout_
     int pad=in_heading?ornament.left:0;
     int width=layout->width-(in_heading?ornament.right:0);
     int32_t x=(paragraph && !in_heading)?layout->indent*64:pad*64;
-    size_t line_start=0;bool next_paragraph=paragraph;
+    size_t line_start=0;bool next_paragraph=paragraph,line_paragraph=paragraph;
     bool leading=paragraph && !in_heading && layout->indent && layout->compact_paragraphs;
-    int last_bottom=0;
     while(work.cursor<end && y+cur_lh<=layout->height) {
         pn_text_char_t character;pn_status_t status=pn_text_next(&work,&character);
         if(status==PN_EMPTY)break;
@@ -398,35 +554,63 @@ pn_status_t pn_text_paginate_ending_at(pn_text_reader_t *reader,const pn_layout_
         }
         if(advance<0)return failure(page,PN_INVALID);
         if(advance>(width-pad)*64)return failure(page,PN_LIMIT);
+        if(!in_heading && line_paragraph && (leading || page->count==line_start) && !hidden && character.codepoint!=10){
+            int32_t room=width*64-advance;
+            if(x>room){
+                x=room;
+                for(size_t i=line_start;i<page->count;i++)page->glyphs[i].x_64=x;
+            }
+        }
         if(page->count>line_start && x>width*64-advance && pn_layout_hang_space(txt_wrap_char(page->glyphs,page->count-1),character.codepoint)){
             if(x>width*64)x=width*64;
             advance=width*64-x;
         }
-        if(character.codepoint!=10 && x>width*64-advance) {
+        bool spacing=layout->punctuation_spacing && !in_heading;
+        pn_layout_punct_t glyph={.cp=character.codepoint,.advance=advance};
+        if(spacing && advance && metrics->punct_ink && pn_layout_punct_measured(glyph.cp)){
+            status=metrics->punct_ink(metrics->ctx,glyph.cp,quoted,&glyph.ink);
+            if(status!=PN_OK)return failure(page,status);
+        }
+        int32_t origin=x;
+        if(spacing && advance){
+            pn_layout_punct_t previous={0};
+            if(page->count>line_start)previous=txt_punct(&page->glyphs[page->count-1]);
+            origin=pn_layout_punct_origin(x,previous,glyph,!previous.advance);
+        }
+        bool fits=spacing?pn_layout_punct_fits(glyph,origin,width*64,layout->hanging_margin*64):origin<=width*64-advance;
+        if(character.codepoint!=10 && !fits) {
             if(page->count==line_start)return failure(page,PN_LIMIT);
             size_t cut=pn_layout_wrap_cut(page->glyphs,line_start,page->count,character.codepoint,txt_wrap_char);
             if(in_heading && wide)for(size_t i=line_start;i+1<page->count;i++){
                 pn_page_glyph_t *g=&page->glyphs[i];
                 if(g->x_64>=pad*64+(width-pad)*20 && pn_chapter_phrase_break(layout->chapter_style,g->source.codepoint))cut=i+1;
             }
+            int row_height=cur_lh;
+            if(!in_heading){
+                if(layout->baseline_grid)status=finish_body_row(page->glyphs,line_start,cut,layout,metrics,y,&row_height);
+                else if(quotes.count)row_height=finish_quote_row(page->glyphs,line_start,cut,layout,q_lh,q_asc,y);
+                if(status!=PN_OK)return failure(page,status);
+                if(!row_height)goto defer_row;
+            }
             work.cursor=cut<page->count?page->glyphs[cut].source.begin:character.begin;
             if(in_heading)align_line(page->glyphs,line_start,cut,width,pad,heading_align);
-            else justify_line(page->glyphs,line_start,cut,layout->width);
-            page->count=cut;y+=cur_lh-tail;cur_lh-=lead;cur_asc-=lead;lead=0;
+            else justify_line(page->glyphs,line_start,cut,layout);
+            page->count=cut;
+            y=in_heading?y+row_height-tail:pn_layout_grid_advance(layout,y+row_height,0,&paragraph_space);
+            cur_lh-=lead;cur_asc-=lead;lead=0;
             if(in_heading && wide){
                 ornament=pn_chapter_flow_row(layout->chapter_style,layout->width,y-band_y,h_lh);
                 pad=ornament.left;width=layout->width-ornament.right;
             }
-            x=pad*64;line_start=page->count;next_paragraph=false;
+            x=pad*64;line_start=page->count;next_paragraph=false;line_paragraph=false;leading=false;
             continue;
         }
         if(page->count==page->capacity){if(layout->compact_paragraphs){work.cursor=character.begin;break;}return failure(page,PN_LIMIT);}
         uint8_t role=in_heading?(wide?PN_TXT_WIDE_HEADING:1u):0u;
-        page->glyphs[page->count]=(pn_page_glyph_t){character,x,y+cur_asc,advance,role,quoted?1u:0u,tag};
+        page->glyphs[page->count]=(pn_page_glyph_t){character,origin,y+cur_asc,advance,role,quoted?1u:0u,tag,glyph.ink};
         page->count++;
         if(!indent_space)leading=false;
-        if(character.codepoint!=10 && !indent_space)last_bottom=y+cur_lh;
-        if(character.codepoint!=10 && !indent_space)x+=pn_layout_tracked_advance(advance,layout->letter_spacing_64);
+        if(character.codepoint!=10 && !indent_space)x=origin+pn_layout_tracked_advance(advance,layout->letter_spacing_64);
         next_paragraph=false;
         if(character.codepoint==10){
             // 原文空行仅作分段，不再与用户段距叠加；保留换行节点及字节范围。/ Blank source lines mark paragraphs without stacking onto user spacing; retain newline nodes and byte ranges.
@@ -434,8 +618,15 @@ pn_status_t pn_text_paginate_ending_at(pn_text_reader_t *reader,const pn_layout_
             for(size_t i=line_start;blank && i+1<page->count;i++){uint32_t c=page->glyphs[i].source.codepoint;if(c!=' ' && c!=9 && c!=0x3000)blank=false;}
             if(in_heading){
                 align_line(page->glyphs,line_start,page->count,width,pad,heading_align);
-                y+=cur_lh+chapter_gap_px(layout->paragraph_gap,layout->chapter_gap);
-            }else if(!blank)y+=cur_lh+layout->paragraph_gap;
+                y=pn_layout_grid_advance(layout,y+cur_lh,chapter_gap_px(layout->paragraph_gap,layout->chapter_gap),&paragraph_space);
+            }else if(!blank){
+                int row_height=cur_lh;
+                if(layout->baseline_grid)status=finish_body_row(page->glyphs,line_start,page->count,layout,metrics,y,&row_height);
+                else if(quotes.count)row_height=finish_quote_row(page->glyphs,line_start,page->count,layout,q_lh,q_asc,y);
+                if(status!=PN_OK)return failure(page,status);
+                if(!row_height)goto defer_row;
+                y=pn_layout_grid_advance(layout,y+row_height,layout->paragraph_gap,&paragraph_space);
+            }
             next_paragraph=true;
             split=0;start=work.cursor;
             in_heading=layout->chapter_style_txt && peek_txt_chapter(&work,layout->chapter_style<=PN_CHAPTER_RAIL?&split:NULL,&mark,&title);
@@ -446,8 +637,8 @@ pn_status_t pn_text_paginate_ending_at(pn_text_reader_t *reader,const pn_layout_
                 if(status!=PN_OK)return failure(page,status);
                 if(in_heading)quotes.count=0;
             }
-            cur_lh=in_heading?h_lh:quotes.count?q_lh:layout->line_height;
-            cur_asc=in_heading?h_asc:quotes.count?q_asc:layout->ascent;
+            cur_lh=in_heading?h_lh:layout->line_height;
+            cur_asc=in_heading?h_asc:layout->ascent;
             if(plate && in_heading){
                 status=title_width_mode(&work,layout,metrics,title,&wide);if(status!=PN_OK)return failure(page,status);
                 opener=pn_press_opening(wide?&broad:plate,layout->width,h_asc,h_lh);
@@ -459,26 +650,29 @@ pn_status_t pn_text_paginate_ending_at(pn_text_reader_t *reader,const pn_layout_
             pad=in_heading?ornament.left:0;
             width=layout->width-(in_heading?ornament.right:0);
             leading=!in_heading && layout->indent && layout->compact_paragraphs;
-            x=in_heading?pad*64:layout->indent*64;line_start=page->count;
+            x=in_heading?pad*64:layout->indent*64;line_start=page->count;line_paragraph=true;
         }
     }
-    if(in_heading && page->count>line_start)align_line(page->glyphs,line_start,page->count,width,pad,heading_align);
+    if(page->count>line_start){
+        if(in_heading)align_line(page->glyphs,line_start,page->count,width,pad,heading_align);
+        else if(layout->baseline_grid){
+            int row_height;
+            pn_status_t status=finish_body_row(page->glyphs,line_start,page->count,layout,metrics,y,&row_height);
+            if(status!=PN_OK)return failure(page,status);
+            if(!row_height)goto defer_row;
+        }
+        else if(quotes.count && !finish_quote_row(page->glyphs,line_start,page->count,layout,q_lh,q_asc,y))goto defer_row;
+    }
+    goto done;
+defer_row:
+    if(!line_start)return failure(page,PN_LIMIT);
+    work.cursor=page->glyphs[line_start].source.begin;
+    page->count=line_start;next_paragraph=line_paragraph;
+done:
     if(!page->count)return PN_EMPTY;
-    // 只在满页的正文行之间分摊余白，末页与章首装饰保持自然高度。/ Distribute slack across body rows on full pages and preserve short endings and title plates.
-    int slack=layout->height-last_bottom-pn_layout_bottom_air(layout->line_height);
-    if(layout->compact_paragraphs && work.cursor<reader->source.size && slack>0 && slack<=2*layout->line_height){
-        int first=-1,last=-1;
-        for(size_t i=0;i<page->count;i++){
-            pn_page_glyph_t *g=&page->glyphs[i];
-            if(g->heading){first=last=-1;continue;}
-            if(g->source.codepoint==10)continue;
-            if(first<0)first=g->baseline;
-            last=g->baseline;
-        }
-        if(last>first)for(size_t i=0;i<page->count;i++){
-            pn_page_glyph_t *g=&page->glyphs[i];
-            if(!g->heading && g->baseline>first && g->baseline<=last)g->baseline+=slack*(g->baseline-first)/(last-first);
-        }
+    if(layout->balance_body){
+        pn_status_t status=balance_text_page(page,layout,metrics,h_asc,h_lh);
+        if(status!=PN_OK)return failure(page,status);
     }
     page->end=work.cursor;page->next_paragraph_start=next_paragraph;page->valid=true;*reader=work;return PN_OK;
 }

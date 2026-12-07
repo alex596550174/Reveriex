@@ -5,6 +5,7 @@
  * English: arc levels by integer squared comparison; preparation solves seven half-widths per row, with no square roots or full-screen distance map during scans.
  */
 #include "pn_ripple.h"
+#include <string.h>
 enum { WIDTH=684, HEIGHT=1216, CENTER_Y=608, OUTSIDE=320 };
 /// 整数平方根下取整，逐位求解。/ Floor integer square root, solved bit by bit.
 static uint32_t root(uint32_t value){uint32_t result=0,bit=1u<<30;while(bit>value)bit>>=2;while(bit){if(value>=result+bit){value-=result+bit;result=(result>>1)+bit;}else result>>=1;bit>>=2;}return result;}
@@ -49,4 +50,22 @@ pn_status_t pn_ripple_rows(bool reverse,pn_ripple_row_t *rows,size_t count){
         row->end[row->count-1]=HEIGHT;
     }
     return PN_OK;
+}
+/* 直带顺序和白底脉冲移植自 ThingsOS 的 stagger.h 与 refresh_mask.c（Apache-2.0）。
+ * Reader band order and white maintenance adapted from ThingsOS stagger.h and refresh_mask.c (Apache-2.0). */
+unsigned pn_reader_ripple_band(unsigned row,bool reverse){
+    if(row>=PN_RIPPLE_ROWS)return PN_RIPPLE_BANDS;
+    unsigned band=row*PN_RIPPLE_BANDS/PN_RIPPLE_ROWS;
+    return reverse?PN_RIPPLE_BANDS-1u-band:band;
+}
+bool pn_reader_ripple_text_wave(const uint8_t *source,unsigned phases,uint8_t *target,size_t capacity){
+    if(!source || !target || source==target || !phases || phases>capacity/64u)return false;
+    memcpy(target,source,(size_t)phases*64u);
+    for(unsigned phase=0;phase<phases;phase++)for(unsigned gray=0;gray<16;gray++)
+        target[(size_t)phase*64u+gray*4u+gray/4u]&=(uint8_t)~(3u<<(6u-2u*(gray%4u)));
+    for(unsigned phase=phases;phase;phase--){
+        size_t at=(size_t)(phase-1u)*64u+63u;
+        if((source[at]&3u)==2u){target[at]|=2u;return true;}
+    }
+    return false;
 }

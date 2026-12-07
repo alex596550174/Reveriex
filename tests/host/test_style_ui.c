@@ -74,7 +74,19 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
     assert(pn_style_ui_hit(&ui,100,60)==PN_SUI_CANCEL && pn_style_ui_hit(&ui,600,90)==PN_SUI_RESET && pn_style_ui_hit(&ui,150,1150)==PN_SUI_USE_GLOBAL && pn_style_ui_hit(&ui,300,1150)==PN_SUI_APPLY);
     assert(pn_style_ui_event(&ui,PN_SUI_MORE,2,present,&screen)==PN_OK && !ui.more && pn_style_ui_hit(&ui,100,60)==PN_SUI_CANCEL);
     assert(pn_style_ui_event(&ui,PN_SUI_BACK_MAIN,2,present,&screen)==PN_OK && !ui.more);
-    assert(ui.draft.pixels==46 && ui.draft.line_percent==150 && ui.draft.gap_percent==45 && ui.draft.indent_em==0 && ui.draft.margin==48 && ui.draft.gl_before_clear==12 && ui.draft.tracking_percent==5 && ui.draft.weight==1 && ui.draft.clarity==1);
+    assert(ui.draft.pixels==46 && ui.draft.line_percent==165 && pn_style_paragraph_lines(&ui.draft)==1 && ui.draft.indent_em==0 && ui.draft.margin==48 && ui.draft.gl_before_clear==12 && ui.draft.tracking_percent==5 && ui.draft.weight==1 && ui.draft.clarity==1);
+    {pn_style_t keep=ui.draft;
+     for(unsigned lines=2;lines<=PN_STYLE_PARAGRAPH_MAX_LINES;lines++){
+         assert(pn_style_ui_event(&ui,PN_SUI_FIELD+5,2,present,&screen)==PN_OK);
+         assert(pn_style_paragraph_lines(&ui.draft)==lines);
+     }
+     assert(pn_style_ui_event(&ui,PN_SUI_FIELD+5,2,present,&screen)==PN_EMPTY);
+     for(unsigned lines=PN_STYLE_PARAGRAPH_MAX_LINES;lines>0;lines--){
+         assert(pn_style_ui_event(&ui,PN_SUI_FIELD+4,2,present,&screen)==PN_OK);
+         assert(pn_style_paragraph_lines(&ui.draft)==lines-1);
+     }
+     assert(pn_style_ui_event(&ui,PN_SUI_FIELD+4,2,present,&screen)==PN_EMPTY);
+     ui.draft=keep;}
     /* 档位项首尾循环：清晰度从黑白再右切回到标准，再左切回黑白；字重从细左切到特粗；数值项字号到上限仍停住。
      * Option fields wrap: sharpness steps right from black-and-white back to standard and left again to black-and-white; weight steps left from light to heaviest; numeric size still stops at its limit. */
     {pn_style_t keep=ui.draft;ui.draft.clarity=3;assert(pn_style_ui_event(&ui,PN_SUI_FIELD+10*2+1,2,present,&screen)==PN_OK && ui.draft.clarity==0);
@@ -91,22 +103,24 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
      ui.draft.pixels=PN_STYLE_BODY_MAX_PIXELS-2;
      assert(pn_style_ui_event(&ui,PN_SUI_FIELD+1,2,present,&screen)==PN_OK && ui.draft.pixels==PN_STYLE_BODY_MAX_PIXELS);
      assert(pn_style_ui_event(&ui,PN_SUI_FIELD+1,2,present,&screen)==PN_EMPTY && ui.draft.pixels==PN_STYLE_BODY_MAX_PIXELS);ui.draft=keep;}
-    // 图库顺序与持久ID分离，只展示无、4、7；返回/选图均不保存。/ Gallery order is separate from IDs and lists only None, 4 and 7; Back/select never save.
+    // 白底保留原ID，已删除编号和空位置均不可选。/ Plain paper retains its original ID; retired IDs and blank cells cannot be selected.
     assert(!ui.draft.background && pn_style_ui_event(&ui,PN_SUI_BACKGROUND,2,present,&screen)==PN_OK && ui.backgrounds);
-    {const int ids[]={0,4,7};for(unsigned i=0;i<3;i++)assert(pn_style_ui_hit(&ui,100+(int)i*212,220)==PN_SUI_BACKGROUND_ITEM+ids[i]);}
+    assert(pn_style_ui_hit(&ui,100,220)==PN_SUI_BACKGROUND_ITEM);
+    assert(pn_style_ui_hit(&ui,312,220)==-1 && pn_style_ui_hit(&ui,524,220)==-1);
     assert(pn_style_ui_hit(&ui,100,506)==-1 && pn_style_ui_hit(&ui,524,792)==-1);
-    assert(pn_style_ui_event(&ui,PN_SUI_BACKGROUND_ITEM+1,2,present,&screen)==PN_EMPTY && ui.backgrounds && !ui.draft.background);
+    assert(pn_style_ui_event(&ui,PN_SUI_BACKGROUND_ITEM+4,2,present,&screen)==PN_EMPTY && ui.backgrounds && !ui.draft.background);
+    assert(pn_style_ui_event(&ui,PN_SUI_BACKGROUND_ITEM+7,2,present,&screen)==PN_EMPTY && ui.backgrounds);
     assert(pn_style_ui_hit(&ui,235,300)==-1 && pn_style_ui_hit(&ui,100,60)==PN_SUI_BACKGROUND_BACK);
-    assert(pn_style_ui_event(&ui,PN_SUI_BACKGROUND_ITEM+7,2,present,&screen)==PN_OK && !ui.backgrounds && ui.draft.background==7);
+    assert(pn_style_ui_event(&ui,PN_SUI_BACKGROUND_ITEM,2,present,&screen)==PN_OK && !ui.backgrounds && !ui.draft.background);
     assert(pn_style_ui_event(&ui,PN_SUI_BACKGROUND,2,present,&screen)==PN_OK);
-    assert(pn_style_ui_event(&ui,PN_SUI_CANCEL,2,present,&screen)==PN_OK && ui.active && !ui.backgrounds && ui.draft.background==7);
-    {const unsigned ids[]={0,4,7,0};ui.draft.background=0;for(unsigned i=1;i<4;i++){assert(pn_style_ui_event(&ui,PN_SUI_FIELD+11*2+1,2,present,&screen)==PN_OK && ui.draft.background==ids[i]);}assert(pn_style_ui_event(&ui,PN_SUI_FIELD+11*2,2,present,&screen)==PN_OK && ui.draft.background==7);}
+    assert(pn_style_ui_event(&ui,PN_SUI_CANCEL,2,present,&screen)==PN_OK && ui.active && !ui.backgrounds && !ui.draft.background);
+    assert(pn_style_ui_event(&ui,PN_SUI_FIELD+11*2+1,2,present,&screen)==PN_OK && !ui.draft.background);
     /* 预设与恢复默认只改草稿；切换到「样式与显示」分页核对全部八张分组卡片及返回保持当前分页。
      * Presets and restore-defaults change only the draft; switch to the Style & Display tab to verify all 8 grouped cards and tab retention across sub-pages. */
     assert(pn_style_ui_hit(&ui,100,350)==PN_SUI_PRESET && pn_style_ui_hit(&ui,264,350)==PN_SUI_PRESET+1 && pn_style_ui_hit(&ui,420,350)==PN_SUI_PRESET+2 && pn_style_ui_hit(&ui,570,350)==PN_LPICK_OPEN);
-    assert(pn_style_ui_event(&ui,PN_SUI_PRESET+1,2,present,&screen)==PN_OK && ui.draft.pixels==36 && ui.draft.line_percent==125 && ui.draft.margin==24 && ui.draft.tracking_percent==0 && ui.draft.background==7);
+    assert(pn_style_ui_event(&ui,PN_SUI_PRESET+1,2,present,&screen)==PN_OK && ui.draft.pixels==36 && ui.draft.line_percent==125 && ui.draft.margin==24 && ui.draft.tracking_percent==0 && !ui.draft.background);
     assert(pn_style_ui_event(&ui,PN_SUI_PRESET+2,2,present,&screen)==PN_OK && ui.draft.pixels==56);
-    assert(pn_style_ui_event(&ui,PN_SUI_RESET,2,present,&screen)==PN_OK && ui.draft.pixels==44 && ui.draft.line_percent==145 && ui.draft.gap_percent==40 && ui.draft.indent_em==2 && ui.draft.margin==32 && !ui.draft.background);
+    assert(pn_style_ui_event(&ui,PN_SUI_RESET,2,present,&screen)==PN_OK && ui.draft.pixels==44 && ui.draft.line_percent==160 && ui.draft.gap_percent==0 && ui.draft.indent_em==2 && ui.draft.margin==32 && !ui.draft.background);
     {pn_style_t reset=ui.draft;assert(pn_style_ui_event(&ui,PN_SUI_PRESET,2,present,&screen)==PN_OK && !memcmp(&reset,&ui.draft,sizeof reset));}
     assert(pn_style_ui_hit(&ui,300,250)==PN_SUI_PREVIEW && pn_style_ui_hit(&ui,300,1100)==-1);
     assert(pn_style_ui_event(&ui,PN_SUI_TAB+1,2,present,&screen)==PN_OK && ui.tab==1);
@@ -171,8 +185,8 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
     assert(pn_style_ui_hit(&ui,100,250)==PN_SUI_DESIGN_PICK+PN_CHAPTER_ORIGINAL);
     assert(pn_style_ui_event(&ui,pn_style_ui_hit(&ui,550,1120),2,present,&screen)==PN_OK);
     assert(pn_style_ui_event(&ui,PN_SUI_DESIGN_PICK+PN_CHAPTER_RETIRED_13,2,present,&screen)==PN_EMPTY && ui.chapter_gallery);
-    assert(pn_style_ui_hit(&ui,510,918)==-1);
-    int stepped=pn_style_ui_hit(&ui,160,690);
+    assert(pn_style_ui_event(&ui,PN_SUI_DESIGN_PICK+PN_CHAPTER_RIDGE,2,present,&screen)==PN_EMPTY && ui.chapter_gallery);
+    int stepped=pn_style_ui_hit(&ui,510,550);
     assert(stepped==PN_SUI_DESIGN_PICK+PN_CHAPTER_TYPEBLOCK && pn_style_ui_event(&ui,stepped,2,present,&screen)==PN_OK);
     assert(ui.draft.chapter_style==PN_CHAPTER_TYPEBLOCK && !ui.chapter_gallery);
     assert(pn_style_ui_event(&ui,PN_SUI_DESIGNS,2,present,&screen)==PN_OK && ui.chapter_gallery_page==1);
@@ -180,7 +194,7 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
     assert(pn_style_ui_event(&ui,pn_style_ui_hit(&ui,510,918),2,present,&screen)==PN_OK && ui.draft.chapter_style==PN_CHAPTER_DIAMOND_TAB);
     assert(pn_style_ui_event(&ui,PN_SUI_DESIGNS,2,present,&screen)==PN_OK && ui.chapter_gallery_page==2);
     assert(pn_style_ui_event(&ui,pn_style_ui_hit(&ui,100,1120),2,present,&screen)==PN_OK && ui.chapter_gallery_page==1);
-    int design=pn_style_ui_hit(&ui,160,480);
+    int design=pn_style_ui_hit(&ui,510,250);
     assert(design==PN_SUI_DESIGN_PICK+PN_CHAPTER_RIBBON && pn_style_ui_event(&ui,design,2,present,&screen)==PN_OK);
     pn_style_t before_apply;assert(pn_reader_app_style_get(&app,&before_apply)==PN_OK);
     assert(ui.draft.chapter_style==PN_CHAPTER_RIBBON && before_apply.chapter_style==PN_CHAPTER_ORIGINAL && !ui.chapter_gallery);
@@ -234,7 +248,7 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
     assert(pn_style_ui_event(&ui,PN_SUI_CHAPTER_GLOBAL,6,present,&screen)==PN_OK && ui.draft.chapter_scale_percent==140);
     assert(pn_style_ui_event(&ui,PN_SUI_CHAPTER_BACK,6,present,&screen)==PN_OK);
     assert(pn_style_ui_event(&ui,PN_SUI_BACKGROUND,6,present,&screen)==PN_OK && pn_style_ui_hit(&ui,560,154)==PN_SUI_BG_GLOBAL);
-    assert(pn_style_ui_event(&ui,PN_SUI_BG_GLOBAL,6,present,&screen)==PN_OK && !ui.backgrounds && ui.draft.background==4);
+    assert(pn_style_ui_event(&ui,PN_SUI_BG_GLOBAL,6,present,&screen)==PN_OK && !ui.backgrounds && !ui.draft.background);
     assert(pn_style_ui_event(&ui,PN_SUI_USE_GLOBAL,6,present,&screen)==PN_OK && !ui.active);
     assert(pn_reader_app_style_get(&app,&style)==PN_OK && style.pixels==52 && pn_reader_app_style_is_inherited(&app));
     /* 验证半屏阅读线微调卡：修改保存转为本书独立 -> 再点「用全局」并保存，恢复为跟随全局。

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "pn_typeset_panel.h"
 #include "pn_layout_picker.h"
+#include "pn_layout.h"
 #include "pn_builtin_art.h"
 #include "pn_settings_ui.h"
 #include "pn_widgets.h"
@@ -23,7 +24,7 @@ pn_status_t pn_typeset_preview_columns(pn_font_t *font,pn_frame_t *frame,const c
         if(*text=='\n' || y+px>bottom){
             preview_column_guide(frame,style,x,left,top,bottom,start,end,px,pitch);
             bool paragraph=*text=='\n';if(paragraph)text++;
-            x-=pitch+(paragraph && style?px*style->gap_percent/100:0);y=top+(paragraph?indent:0);start=end=y;continue;
+            x-=pitch+(paragraph && style?pn_style_paragraph_gap(style,px,pitch):0);y=top+(paragraph?indent:0);start=end=y;continue;
         }
         size_t n=1;while(n<4 && ((unsigned char)text[n]&0xc0)==0x80)n++;
         char glyph[5]={0};memcpy(glyph,text,n);text+=n;
@@ -279,7 +280,8 @@ pn_status_t pn_typeset_panel_draw(pn_font_t *font,pn_frame_t *f,const pn_style_t
         int saved_weight=pn_font_weight_level(sample),saved_clarity=pn_font_clarity_level(sample);
         int saved_px=sample->pixels,px=(int)st->pixels*2/3;if(px>34)px=34;if(px<22)px=22;
         int inset=pn_style_margin_left(st)/2;if(inset<14)inset=14;if(inset>52)inset=52;
-        int pitch=px*(int)st->line_percent/100;if(pitch<px+4)pitch=px+4;
+        int pitch=st->vertical?px*(int)st->line_percent/100:pn_layout_body_pitch(px,st->line_percent);
+        if(st->vertical && pitch<px+4)pitch=px+4;
         int text_top=PREVIEW_HEADER_Y+12,text_bottom=PREVIEW_Y+PREVIEW_H-10;
         unsigned used=0;
         s=pn_font_size(sample,px);
@@ -313,7 +315,7 @@ pn_status_t pn_typeset_panel_draw(pn_font_t *font,pn_frame_t *f,const pn_style_t
         if(restored==PN_OK)restored=pn_font_clarity(sample,saved_clarity);
         if(s==PN_OK)s=restored;
     }
-    int chosen=st->pixels==44 && st->line_percent==145 && st->gap_percent==40 && st->margin==32?0:st->pixels==36 && st->line_percent==125 && st->gap_percent==20 && st->margin==24?1:st->pixels==56 && st->line_percent==160 && st->gap_percent==40 && st->margin==32?2:-1;
+    int chosen=st->pixels==44 && st->line_percent==160 && !st->gap_percent && st->margin==32?0:st->pixels==36 && st->line_percent==125 && !st->gap_percent && st->margin==24?1:st->pixels==56 && st->line_percent==160 && !st->gap_percent && st->margin==32?2:-1;
     if(st->indent_em!=2)chosen=-1;
     if(s==PN_OK)s=pn_w_segments(font,f,gpresets,NULL,4u,chosen,PRESET_Y,PRESET_H);
     if(s==PN_OK)s=draw_tab_bar(font,f,tab);
@@ -323,7 +325,10 @@ pn_status_t pn_typeset_panel_draw(pn_font_t *font,pn_frame_t *f,const pn_style_t
         char vals[GSTYLE_FIELD_COUNT][32];
         snprintf(vals[0],sizeof vals[0],"%u",(unsigned)st->pixels);
         snprintf(vals[1],sizeof vals[1],"%u.%02u",(unsigned)(st->line_percent/100u),(unsigned)(st->line_percent%100u));
-        snprintf(vals[2],sizeof vals[2],"%u.%02u",(unsigned)(st->gap_percent/100u),(unsigned)(st->gap_percent%100u));
+        unsigned paragraph_lines=pn_style_paragraph_lines(st);
+        bool legacy_gap=st->gap_percent && pn_style_paragraph_gap(st,100,st->line_percent)!=
+            (int)paragraph_lines*st->line_percent;
+        snprintf(vals[2],sizeof vals[2],legacy_gap?"约 %u 行":"%u 行",paragraph_lines);
         if(st->margin_top || st->margin_bottom || st->margin_right_delta || st->margin<16 || st->margin>80)snprintf(vals[3],sizeof vals[3],"自定义");
         else snprintf(vals[3],sizeof vals[3],st->margin<=20?"窄":st->margin<=32?"中":"宽");
         snprintf(vals[4],sizeof vals[4],"%u 字",(unsigned)st->indent_em);

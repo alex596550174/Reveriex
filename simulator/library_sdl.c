@@ -14,7 +14,6 @@
 #include "pn_reader_app.h"
 #include "pn_epub_app.h"
 #include "pn_hot_session.h"
-#include "pn_opening_view.h"
 #include "pn_reader_input.h"
 #include "pn_auto_turn.h"
 #include "pn_shelf_view.h"
@@ -120,7 +119,6 @@ typedef struct {
     bool index_wait,index_gate,index_finishing;uint64_t index_progress_at;pn_book_index_state_t opening_index; ///< 开书等待/后台共用编译游标 / Shared compile progress for waiting/background opening
     bool reader_turn_pending; ///< NEXT准备跨事件轮继续 / Continue NEXT preparation across event ticks
     pn_hot_session_t hot; ///< 单个已保存会话，写入前释放 / One saved session, released before writes
-    pn_opening_view_t opening_view; ///< 开书重试共用固定展示，不参与原书校验 / Fixed presentation across opening retries, never source validation
     pn_epub_open_job_t foreground_open;pn_catalog_item_t *opening_book; ///< 私有开书任务及唯一请求快照，不提前覆盖last_read / Private opening job and sole request snapshot, never overwriting last_read early
     bool opening_feedback_shown; ///< 本请求最多一次普通加载页，快速恢复可省略 / At most one regular loader for this request; fast recovery may omit it
     uint64_t open_measure_us,turn_measure_us; ///< 完整操作含让出等待，仅主机观察 / Whole operation including yield gaps, host observation only
@@ -265,7 +263,7 @@ static pn_status_t active_step(library_t *s,pn_reader_action_t action,uint64_t n
     return status;
 }
 static pn_status_t opening_abort(library_t *s){
-    pn_opening_view_close(&s->opening_view);
+
     if(s->opening_book || s->index_gate)s->pending_highlight_jump_id=0;
     if(s->index_gate){s->index_gate=false;if(s->epub.impl)(void)pn_epub_app_discard_unshown(&s->epub);if(s->reader.impl)(void)pn_reader_app_discard_unshown(&s->reader);}
     pn_status_t status=pn_epub_app_open_job_close(&s->foreground_open);if(s->opening_book){pn_free(s->opening_book);s->opening_book=NULL;s->async.defer_ack=false;pn_async_block_controls(&s->async.input,false);pn_sdl_async_title(&s->async,PN_BRAND_NAME);}return status;}
@@ -452,11 +450,11 @@ static void covers_ensure(library_t *s){
 static void system_font_ready(library_t *s){
     pn_w_handoff_font_close();
     if(!s->font_dir || pn_font_system_available())return;
-    pn_font_close(&s->font);char path[PN_FONT_REFERENCE_PATH_MAX];int n=snprintf(path,sizeof path,"%s/HarmonyOS_Sans_SC_Regular.ttf",s->font_dir);
-    // 与设备同源：字体管理所选系统字体优先，失败回到默认。/ Same as the device: the font-management choice wins, falling back to the default on failure.
     char chosen[PN_FONT_REFERENCE_PATH_MAX];
-    if(s->state_dir && *s->state_dir && pn_font_preferences_system_path(&s->state_media,s->state_dir,s->pool,s->font_dir,chosen,sizeof chosen)==PN_OK && pn_font_system_open(s->pool,&s->media,chosen)==PN_OK)return;
-    if(n>0 && (size_t)n<sizeof path)(void)pn_font_system_open(s->pool,&s->media,path);
+    if(s->state_dir && *s->state_dir && pn_font_preferences_system_path(&s->state_media,s->state_dir,s->pool,s->font_dir,chosen,sizeof chosen)==PN_OK){
+        pn_font_close(&s->font);
+        (void)pn_font_system_open(s->pool,&s->media,chosen);
+    }
 }
 static pn_status_t list_motion_present(void *,pn_list_stage_t,const pn_frame_t *,pn_follow_box_t,const pn_follow_job_t *);
 static void feedback_restore(library_t *);
@@ -1108,34 +1106,22 @@ static pn_status_t page(library_t *s,bool previous,bool first){
 static pn_status_t game_return_to_entertainment(library_t *s){
     s->entertainment=1;s->home=false;s->game_exit_clean_pending=true;return page(s,false,true);
 }
-/// 复用已验证封面，不因开场反馈重新解析书籍。/ Reuse verified covers without reparsing books for opening feedback.
-static pn_status_t opening_paint(library_t *s,pn_font_t *font,pn_frame_t *frame,const pn_catalog_item_t *book,const char *note){
-    pn_status_t status=pn_opening_view_resolve(&s->opening_view,s->pool,&s->media,s->cover_dir,book,s->covers);
-    return status==PN_OK?pn_reader_opening_render(font,frame,book->name,s->opening_view.preview,note):status;
-}
-static void opening_loading(library_t *s,const pn_catalog_item_t *book){
-    uint8_t *pixels=pn_alloc_optional(s->pool,PN_MEM_FRAME,415872);pn_frame_t frame;pn_font_t font={0};pn_text_source_t source=pn_font_builtin_source();char detail[128];snprintf(detail,sizeof detail,"已建立 %u 页 · 中间键取消",s->opening_index.pages);
-    pn_status_t shown=pn_frame_bind(&frame,pixels,415872,684,1216)?pn_font_open(&font,s->pool,&source,28):PN_NO_MEMORY;
-    if(shown==PN_OK)shown=opening_paint(s,&font,&frame,book,s->index_gate?detail:NULL);
-    if(shown==PN_OK)(void)present(s,&frame,PN_REFRESH_GL16);
-    pn_font_close(&font);pn_free(pixels);
-}
 static pn_status_t finish_open(library_t *s,const pn_catalog_item_t *book,uint64_t now,pn_status_t status){
     fprintf(stderr,"library_open prepare name=%s status=%d pool=%zu/%zu\n",book->name,(int)status,s->pool->used,s->pool->limit);
     if(status==PN_OK && !s->index_finishing && s->fallback_path)status=s->epub.impl?pn_epub_app_fallback_font(&s->epub,s->fallback_path):pn_reader_app_fallback_font(&s->reader,s->fallback_path);
     if(status==PN_OK && book->identified){pn_book_id_t actual;status=s->epub.impl?pn_epub_app_identity(&s->epub,&actual):pn_reader_app_identity(&s->reader,&actual);if(status==PN_OK && memcmp(actual.sha256,book->expected.sha256,32))status=PN_STALE_JOB;printf("recent_identity status=%d\n",(int)status);}
     if(status==PN_OK && !s->index_wait && !s->pending_highlight_jump_id && s->epub.impl && pn_epub_app_restore_pending(&s->epub)){
-        if(!s->opening_feedback_shown && pn_epub_app_verify_pending(&s->epub)){s->opening_feedback_shown=true;opening_loading(s,book);}
+        if(!s->opening_feedback_shown && pn_epub_app_verify_pending(&s->epub)){s->opening_feedback_shown=true;}
         pn_status_t restored=pn_epub_app_prepare_resume_unshown(&s->epub);
         if(restored!=PN_OK && restored!=PN_EMPTY)status=restored;
-        else if(restored==PN_EMPTY && !s->opening_feedback_shown){s->opening_feedback_shown=true;opening_loading(s,book);}
+        else if(restored==PN_EMPTY && !s->opening_feedback_shown){s->opening_feedback_shown=true;}
     }
     if(status==PN_OK && !s->index_finishing && s->index_wait && (s->epub.impl?pn_epub_app_index_pending(&s->epub):pn_reader_app_index_pending(&s->reader))){
         s->opening_index=(pn_book_index_state_t){0};pn_status_t built=s->epub.impl?pn_epub_app_index_step(&s->epub,&s->opening_index):pn_reader_app_index_step(&s->reader,&s->opening_index);
         if(built==PN_CANCELLED || built==PN_STALE_MEDIA)return built;
         if(built==PN_BUSY){
             if(!s->opening_book){s->opening_book=pn_alloc_tagged(s->pool,PN_MEM_DOCUMENT,sizeof *s->opening_book);if(!s->opening_book)return PN_NO_MEMORY;*s->opening_book=*book;}
-            s->index_gate=true;s->async.defer_ack=true;opening_loading(s,s->opening_book);s->index_progress_at=SDL_GetTicks64();printf("book_index wait begin\n");return PN_BUSY;
+            s->index_gate=true;s->async.defer_ack=true;s->index_progress_at=SDL_GetTicks64();printf("book_index wait begin\n");return PN_BUSY;
         }
     }
     if(status==PN_OK){
@@ -1187,12 +1173,11 @@ static pn_status_t open_item_impl(library_t *s,const pn_catalog_item_t *book,uin
         return PN_OK;}
     if(status==PN_IO || status==PN_CANCELLED)return status;
     status=pn_hot_session_drop_for_switch(&s->hot);if(status!=PN_OK)return status;
-    if(book->format!=PN_BOOK_EPUB && pn_reader_loading_needed(book->format==PN_BOOK_TXT,book->size) && s->font.impl && s->frame.pixels){status=opening_paint(s,&s->font,&s->frame,book,NULL);if(status==PN_OK)status=present(s,&s->frame,PN_REFRESH_GL16);if(status==PN_CANCELLED)return status;}
     if(book->format==PN_BOOK_EPUB){
         s->opening_book=pn_alloc_tagged(s->pool,PN_MEM_DOCUMENT,sizeof *s->opening_book);if(!s->opening_book)return PN_NO_MEMORY;*s->opening_book=*book;
         pn_font_close(&s->font);pn_free(s->frame.pixels);s->frame.pixels=NULL;
         status=pn_epub_app_open_job_begin(&s->foreground_open,s->pool,&s->media,book->path,s->font_path,s->state_dir,PN_STYLE_DEFAULT_PIXELS,now);
-        if(status==PN_OK){if(pn_epub_app_open_job_feedback_due(&s->foreground_open)){s->opening_feedback_shown=true;opening_loading(s,s->opening_book);}return PN_BUSY;}
+        if(status==PN_OK){if(pn_epub_app_open_job_feedback_due(&s->foreground_open)){s->opening_feedback_shown=true;}return PN_BUSY;}
         (void)opening_abort(s);
     }
     else status=pn_reader_app_open_on_media(&s->reader,s->pool,&s->media,book->path,s->font_path,s->state_dir,PN_STYLE_DEFAULT_PIXELS,now);
@@ -1201,14 +1186,14 @@ first_page:
 }
 static pn_status_t open_item(library_t *s,const pn_catalog_item_t *book,uint64_t now){
     if((s->foreground_open.impl || s->index_gate))return PN_BUSY;
-    pn_opening_view_close(&s->opening_view);
+
     s->opening_feedback_shown=false;
     s->open_measure_us=pn_profile_time();
     pn_async_block_controls(&s->async.input,true);pn_sdl_async_title(&s->async,PN_BRAND_NAME " - 正在打开书籍");
     s->async.context=18;pn_async_set_view(&s->async.input,18u|(s->async.revision<<16),false);
     printf("opening begin name=%s\n",book->name);pn_status_t status=open_item_impl(s,book,now);
     if(status==PN_BUSY && (s->foreground_open.impl || s->index_gate)){s->async.defer_ack=true;return status;}
-    pn_opening_view_close(&s->opening_view);
+
     pn_async_block_controls(&s->async.input,false);pn_sdl_async_title(&s->async,PN_BRAND_NAME);
     if(s->open_measure_us){uint64_t end=pn_profile_time();pn_profile_observe(s->pool,"sim.open.request",status,end-s->open_measure_us,NULL);s->open_measure_us=0;}
     printf("opening end status=%d\n",(int)status);return status;
@@ -1217,21 +1202,21 @@ static void tick_opening(library_t *s,uint64_t now){
     if(s->index_gate){
         pn_book_index_state_t progress=s->opening_index;pn_status_t built;unsigned steps=0;uint64_t began=SDL_GetTicks64();
         do{built=s->epub.impl?pn_epub_app_index_step(&s->epub,&progress):pn_reader_app_index_step(&s->reader,&progress);}while(built==PN_BUSY && ++steps<PN_BOOK_INDEX_STEP_MAX && SDL_GetTicks64()-began<8);
-        if(built==PN_BUSY || built==PN_CANCELLED){if(progress.pages/PN_BOOK_INDEX_BATCH_PAGES!=s->opening_index.pages/PN_BOOK_INDEX_BATCH_PAGES && now>=s->index_progress_at && now-s->index_progress_at>=2000){s->opening_index=progress;s->index_progress_at=now;opening_loading(s,s->opening_book);}return;}
+        if(built==PN_BUSY || built==PN_CANCELLED){if(progress.pages/PN_BOOK_INDEX_BATCH_PAGES!=s->opening_index.pages/PN_BOOK_INDEX_BATCH_PAGES && now>=s->index_progress_at && now-s->index_progress_at>=2000){s->opening_index=progress;s->index_progress_at=now;}return;}
         s->index_gate=false;s->index_finishing=true;pn_catalog_item_t *book=s->opening_book;s->opening_book=NULL;
         profile_index_flush();printf("book_index wait end status=%d pages=%u\n",built,progress.pages);(void)finish_open(s,book,now,built==PN_STALE_MEDIA?built:PN_OK);pn_free(book);s->index_finishing=false;
-        pn_opening_view_close(&s->opening_view);s->async.defer_ack=false;pn_async_block_controls(&s->async.input,false);pn_sdl_async_title(&s->async,PN_BRAND_NAME);return;
+        s->async.defer_ack=false;pn_async_block_controls(&s->async.input,false);pn_sdl_async_title(&s->async,PN_BRAND_NAME);return;
     }
 
     pn_status_t status=pn_epub_app_open_job_advance(&s->foreground_open,&s->epub);
     if(status==PN_BUSY || (status==PN_CANCELLED && pn_epub_app_open_job_pending(&s->foreground_open))){
-        if(status==PN_BUSY && !s->opening_feedback_shown && pn_epub_app_open_job_feedback_due(&s->foreground_open)){s->opening_feedback_shown=true;opening_loading(s,s->opening_book);}
+        if(status==PN_BUSY && !s->opening_feedback_shown && pn_epub_app_open_job_feedback_due(&s->foreground_open)){s->opening_feedback_shown=true;}
         return;
     }
     pn_catalog_item_t *book=s->opening_book;s->opening_book=NULL;
     if((s->foreground_open.impl || s->index_gate))(void)pn_epub_app_open_job_close(&s->foreground_open);
     (void)finish_open(s,book,now,status);pn_free(book);
-    if(!s->index_gate){pn_opening_view_close(&s->opening_view);s->async.defer_ack=false;pn_async_block_controls(&s->async.input,false);pn_sdl_async_title(&s->async,PN_BRAND_NAME);printf("opening end status=%d\n",(int)status);}
+    if(!s->index_gate){s->async.defer_ack=false;pn_async_block_controls(&s->async.input,false);pn_sdl_async_title(&s->async,PN_BRAND_NAME);printf("opening end status=%d\n",(int)status);}
 }
 static pn_status_t layout_event(library_t *s,int command,uint64_t now){
     pn_status_t status=pn_style_ui_event(&s->styles,command,now,present,s);
@@ -1773,10 +1758,10 @@ static int library_worker(void *ctx){
     if(!s->page || !s->recent || !s->frame.pixels || !s->argb)goto cleanup;
     memset(s->page,0,sizeof *s->page);
     if(!pn_frame_bind(&s->frame,s->frame.pixels,342u*1216u,684,1216))goto cleanup;
-    if(getenv("PN_SIM_BOOT_PREVIEW")){status=pn_boot_art_draw(pool,&s->frame);if(status!=PN_OK)status=pn_brand_image_render(&s->frame);if(status==PN_OK)status=pn_brand_version_render(&s->frame,PN_PRODUCT_VERSION);if(status==PN_OK)status=present_raw(s,&s->frame);if(status!=PN_OK)goto cleanup;SDL_Delay(900);}
+    if(getenv("PN_SIM_BOOT_PREVIEW")){status=pn_brand_image_render(&s->frame);if(status==PN_OK)status=pn_brand_version_render(&s->frame,PN_PRODUCT_VERSION);if(status==PN_OK)status=present_raw(s,&s->frame);if(status!=PN_OK)goto cleanup;SDL_Delay(900);}
     pn_media_init(&s->media);status=pn_media_attach(&s->media,1);if(status!=PN_OK)goto cleanup;
     // 与设备使用同一系统字库加载器，模拟器只替换目录port。/ Use the same system-font loader as the device with only the directory port replaced.
-    if(s->font_dir){char path[PN_FONT_REFERENCE_PATH_MAX];int n=snprintf(path,sizeof path,"%s/HarmonyOS_Sans_SC_Regular.ttf",s->font_dir);if(n>0 && (size_t)n<sizeof path)(void)pn_font_system_open(pool,&s->media,path);}
+    system_font_ready(s);
     if(pool->limit>=4u*1024u*1024u){status=pn_w_font_scope_begin(&s->ui_scope,pool,NULL);if(status!=PN_OK)goto cleanup;}
     pn_text_source_t source=pn_font_builtin_source();status=pn_font_open(&s->font,pool,&source,24);if(status!=PN_OK)goto cleanup;
     if(cover_cache){char cache[PN_CATALOG_PATH_MAX];int n=snprintf(cache,sizeof cache,"%s/library",cover_cache);if(n>0 && (size_t)n<sizeof cache)(void)pn_catalog_index_init(&s->catalog_index,pool,&s->media,s->directory,cache);}

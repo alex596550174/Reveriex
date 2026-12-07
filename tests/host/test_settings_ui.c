@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 static const char *capture;
 static unsigned presents;
 static unsigned last_sens_ink;
@@ -132,8 +133,19 @@ int main(int argc,char **argv){
     assert(pn_settings_ui_event(&ui,PN_SETUI_GLOBAL_STYLE,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_ADJ+1,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_BARS,present,NULL)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_IMAGES,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_ADJ+15,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_EXT+1,present,NULL)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_MARGINS,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_MADJ+1,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK);
-    assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_BG,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_BG_ITEM+2,present,NULL)==PN_OK);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_BG,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_BG_ITEM,present,NULL)==PN_OK);
     // 负字间距、全局半屏阅读线微调与全屏预览、以及章节标题子页立即持久化。/ Negative tracking, global guide micro-editor, full-screen preview and chapter sub-page save immediately.
+    {
+        pn_style_t saved_gap;
+        for(unsigned lines=1;lines<=2;lines++){
+            assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_ADJ+5,present,NULL)==PN_OK);
+            assert(pn_style_global_load(&media,root,&saved_gap)==PN_OK && pn_style_paragraph_lines(&saved_gap)==lines);
+        }
+        for(unsigned lines=2;lines>0;lines--){
+            assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_ADJ+4,present,NULL)==PN_OK);
+            assert(pn_style_global_load(&media,root,&saved_gap)==PN_OK && pn_style_paragraph_lines(&saved_gap)==lines-1);
+        }
+    }
     assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_ADJ+10,present,NULL)==PN_OK);
     assert(pn_settings_ui_hit(&ui,300,200)==PN_SETUI_GSTYLE_PREVIEW && pn_settings_ui_hit(&ui,330,161)==PN_SETUI_GSTYLE_PREVIEW);
     assert(pn_settings_ui_hit(&ui,440,500)==PN_SETUI_DIRECTION_H && pn_settings_ui_hit(&ui,570,500)==PN_SETUI_DIRECTION_V);
@@ -190,10 +202,10 @@ int main(int argc,char **argv){
     assert(turn_gallery==PN_SETUI_GSTYLE_DESIGN_PICK+PN_CHAPTER_STYLE_COUNT+1);
     assert(pn_settings_ui_event(&ui,turn_gallery,present,NULL)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_DESIGN_PICK+PN_CHAPTER_RETIRED_13,present,NULL)==PN_EMPTY);
-    const unsigned middle[]={PN_CHAPTER_RAIN,PN_CHAPTER_FAULT,PN_CHAPTER_RIBBON,PN_CHAPTER_DIAGONAL,PN_CHAPTER_TYPEBLOCK,PN_CHAPTER_TICKET,PN_CHAPTER_AXIAL};
+    const unsigned middle[]={PN_CHAPTER_FAULT,PN_CHAPTER_RIBBON,PN_CHAPTER_DIAGONAL,PN_CHAPTER_TYPEBLOCK,PN_CHAPTER_TICKET,PN_CHAPTER_AXIAL};
     for(unsigned i=0;i<sizeof middle/sizeof middle[0];i++)
-        assert(pn_settings_ui_hit(&ui,120+(i%2)*320,250+(i/2)*230)==PN_SETUI_GSTYLE_DESIGN_PICK+(int)middle[i]);
-    assert(pn_settings_ui_hit(&ui,440,940)==-1);
+        assert(pn_settings_ui_hit(&ui,120+(i%2)*320,250+(i/2)*306)==PN_SETUI_GSTYLE_DESIGN_PICK+(int)middle[i]);
+    assert(pn_settings_ui_hit(&ui,340,940)==-1 && !pn_chapter_style_available(PN_CHAPTER_RAIN));
     assert(pn_settings_ui_event(&ui,pn_settings_ui_hit(&ui,540,1120),present,NULL)==PN_OK);
     assert(pn_settings_ui_hit(&ui,540,1120)==-1);
     for(int i=0;i<8;i++)assert(pn_settings_ui_hit(&ui,120+(i%2)*320,250+(i/2)*230)==PN_SETUI_GSTYLE_DESIGN_PICK+PN_CHAPTER_OPEN_FRAME+i);
@@ -218,7 +230,7 @@ int main(int argc,char **argv){
     assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_PREVIEW,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK);
     assert(pn_settings_ui_hit(&ui,600,90)==PN_SETUI_GSTYLE_QUOTE_RESET && pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_QUOTE_RESET,present,NULL)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && pn_settings_ui_hit(&ui,500,690)==PN_SETUI_GSTYLE_QUOTE);
-    {pn_style_t gs={0};assert(pn_style_global_load(&media,root,&gs)==PN_OK && gs.pixels==46 && gs.tracking_percent==-5 && gs.reading_line_follow==0 && gs.reading_line_thickness_extra==0 && gs.reading_line_dash==14 && gs.reading_line_gap==12 && gs.reading_line_offset==2 && gs.chapter_scale_percent==130 && gs.chapter_align==1 && gs.footer_title_mode==0 && gs.chapter_face==1 && gs.hide_bars==1 && gs.hide_images==1 && gs.clarity==1 && gs.reading_line==1 && gs.margin_top==4 && gs.background==7);}
+    {pn_style_t gs={0};assert(pn_style_global_load(&media,root,&gs)==PN_OK && gs.pixels==46 && gs.tracking_percent==-5 && gs.reading_line_follow==0 && gs.reading_line_thickness_extra==0 && gs.reading_line_dash==14 && gs.reading_line_gap==12 && gs.reading_line_offset==2 && gs.chapter_scale_percent==130 && gs.chapter_align==1 && gs.footer_title_mode==0 && gs.chapter_face==1 && gs.hide_bars==1 && gs.hide_images==1 && gs.clarity==1 && gs.reading_line==1 && gs.margin_top==4 && gs.background==PN_READING_BACKGROUND_NONE);}
     assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_GUIDE,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_GUIDE_RESET,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK);
     {pn_style_t gs={0};assert(pn_style_global_load(&media,root,&gs)==PN_OK && !gs.reading_line && !gs.reading_line_dash && !gs.reading_line_gap && !gs.reading_line_offset && !gs.reading_line_follow);}
     assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_RESET,present,NULL)==PN_OK);

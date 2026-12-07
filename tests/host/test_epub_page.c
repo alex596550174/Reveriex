@@ -10,6 +10,17 @@ static pn_status_t glyph(void *ctx,uint32_t cp,const pn_xhtml_style_t *style,pn_
 static pn_status_t image(void *ctx,const char *path,int maxw,int maxh,int *w,int *h){(void)ctx;(void)path;(void)maxw;(void)maxh;*w=20;*h=30;return PN_OK;}
 static pn_status_t wide_image(void *ctx,const char *path,int maxw,int maxh,int *w,int *h){(void)ctx;(void)path;(void)maxh;*w=maxw;*h=30;return PN_OK;}
 static pn_status_t mixed_height(void *ctx,uint32_t cp,const pn_xhtml_style_t *style,pn_epub_metrics_t *m){(void)ctx;(void)style;*m=(pn_epub_metrics_t){.advance_64=10*64,.ascent=cp=='A'?16:3,.descent=cp=='A'?3:16,.line_height=19,.pixels=16};return PN_OK;}
+static pn_status_t grid_glyph(void *ctx,uint32_t cp,const pn_xhtml_style_t *style,pn_epub_metrics_t *m){
+    pn_status_t status=glyph(ctx,cp,style,m);
+    if(cp=='W'){m->ascent=19;m->descent=6;}
+    return status;
+}
+static pn_status_t punctuation_glyph(void *ctx,uint32_t cp,const pn_xhtml_style_t *style,pn_epub_metrics_t *m){
+    pn_status_t status=glyph(ctx,cp,style,m);
+    if(cp==0xff08)m->punct_ink=(pn_punct_box_t){6*64,9*64,10*64};
+    else if(cp==0xff0c || cp==0x3002 || cp==0x300d)m->punct_ink=(pn_punct_box_t){64,3*64,10*64};
+    return status;
+}
 static pn_status_t run(pn_pool_t *p,const char *xml,const pn_xhtml_position_t *start,pn_epub_page_t *page,int height){input_t i={xml,0};pn_xml_input_t input={&i,read_input};uint8_t salt[16]={1};pn_layout_t layout={.width=50,.height=height,.line_height=20,.ascent=12};pn_epub_measure_t measure={NULL,glyph,NULL,NULL};return pn_epub_page_input(p,&input,"OPS/a.xhtml",salt,start,&layout,&measure,page);}
 typedef struct {unsigned text,quoted;} quote_counts_t;
 static bool match_toc_title(void *ctx,const char *path,const uint32_t *cps,size_t n){
@@ -140,6 +151,69 @@ int main(void){
     punct="<html xmlns='http://www.w3.org/1999/xhtml'><body><p>ABCD中，FG</p></body></html>";
     assert(run(&pool,punct,NULL,&page,20)==PN_OK && page.count==4 && page.has_next && page.next.offset==4);
     next=page.next;assert(run(&pool,punct,&next,&page,20)==PN_OK && page.count==4 && nodes[0].codepoint==0x4e2d && nodes[1].codepoint==0xff0c);
+    // 满页行距不因行内小图改变；源左对齐保留行尾余量。/ An inline icon does not redistribute page slack; explicit left alignment keeps the trailing space.
+    {
+        const char *rows="<html xmlns='http://www.w3.org/1999/xhtml'><body><p>山山山山山山山<img src='a.png' style='width:4px;height:4px'/>山山山山山山山山山山山</p></body></html>";
+        layout=(pn_layout_t){.width=40,.height=94,.line_height=20,.ascent=12};
+        input_data=(input_t){rows,0};measures.glyph=glyph;measures.image=image;
+        assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&layout,&measures,&page)==PN_OK && page.has_next && page.image_count==1);
+        int last=nodes[0].baseline;
+        for(size_t i=1;i<page.count;i++)if(nodes[i].baseline!=last){assert(nodes[i].baseline==last+20);last=nodes[i].baseline;}
+        const char *aligned[]={
+            "<html xmlns='http://www.w3.org/1999/xhtml'><body><div style='text-align:left'><p>山山山山</p></div></body></html>",
+            "<html xmlns='http://www.w3.org/1999/xhtml'><body><div style='text-align:justify'><p>山山山山</p></div></body></html>"
+        };
+        layout.width=34;
+        for(size_t i=0;i<2;i++){
+            input_data=(input_t){aligned[i],0};
+            assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&layout,&measures,&page)==PN_OK && page.count==4);
+            assert(nodes[2].x_64==(i?24:20)*64 && nodes[3].x_64==0);
+        }
+    }
+    // 高字形和段距过后恢复正文网格，下一页使用同一起点。/ Restore the body grid after tall glyphs and paragraph gaps, using the same origin on the next page.
+    {
+        const char *grid="<html xmlns='http://www.w3.org/1999/xhtml'><body><p>山山</p><p>山山</p><p>W</p><p>山山山山山山山山山山山山山山山山</p><p>山山</p><p>山山</p></body></html>";
+        const pn_layout_t gl={.width=40,.height=110,.line_height=20,.ascent=13,.paragraph_gap=9,.baseline_grid=true};
+        const pn_epub_measure_t gm={NULL,grid_glyph,NULL,NULL};
+        pn_xhtml_position_t at;unsigned pages=0,seen=0;
+        do{
+            input_data=(input_t){grid,0};
+            assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,pages?&at:NULL,&gl,&gm,&page)==PN_OK);
+            assert(page.count && pages<6);
+            for(size_t i=0;i<page.count;i++){
+                if(nodes[i].codepoint==0x5c71){assert(nodes[i].baseline%20==13);seen++;}
+                else assert(nodes[i].codepoint=='W' && nodes[i].baseline==59);
+            }
+            if(!pages)assert(nodes[0].baseline==13 && nodes[2].baseline==33);
+            at=page.next;pages++;
+        }while(page.has_next);
+        assert(pages>=2 && seen==24);
+    }
+    // 先压缩、必要时悬挂；行首禁则及墨迹留白保持。/ Trim first, hang as needed, and preserve line breaking and balanced ink.
+    {
+        const char *punct="<html xmlns='http://www.w3.org/1999/xhtml'><body><p>山山，海</p></body></html>";
+        pn_layout_t cl={.width=20,.height=60,.line_height=20,.ascent=12,.baseline_grid=true,
+            .punctuation_spacing=true,.balance_body=true,.hanging_margin=8};
+        const pn_epub_measure_t cm={NULL,punctuation_glyph,NULL,NULL};
+        input_data=(input_t){punct,0};
+        assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&cl,&cm,&page)==PN_OK && page.count==4);
+        assert(nodes[2].x_64==20*64 && nodes[2].baseline==nodes[1].baseline);
+        assert(nodes[3].baseline-nodes[0].baseline==20);
+        assert(nodes[0].baseline-12==60-nodes[3].baseline-3-1);
+        cl.hanging_margin=0;
+        input_data=(input_t){punct,0};
+        assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&cl,&cm,&page)==PN_OK && page.count==4);
+        assert(nodes[1].baseline==nodes[2].baseline && nodes[0].baseline<nodes[1].baseline);
+        cl.width=25;
+        input_data=(input_t){punct,0};
+        assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&cl,&cm,&page)==PN_OK && page.count==4);
+        assert(nodes[2].baseline==nodes[0].baseline && nodes[2].x_64+nodes[2].metrics.punct_ink.end<=25*64);
+        cl.width=70;
+        input_data=(input_t){"<html xmlns='http://www.w3.org/1999/xhtml'><body><p>（山。<b>」</b>（海</p></body></html>",0};
+        assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&cl,&cm,&page)==PN_OK && page.count==6);
+        assert(nodes[0].x_64==-5*64 && nodes[1].x_64==5*64);
+        assert(nodes[2].x_64==15*64 && nodes[3].x_64==20*64 && nodes[4].x_64==25*64);
+    }
     const char *later_bad="<html xmlns='http://www.w3.org/1999/xhtml'><body><p>ABCDEFGHIJKLMN</p><p>broken</body></html>";
     assert(run(&pool,later_bad,NULL,&page,20)==PN_CORRUPT && !page.valid && !page.count);
     pn_pool_t baseline;assert(!pn_pool_init(&baseline,1024*1024,NULL,NULL,NULL));assert(run(&baseline,xml,NULL,&page,40)==PN_OK);size_t attempts=baseline.attempts;

@@ -24,11 +24,10 @@
 #include <limits.h>
 #include <string.h>
 extern const pn_font_blob_t pn_ui_font_blob;
-extern const size_t pn_ui_font_size;
-extern const size_t pn_reading_font_size;
+extern const size_t pn_ui_font_size,pn_reading_font_size;
 extern const uint8_t pn_harmony_font_bytes[];
 extern const size_t pn_harmony_font_size;
-extern const uint8_t pn_harmony_font_sha256[32],pn_reading_font_sha256[32],pn_ui_font_sha256[32];
+extern const uint8_t pn_harmony_font_sha256[32],pn_ui_font_sha256[32],pn_reading_font_sha256[32];
 static pn_font_asset_t system_asset; ///< 产品owner唯一持有的外置系统字体 / External system face owned by the product owner
 static pn_text_source_t system_source; ///< 消费者关闭前保持不变的借用源 / Borrowed source kept immutable until consumers close
 static char system_path[PN_FONT_REFERENCE_PATH_MAX];
@@ -56,8 +55,9 @@ pn_status_t pn_font_system_open(pn_pool_t *pool,pn_media_t *media,const char *pa
     if(status==PN_OK){strcpy(system_path,path);system_media=media;pn_font_asset_suspend(&system_asset);}else (void)pn_font_system_close();
     return status;
 }
-static pn_status_t harmony_ui_read(void *,uint64_t,uint8_t *,size_t,size_t *);
-static pn_status_t builtin_read(void *,uint64_t,uint8_t *,size_t,size_t *);
+static pn_status_t reading_ui_read(void *,uint64_t,uint8_t *,size_t,size_t *);
+static pn_status_t harmony_read(void *,uint64_t,uint8_t *,size_t,size_t *);
+static pn_status_t reading_read(void *,uint64_t,uint8_t *,size_t,size_t *);
 /* 字形缓存：同一字符在分页量宽和绘制各加载一次轮廓，而每次加载要经cmap二分和loca/glyf多次小读取，在SD/网络盘上很慢。
  * 缓存按（码点、像素高）记住字宽/缺字结果，再按（码点、像素高、亚像素偏移）记住渲染好的灰度位图。命中时仍先校验字体源，介质失效照常报错。
  * Glyph cache: layout measuring and drawing each loaded the same outline, and every load costs a cmap binary search plus several small loca/glyf reads, which is slow on SD or network drives.
@@ -73,7 +73,7 @@ static pn_status_t builtin_read(void *,uint64_t,uint8_t *,size_t,size_t *);
 #define BMP_WAYS 8u
 #define BMP_BUDGET (704u*1024u)
 #define BMP_ENTRY_MAX (64u*1024u)
-typedef struct {uint32_t cp;uint16_t pixels;uint8_t state;int32_t advance;} adv_t; ///< state 0空槽 1有字 2缺字 / 0 empty slot, 1 present, 2 missing
+typedef struct {uint32_t cp;uint16_t pixels;uint8_t state;int32_t advance;pn_font_outline_t outline;} adv_t; ///< state 0空槽 1有字 2缺字 / 0 empty slot, 1 present, 2 missing
 typedef struct {uint32_t cp;uint8_t pixels,clarity;int8_t delta,weight;int left,top;uint16_t width,rows;uint32_t age;uint8_t data[];} bmp_t;
 typedef struct {
     pn_pool_t *pool;
@@ -84,7 +84,7 @@ typedef struct {
     struct FT_StreamRec_ stream;
     pn_text_source_t source;
     pn_status_t source_error;
-    pn_font_t ui_fallback; ///< HarmonyOS界面的独立中文回退引擎 / Separate CJK fallback engine for the HarmonyOS UI
+    pn_font_t ui_fallback; ///< 界面的独立缺字回退引擎 / Separate fallback engine for interface text
     bool resident_ui; ///< 仅常驻界面源启用中文回退，外置字体仍报告真实缺字 / Only the resident UI source uses CJK fallback; external faces report real missing glyphs
     bool allocation_failed;
     adv_t *adv; ///< 按需分配的字宽表 / Advance table, allocated on demand
@@ -201,7 +201,7 @@ static pn_status_t pn_font_open_impl(pn_font_t *font,pn_pool_t *pool,const pn_te
     (void)pn_text_file_cache_bind(source,pool);
     // 随机字形冷读不盲目搬运整4KiB；大请求仍自动覆盖，不改变原字体解析/提示/灰阶。/ Cold random glyph reads avoid blindly fetching 4 KiB; larger requests still fit automatically, preserving font parsing/hinting/grayscale.
     (void)pn_text_file_cache_window(source,1024);
-    engine_t *e=pn_alloc_tagged(pool,PN_MEM_FONT,sizeof *e);if(!e)return PN_NO_MEMORY;memset(e,0,sizeof *e);e->pool=pool;e->source=*source;e->resident_ui=source->read_at==harmony_ui_read || (system_source.ctx && source->ctx==system_source.ctx && source->read_at==system_source.read_at);
+    engine_t *e=pn_alloc_tagged(pool,PN_MEM_FONT,sizeof *e);if(!e)return PN_NO_MEMORY;memset(e,0,sizeof *e);e->pool=pool;e->source=*source;e->resident_ui=source->read_at==reading_ui_read || (system_source.ctx && source->ctx==system_source.ctx && source->read_at==system_source.read_at);
     e->bmp_budget=BMP_BUDGET;
     e->memory=(struct FT_MemoryRec_){e,allocate,release,resize};
     e->stream.size=(unsigned long)source->size;e->stream.descriptor.pointer=e;e->stream.read=stream_read;
@@ -236,13 +236,37 @@ static pn_status_t ui_fallback(pn_font_t *font,pn_font_t **out){
     engine_t *e=font->impl;if(!e->resident_ui)return PN_EMPTY;
     pn_status_t s;
     if(e->ui_fallback.impl)s=pn_font_size(&e->ui_fallback,font->pixels);
-    else{pn_text_source_t source={NULL,pn_ui_font_size,builtin_read,NULL};s=pn_font_open(&e->ui_fallback,e->pool,&source,font->pixels);}
+    else{
+        pn_text_source_t source=e->source.read_at==reading_ui_read?
+            (pn_text_source_t){NULL,pn_harmony_font_size,harmony_read,NULL}:pn_font_fallback_source();
+        s=pn_font_open(&e->ui_fallback,e->pool,&source,font->pixels);
+    }
     if(s==PN_OK)s=pn_font_weight(&e->ui_fallback,e->weight);
     if(s==PN_OK)s=pn_font_clarity(&e->ui_fallback,e->clarity);
     if(s==PN_OK)*out=&e->ui_fallback;
     return s;
 }
 static void advance_promote(adv_t *,unsigned,adv_t);
+static pn_status_t font_measure(pn_font_t *,uint32_t,int32_t *,int *,int *,pn_font_outline_t *);
+static uint16_t ink_extent(FT_Pos value){
+    if(value<=0)return 0;
+    if(value>=4096*64)return 4096;
+    return (uint16_t)((value+63)/64);
+}
+static int16_t outline_coord(FT_Pos value){
+    return value<INT16_MIN?INT16_MIN:value>INT16_MAX?INT16_MAX:(int16_t)value;
+}
+/// 字宽与基线两侧的墨迹范围来自同一个轮廓。/ Record the advance and both ink extents from the same outline.
+static adv_t outline_metrics(pn_font_t *font,uint32_t cp,int32_t advance){
+    engine_t *e=font->impl;
+    FT_Glyph_Metrics m=e->face->glyph->metrics;
+    pn_font_outline_t outline={0};
+    if(m.width && m.height){
+        outline=(pn_font_outline_t){outline_coord(m.horiBearingX),outline_coord(m.horiBearingX+m.width),
+            outline_coord(m.horiBearingY-m.height),outline_coord(m.horiBearingY)};
+    }
+    return (adv_t){.cp=cp,.pixels=(uint16_t)font->pixels,.state=1,.advance=advance,.outline=outline};
+}
 static pn_status_t load_impl(pn_font_t *font,uint32_t cp,bool render) {
     if(!font || !font->impl || cp>0x10ffff || (cp>=0xd800 && cp<=0xdfff))return PN_INVALID;
     engine_t *e=font->impl;pn_status_t status=ready(e);if(status!=PN_OK)return status;
@@ -258,7 +282,7 @@ static pn_status_t load(pn_font_t *font,uint32_t cp,bool render){
     uint64_t begin=pn_profile_time();pn_status_t s=load_impl(font,cp,render);uint64_t end=pn_profile_time();
     engine_t *e=font?font->impl:NULL;
     // 渲染沿用相同hinting与原advance，合成字重/位移不改字宽；复用已有表，不增加缓存。/ Rendering keeps the same hinting and original advance; weight/delta do not change width. Reuse the existing table without adding cache.
-    if(s==PN_OK && render && e->adv){FT_Pos value=e->face->glyph->advance.x;if(value>=0 && value<=INT32_MAX){adv_t *set=e->adv+hash_key(cp,font->pixels,0)%(e->adv_slots/ADV_WAYS)*ADV_WAYS;unsigned i=0;for(;i<ADV_WAYS;i++)if(set[i].state && set[i].cp==cp && set[i].pixels==(uint16_t)font->pixels)break;advance_promote(set,i<ADV_WAYS?i:ADV_WAYS-1,(adv_t){cp,(uint16_t)font->pixels,1,(int32_t)value});}}
+    if(s==PN_OK && render && e->adv){FT_Pos value=e->face->glyph->advance.x;if(value>=0 && value<=INT32_MAX){adv_t *set=e->adv+hash_key(cp,font->pixels,0)%(e->adv_slots/ADV_WAYS)*ADV_WAYS;unsigned i=0;for(;i<ADV_WAYS;i++)if(set[i].state && set[i].cp==cp && set[i].pixels==(uint16_t)font->pixels)break;advance_promote(set,i<ADV_WAYS?i:ADV_WAYS-1,outline_metrics(font,cp,(int32_t)value));}}
     pn_profile_observe(e?e->pool:NULL,render?"font.raster-load":"font.measure-load",s,end>=begin?end-begin:0,NULL);return s;
 }
 /// 墨水屏清晰度曲线：去掉覆盖率低于约6%的浅灰晕，部分覆盖的细笔画（楷体、宋体横画）按1-(1-t)²为主加深，满覆盖不变；只作用于新光栅，缓存保存曲线后的值。
@@ -281,9 +305,15 @@ static void clarity(FT_Bitmap *b,unsigned level){
 }
 /// 同一组按最近使用排列，复用原1024项内存，不增加时间戳。/ Keep each set in recency order within the original 1024 entries, without timestamps.
 static void advance_promote(adv_t *set,unsigned index,adv_t value){if(index)memmove(set+1,set,index*sizeof *set);set[0]=value;}
-static pn_status_t advance_impl(void *ctx,uint32_t cp,int32_t *advance) {
+static void measure_result(const adv_t *value,int32_t *advance,int *above,int *below,pn_font_outline_t *outline){
+    *advance=value->advance;
+    if(above)*above=ink_extent(value->outline.y_max);
+    if(below)*below=ink_extent(-value->outline.y_min);
+    if(outline)*outline=value->outline;
+}
+static pn_status_t advance_impl(pn_font_t *font,uint32_t cp,int32_t *advance,int *above,int *below,pn_font_outline_t *outline) {
     pn_status_t cancel=pn_cancel_checkpoint();if(cancel!=PN_OK)return cancel;
-    pn_font_t *font=ctx;if(!advance)return PN_INVALID;
+    if(!advance)return PN_INVALID;
     if(!font || !font->impl || cp>0x10ffff || (cp>=0xd800 && cp<=0xdfff))return PN_INVALID;
     engine_t *e=font->impl;
     if(!e->adv){
@@ -302,8 +332,8 @@ static pn_status_t advance_impl(void *ctx,uint32_t cp,int32_t *advance) {
         pn_status_t checked=ready(e);if(checked!=PN_OK)return checked;
         adv_t value=set[hit];advance_promote(set,hit,value);
         pn_cache_observe(e->pool,PN_CACHE_GLYPH,true);
-        if(value.state==2){pn_font_t *fallback;pn_status_t s=ui_fallback(font,&fallback);return s==PN_OK?pn_font_advance(fallback,cp,advance):s;}
-        *advance=value.advance;return PN_OK;
+        if(value.state==2){pn_font_t *fallback;pn_status_t s=ui_fallback(font,&fallback);return s==PN_OK?font_measure(fallback,cp,advance,above,below,outline):s;}
+        measure_result(&value,advance,above,below,outline);return PN_OK;
     }
     pn_cache_observe(e->pool,PN_CACHE_GLYPH,false);
     bool tab=cp==9;
@@ -312,16 +342,17 @@ static pn_status_t advance_impl(void *ctx,uint32_t cp,int32_t *advance) {
     if((e->pool->speculative || (e->resident_ui && e->deep)) && e->adv && !e->warming && !tab){
         pn_status_t warmed=pn_font_warm(font,cp,0);
         if(warmed==PN_CANCELLED || warmed==PN_STALE_MEDIA || warmed==PN_STALE_JOB || warmed==PN_IO)return warmed;
-        if(warmed==PN_OK || warmed==PN_EMPTY)for(unsigned i=0;i<ADV_WAYS;i++)if(set[i].state==1 && set[i].cp==cp && set[i].pixels==(uint16_t)font->pixels){adv_t value=set[i];advance_promote(set,i,value);*advance=value.advance;return PN_OK;}
+        if(warmed==PN_OK || warmed==PN_EMPTY)for(unsigned i=0;i<ADV_WAYS;i++)if(set[i].state==1 && set[i].cp==cp && set[i].pixels==(uint16_t)font->pixels){adv_t value=set[i];advance_promote(set,i,value);measure_result(&value,advance,above,below,outline);return PN_OK;}
     }
     pn_status_t s=load(font,tab?32:cp,false);
-    if(s==PN_EMPTY){if(set)advance_promote(set,ADV_WAYS-1,(adv_t){cp,(uint16_t)font->pixels,2,0});pn_font_t *fallback;s=ui_fallback(font,&fallback);return s==PN_OK?pn_font_advance(fallback,cp,advance):s;}
+    if(s==PN_EMPTY){if(set)advance_promote(set,ADV_WAYS-1,(adv_t){.cp=cp,.pixels=(uint16_t)font->pixels,.state=2});pn_font_t *fallback;s=ui_fallback(font,&fallback);return s==PN_OK?font_measure(fallback,cp,advance,above,below,outline):s;}
     if(s!=PN_OK)return s;
     FT_Pos value=e->face->glyph->advance.x;
     if(value<0 || value>(tab?INT32_MAX/4:INT32_MAX))return PN_LIMIT;
     if(tab)value*=4;
-    if(set)advance_promote(set,ADV_WAYS-1,(adv_t){cp,(uint16_t)font->pixels,1,(int32_t)value});
-    *advance=(int32_t)value;return PN_OK;
+    adv_t metrics=outline_metrics(font,cp,(int32_t)value);
+    if(set)advance_promote(set,ADV_WAYS-1,metrics);
+    measure_result(&metrics,advance,above,below,outline);return PN_OK;
 }
 pn_status_t pn_font_center_offset(pn_font_t *font,uint32_t cp,int *offset){
     if(!offset)return PN_INVALID;
@@ -422,9 +453,22 @@ bool pn_font_index_metrics(pn_font_t *font){
     }
     pn_cache_unpin(&e->cache);return next!=NULL;
 }
+static pn_status_t font_measure(pn_font_t *font,uint32_t cp,int32_t *advance,int *above,int *below,pn_font_outline_t *outline){
+    engine_t *e=font?font->impl:NULL;if(e)pn_cache_pin(&e->cache);
+    pn_status_t status=advance_impl(font,cp,advance,above,below,outline);if(e)pn_cache_unpin(&e->cache);return status;
+}
 pn_status_t pn_font_advance(void *ctx,uint32_t cp,int32_t *advance){
-    pn_font_t *font=ctx;engine_t *e=font?font->impl:NULL;if(e)pn_cache_pin(&e->cache);
-    pn_status_t status=advance_impl(ctx,cp,advance);if(e)pn_cache_unpin(&e->cache);return status;
+    return font_measure(ctx,cp,advance,NULL,NULL,NULL);
+}
+pn_status_t pn_font_ink_bounds(pn_font_t *font,uint32_t cp,int *above,int *below){
+    if(!above || !below)return PN_INVALID;
+    int32_t advance;
+    return font_measure(font,cp,&advance,above,below,NULL);
+}
+pn_status_t pn_font_outline(pn_font_t *font,uint32_t cp,pn_font_outline_t *outline){
+    if(!outline)return PN_INVALID;
+    int32_t advance;
+    return font_measure(font,cp,&advance,NULL,NULL,outline);
 }
 pn_status_t pn_font_draw(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32_t x_64,int baseline,pn_font_render_t mode){
     engine_t *e=font?font->impl:NULL;if(e)pn_cache_pin(&e->cache);
@@ -451,16 +495,15 @@ pn_status_t pn_font_warm(pn_font_t *font,uint32_t cp,int32_t x_64){
     pn_status_t status=draw_impl(font,NULL,cp,x_64,0,PN_FONT_GRAY,true,false);
     e->warming=false;e->pool->speculative_kind=kind;pn_cache_speculate(e->pool,false);pn_cache_unpin(&e->cache);return status;
 }
-static pn_status_t builtin_read(void *ctx,uint64_t offset,uint8_t *out,size_t cap,size_t *n) {
-    (void)ctx;return pn_font_blob_read(&pn_ui_font_blob,offset,out,cap,n);
-}
 static pn_status_t harmony_read(void *ctx,uint64_t offset,uint8_t *out,size_t cap,size_t *n){
     (void)ctx;if(!out || !n || offset>pn_harmony_font_size)return PN_INVALID;
     size_t count=pn_harmony_font_size-(size_t)offset;if(count>cap)count=cap;
     memcpy(out,pn_harmony_font_bytes+offset,count);*n=count;return PN_OK;
 }
-static pn_status_t harmony_ui_read(void *ctx,uint64_t off,uint8_t *out,size_t cap,size_t *n){return harmony_read(ctx,off,out,cap,n);}
-pn_text_source_t pn_font_resident_ui_source(void){return (pn_text_source_t){NULL,pn_harmony_font_size,harmony_ui_read,NULL};}
+static pn_status_t reading_ui_read(void *ctx,uint64_t off,uint8_t *out,size_t cap,size_t *n){
+    (void)ctx;return pn_font_blob_read(&pn_ui_font_blob,off,out,cap,n);
+}
+pn_text_source_t pn_font_resident_ui_source(void){return (pn_text_source_t){NULL,pn_ui_font_size,reading_ui_read,NULL};}
 pn_text_source_t pn_font_builtin_source(void){
     if(system_source.read_at && system_source.validate && system_source.validate(system_source.ctx)==PN_OK)return system_source;
     return pn_font_resident_ui_source();
@@ -470,9 +513,8 @@ static pn_status_t reading_read(void *ctx,uint64_t offset,uint8_t *out,size_t ca
     (void)ctx;return pn_reading_font_read(offset,out,cap,n);
 }
 pn_text_source_t pn_font_reading_source(void){
-    // 默认正文与系统UI共用已核验完整字库；显式用户字体仍由阅读偏好选择。/ Default body text shares the verified complete system face; explicit user faces remain controlled by reading preferences.
-    if(system_source.read_at && system_source.validate && system_source.validate(system_source.ctx)==PN_OK)return system_source;
-    return (pn_text_source_t){NULL,pn_harmony_font_size,harmony_read,NULL};
+    // 正文默认与界面默认共用字库，显式选择由各自的设置保存。/ Both defaults use the same bank; explicit choices are saved separately.
+    return pn_font_fallback_source();
 }
 pn_text_source_t pn_font_fallback_source(void){return (pn_text_source_t){NULL,pn_reading_font_size,reading_read,NULL};}
 pn_status_t pn_font_verify_retained(const pn_font_t *font){
@@ -481,7 +523,9 @@ pn_status_t pn_font_verify_retained(const pn_font_t *font){
     if(s!=PN_UNSUPPORTED)return s;
     // 仅这些常驻资源不受主机外部文件替换影响；未知port不作热命中。
     // Only these resident resources are unaffected by outside host file replacement; unknown ports cannot be warm hits.
-    bool resident=((e->source.read_at==harmony_read || e->source.read_at==harmony_ui_read) && e->source.size==pn_harmony_font_size) || (e->source.read_at==reading_read && e->source.size==pn_reading_font_size) || (e->source.read_at==builtin_read && e->source.size==pn_ui_font_size);
+    bool resident=(e->source.read_at==harmony_read && e->source.size==pn_harmony_font_size) ||
+        (e->source.read_at==reading_read && e->source.size==pn_reading_font_size) ||
+        (e->source.read_at==reading_ui_read && e->source.size==pn_ui_font_size);
     if(e->source.ctx || !resident)return PN_UNSUPPORTED;
     return e->source.validate?e->source.validate(e->source.ctx):PN_OK;
 }
@@ -491,9 +535,9 @@ pn_status_t pn_font_source_identity(const pn_text_source_t *source,pn_book_id_t 
     if(source->validate){s=source->validate(source->ctx);if(s!=PN_OK)return s;}
     const uint8_t *digest=NULL;
     if(!source->ctx){
-        if((source->read_at==harmony_read || source->read_at==harmony_ui_read) && source->size==pn_harmony_font_size)digest=pn_harmony_font_sha256;
+        if(source->read_at==harmony_read && source->size==pn_harmony_font_size)digest=pn_harmony_font_sha256;
         else if(source->read_at==reading_read && source->size==pn_reading_font_size)digest=pn_reading_font_sha256;
-        else if(source->read_at==builtin_read && source->size==pn_ui_font_size)digest=pn_ui_font_sha256;
+        else if(source->read_at==reading_ui_read && source->size==pn_ui_font_size)digest=pn_ui_font_sha256;
     }
     if(digest){memcpy(out->sha256,digest,32);return PN_OK;}
     s=pn_text_file_identity(source,out);if(s!=PN_UNSUPPORTED)return s;
@@ -547,5 +591,107 @@ pn_status_t pn_font_validate(pn_font_t *font){
     if(!font || !font->impl)return PN_INVALID;
     engine_t *e=font->impl;if(e->face->num_glyphs<1 || e->face->num_glyphs>65535)return PN_CORRUPT;
     for(FT_UInt i=0;i<(FT_UInt)e->face->num_glyphs;i++){pn_status_t status=ready(e);if(status!=PN_OK)return status;glyph_job_t job={e->face,i,FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP,0,false,0};status=result(e,run_glyph(e,&job));if(status!=PN_OK)return status;}
+    return PN_OK;
+}
+
+static pn_status_t cover_title_read(void *ctx,uint64_t offset,uint8_t *out,size_t cap,size_t *n){
+    const char *title=ctx;
+    size_t len=strlen(title);
+    if(offset>len)return PN_INVALID;
+    size_t take=len-(size_t)offset;
+    if(take>cap)take=cap;
+    memcpy(out,title+(size_t)offset,take);
+    *n=take;
+    return PN_OK;
+}
+
+static uint32_t cover_initial(const char *title){
+    static const uint32_t ranges[][2]={
+#include "pn_cover_initial_ranges.inc"
+    };
+    pn_text_source_t source={(void *)title,strlen(title),cover_title_read,NULL};
+    pn_text_reader_t reader;
+    if(pn_text_open(&reader,&source,PN_TEXT_UTF8)!=PN_OK)return 0;
+    pn_text_char_t c;
+    while(pn_text_next(&reader,&c)==PN_OK){
+        size_t first=0,last=sizeof ranges/sizeof *ranges;
+        while(first<last){
+            size_t middle=first+(last-first)/2;
+            if(c.codepoint<ranges[middle][0])last=middle;
+            else if(c.codepoint>ranges[middle][1])first=middle+1;
+            else return c.codepoint;
+        }
+    }
+    return 0;
+}
+
+typedef struct {int x,y,w,h;} cover_box_t;
+
+static FT_GlyphSlot cover_glyph(engine_t *e,uint32_t codepoint){
+    FT_UInt index=FT_Get_Char_Index(e->face,codepoint);
+    if(!index)return NULL;
+    glyph_job_t job={e->face,index,FT_LOAD_RENDER|FT_LOAD_NO_BITMAP,0,false,0};
+    if(result(e,run_glyph(e,&job))!=PN_OK)return NULL;
+    FT_GlyphSlot glyph=e->face->glyph;
+    return glyph->bitmap.pixel_mode==FT_PIXEL_MODE_GRAY && glyph->bitmap.buffer?glyph:NULL;
+}
+
+static void cover_blit(pn_frame_t *frame,const FT_Bitmap *bitmap,cover_box_t box,int x,int y,unsigned ink){
+    for(unsigned row=0;row<bitmap->rows;row++){
+        int py=y+(int)row;
+        if(py<box.y || py>=box.y+box.h)continue;
+        ptrdiff_t pitch=bitmap->pitch;
+        const uint8_t *source=pitch<0?bitmap->buffer+(ptrdiff_t)(bitmap->rows-1-row)*(-pitch):bitmap->buffer+(ptrdiff_t)row*pitch;
+        for(unsigned col=0;col<bitmap->width;col++){
+            int px=x+(int)col;
+            if(px<box.x || px>=box.x+box.w || !source[col])continue;
+            unsigned gray=255-((255-ink)*source[col]+127)/255;
+            pn_frame_pixel(frame,px,py,(uint8_t)((gray+8)/17));
+        }
+    }
+}
+
+static void cover_mark(pn_frame_t *frame,cover_box_t box,engine_t *e){
+    unsigned size=(unsigned)(box.w*78/1000);
+    if(size<6)size=6;
+    if(FT_Set_Pixel_Sizes(e->face,0,size))return;
+    int left=box.x+box.w*6/100,baseline=0;
+    for(const char *p="REVERIE";*p;p++){
+        FT_GlyphSlot g=cover_glyph(e,(unsigned char)*p);
+        if(!g)continue;
+        if(!baseline){
+            baseline=box.y+(box.h+10)/20+g->bitmap_top;
+            left-=g->bitmap_left;
+        }
+        cover_blit(frame,&g->bitmap,box,left+g->bitmap_left,baseline-g->bitmap_top,74);
+        left+=(int)((g->advance.x+32)/64);
+    }
+}
+
+static bool cover_letter(pn_frame_t *frame,cover_box_t box,engine_t *e,uint32_t initial){
+    if(!initial)return true;
+    unsigned size=(unsigned)(box.w*110/100),limit=(unsigned)(box.h*715/1000);
+    if(size>limit)size=limit;
+    if(!size || FT_Set_Pixel_Sizes(e->face,0,size))return false;
+    FT_GlyphSlot g=cover_glyph(e,initial);
+    if(!g)return false;
+    int w=(int)g->bitmap.width,h=(int)g->bitmap.rows;
+    cover_blit(frame,&g->bitmap,box,box.x+box.w-w+w/11,box.y+box.h-h+h/15,150);
+    return true;
+}
+
+pn_status_t pn_font_missing_cover(pn_font_t *context,pn_frame_t *frame,const char *title,int x,int y,int w,int h){
+    if(!context || !context->impl || !frame || !frame->pixels || !title || w<1 || h<1 || w>4096 || h>4096 ||
+       (int64_t)x+w>INT_MAX || (int64_t)y+h>INT_MAX)return PN_INVALID;
+    pn_frame_rect(frame,x,y,w,h,15);
+    cover_box_t box={x,y,w,h};
+    uint32_t initial=cover_initial(title);
+    pn_pool_t *pool=((engine_t *)context->impl)->pool;
+    pn_text_source_t source=pn_font_fallback_source();
+    pn_font_t cover={0};
+    if(pn_font_open(&cover,pool,&source,8)!=PN_OK)return PN_OK;
+    cover_mark(frame,box,cover.impl);
+    (void)cover_letter(frame,box,cover.impl,initial);
+    pn_font_close(&cover);
     return PN_OK;
 }

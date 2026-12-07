@@ -1,6 +1,10 @@
 /* SPDX-License-Identifier: Apache-2.0
  * 中文：定长磁盘记录和二分取页，不常驻整书库。/ English: fixed disk records and binary-search paging without a resident whole catalog. */
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE
+#else
 #define _POSIX_C_SOURCE 200809L
+#endif
 #include "pn_catalog_index.h"
 #include "pn_cancel.h"
 #include <dirent.h>
@@ -29,7 +33,9 @@ static pn_status_t cookie(index_t *i,uint8_t data[HEADER]){
     struct stat st;if(stat(i->directory,&st))return errno==ENOENT?PN_EMPTY:PN_IO;if(!S_ISDIR(st.st_mode))return PN_IO;
     memset(data,0,HEADER);memcpy(data,"PNLI",4);put(data+4,2,4);pn_book_id_t hash;pn_status_t s=pn_identity_bytes((uint8_t *)i->directory,strlen(i->directory),&hash);if(s!=PN_OK)return s;memcpy(data+8,hash.sha256,32);
     put(data+40,(uint64_t)st.st_mtime,8);put(data+48,(uint64_t)st.st_ctime,8);put(data+56,(uint64_t)st.st_ino,8);put(data+64,(uint64_t)st.st_dev,8);
-#ifndef ESP_PLATFORM
+#if defined(__APPLE__)
+    put(data+72,(uint64_t)st.st_mtimespec.tv_nsec,4);put(data+76,(uint64_t)st.st_ctimespec.tv_nsec,4);
+#elif !defined(ESP_PLATFORM)
     put(data+72,(uint64_t)st.st_mtim.tv_nsec,4);put(data+76,(uint64_t)st.st_ctim.tv_nsec,4);
 #endif
     put(data+80,i->media->media_id,8);return PN_OK;

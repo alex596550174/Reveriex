@@ -78,13 +78,13 @@
 #define PN_SETUI_GSTYLE_RESET 56 ///< 恢复全局默认排版 / Reset global default typesetting
 #define PN_SETUI_GSTYLE_ADJ 60 ///< 60..75对应8项全局排版减/加 / 60..75 for dec/inc of 8 global style controls
 #define PN_SETUI_HOME_MOTTO 76 ///< 打开“主页左上角文案”子页 / Open the Home top-left motto sub-page
-#define PN_SETUI_MOTTO_RESET 77 ///< 恢复默认PicoNano文案 / Reset top-left motto to PicoNano
+#define PN_SETUI_MOTTO_RESET 77 ///< 恢复默认ReverieOS文案 / Reset top-left motto to ReverieOS
 #define PN_SETUI_MOTTO_EDIT 78 ///< 打开键盘自定义主页文案 / Open on-screen keyboard to edit motto
 #define PN_SETUI_MOTTO_SAVE 79 ///< 保存键盘输入的主页文案 / Save keyboard-entered motto
 #define PN_SETUI_MOTTO_CLEAR 80 ///< 清空主页文案输入框 / Clear motto entry field
 #define PN_SETUI_MOTTO_PRESET 81 ///< 81..86对应6条中文名言预设 / 81..86 for 6 Chinese reading-motto presets
 #define PN_SETUI_HOME_BANNER 88 ///< 打开“正在阅读上方背景”选图子页 / Open Home top banner picker sub-page
-#define PN_SETUI_BANNER_DEFAULT 89 ///< 恢复默认山水背景 / Restore default Home mountain banner
+#define PN_SETUI_BANNER_DEFAULT 89 ///< 移除首页自定义横幅 / Remove the custom Home banner
 #define PN_SETUI_BANNER_PREV 90 ///< 背景图列表上一页 / Previous banner image page
 #define PN_SETUI_BANNER_NEXT 91 ///< 背景图列表下一页 / Next banner image page
 #define PN_SETUI_BANNER_ITEM 92 ///< 92..97对应本页6张可选背景图 / 92..97 for 6 banner image choices on current page

@@ -61,10 +61,10 @@ pn_status_t pn_bookmark_lock_render(const pn_bookmark_lock_t *s,const pn_frame_t
        s->basis>10000 || s->battery>100 || (s->count && s->section>=s->count) ||
        (cover && (!cover->pixels || cover->width!=PN_COVER_WIDTH || cover->height!=PN_COVER_HEIGHT || cover->stride!=PN_COVER_WIDTH/2)))return PN_INVALID;
     int original=font->pixels;pn_status_t status=pn_bookmark_art_draw(frame);char line[160];unsigned year=0,month=0,day=0,weekday=0;
-    pn_frame_t default_cover;if(!cover && *s->book.title && pn_builtin_cover_frame(s->book.title,&default_cover)==PN_OK)cover=&default_cover;
     bool dated=s->date_known && pn_bookmark_lock_date(s->utc,&year,&month,&day,&weekday);
 #define TEXT(value,size,x,y,width,align,bold) do {if(status==PN_OK)status=text(font,frame,value,size,x,y,width,align,bold);}while(0)
     if(cover)cover_paint(frame,cover);
+    else if(status==PN_OK && *s->book.title)status=pn_font_missing_cover(font,frame,s->book.title,464,173,176,244);
     const char *title=*s->book.title?s->book.title:"暂无阅读信息";int width=0,title_size=72;
     if(status==PN_OK){status=pn_font_size(font,title_size);if(status==PN_OK)status=pn_w_text_width_ex(font,title,true,&width);}
     if(width>390)title_size=48;

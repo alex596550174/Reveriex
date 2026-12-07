@@ -17,9 +17,15 @@ typedef enum {
     PN_CHAPTER_STYLE_COUNT
 } pn_chapter_style_t;
 
-/// 可选章饰使用稳定编号；旧编号 13 仅供读取存档。/ Design IDs are stable; ID 13 is reserved for legacy records.
+/// 可选章饰使用稳定编号，移除花饰的编号仍可读取。 / Design IDs are stable; removed art IDs are still readable.
 static inline bool pn_chapter_style_available(unsigned design){
-    return design<PN_CHAPTER_STYLE_COUNT && design!=PN_CHAPTER_RETIRED_13;
+    switch(design){
+        case PN_CHAPTER_DRYBRUSH: case PN_CHAPTER_RIDGE: case PN_CHAPTER_TIDE:
+        case PN_CHAPTER_ENGRAVED_WAVE: case PN_CHAPTER_RAIN: case PN_CHAPTER_RETIRED_13:
+            return false;
+        default:
+            return design<PN_CHAPTER_STYLE_COUNT;
+    }
 }
 
 typedef struct {
@@ -41,12 +47,7 @@ static inline const pn_press_geometry_t *pn_press_geometry(unsigned design){
         [PN_CHAPTER_TICKET]   ={207,97,881,75,153,365,74,10,104,61},
         [PN_CHAPTER_RIBBON]   ={232,190,960,87,167,397,26,22,103,53},
         [PN_CHAPTER_SEAL]     ={226,235,934,65,151,358,66,64,85,73},
-        [PN_CHAPTER_DRYBRUSH]      ={252,125,765,68,150,375,117,1,190,43},
-        [PN_CHAPTER_RIDGE]    ={233,26,605,73,154,385,25,12,151,42},
-        [PN_CHAPTER_TIDE]     ={240,250,950,75,156,372,250,8,220,41},
-        [PN_CHAPTER_ENGRAVED_WAVE]     ={277,119,762,73,154,377,112,3,190,43},
         [PN_CHAPTER_FISHTAIL] ={244,89,935,103,186,360,402,40,220,41},
-        [PN_CHAPTER_RAIN]     ={223,43,594,78,164,386,40,15,151,42},
         [PN_CHAPTER_FAULT]    ={214,288,956,79,166,387,12,13,233,172},
         [PN_CHAPTER_SPINE]    ={232,200,916,74,158,364,49,61,92,70},
         [PN_CHAPTER_AXIAL]    ={239,65,959,108,187,351,454,17,116,58},
@@ -67,9 +68,6 @@ typedef struct {uint16_t x,y,w,h,sx,sy,sw,sh;} pn_chapter_float_t;
 static inline const pn_chapter_float_t *pn_chapter_float(unsigned design,bool right){
     static const pn_chapter_float_t art[PN_CHAPTER_STYLE_COUNT][2]={
         [PN_CHAPTER_SPINE]={{5,8,144,162,24,15,142,173}},
-        [PN_CHAPTER_RIDGE]={[1]={705,82,306,45,599,97,399,59}},
-        [PN_CHAPTER_TIDE]={[1]={711,94,297,56,497,105,500,95}},
-        [PN_CHAPTER_RAIN]={[1]={788,75,220,117,712,32,253,135}},
         [PN_CHAPTER_DIAGONAL]={[1]={772,8,236,173,714,12,262,194}},
         [PN_CHAPTER_TYPEBLOCK]={{5,10,231,162,10,6,303,216}},
         [PN_CHAPTER_FAULT]={{8,9,204,143,8,7,256,180}},
@@ -94,9 +92,6 @@ static inline pn_press_geometry_t pn_chapter_wide_plate(unsigned design){
         case PN_CHAPTER_ARROW_BAND:p.left=30;p.right=998;foot=32;break;
         case PN_CHAPTER_RIBBON:p.left=24;break;
         case PN_CHAPTER_SEAL:case PN_CHAPTER_DIAGONAL:case PN_CHAPTER_TYPEBLOCK:p.title_top=116;p.title_bottom=198;break;
-        case PN_CHAPTER_RIDGE:case PN_CHAPTER_TIDE:case PN_CHAPTER_RAIN:foot=88;break;
-        case PN_CHAPTER_DRYBRUSH:foot=95;break;
-        case PN_CHAPTER_ENGRAVED_WAVE:foot=192;break;
         case PN_CHAPTER_ROUND_BADGE:p.title_top=111;p.title_bottom=193;foot=35;break;
         default:break;
     }
@@ -105,7 +100,6 @@ static inline pn_press_geometry_t pn_chapter_wide_plate(unsigned design){
        design==PN_CHAPTER_TYPEBLOCK || design==PN_CHAPTER_FAULT || design==PN_CHAPTER_OPEN_FRAME ||
        design==PN_CHAPTER_RISING_SLASH || design==PN_CHAPTER_CROSS_RULE || design==PN_CHAPTER_SPLIT_REGISTER ||
        design==PN_CHAPTER_ROUND_BADGE)){p.title_top=36;p.title_bottom=118;}
-    if(design==PN_CHAPTER_RIDGE || design==PN_CHAPTER_TIDE || design==PN_CHAPTER_RAIN)foot=24;
     // 上框折角和底边圆点分别预留净距。/ Leave clearance below the corner lip and above the footer dots.
     if(design==PN_CHAPTER_OPEN_FRAME){p.title_top=76;p.title_bottom=158;}
     if(design==PN_CHAPTER_ROUND_BADGE)foot=45;
@@ -118,16 +112,12 @@ static inline pn_press_geometry_t pn_chapter_wide_plate(unsigned design){
     return p;
 }
 static inline int pn_press_scale(int coordinate,int width){return (coordinate*width+512)/1024;}
-/// 艺术章首按实际字面留出纸白。/ Reserve an ink-free title bay in each art opener.
-static inline bool pn_chapter_art_plate(unsigned design){
-    return design==PN_CHAPTER_DRYBRUSH || design==PN_CHAPTER_ENGRAVED_WAVE;
-}
 /// 数字以横向切口排印的两款章饰。/ Plates with a horizontally split numeral.
 static inline bool pn_chapter_split_numeral(unsigned design){return design==PN_CHAPTER_FAULT || design==PN_CHAPTER_SPLIT_REGISTER;}
 /// 题签使用原文章号，其余款式使用各自的数字字样。/ These captions print the source ordinal verbatim.
 static inline bool pn_chapter_uses_source_label(unsigned design){
-    return pn_chapter_art_plate(design) || design==PN_CHAPTER_ARROW_BAND || design==PN_CHAPTER_DIAMOND_TAB || design==PN_CHAPTER_FISHTAIL ||
-           design==PN_CHAPTER_FOLIO || design==PN_CHAPTER_RIDGE || design==PN_CHAPTER_TIDE || design==PN_CHAPTER_RAIN;
+    return design==PN_CHAPTER_ARROW_BAND || design==PN_CHAPTER_DIAMOND_TAB || design==PN_CHAPTER_FISHTAIL ||
+           design==PN_CHAPTER_FOLIO;
 }
 /// 题名带上方固定，下方随末行移动，跨带的边线连续延长。/ Anchor the top, translate the foot, and extend edges through the title bay.
 static inline int pn_press_y(const pn_press_geometry_t *plate,int width,int y,int extra){

@@ -1,0 +1,12 @@
+{
+  "display_name": "寒蝉端黑宋",
+  "family": "ChillDuanHeiSongPro",
+  "source_sha256": "017b41a49db5c658955af657da6bfbeaf961b94cec32e4f5f510f1657317337c",
+  "subset_sha256": "b188a0e97e18bd0ead17b1ed550a874ab4b8c184a2e48ed80a0a50aa6445d4d0",
+  "codepoints": 8115,
+  "upstream": "https://github.com/Warren2060/ChillDuanHeiSong",
+  "license": "OFL-1.1",
+  "license_file": "CHILLDUANHEISONG-OFL.txt",
+  "ui_codepoints": 1937,
+  "ui_sha256": "5f64fa8deb2674f25f67e152c2e08273f38054a81f018d76f405ec7e7f809dcd"
+}

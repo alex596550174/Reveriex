@@ -20,10 +20,33 @@
 #define COLUMN_PITCH 162
 #define ROW_Y0 936
 #define ROW_PITCH 116
+#define STATUS_BASELINE 24
+#define FOOTER_TRACK_CENTER (PN_READER_FOOTER_BAND_Y+8)
+#define FOOTER_THUMB_RADIUS 7
 static const char *const labels[TOOL_COUNT]={"目录","书签/摘录","跳转","排版","阅读线","自动翻页","刷新","返回"};
 static const pn_icon_t icons[TOOL_COUNT]={PN_ICON_TOC,PN_ICON_BOOKMARK,PN_ICON_PROGRESS,PN_ICON_TYPESET,PN_ICON_LIST,PN_ICON_ARROW,PN_ICON_REFRESH,PN_ICON_BACK};
 static const pn_reader_tool_t tool_ids[TOOL_COUNT]={PN_TOOL_TOC,PN_TOOL_BOOKMARKS,PN_TOOL_JUMP,PN_TOOL_TYPESET,PN_TOOL_GUIDE,PN_TOOL_AUTO_TURN,PN_TOOL_REFRESH,PN_TOOL_SHELF};
 static const uint8_t tool_bits[TOOL_COUNT]={0,1,2,3,6,7,4,5};
+int pn_reader_body_balance_bias(const pn_style_t *style){
+    if(style->vertical)return 0;
+    int top,height,top_bar,bottom_bar;
+    pn_style_body_vertical(style,&top,&height);
+    pn_status_bar_insets(style->hide_bars,&top_bar,&bottom_bar);
+    pn_status_bar_prefs_t bar=pn_status_bar_active();
+    int top_edge=0,bottom_edge=PN_UI_HEIGHT;
+    if(!style->hide_bars){
+        if(!bar.enabled){
+            top_edge=STATUS_BASELINE;
+            bottom_edge=FOOTER_TRACK_CENTER-FOOTER_THUMB_RADIUS;
+        }else{
+            if(top_bar)top_edge=top_bar-4;
+            if(bar.position==PN_SBAR_POS_DUAL || bar.position==PN_SBAR_POS_BOTTOM)
+                bottom_edge=PN_UI_HEIGHT-bottom_bar+5;
+        }
+    }
+    if(bottom_edge==PN_UI_HEIGHT && bottom_bar)bottom_edge=PN_UI_HEIGHT-bottom_bar+2;
+    return (bottom_edge-top-height)-(top-top_edge);
+}
 pn_status_t pn_reader_status_text(pn_font_t *ui,pn_frame_t *frame){
     if(!ui || !ui->impl || !frame || !frame->pixels)return PN_INVALID;
     pn_w_status_snapshot_t state=pn_w_status_snapshot();char text[32];
@@ -32,7 +55,7 @@ pn_status_t pn_reader_status_text(pn_font_t *ui,pn_frame_t *frame){
     int original=ui->pixels;
     pn_status_t s=pn_font_size(ui,20);
     if(s==PN_OK)pn_w_battery_status(frame,620,6,32,18,state.battery,state.charging,PN_UI_MUTED);
-    if(s==PN_OK)s=pn_w_text_ex(ui,frame,text,410,24,202,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
+    if(s==PN_OK)s=pn_w_text_ex(ui,frame,text,410,STATUS_BASELINE,202,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
     pn_status_t restored=pn_font_size(ui,original);return s==PN_OK?restored:s;
 }
 pn_status_t pn_reader_status_render(pn_font_t *ui,pn_frame_t *frame,unsigned background){
@@ -48,7 +71,7 @@ pn_status_t pn_reader_footer_progress_ex(pn_font_t *ui,pn_font_t *fallback,pn_fr
         int track=PN_UI_WIDTH-2*PN_UI_MARGIN,fill=track*basis/10000;
         pn_w_round_fill(frame,PN_UI_MARGIN,PN_READER_FOOTER_BAND_Y+6,track,4,2,10);
         if(fill>0)pn_w_round_fill(frame,PN_UI_MARGIN,PN_READER_FOOTER_BAND_Y+6,fill,4,2,PN_UI_INK);
-        pn_w_dot(frame,(float)(PN_UI_MARGIN+fill),(float)(PN_READER_FOOTER_BAND_Y+8),7.0f,PN_UI_INK);
+        pn_w_dot(frame,(float)(PN_UI_MARGIN+fill),(float)FOOTER_TRACK_CENTER,(float)FOOTER_THUMB_RADIUS,PN_UI_INK);
     }else pn_frame_rect(frame,PN_UI_MARGIN,PN_READER_FOOTER_Y,PN_UI_WIDTH-2*PN_UI_MARGIN,2,PN_UI_RULE);
     pn_w_set_fallback(fallback);
     int fpx=(font_pixels>=20 && font_pixels<=30)?font_pixels:26;
@@ -314,11 +337,7 @@ int pn_reader_toolbar_hit(int x,int y,unsigned unavailable){
     return -1;
 }
 bool pn_reader_loading_needed(bool text_format,uint64_t source_bytes){return !text_format || source_bytes>65536u;}
-pn_status_t pn_reader_jump_loading_render(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_t *frame){
-    (void)ctx;(void)metadata;pn_frame_clear(frame,PN_UI_PAPER);
-    pn_status_t s=pn_w_header(font,frame,"","阅读",NULL);
-    return s==PN_OK?pn_w_loading(font,frame,"正在跳转书页","正在准备目标页面，请稍候",-1,-1):s;
-}
+
 static void guide_run(pn_frame_t *frame,bool vertical,int begin,int end,int y,int h,uint8_t ink,const pn_reader_excerpt_mask_t *mask){
     if(!mask){pn_flow_rect(frame,vertical,begin,y,end-begin,h,ink);return;}
     int start=begin;
@@ -452,52 +471,4 @@ int pn_lp_menu_hit(const pn_lp_menu_t *menu,int x,int y){
         return x<bx+left_w?PN_LPM_EXCERPT:PN_LPM_DICT;
     }
     return PN_LPM_DISMISS;
-}
-pn_status_t pn_reader_loading_render(pn_font_t *ui,pn_frame_t *frame,const char *title){
-    return pn_reader_loading_render_phase(ui,frame,title,0);
-}
-pn_status_t pn_reader_loading_render_phase(pn_font_t *ui,pn_frame_t *frame,const char *title,unsigned phase){
-    (void)phase;return pn_reader_opening_render(ui,frame,title,NULL,NULL);
-}
-/// 仅裁剪显示副本，UTF8字符不截半；原文件名/书籍元数据不变。/ Trim display copies only, preserving UTF-8 boundaries and original names/metadata.
-static void opening_title(const char *source,char out[512],bool filename){
-    size_t n=strlen(source);if(filename){const char *dot=strrchr(source,'.');if(dot && (!strcasecmp(dot,".epub") || !strcasecmp(dot,".txt")))n=(size_t)(dot-source);}
-    bool cut=n>=512;if(cut){n=508;while(n && ((unsigned char)source[n]&0xc0)==0x80)n--;}
-    if(n){size_t start=n-1;while(start && ((unsigned char)source[start]&0xc0)==0x80)start--;
-        unsigned lead=(unsigned char)source[start],bytes=lead>=0xf0?4:lead>=0xe0?3:lead>=0xc0?2:1;
-        if(start+bytes>n){n=start;cut=true;}}
-    if(cut && n>508){n=508;while(n && ((unsigned char)source[n]&0xc0)==0x80)n--;}
-    if(!n){snprintf(out,512,"未命名书籍");return;}memcpy(out,source,n);if(cut){memcpy(out+n,"...",3);n+=3;}out[n]=0;
-}
-pn_status_t pn_reader_opening_render(pn_font_t *ui,pn_frame_t *frame,const char *title,const pn_book_preview_t *preview,const char *note){
-    if(!ui || !ui->impl || !frame || !frame->pixels || !title)return PN_INVALID;
-    int original=ui->pixels;pn_frame_clear(frame,PN_UI_PAPER);
-    char name[512];bool metadata=preview && *preview->display.title;opening_title(metadata?preview->display.title:title,name,!metadata);
-    const char *author=preview && *preview->display.author?preview->display.author:NULL;
-    pn_status_t status=pn_font_size(ui,36);
-#define OPEN_DRAW(expr) do{if(status==PN_OK)status=(expr);}while(0)
-    int title_width=0;OPEN_DRAW(pn_w_text_width_ex(ui,name,true,&title_width));
-    if(status==PN_OK && ((title_width>556 && title_width<=620) || title_width>1112))OPEN_DRAW(pn_font_size(ui,32));
-    unsigned lines=1;OPEN_DRAW(pn_w_text_lines_measure_ex(ui,name,556,3,true,&lines));if(!lines)lines=1;
-    int cover_y=(frame->height-(PN_COVER_HEIGHT+12+56+(int)(lines-1)*48+(author?98:54)))/2;
-    int cover_x=(frame->width-PN_COVER_WIDTH)/2;pn_frame_t cover={0};
-    if(preview && preview->ready)(void)pn_frame_bind(&cover,(uint8_t *)preview->pixels,PN_COVER_BYTES,PN_COVER_WIDTH,PN_COVER_HEIGHT);
-    else OPEN_DRAW(pn_builtin_cover_frame(name,&cover));
-    // 拟物厚度只画在封面外，真实缩略图像素保持；不用贴图或额外画布。/ Draw book depth outside the cover, preserving thumbnail pixels without textures or another canvas.
-    pn_w_round_fill(frame,cover_x-2,cover_y+7,PN_COVER_WIDTH+12,PN_COVER_HEIGHT+5,3,12);
-    pn_frame_rect(frame,cover_x+2,cover_y+PN_COVER_HEIGHT,PN_COVER_WIDTH+4,6,14);
-    pn_frame_rect(frame,cover_x+PN_COVER_WIDTH,cover_y+3,6,PN_COVER_HEIGHT-1,14);
-    pn_frame_rect(frame,cover_x+PN_COVER_WIDTH+3,cover_y+6,1,PN_COVER_HEIGHT-6,10);
-    pn_frame_rect(frame,cover_x+5,cover_y+PN_COVER_HEIGHT+3,PN_COVER_WIDTH-2,1,10);
-    pn_frame_rect(frame,cover_x-4,cover_y,3,PN_COVER_HEIGHT,6);
-    pn_w_outline(frame,cover_x-1,cover_y-1,PN_COVER_WIDTH+2,PN_COVER_HEIGHT+2,1,9);
-    // 缺图沿用书库内置封面；真实缩略图原样拷贝，不新增解码或图片。/ Missing art uses library built-ins; real thumbnails copy exactly, without another decoder or image.
-    if(status==PN_OK)for(int y=0;y<PN_COVER_HEIGHT;y++)for(int x=0;x<PN_COVER_WIDTH;x++)pn_frame_pixel(frame,cover_x+x,cover_y+y,pn_frame_get(&cover,x*cover.width/PN_COVER_WIDTH,y*cover.height/PN_COVER_HEIGHT));
-    int title_y=cover_y+PN_COVER_HEIGHT+12+56;unsigned used=0;
-    OPEN_DRAW(pn_w_text_lines_centered_ex(ui,frame,name,64,title_y,556,3,48,0,true,&used));
-    int last_title=title_y+(int)(used?used-1:0)*48;
-    if(author){OPEN_DRAW(pn_font_size(ui,24));OPEN_DRAW(pn_w_text_ex(ui,frame,author,64,last_title+44,556,PN_ALIGN_CENTER,5,false));}
-    OPEN_DRAW(pn_font_size(ui,26));OPEN_DRAW(pn_w_text_ex(ui,frame,note?note:"正在打开书籍",64,last_title+(author?98:54),556,PN_ALIGN_CENTER,4,false));
-#undef OPEN_DRAW
-    pn_status_t restored=pn_font_size(ui,original);return status==PN_OK?restored:status;
 }

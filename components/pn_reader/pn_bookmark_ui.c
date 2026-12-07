@@ -6,6 +6,7 @@
  * 冻结：绘图不操作书签存储；字形可借受租约保护的只读字体源。
  * Frozen: painting never operates bookmark storage; glyphs may borrow lease-protected read-only font sources.
  */
+#include "pn_cancel.h"
 #include "pn_bookmark_ui.h"
 #include "pn_widgets.h"
 #include "pn_reader_chrome.h"
@@ -255,7 +256,7 @@ pn_status_t pn_bookmark_ui_event(pn_bookmark_ui_t *u,int command,const char *val
         else if(command==PN_BUI_UP || command==PN_BUI_DOWN){int row=u->selected+(command==PN_BUI_UP?-1:1);if(row>=0 && (size_t)row<u->count)u->selected=row;else status=PN_EMPTY;}
         else status=PN_INVALID;
     }else if(u->mode==PN_BUI_ACTIONS && mark){
-        if(command==PN_BUI_JUMP){status=u->epub?pn_epub_app_overlay(u->epub,pn_reader_jump_loading_render,NULL,present,ctx,PN_REFRESH_GL16):pn_reader_app_overlay(u->reader,pn_reader_jump_loading_render,NULL,present,ctx,PN_REFRESH_GL16);if(status!=PN_OK){(void)pn_bookmark_ui_present(u,present,ctx);return status;}
+        if(command==PN_BUI_JUMP){status=pn_cancel_checkpoint();if(status!=PN_OK){(void)pn_bookmark_ui_present(u,present,ctx);return status;}
             if(u->tab)status=u->epub?pn_epub_app_highlight_jump(u->epub,mark->id,now,present,ctx):pn_reader_app_highlight_jump(u->reader,mark->id,now,present,ctx);
             else status=u->epub?pn_epub_app_bookmark_jump(u->epub,mark->id,now,present,ctx):pn_reader_app_bookmark_jump(u->reader,mark->id,now,present,ctx);
             if(confirmed(u)){u->mode=PN_BUI_CLOSED;return status;}}

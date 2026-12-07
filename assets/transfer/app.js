@@ -611,7 +611,7 @@ function renderOnlineCategory(preferredId){
   }else if(cat.kind==='font'){
    const box=document.createElement('div');box.className='online-font-box';
    const l1=document.createElement('p');l1.textContent='字与字之间，留出恰好的距离。';
-   const l2=document.createElement('p');l2.textContent='PicoNano 0123456789';
+   const l2=document.createElement('p');l2.textContent='ReverieOS 0123456789';
    box.append(l1,l2);card.append(box);
    card._fontBox=box;
   }

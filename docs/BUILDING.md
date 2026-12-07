@@ -460,7 +460,7 @@ SDL `cold_open_window`检查独立进程正常封面开书、续读完整帧、�
 
 ## Windows 环境
 
-旧熊猫姿态仅保留诊断专用演示：先回首页，经既有`device_test.py serve`会话执行`python tools/device_test.py cmd "loading 0"`，另可发送`loading 1`、`loading 2`、`loading 3`，中间键返回。只投递给产品owner，不在控制台线程推屏，不开书或改进度；正式镜像不提供该设备入口。真实开书已改为静态封面卡，不触发这些姿态或动画扫描；不要用旧演示代表当前开书行为。
+开书保留发起时的画面，正文就绪后才提交首屏。
 
 当前仓库 `D:\dev\windssea\pico_nano`，需要真实 Python3、Docker Desktop Linux 引擎；主机 Node 用于工具/安装器测试。Windows 的 python/python3 可能是应用商店别名，先用 `py -0p` 查解释器，本机已验证入口：
 
@@ -620,7 +620,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/run_sim.ps1
 
 ### 章节版式对照
 
-章首的栏位和线段以 1024 单位栏宽记录。全局图选、单书图选、TXT 和 EPUB 共用同一套几何与动态章号。用安装 Pillow 的 Python 运行 `python tools/build_chapter_ornaments.py` 可从[山水线描原稿](../assets/chapter-press/ornaments.png)、[角楼檐角原稿](../assets/chapter-press/corner-eave.png)和[艺术章首确认稿](../assets/chapter-press/art-openers.png)重建图选和书页使用的两档透明墨量。常规构建直接编译制备好的花饰。模拟器回归入口为 `simulator/test_style_window.py`。另见[字排探索稿](../assets/chapter-press/type-cuts.png)与[设计提示词](../assets/chapter-press/prompt.txt)。
+章首栏位和线段以 1024 单位栏宽记录。保留排印样式和动态章号，已移除图案版。模拟器回归入口为 `simulator/test_style_window.py`。
 
 ## 真机串口自动测试（诊断镜像）
 

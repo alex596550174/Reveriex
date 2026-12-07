@@ -1,4 +1,4 @@
-"""真实控制层反馈先于外置字体读取，热/冷唤醒与挂载屏障。 / Real-controller feedback precedes external font reads, with warm/cold wake and mount barriers."""
+"""开书等待时保留当前画面，检查热/冷唤醒和挂载屏障。 / Keep the current frame while opening and check warm/cold wake and mount barriers."""
 import os
 import pathlib
 import random
@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory() as temporary:
     env=dict(os.environ,PN_FEEDBACK_BOOK=str(book),PN_OPEN_FRAMES=str(frames))
     result=subprocess.run([sys.argv[1]],env=env,text=True,capture_output=True,timeout=110)
     assert result.returncode==0,(result.stdout,result.stderr)
-    assert 'feedback_boundaries warm_direct=1 cold_one_loader=1 mount_cancel_retry=1 mount_fail_released=1' in result.stdout,result.stdout
+    assert 'feedback_boundaries warm_direct=1 cold_direct=1 mount_cancel_retry=1 mount_fail_released=1' in result.stdout,result.stdout
     assert 'menu_probe closed_pool_zero=1' in result.stdout,result.stdout
     print('\n'.join(line for line in result.stdout.splitlines() if line.startswith('feedback_')))
 shutil.rmtree(root)

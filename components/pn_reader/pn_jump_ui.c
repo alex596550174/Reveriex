@@ -5,6 +5,7 @@
  * English: reading progress jump panel, see pn_jump_ui.h; painting only reads the draft and the reading position moves only on confirmation.
  */
 #define _POSIX_C_SOURCE 200809L
+#include "pn_cancel.h"
 #include "pn_jump_ui.h"
 #include <stdio.h>
 #include <string.h>
@@ -105,7 +106,7 @@ pn_status_t pn_jump_ui_event(pn_jump_ui_t *u,int command,uint64_t now,pn_reader_
     }
     if(command==PN_JUI_CONFIRM){
         if(u->draft==u->current){u->notice="与现在相同，不会移动";return pn_jump_ui_present(u,present,ctx);}
-        u->presented=false;pn_status_t loading=overlay(u,pn_reader_jump_loading_render,present,ctx);
+        u->presented=false;pn_status_t loading=pn_cancel_checkpoint();
         if(loading!=PN_OK){(void)pn_jump_ui_present(u,present,ctx);return loading;}
         pn_status_t status=u->epub?pn_epub_app_jump_percent(u->epub,u->draft*100u,now,present,ctx):pn_reader_app_jump_percent(u->reader,u->draft*100u,now,present,ctx);
         bool confirmed=u->epub?pn_epub_app_last_confirmed(u->epub):pn_reader_app_last_confirmed(u->reader);

@@ -19,8 +19,13 @@ static pn_status_t present(void *ctx,const pn_frame_t *frame,pn_refresh_t profil
     s->body_hash=1469598103934665603ULL;for(int y=32;y<frame->height;y++)for(int x=0;x<frame->width;x++){s->body_hash^=pn_frame_get(frame,x,y);s->body_hash*=1099511628211ULL;}
     // 记录首行标题阅读线、正文阅读线与左竖线像素特征。/ Record heading guide, body guide and chapter-rail pixel probes.
     s->heading_guide=false;s->body_guide=false;s->heading_rail=false;
-    for(int y=48;y<150;y++){int dark=0;for(int x=500;x<620;x++)if(pn_frame_get(frame,x,y)<8)dark++;if(dark>=100){s->heading_guide=true;break;}}
-    for(int y=200;y<900;y++){int dark=0;for(int x=500;x<620;x++)if(pn_frame_get(frame,x,y)<8)dark++;if(dark>=100){s->body_guide=true;break;}}
+    int heading_top=0;
+    for(int y=32;y<250 && !heading_top;y++)for(int x=80;x<430;x++)if(pn_frame_get(frame,x,y)<8){heading_top=y;break;}
+    int heading_limit=heading_top+110;
+    for(int y=heading_top;y<900;y++){
+        int dark=0;for(int x=500;x<620;x++)if(pn_frame_get(frame,x,y)<8)dark++;
+        if(dark>=100){if(y<heading_limit)s->heading_guide=true;else s->body_guide=true;}
+    }
     {int run=0;for(int y=48;y<150;y++){if(pn_frame_get(frame,34,y)<=4 && pn_frame_get(frame,36,y)<=4){if(++run>=30){s->heading_rail=true;break;}}else run=0;}}
     if(s->save_fault){s->save_fault->fail_at=s->save_fault->attempts+1;s->save_fault=NULL;}return PN_OK;
 }

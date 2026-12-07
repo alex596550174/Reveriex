@@ -4,6 +4,9 @@
  * 中文：综合验证阅读核心交互与排版打磨：可视化状态栏、屏幕手势/触控区、三键与自动翻页、半屏实时阅读线微调、按句高亮摘录及词典/书签联动。
  * English: end-to-end verification of visual status bar, screen gestures/tap zones, 3-key & auto-turn, live reading-line half-sheet, and sentence highlight excerpts with dict & bookmarks.
  */
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE 1
+#endif
 #define _POSIX_C_SOURCE 200809L
 #include "test_remove_indexes.h"
 #include "pn_auto_turn.h"
@@ -994,35 +997,28 @@ int main(void) {
         // 无标题样式时，首行标题下方存在通栏阅读线（右侧空白区域也有连续深色横线）。
         // Without a chapter style, the first heading row still has a full-width reading line (visible in the right margin area).
         int right_x0 = left + bw - 120, right_x1 = left + bw - 20;
-        bool found_unstyled_guide = false;
-        for (int y = top + 20; y < top + 80; y++) {
+        int unstyled_guides = 0;
+        int bottom = top + pn_style_body_height(&st);
+        for (int y = top; y < bottom; y++) {
             int dark = 0;
             for (int x = right_x0; x < right_x1; x++) if (pn_frame_get(&scr->last_frame, x, y) < 8) dark++;
-            if (dark >= 90) { found_unstyled_guide = true; break; }
+            if (dark >= 90) { unstyled_guides++; y += 20; }
         }
-        assert(found_unstyled_guide);
-        // 启用左竖线标题样式后：标题行不画阅读线，正文行仍画阅读线，且第一、二章均在左缘绘出竖线。
-        // With PN_CHAPTER_RAIL enabled: heading rows omit reading lines, body rows keep them, and BOTH Ch.1 and Ch.2 draw the left rail.
+        assert(unstyled_guides >= 4);
+        // 按正文区域数阅读线，标题排版启用后每个章首少一条。/ Count across the balanced body: styling the chapter titles removes one guide per heading.
         st.chapter_style = PN_CHAPTER_RAIL;
         assert(pn_reader_app_style_apply(&ch_app, &st, 3, present, scr) == PN_OK);
-        bool found_styled_heading_guide = false;
-        for (int y = top; y < top + 120; y++) {
-            int dark = 0;
-            for (int x = right_x0; x < right_x1; x++) if (pn_frame_get(&scr->last_frame, x, y) < 8) dark++;
-            if (dark >= 90) { found_styled_heading_guide = true; break; }
-        }
-        assert(!found_styled_heading_guide);
         int body_guides = 0;
-        for (int y = top + 120; y < top + 560; y++) {
+        for (int y = top; y < bottom; y++) {
             int dark = 0;
             for (int x = right_x0; x < right_x1; x++) if (pn_frame_get(&scr->last_frame, x, y) < 8) dark++;
             if (dark >= 90) { body_guides++; y += 20; }
         }
-        assert(body_guides >= 2);
+        assert(body_guides == unstyled_guides-2);
         // 统计左侧竖线像素段（连续竖线高度 >= 30px 计为一个章首竖线），确认第一章与空行后的第二章均有竖线。
         // Count vertical rail segments (>=30 px tall at left+2) to verify BOTH Chapter 1 and Chapter 2 (after a blank line) draw rails.
         int rail_segments = 0, run = 0;
-        for (int y = top; y < top + 560; y++) {
+        for (int y = top; y < bottom; y++) {
             if (pn_frame_get(&scr->last_frame, left + 2, y) <= 4 && pn_frame_get(&scr->last_frame, left + 4, y) <= 4) {
                 run++;
             } else {

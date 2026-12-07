@@ -11,14 +11,15 @@
 #include "pn_highlights.h"
 #include "pn_widgets.h"
 #include "pn_input_prefs.h"
+#include "pn_style.h"
 #define PN_READER_TOP 32 ///< 正文区顶部y / Top y of the text area
 #define PN_READER_HEIGHT 1112 ///< 正文区高度 / Text area height
 #define PN_READER_FOOTER_Y 1144 ///< 页脚上沿y / Footer top y
 #define PN_READER_FOOTER_BAND_Y 1152 ///< 覆盖完整正文的32像素对齐刷新边界 / 32-pixel-aligned refresh boundary covering the complete text area
 #define PN_TOOLBAR_Y 896 ///< 工具栏上沿y，高度320 / Toolbar top y, height 320
 #define PN_TOOLBAR_TOP_H 112 ///< 阅读工具栏顶部信息条高度 / Height of the toolbar top info bar
-/// 目录、进度与书签跳转共用的纯绘制等待回调；ctx/metadata不使用。/ Paint-only busy callback shared by TOC, progress and bookmark jumps; ctx/metadata are unused.
-pn_status_t pn_reader_jump_loading_render(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_t *frame);
+/// 正文版心相对上下状态元素的余白差。/ Difference in clearances from the body viewport to the surrounding status elements.
+int pn_reader_body_balance_bias(const pn_style_t *);
 /// 工具栏入口，值同时是命中返回值。/ Toolbar entries; the values are also the hit-test results.
 typedef enum {
     PN_TOOL_TOC=40, ///< 目录 / Table of contents
@@ -73,12 +74,6 @@ pn_status_t pn_reader_toolbar_top_render(pn_font_t *ui,pn_frame_t *frame,const p
 /// 命中返回PN_TOOL_*；工具栏以上区域返回PN_TOOL_CLOSE；不可用入口返回-1。
 /// Hit test returning PN_TOOL_*; the area above the toolbar returns PN_TOOL_CLOSE; unavailable entries return -1.
 int pn_reader_toolbar_hit(int x,int y,unsigned unavailable);
-/// 静态书籍开场，缺元数据时使用文件名；无动画或假进度。/ Static book opening with filename fallback, without animation or false progress.
-pn_status_t pn_reader_loading_render(pn_font_t *ui,pn_frame_t *frame,const char *title);
-/// 旧调用兼容，phase不再改变开书画面。/ Legacy compatibility; phase no longer changes the opening screen.
-pn_status_t pn_reader_loading_render_phase(pn_font_t *ui,pn_frame_t *frame,const char *title,unsigned phase);
-/// 居中绘制立体封面、书名、可选作者与状态；note为真实状态。/ Center a dimensional cover, title, optional author and real status.
-pn_status_t pn_reader_opening_render(pn_font_t *,pn_frame_t *,const char *,const pn_book_preview_t *,const char *note);
 /// 小TXT直接呈现正文，省掉一次面板刷新；大文件保留开书反馈。 / Present small TXT directly to avoid an extra panel update; keep opening feedback for larger files.
 bool pn_reader_loading_needed(bool text_format,uint64_t source_bytes);
 /// 在正文视口的一行绘制虚线/点线，shade 0浅/1中/2深/3黑；0样式关闭，越界跳过，不分配或改变排版。 / Draw a dashed/dotted row in a text viewport with shade light/medium/dark/black; style zero disables, out-of-bounds rows are skipped, without allocation or layout changes.

@@ -4,21 +4,20 @@
 #include <stdio.h>
 
 static const char *const labels[PN_CHAPTER_STYLE_COUNT]={
-    "原书样式","左竖线","斜切落款","双线版框","叠印题签","跨栏反白","方寸闲章","飞白入行",
-    "山际","潮生","潮汐版纹","鱼尾书眉","檐下听雨",NULL,"断层嵌题","书口窄签","中轴留白","活字错落",
+    "原书样式","左竖线","斜切落款","双线版框","叠印题签","跨栏反白","方寸闲章",NULL,
+    NULL,NULL,NULL,"鱼尾书眉",NULL,NULL,"断层嵌题","书口窄签","中轴留白","活字错落",
     "折角开框","斜分章号","浮号题签","反白箭带","十字分栏","断字叠排","圆章题记","双菱尾签"
 };
 // 图选位置与持久编号独立，各列按书籍气质编排。/ Organize the gallery by family independently of persistent IDs.
 static const uint8_t order[]={
     PN_CHAPTER_ORIGINAL,PN_CHAPTER_FOLIO,PN_CHAPTER_RAIL,PN_CHAPTER_FISHTAIL,PN_CHAPTER_SEAL,PN_CHAPTER_SPINE,
-    PN_CHAPTER_RIDGE,PN_CHAPTER_DRYBRUSH,PN_CHAPTER_TIDE,PN_CHAPTER_ENGRAVED_WAVE,PN_CHAPTER_RAIN,
     PN_CHAPTER_FAULT,PN_CHAPTER_RIBBON,PN_CHAPTER_DIAGONAL,PN_CHAPTER_TYPEBLOCK,PN_CHAPTER_TICKET,PN_CHAPTER_AXIAL,
     PN_CHAPTER_OPEN_FRAME,PN_CHAPTER_RISING_SLASH,PN_CHAPTER_RAISED_LABEL,PN_CHAPTER_ARROW_BAND,
     PN_CHAPTER_CROSS_RULE,PN_CHAPTER_SPLIT_REGISTER,PN_CHAPTER_ROUND_BADGE,PN_CHAPTER_DIAMOND_TAB
 };
 const char *pn_chapter_name(unsigned design){return labels[pn_chapter_style_available(design)?design:PN_CHAPTER_ORIGINAL];}
 // 最后一页按参考图两列四行展示；边界同时用于绘制、命中和恢复。/ Keep all eight reference styles on the final spread; share boundaries for drawing, hit testing and reopen.
-static const unsigned page_start[PN_CHAPTER_PAGES+1]={0,10,17,sizeof order/sizeof order[0]};
+static const unsigned page_start[PN_CHAPTER_PAGES+1]={0,6,12,sizeof order/sizeof order[0]};
 unsigned pn_chapter_gallery_page(unsigned design){
     for(unsigned page=0;page<PN_CHAPTER_PAGES;page++){
         for(unsigned i=page_start[page];i<page_start[page+1];i++)if(order[i]==design)return page;

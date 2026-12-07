@@ -28,7 +28,16 @@ void pn_w_set_fallback(pn_font_t *font){fallback_font=font;}
 pn_status_t pn_w_font_scope_begin(pn_w_font_scope_t *scope,pn_pool_t *pool,pn_font_t *external){
     if(!scope || !pool || scope->active || scope->resident.impl || (external && !external->impl))return PN_INVALID;
     pn_status_t s=PN_OK;
-    if(!system_font){pn_text_source_t source=pn_font_fallback_source();s=pn_font_open(&scope->resident,pool,&source,24);}
+    if(!system_font){
+        pn_text_source_t source=pn_font_fallback_source();
+        s=pn_font_open(&scope->resident,pool,&source,24);
+        if(s==PN_NO_MEMORY){
+            // 内存紧张时用同一字型的小界面字库补字。/ Under memory pressure use the smaller interface subset of the same face.
+            source=pn_font_resident_ui_source();
+            s=pn_font_open(&scope->resident,pool,&source,24);
+        }
+        if(s==PN_NO_MEMORY)s=PN_OK;
+    }
     if(s!=PN_OK)return s;
     scope->previous_system=system_font;scope->previous_external=fallback_font;scope->active=true;
     if(scope->resident.impl)system_font=&scope->resident;
@@ -331,33 +340,24 @@ pn_status_t pn_w_button(pn_font_t *font,pn_frame_t *frame,const char *label,int 
     int baseline=y+height/2+font->pixels*3/8;
     return pn_w_text_ex(font,frame,label,x+12,baseline,width-24,PN_ALIGN_CENTER,primary?PN_UI_PAPER:(style&PN_W_DISABLED)?PN_UI_DISABLED:PN_UI_INK,primary);
 }
-pn_status_t pn_w_loading(pn_font_t *font,pn_frame_t *frame,const char *title,const char *detail,int percent,int y){
-    return pn_w_loading_phase(font,frame,title,detail,percent,y,0);
-}
-pn_status_t pn_w_loading_phase(pn_font_t *font,pn_frame_t *frame,const char *title,const char *detail,int percent,int y,unsigned phase){
+pn_status_t pn_w_wait_status(pn_font_t *font,pn_frame_t *frame,const char *title,const char *detail,int percent,int y){
     if(!font || !font->impl || !frame || !frame->pixels || !title || percent < -1 || percent>100)return PN_INVALID;
-    int saved=font->pixels;bool centered=y<0;
-    if(centered)y=(frame->height-PN_UI_LOADING_HEIGHT)/2;
-    int width=frame->width-2*PN_UI_MARGIN,x=PN_UI_MARGIN,cx=frame->width/2;
-    // 大面积灰底改为纸白；全屏只留插画，嵌入式等待保留细框与现有按钮区域。/ Replace the broad gray fill with paper white; full-screen waits keep just the illustration, while embedded waits retain a hairline and existing button regions.
-    pn_w_round_fill(frame,x,y,width,PN_UI_LOADING_HEIGHT,PN_UI_CARD_RADIUS,PN_UI_PAPER);
-    if(!centered)pn_w_round_stroke(frame,x,y,width,PN_UI_LOADING_HEIGHT,PN_UI_CARD_RADIUS,1,PN_UI_STROKE);
-    pn_w_loading_pose(frame,y,phase);
-    pn_status_t s=pn_font_size(font,34);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,title,x+24,y+204,width-48,PN_ALIGN_CENTER,PN_UI_INK,true);
-    if(s==PN_OK)s=pn_font_size(font,26);
-    if(s==PN_OK && detail){
-        fallback_sizes_t fallback=fallback_saved(font);uint8_t ink_saved=text_ink;bool bold_saved=text_bold;text_ink=PN_UI_MUTED;text_bold=false;
-        s=text_lines_impl(font,frame,detail,x+32,y+240,width-64,2,32,0,0,true,NULL);
-        text_ink=ink_saved;text_bold=bold_saved;s=fallback_restore(fallback,s);
+    int saved=font->pixels;
+    int baseline=y<0?220:y+34;
+    int width=frame->width-2*PN_UI_MARGIN;
+    pn_status_t s=pn_font_size(font,30);
+    if(s==PN_OK)s=pn_w_text_ex(font,frame,title,PN_UI_MARGIN,baseline,width,PN_ALIGN_CENTER,PN_UI_INK,true);
+    if(s==PN_OK && detail && *detail){
+        s=pn_font_size(font,24);
+        if(s==PN_OK)s=pn_w_text_lines_centered_ex(font,frame,detail,PN_UI_MARGIN,baseline+38,width,2,32,PN_UI_MUTED,false,NULL);
     }
-    if(percent>=0){int track=width-160;pn_w_round_fill(frame,x+40,y+288,track,6,3,PN_UI_SELECT);if(percent)pn_w_round_fill(frame,x+40,y+288,track*percent/100,6,3,PN_UI_INK);
-        char value[8];snprintf(value,sizeof value,"%d%%",percent);if(s==PN_OK)s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text(font,frame,value,x+width-100,y+299,60,PN_ALIGN_RIGHT);
-    }else{
-        // 三个等重小点表示未知等待，不映射为完成比例。/ Three equally weighted dots denote an unknown wait, never a completion ratio.
-        for(int i=0;i<3;i++)pn_frame_rect(frame,cx-18+i*14,y+292,8,4,PN_UI_STROKE);
+    if(s==PN_OK && percent>=0){
+        char value[8];
+        snprintf(value,sizeof value,"%d%%",percent);
+        s=pn_w_text_ex(font,frame,value,PN_UI_MARGIN,baseline+106,width,PN_ALIGN_CENTER,PN_UI_INK,false);
     }
-    pn_status_t restored=pn_font_size(font,saved);return s==PN_OK?restored:s;
+    pn_status_t restored=pn_font_size(font,saved);
+    return s==PN_OK?restored:s;
 }
 pn_status_t pn_w_tabbar_icons(pn_font_t *font,pn_frame_t *frame,const char *const *labels,const pn_icon_t *icons,unsigned count,unsigned active,unsigned disabled,int y,int height){
     if(!font || !font->impl || !frame || !labels || !count || count>4 || height<=0)return PN_INVALID;
@@ -391,7 +391,7 @@ static int status_battery=-1;static char status_clock[8];static bool status_wifi
 void pn_w_set_battery(int percent){status_battery=percent<0?-1:percent>100?100:percent;}
 int pn_w_battery_level(void){return status_battery;}
 void pn_w_set_charging(bool charging){status_charging=charging;}
-static char status_brand[PN_W_BRAND_MAX]; ///< 全局状态带左上角自定义文案，空则显示PicoNano / Global custom top-left status label; empty shows PicoNano
+static char status_brand[PN_W_BRAND_MAX]; ///< 全局状态带左上角自定义文案，空则显示系统名称 / Global custom top-left status label; empty shows the system brand
 void pn_w_set_clock(const char *hhmm){size_t n=0;if(hhmm)while(hhmm[n] && n<sizeof status_clock-1){status_clock[n]=hhmm[n];n++;}status_clock[n]=0;}
 void pn_w_set_wifi(bool connected){status_wifi=connected;}
 void pn_w_set_brand(const char *text){size_t n=0;if(text)while(text[n] && n<sizeof status_brand-1){status_brand[n]=text[n];n++;}status_brand[n]=0;}

@@ -32,6 +32,12 @@ int main(void){
     assert(!pool.used && !pool.live && a[0]==255 && b[0]==0);
     calls=fail_at=0;turn.style=PN_TURN_CRISP;assert(pn_turn_present(&turn,&next,PN_REFRESH_GL16)==PN_OK && last_profile==PN_REFRESH_CRISP);
     assert(pn_turn_present(&turn,&next,PN_REFRESH_GC16)==PN_OK && last_profile==PN_REFRESH_GC16);
+    turn.style=PN_TURN_RIPPLE;
+    assert(pn_turn_present(&turn,&next,PN_REFRESH_GL16)==PN_OK && last_profile==PN_REFRESH_RIPPLE);
+    assert(pn_turn_present(&turn,&next,PN_REFRESH_GC16)==PN_OK && last_profile==PN_REFRESH_RIPPLE_CLEAN);
+    turn.reverse=true;
+    assert(pn_turn_present(&turn,&next,PN_REFRESH_GL16)==PN_OK && last_profile==PN_REFRESH_RIPPLE_REVERSE);
+    assert(pn_turn_present(&turn,&next,PN_REFRESH_GC16)==PN_OK && last_profile==PN_REFRESH_RIPPLE_CLEAN_REVERSE);
     turn.style=PN_TURN_FAST;assert(pn_turn_present(&turn,&next,PN_REFRESH_GL16)==PN_OK && last_profile==PN_REFRESH_FAST_TURN);
     assert(pn_turn_present(&turn,&next,PN_REFRESH_GC16)==PN_OK && last_profile==PN_REFRESH_GC16);
     calls=fail_at=0;pool.fail_at=pool.attempts+1;assert(pn_turn_present(&turn,&next,PN_REFRESH_GL16)==PN_OK && calls==1);

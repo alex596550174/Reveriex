@@ -119,7 +119,7 @@ int main(int argc, char **argv) {
     bool epub_book=false;
     if(book){FILE *file=fopen(book,"rb");if(file){uint8_t prefix[4];size_t n=fread(prefix,1,4,file);fclose(file);epub_book=n==4 && prefix[0]=='P' && prefix[1]=='K' && prefix[2]==3 && prefix[3]==4;}}
     if(epub_book && !budget_explicit)budget=PN_HW_POOL_BYTES;
-    if(budget>PN_HW_POOL_BYTES){fprintf(stderr,"PicoNano hardware pool limit: %u bytes\n",PN_HW_POOL_BYTES);return 2;}
+    if(budget>PN_HW_POOL_BYTES){fprintf(stderr,"ReverieOS hardware pool limit: %u bytes\n",PN_HW_POOL_BYTES);return 2;}
     pn_pool_t pool;
     if (pn_pool_init(&pool,budget,NULL,NULL,NULL)!=0) return 1;
     if(library){

@@ -116,12 +116,6 @@ static void meta_of(const pn_catalog_item_t *item,char *out,size_t cap){
         else snprintf(out,cap,"已开始 · %s",kind(item->format));
     }else snprintf(out,cap,"未读 · %s",kind(item->format));
 }
-/* 指向frame内矩形的子画布，图元在其边界处自动裁切；x须为偶数（4bpp两像素一字节）。
- * A sub-canvas over a rectangle inside frame so primitives clip at its edges; x must be even (two 4 bpp pixels per byte). */
-static pn_frame_t view_of(pn_frame_t *frame,int x,int y,int w,int h){
-    x&=~1;if(x<0)x=0;if(y<0)y=0;if(x+w>frame->width)w=frame->width-x;if(y+h>frame->height)h=frame->height-y;
-    return (pn_frame_t){frame->pixels+(size_t)y*frame->stride+(size_t)x/2,w,h,frame->stride};
-}
 /* 把已就绪封面逐行拷入；x为偶数时按字节拷贝。/ Copy a ready cover row by row; byte copies when x is even. */
 static void blit(pn_frame_t *frame,const pn_frame_t *cover,int x,int y){
     for(int cy=0;cy<cover->height;cy++){
@@ -167,14 +161,13 @@ static void progress_bar(pn_frame_t *frame,int x,int y,int w,unsigned basis,uint
 static void frame_cover(pn_frame_t *frame,int x,int y,int w,int h,int radius){
     pn_w_mask_corners(frame,x,y,w,h,radius,PN_UI_PAPER);pn_w_round_stroke(frame,x,y,w,h,radius,2.0f,PN_UI_STROKE);
 }
-static pn_status_t monogram_cover(pn_font_t *font,pn_frame_t *frame,int x,int y,int w,int h,const char *title,unsigned style);
 static pn_status_t cover_or_placeholder(pn_font_t *font,pn_frame_t *frame,const pn_shelf_covers_t *covers,size_t slot,const pn_catalog_item_t *item,int x,int y,int w,int h,bool large,int radius){
     pn_frame_t cover;pn_status_t s=PN_OK;char title[PN_CATALOG_NAME_MAX];title_of(item,covers,slot,title,sizeof title);
     pn_profile_span_t span;pn_profile_begin(&span,NULL,"ui.cover.shade");
     pn_w_round_fill(frame,x+2,y+5,w-4,h,radius,PN_UI_SELECT); // 下沿浅影，先画以免盖住封面 / Under-edge shade, drawn first so it never covers the cover
     pn_profile_end(&span,PN_OK);pn_profile_begin(&span,NULL,"ui.cover.blit");
-    if(pn_shelf_cover_frame(covers,slot,&cover) || pn_builtin_cover_frame(title,&cover)==PN_OK)blit_scaled(frame,&cover,x,y,w,h);
-    else s=monogram_cover(font,frame,x,y,w,h,title,PN_SHELF_MINIMAL);
+    if(pn_shelf_cover_frame(covers,slot,&cover))blit_scaled(frame,&cover,x,y,w,h);
+    else s=pn_font_missing_cover(font,frame,title,x,y,w,h);
     (void)large;
     pn_profile_end(&span,s);pn_profile_begin(&span,NULL,"ui.cover.frame");
     if(s==PN_OK)frame_cover(frame,x,y,w,h,radius);
@@ -201,20 +194,6 @@ static pn_status_t read_badge(pn_font_t *font,pn_frame_t *frame,int x,int y,int 
 #define HOME_BOOKS_Y 732
 #define HOME_ROW_PITCH 122
 #define HOME_RECENT_MAX 4u
-/// 固定远山轮廓按列填充，不加载图片或分配画布。/ Fill fixed mountain silhouettes by column without image I/O or canvas allocation.
-static void mountain(pn_frame_t *frame,const int (*points)[2],size_t count,int bottom,uint8_t gray){
-    for(size_t i=1;i<count;i++)for(int x=points[i-1][0];x<points[i][0];x++){
-        int y=points[i-1][1]+(points[i][1]-points[i-1][1])*(x-points[i-1][0])/(points[i][0]-points[i-1][0]);
-        pn_frame_rect(frame,x,y,1,bottom-y,gray);
-    }
-}
-/// 山形与纸页线只落在边角，文字区域保持白纸。/ Keep mountains and paper lines at the edges, leaving the text area white.
-static void home_ornament(pn_frame_t *frame){
-    static const int far[][2]={{318,176},{385,120},{420,140},{468,80},{508,122},{543,108},{620,160},{684,128}};
-    static const int near[][2]={{394,178},{470,140},{516,158},{559,136},{613,172},{656,158},{684,174}};
-    mountain(frame,far,sizeof far/sizeof *far,180,14);mountain(frame,near,sizeof near/sizeof *near,180,13);
-    for(int i=0;i<5;i++)pn_w_line(frame,(float)(574+i*11),214.0f,632.0f,(float)(236+i*4),1.0f,14);
-}
 /// 时长友好格式：不满1小时显示“X 分钟”，满1小时显示“X 小时 Y 分”。/ Friendly duration: "X 分钟" under 1 hour, "X 小时 Y 分" at or above 1 hour.
 static void format_duration_zh(uint64_t mins,char *out,size_t cap){
     if(mins>=60u){
@@ -292,7 +271,7 @@ static pn_status_t home_row(const pn_catalog_page_t *page,pn_font_t *font,pn_fra
     return s;
 }
 static pn_status_t home_render(const pn_catalog_page_t *page,pn_font_t *font,pn_frame_t *frame,const pn_shelf_covers_t *covers,const pn_shelf_options_t *options,int selected){
-    int original=font->pixels;pn_frame_clear(frame,PN_UI_PAPER);if(options->home_banner && options->home_banner->pixels && options->home_banner->width==684 && options->home_banner->height==146)blit(frame,options->home_banner,0,50);else home_ornament(frame);pn_status_t s=pn_w_status_named(font,frame,options->home_header);
+    int original=font->pixels;pn_frame_clear(frame,PN_UI_PAPER);if(options->home_banner && options->home_banner->pixels && options->home_banner->width==684 && options->home_banner->height==146)blit(frame,options->home_banner,0,50);pn_status_t s=pn_w_status_named(font,frame,options->home_header);
     if(s==PN_OK)s=pn_font_size(font,46);
     if(s==PN_OK)s=pn_w_text_ex(font,frame,"读书",32,122,300,PN_ALIGN_LEFT,PN_UI_INK,true);
     if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,"拾起上次的阅读",32,162,300,PN_ALIGN_LEFT,PN_UI_MUTED,false);}
@@ -307,22 +286,6 @@ static pn_status_t home_render(const pn_catalog_page_t *page,pn_font_t *font,pn_
     if(s==PN_OK)s=pn_w_navigation(font,frame,PN_NAV_HOME);
     pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;
 }
-/* 缺封面时用两个完整字符作排版标记，避免重复的窄栏书名折行。/ Two complete characters form a typographic monogram instead of repeating narrow wrapped titles. */
-static pn_status_t monogram_cover(pn_font_t *font,pn_frame_t *frame,int x,int y,int w,int h,const char *title,unsigned style){
-    const char *start=title;while((*start>='0' && *start<='9') || *start=='-' || *start=='_' || *start==' ')start++;
-    if(!*start)start=title;
-    pn_text_source_t source={(void *)start,strlen(start),rd,NULL};pn_text_reader_t reader;pn_status_t s=pn_text_open(&reader,&source,PN_TEXT_UTF8);
-    char mark[9]={0};size_t n=0;
-    for(unsigned i=0;i<2 && s==PN_OK;i++){pn_text_char_t c;s=pn_text_next(&reader,&c);if(s==PN_EMPTY){s=PN_OK;break;}
-        if(s==PN_OK){size_t bytes=(size_t)(c.end-c.begin);if(bytes>sizeof mark-1-n)return PN_INVALID;memcpy(mark+n,start+c.begin,bytes);n+=bytes;}}
-    if(s!=PN_OK)return s;
-    pn_frame_t v=view_of(frame,x,y,w,h);pn_frame_rect(&v,0,0,w,h,style==PN_SHELF_DEFAULT || style==PN_SHELF_WOOD?PN_UI_SURFACE:PN_UI_PAPER);
-    if(style==PN_SHELF_DEFAULT){for(int i=0;i<4;i++)pn_w_line(&v,12.0f+(float)i*24.0f,(float)h-62.0f,44.0f+(float)i*24.0f,(float)h-88.0f,2.0f,12);}
-    if(style==PN_SHELF_PAPER){pn_frame_rect(&v,14,24,w-64,2,PN_UI_MUTED);pn_frame_rect(&v,14,h-60,w-28,1,PN_UI_RULE);}
-    s=pn_font_size(font,w>=160?52:w>=120?40:24);
-    if(s==PN_OK)s=pn_w_text_ex(font,&v,*mark?mark:"书",12,h/2+12,w-24,PN_ALIGN_CENTER,PN_UI_MUTED,false);
-    return s;
-}
 /* 网格书名使用完整列宽和单行省略，操作入口不挤占书名。/ Grid titles use the full column width and one-line elision; actions never squeeze titles. */
 #include "pn_shelf_bindings.inc"
 static pn_status_t grid_item(const pn_catalog_item_t *item,const pn_shelf_covers_t *covers,size_t i,pn_font_t *font,pn_frame_t *frame,bool selected,bool favorite,const pn_shelf_options_t *o){
@@ -332,8 +295,8 @@ static pn_status_t grid_item(const pn_catalog_item_t *item,const pn_shelf_covers
     pn_frame_t cover;pn_status_t s=PN_OK;
     if(style==PN_SHELF_DEFAULT)pn_w_round_fill(frame,x+2,y+5,w-4,h,radius,PN_UI_SELECT);
     pn_profile_span_t span;pn_profile_begin(&span,NULL,"ui.grid.blit");
-    if(pn_shelf_cover_frame(covers,i,&cover) || pn_builtin_cover_frame(title,&cover)==PN_OK)blit_scaled(frame,&cover,x,y,w,h);
-    else s=monogram_cover(font,frame,x,y,w,h,title,style);
+    if(pn_shelf_cover_frame(covers,i,&cover))blit_scaled(frame,&cover,x,y,w,h);
+    else s=pn_font_missing_cover(font,frame,title,x,y,w,h);
     pn_profile_end(&span,s);pn_profile_begin(&span,NULL,"ui.grid.frame");
     frame_cover(frame,x,y,w,h,radius);style_cover(frame,style,x,y,w,h);pn_profile_end(&span,PN_OK);
     if(s==PN_OK && favorite)favorite_badge(frame,x+10,y+10,28);
@@ -439,7 +402,6 @@ static pn_status_t entertainment_body(pn_font_t *font,pn_frame_t *frame,bool det
         if(s==PN_OK)s=pn_font_size(font,26);
         if(s==PN_OK)s=pn_w_text_ex(font,frame,"每行、每列、每宫，填入 1–9。",32,612,620,PN_ALIGN_CENTER,PN_UI_MUTED,false);
         if(s==PN_OK)s=pn_w_text_ex(font,frame,"简单 · 中等 · 困难 · 极难",32,662,620,PN_ALIGN_CENTER,PN_UI_MUTED,false);
-        pn_w_loading_panda(frame,214,716,0);
         if(s==PN_OK)s=pn_w_text_ex(font,frame,"随时续玩",32,914,620,PN_ALIGN_CENTER,PN_UI_MUTED,false);
         if(s==PN_OK)s=pn_w_button(font,frame,"返回娱乐",182,966,320,88,0);
     }
@@ -473,7 +435,6 @@ pn_status_t pn_shelf_render_ex(const pn_catalog_page_t *page,pn_font_t *font,pn_
     if(options->home)return home_render(page,font,frame,covers,options,selected);
     bool list=options->list_mode;size_t visible=pn_shelf_capacity(options);
     int original=font->pixels;pn_frame_clear(frame,PN_UI_PAPER);
-    if(options->entertainment)home_ornament(frame);
     pn_status_t s=pn_w_status(font,frame);
     // 标题行：书库标题 + 统一高度（44px）的「A–Z」「排序」「摘录」「搜索」四枚柔和胶囊。
     // Title row: Library heading + four uniform-height (44 px) soft fog pills: A–Z, Sort, Excerpts, Search.

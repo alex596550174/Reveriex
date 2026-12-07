@@ -9,9 +9,14 @@ add_subdirectory(${PN_ROOT}/components/pn_spng ${CMAKE_CURRENT_BINARY_DIR}/pn-sp
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_subdirectory(${PN_ROOT}/components/pn_cjson ${CMAKE_CURRENT_BINARY_DIR}/pn-cjson)
 set(ui_font_c ${CMAKE_CURRENT_BINARY_DIR}/pn_ui_font.c)
-add_custom_command(OUTPUT ${ui_font_c} COMMAND ${Python3_EXECUTABLE} ${PN_ROOT}/tools/embed_font_view.py ${PN_ROOT}/assets/fonts/read-pico-ui.ttf ${PN_ROOT}/assets/fonts/read-pico-reading.ttf ${ui_font_c} --report ${CMAKE_CURRENT_BINARY_DIR}/pn_font_view.json DEPENDS ${PN_ROOT}/tools/embed_font_view.py ${PN_ROOT}/assets/fonts/read-pico-ui.ttf ${PN_ROOT}/assets/fonts/read-pico-reading.ttf VERBATIM)
+set(ui_font "${PN_ROOT}/assets/fonts/reverie-ui.ttf")
+set(reading_font "${PN_ROOT}/assets/fonts/reverie-default.ttf")
+add_custom_command(OUTPUT ${ui_font_c} COMMAND ${Python3_EXECUTABLE}
+    ${PN_ROOT}/tools/embed_font_view.py "${ui_font}" "${reading_font}" ${ui_font_c}
+    --report ${CMAKE_CURRENT_BINARY_DIR}/pn_font_view.json
+    DEPENDS ${PN_ROOT}/tools/embed_font_view.py "${ui_font}" "${reading_font}" VERBATIM)
 set(reading_font_c ${CMAKE_CURRENT_BINARY_DIR}/pn_reading_font.c)
-add_custom_command(OUTPUT ${reading_font_c} COMMAND ${Python3_EXECUTABLE} ${PN_ROOT}/tools/embed_binary.py ${PN_ROOT}/assets/fonts/read-pico-reading.ttf ${reading_font_c} pn_reading_font --deflate-blocks 32768 DEPENDS ${PN_ROOT}/tools/embed_binary.py ${PN_ROOT}/assets/fonts/read-pico-reading.ttf VERBATIM)
+add_custom_command(OUTPUT ${reading_font_c} COMMAND ${Python3_EXECUTABLE} ${PN_ROOT}/tools/embed_binary.py ${PN_ROOT}/assets/fonts/reverie-default.ttf ${reading_font_c} pn_reading_font --deflate-blocks 32768 DEPENDS ${PN_ROOT}/tools/embed_binary.py ${PN_ROOT}/assets/fonts/reverie-default.ttf VERBATIM)
 set(harmony_font_c ${CMAKE_CURRENT_BINARY_DIR}/pn_harmony_font.c)
 add_custom_command(OUTPUT ${harmony_font_c} COMMAND ${Python3_EXECUTABLE} ${PN_ROOT}/tools/embed_binary.py ${PN_ROOT}/assets/fonts/HarmonyOS_Sans_Regular.ttf ${harmony_font_c} pn_harmony_font DEPENDS ${PN_ROOT}/tools/embed_binary.py ${PN_ROOT}/assets/fonts/HarmonyOS_Sans_Regular.ttf VERBATIM)
 set(sudoku_c ${CMAKE_CURRENT_BINARY_DIR}/pn_sudoku_bank.c)
@@ -31,8 +36,7 @@ add_custom_command(OUTPUT ${tsumego_c} COMMAND ${Python3_EXECUTABLE} ${PN_ROOT}/
 add_custom_command(OUTPUT ${workbench_art_c} COMMAND ${Python3_EXECUTABLE} ${PN_ROOT}/tools/embed_binary.py ${PN_ROOT}/assets/workbench/pets.pbm ${workbench_art_c} pn_workbench_art DEPENDS ${PN_ROOT}/tools/embed_binary.py ${PN_ROOT}/assets/workbench/pets.pbm VERBATIM)
 add_custom_command(OUTPUT ${shelf_art_c} COMMAND ${Python3_EXECUTABLE} ${PN_ROOT}/tools/embed_binary.py ${PN_ROOT}/assets/bookshelf/bindings.pn4 ${shelf_art_c} pn_shelf_art DEPENDS ${PN_ROOT}/tools/embed_binary.py ${PN_ROOT}/assets/bookshelf/bindings.pn4 VERBATIM)
 set(art_c ${CMAKE_CURRENT_BINARY_DIR}/pn_firmware_art.c)
-file(GLOB art_cover_sources CONFIGURE_DEPENDS "${PN_ROOT}/assets/image/bookPic/*.png" "${PN_ROOT}/assets/image/bg/*.png")
-add_custom_command(OUTPUT ${art_c} COMMAND ${Python3_EXECUTABLE} ${PN_ROOT}/tools/build_firmware_art.py "${PN_ROOT}/assets/image/水墨熊猫阅读时光.png" ${PN_ROOT}/assets/image/bookPic "${PN_ROOT}/assets/image/书签背景.png" ${art_c} ${CMAKE_CURRENT_BINARY_DIR}/pn_firmware_art.json DEPENDS ${PN_ROOT}/tools/build_firmware_art.py ${PN_ROOT}/tools/build_brand_image.py "${PN_ROOT}/assets/image/水墨熊猫阅读时光.png" "${PN_ROOT}/assets/image/书签背景.png" ${art_cover_sources} VERBATIM)
+add_custom_command(OUTPUT ${art_c} COMMAND ${Python3_EXECUTABLE} ${PN_ROOT}/tools/build_firmware_art.py "${PN_ROOT}/assets/image/书签背景.png" ${art_c} ${CMAKE_CURRENT_BINARY_DIR}/pn_firmware_art.json DEPENDS ${PN_ROOT}/tools/build_firmware_art.py ${PN_ROOT}/tools/build_brand_image.py "${PN_ROOT}/assets/image/书签背景.png" VERBATIM)
 add_library(pn_core STATIC ${ui_font_c} ${reading_font_c} ${harmony_font_c} ${art_c} ${sudoku_c} ${sokoban_c} ${nonogram_c} ${xiangqi_c} ${klotski_c} ${tsumego_c} ${workbench_art_c} ${shelf_art_c}
     ${PN_ROOT}/components/pn_image/pn_builtin_art.c
     ${PN_ROOT}/components/pn_update/pn_update.c
@@ -121,7 +125,6 @@ add_library(pn_core STATIC ${ui_font_c} ${reading_font_c} ${harmony_font_c} ${ar
     ${PN_ROOT}/components/pn_library/pn_book_actions.c
     ${PN_ROOT}/components/pn_library/pn_file_manager.c
     ${PN_ROOT}/components/pn_widgets/pn_widgets.c
-    ${PN_ROOT}/components/pn_widgets/pn_loading.c
     ${PN_ROOT}/components/pn_widgets/pn_feedback.c
     ${PN_ROOT}/components/pn_widgets/pn_feedback_idle.c
     ${PN_ROOT}/components/pn_widgets/pn_gfx.c

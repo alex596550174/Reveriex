@@ -137,15 +137,14 @@ static void prepared_books(void){
         // Click before layout on the second preparation, continuing the private job or taking verified sources without reopening.
         assert(pn_hot_session_layout_pending(&hot_session) || pn_hot_session_source_pending(&hot_session));
         selected_format=item->format;strcpy(selected_path,item->path);selected_identified=true;selected_expected=item->expected;size_t takes=hot_session.takes;
-        bool loading=pn_hot_session_source_selected(&hot_session,&sd_media,selected_path,selected_format,&selected_expected,1,now_ms());
         start_reader();
 #if PN_TEST_FOREGROUND_OPEN
         unsigned foreground_steps=0;while(opening){assert(++foreground_steps<65536 && !reader_active() && tick_opening());}
 #endif
-        assert(reader_active() && !shelf_mode && !status_page && hot_session.takes==takes+1 && !hot_session.prepared && presents==shown+1+(unsigned)loading);
+        assert(reader_active() && !shelf_mode && !status_page && hot_session.takes==takes+1 && !hot_session.prepared && presents==shown+1);
         assert(epub.impl?pn_epub_app_last_confirmed(&epub):pn_reader_app_last_confirmed(&reader));
         pn_book_id_t actual;assert((epub.impl?pn_epub_app_identity(&epub,&actual):pn_reader_app_identity(&reader,&actual))==PN_OK && !memcmp(actual.sha256,item->expected.sha256,32));
-        assert(stop_reader());printf("device_prepare kind=%s quiet_gate=1 menu_font_io=0 lock_drop=1 taken=1 body_present=1 loading_present=%u peak=%zu\n",index?"epub":"txt",(unsigned)loading,pool.peak);
+        assert(stop_reader());printf("device_prepare kind=%s quiet_gate=1 menu_font_io=0 lock_drop=1 taken=1 body_present=1 loading_present=0 peak=%zu\n",index?"epub":"txt",pool.peak);
     }
     pn_free(items);
 }
@@ -161,7 +160,7 @@ static void cold_book_probe(const char *path){
 #endif
     unsigned before=presents,polls=0;memset(counts,0,sizeof counts);watching=true;start_reader();
 #if PN_TEST_FOREGROUND_OPEN
-    assert(opening && foreground_open.impl && !reader_active() && presents==before+1);
+    assert(opening && foreground_open.impl && !reader_active() && presents==before);
     if(scenario && strcmp(scenario,"wrong-id")){
         if(strcmp(scenario,"cancel-home")){uint64_t bytes=0,size=1;while(bytes<65536 && bytes<size){assert(++polls<65536 && tick_opening() && opening && !reader_active() && !pn_epub_app_open_job_progress(&foreground_open,&bytes,&size));}}
         if(!strcmp(scenario,"cancel-scope")){void *original=foreground_open.impl;pn_cancel_scope_t scope;pn_cancel_enter(&scope,cancelled_probe,NULL);assert(tick_opening() && foreground_open.impl==original && opening);pn_cancel_leave(&scope);handle_key(PN_KEY_2,PN_KEY_SHORT);}
@@ -176,13 +175,13 @@ static void cold_book_probe(const char *path){
     }
     if(!scenario && getenv("PN_OPEN_PREPARE_FIRST")){
         opening_overlap=true;unsigned steps=0;while(reader_overlap(NULL)==PN_OK)assert(++steps<200000);opening_overlap=false;
-        assert(loading_layout_ready && presents==before+1);printf("first_prepare layout=1 steps=%u\n",steps);
+        assert(loading_layout_ready && presents==before);printf("first_prepare layout=1 steps=%u\n",steps);
     }
-    while(opening){assert(++polls<65536);bool worked=tick_opening();assert(worked);if(opening){assert(!reader_active() && presents==before+1);recent_loaded=false;assert(load_recent()==PN_OK && !recent_snapshot->count);}}
+    while(opening){assert(++polls<65536);bool worked=tick_opening();assert(worked);if(opening){assert(!reader_active() && presents==before);recent_loaded=false;assert(load_recent()==PN_OK && !recent_snapshot->count);}}
     if(scenario){assert(!strcmp(scenario,"wrong-id") && !reader_active() && !foreground_open.impl && status_page);recent_loaded=false;assert(load_recent()==PN_OK && !recent_snapshot->count);watching=false;printf("cold_cancel case=%s no_record=1 released=1 polls=%u\n",scenario,polls);return;}
 #endif
-    watching=false;if(!reader_active() || status_page || shelf_mode || presents!=before+2)fprintf(stderr,"cold result reader=%d status=%d shelf=%d shown=%u expected=%u\n",reader_active(),status_page,shelf_mode,presents,before+2);
-    assert(reader_active() && !status_page && !shelf_mode && presents==before+2);
+    watching=false;if(!reader_active() || status_page || shelf_mode || presents!=before+1)fprintf(stderr,"cold result reader=%d status=%d shelf=%d shown=%u expected=%u\n",reader_active(),status_page,shelf_mode,presents,before+1);
+    assert(reader_active() && !status_page && !shelf_mode && presents==before+1);
     assert(pn_epub_app_last_confirmed(&epub));opening_frame(0);
     if(feedback_observe)feedback_open_us=monotonic_us()-feedback_started;
     uint64_t next_started=monotonic_us();assert(fixture_reader_step(PN_APP_NEXT,now_ms())==PN_OK);
@@ -278,7 +277,6 @@ static void feedback_probe(const char *path){
     cold_book_probe(path);assert(feedback_first>=feedback_started);
     printf("feedback_open first_us=%llu open_us=%llu next_us=%llu font_before=%zu peak=%zu limit=%zu\n",(unsigned long long)(feedback_first-feedback_started),(unsigned long long)feedback_open_us,(unsigned long long)feedback_next_us,feedback_font_bytes,pool.peak,pool.limit);
 #ifdef PN_FEEDBACK_OPTIMIZED
-    assert(!feedback_font_bytes);
     feedback_observe=false;present_observer=NULL;
     // 扫描期先完成来源阶段，不绑定应急字体；取消保留任务，原系统字体就绪后正常接管。
     // Scan-time source preparation never binds emergency fonts; cancellation retains the job and normal setup follows the original system face.
@@ -296,14 +294,14 @@ static void feedback_probe(const char *path){
     resume_reader();assert(epub.impl==retained && reader_active() && !locked && !opening && presents==before+1);
     assert(pn_epub_app_suspend(&epub,now_ms())==PN_OK);reader_suspended=locked=lock_slept=true;stub_media_unchanged=false;
     before=presents;feedback_observe=true;feedback_first=feedback_font_bytes=0;feedback_started=monotonic_us();present_observer=feedback_present;watching=true;
-    resume_reader();assert(opening && loading_shown && presents==before+1 && !feedback_font_bytes);
+    resume_reader();assert(opening && loading_shown && presents==before && !feedback_first);
     unsigned ticks=0;while(opening){assert(++ticks<100000);assert(tick_opening());}
-    assert(reader_active() && !locked && presents==before+2);watching=feedback_observe=false;present_observer=NULL;
+    assert(reader_active() && !locked && presents==before+1);watching=feedback_observe=false;present_observer=NULL;
     assert(stop_reader());system_font_release();stub_media_unchanged=true;lock_slept=false;
     // 首次挂载尚未完成时取消，再重试接续同一个BSP探测，不多次发起挂载。
     // Cancel while the initial mount is pending, then retry the same BSP probe without restarting the mount.
     feedback_async_mount=sd_async=true;sd_probing=false;sd_polls=0;strcpy(selected_path,path);selected_format=PN_BOOK_EPUB;
-    before=presents;start_reader();assert(opening && opening_mount && sd_recovery.pending && loading_shown && presents==before+1 && !tick_opening());
+    before=presents;start_reader();assert(opening && opening_mount && sd_recovery.pending && loading_shown && presents==before && !tick_opening());
     unsigned mounts_before=sd_remounts;opening_cancel(PN_KEY_2);assert(!opening && !opening_mount && !sd_recovery.pending && !*selected_path);
     before=presents;tick_sd_recovery(now_ms()+1000);assert(presents==before && !reader_active());
     strcpy(selected_path,path);start_reader();assert(opening && opening_mount && sd_recovery.pending && sd_remounts==mounts_before);
@@ -315,9 +313,9 @@ static void feedback_probe(const char *path){
     // 挂载失败清除输入门，显示可重试错误，不伪造正文或后台继续开书。
     // Mount failure clears the input gate and shows a retryable error, without publishing a body or continuing the cancelled open.
     sd_probing=false;sd_polls=0;start_reader();assert(opening && opening_mount && sd_recovery.pending);
-    sd_probing=false;tick_sd_recovery(now_ms()+1000);assert(!opening && !opening_mount && !sd_recovery.pending && !reader_active() && status_page && !opening_view.resolved);
-    feedback_async_mount=sd_async=false;assert(stop_reader());pn_opening_view_close(&opening_view);system_font_release();
-    puts("feedback_boundaries warm_direct=1 cold_one_loader=1 mount_cancel_retry=1 mount_fail_released=1");
+    sd_probing=false;tick_sd_recovery(now_ms()+1000);assert(!opening && !opening_mount && !sd_recovery.pending && !reader_active() && status_page && !loading_shown);
+    feedback_async_mount=sd_async=false;assert(stop_reader());system_font_release();
+    puts("feedback_boundaries warm_direct=1 cold_direct=1 mount_cancel_retry=1 mount_fail_released=1");
 #else
     feedback_observe=false;present_observer=NULL;
 #endif

@@ -13,7 +13,42 @@
 typedef struct {const uint8_t *data;size_t size;} memory_t;
 static pn_status_t read_at(void *ctx,uint64_t offset,uint8_t *out,size_t cap,size_t *n){memory_t *m=ctx;size_t take=m->size-(size_t)offset;if(take>cap)take=cap;memcpy(out,m->data+offset,take);*n=take;return PN_OK;}
 static pn_status_t advance(void *ctx,uint32_t cp,int32_t *out){(void)ctx;*out=cp<128?5*64:10*64;return PN_OK;}
+static pn_status_t ink(void *ctx,uint32_t cp,bool quote,int *above,int *below){
+    (void)ctx;(void)quote;
+    *above=cp=='W'?11:6;*below=cp=='W'?3:2;
+    return PN_OK;
+}
+static pn_status_t punctuation_ink(void *ctx,uint32_t cp,bool quote,pn_punct_box_t *out){
+    (void)ctx;(void)quote;
+    *out=cp==0xff08?(pn_punct_box_t){6*64,9*64,10*64}:(pn_punct_box_t){64,3*64,10*64};
+    return PN_OK;
+}
+static void test_body_punctuation(void){
+    const char *source="山山，海";
+    memory_t sample={(const uint8_t *)source,strlen(source)};
+    pn_text_source_t src={&sample,sample.size,read_at,NULL};
+    pn_layout_t layout={.width=20,.height=60,.line_height=20,.ascent=9,
+        .baseline_grid=true,.punctuation_spacing=true,.balance_body=true,.hanging_margin=8};
+    pn_font_metrics_t metrics={.advance=advance,.ink_bounds=ink,.punct_ink=punctuation_ink};
+    pn_page_glyph_t glyphs[12];
+    pn_text_page_t page={.glyphs=glyphs,.capacity=12};
+    pn_text_reader_t reader;
+    assert(pn_text_open(&reader,&src,PN_TEXT_UTF8)==PN_OK);
+    assert(pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK && page.count==4);
+    assert(glyphs[2].x_64==20*64 && glyphs[2].baseline==glyphs[1].baseline);
+    assert(glyphs[3].baseline-glyphs[0].baseline==20);
+    assert(glyphs[0].baseline-6==60-glyphs[3].baseline-2);
+    layout.hanging_margin=0;
+    assert(pn_text_seek(&reader,0)==PN_OK && pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK);
+    assert(glyphs[1].baseline==glyphs[2].baseline && glyphs[0].baseline<glyphs[1].baseline && glyphs[2].x_64==10*64);
+    source="（山。」（海";
+    sample=(memory_t){(const uint8_t *)source,strlen(source)};src.size=sample.size;layout.width=70;
+    assert(pn_text_open(&reader,&src,PN_TEXT_UTF8)==PN_OK && pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK);
+    assert(page.count==6 && glyphs[0].x_64==-5*64 && glyphs[1].x_64==5*64);
+    assert(glyphs[2].x_64==15*64 && glyphs[3].x_64==20*64 && glyphs[4].x_64==25*64);
+}
 int main(void){
+    test_body_punctuation();
     // 字面仅去除题名分隔，保留数字写法、单位和英文词间空格。/ Trim title delimiters but preserve numeral spelling, units and English spacing.
     char source_label[PN_CHAPTER_LABEL_BYTES];
     const uint32_t chinese_label[]={0x3000,0x7b2c,'0','5','5',0x56de,0xff1a,' '};
@@ -43,6 +78,40 @@ int main(void){
     assert(pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK && page.count==4);
     assert(page.glyphs[0].baseline==8 && page.glyphs[1].baseline==18 && page.glyphs[2].baseline==18);
     assert(page.glyphs[2].source.codepoint==0xff0c && page.glyphs[2].x_64==640);
+    // 满页保留设定行距，缩进再大也为首字让位。/ Keep the requested pitch on full pages and reserve room for the first glyph.
+    const uint8_t rows[]="山山山山山山山山山山山山";
+    m=(memory_t){rows,sizeof rows-1};source.size=m.size;
+    layout=(pn_layout_t){.width=20,.height=45,.ascent=8,.compact_paragraphs=true};
+    for(int pitch=10;pitch<=11;pitch++){
+        layout.line_height=pitch;
+        assert(pn_text_open(&reader,&source,PN_TEXT_UTF8)==PN_OK);
+        assert(pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK && page.count==8);
+        for(size_t i=0;i<page.count;i++)assert(glyphs[i].baseline==8+(int)(i/2)*pitch);
+    }
+    layout.indent=16;
+    assert(pn_text_open(&reader,&source,PN_TEXT_UTF8)==PN_OK);
+    assert(pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK && glyphs[0].x_64==10*64);
+    const uint8_t brackets[]="山山山［海］";
+    m=(memory_t){brackets,sizeof brackets-1};source.size=m.size;
+    layout=(pn_layout_t){.width=40,.height=30,.ascent=8,.line_height=10};
+    assert(pn_text_open(&reader,&source,PN_TEXT_UTF8)==PN_OK);
+    assert(pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK && page.count==6);
+    assert(glyphs[2].baseline==8 && glyphs[3].baseline==18 && glyphs[5].baseline==18);
+    // 段距和高字形过后回到网格，普通正文在下一页使用相同的行位。/ Rejoin the grid after paragraph gaps and tall glyphs, keeping ordinary rows aligned across turns.
+    const uint8_t gridded[]="山山\n山山\nW\n山山\n山山\n山山\n山山\n山山\n山山\n";
+    m=(memory_t){gridded,sizeof gridded-1};source.size=m.size;
+    layout=(pn_layout_t){.width=40,.height=50,.line_height=10,.ascent=8,.paragraph_gap=4,.compact_paragraphs=true,.baseline_grid=true};
+    metrics.ink_bounds=ink;
+    assert(pn_text_open(&reader,&source,PN_TEXT_UTF8)==PN_OK);
+    bool grid_paragraph=true;unsigned grid_pages=0;uint64_t grid_end=0;
+    while(grid_end<source.size){
+        assert(pn_text_paginate(&reader,&layout,&metrics,grid_paragraph,&page)==PN_OK);
+        assert(page.begin==grid_end && page.end>grid_end);
+        for(size_t j=0;j<page.count;j++)if(glyphs[j].source.codepoint==0x5c71)assert(glyphs[j].baseline%10==8);
+        if(!grid_pages)assert(glyphs[0].baseline==8 && glyphs[3].baseline==18 && glyphs[6].baseline==31);
+        grid_pages++;grid_end=page.end;grid_paragraph=page.next_paragraph_start;
+    }
+    assert(grid_pages>=2 && pn_layout_body_pitch(42,100)==48 && pn_layout_body_pitch(42,125)==52);
     // 字间距只改变字符之间的位置，不改变源位置。/ Tracking changes inter-glyph positions without changing source locations.
     const uint8_t tracked[]="ABCD";m=(memory_t){tracked,4};source.size=4;assert(pn_text_open(&reader,&source,PN_TEXT_UTF8)==PN_OK);
     layout=(pn_layout_t){.width=20,.height=20,.line_height=10,.ascent=8,.letter_spacing_64=2*64};
@@ -95,6 +164,7 @@ int main(void){
      const uint32_t en_part[]={'P','a','r','t',' ','1',':',' ','D','a','w','n'};
      const uint32_t en_prose[]={'P','a','r','t',' ','o','f',' ','i','t'};
      assert(pn_text_is_chapter_line(zh_ch,6) && !pn_text_is_chapter_line(zh_prose,7));
+     assert(!pn_text_is_chapter_line(zh_prose,6));
      assert(pn_text_is_chapter_line(zh_quote_title,8) && !pn_text_is_chapter_line(zh_quote_prose,8));
      assert(pn_text_is_chapter_line(zh_body_prefix,9) && pn_text_is_chapter_line(zh_extra,6) && pn_text_is_chapter_line(zh_vol,2));
      assert(pn_text_is_chapter_line(en_part,12) && !pn_text_is_chapter_line(en_prose,10));
@@ -111,7 +181,7 @@ int main(void){
         metrics.quote_advance=advance;
         assert(pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK && page.end<m.size);
         assert(glyphs[2].source.codepoint==0x201c && glyphs[2].x_64==10*64);
-        assert(glyphs[page.count-1].baseline==32);
+        assert(glyphs[page.count-1].baseline==28);
     }
     const uint8_t quotes[]="甲“乙丙丁戊己庚”辛\n壬“未配对\n";
     m=(memory_t){quotes,sizeof quotes-1};source.size=m.size;assert(pn_text_open(&reader,&source,PN_TEXT_UTF8)==PN_OK);
@@ -131,6 +201,15 @@ int main(void){
     assert(offset==m.size && quoted==6 && quote_pages>=2);
     assert(pn_text_seek(&reader,0)==PN_OK && pn_text_paginate_ending_at(&reader,&layout,&metrics,true,9,&page)==PN_OK);
     assert(page.end==9 && page.count==3 && glyphs[2].quote && reader.source.size==m.size);
+    // 引号只影响所在行；页尾放不下时整行回退，保留源字节。/ Only the quote row grows; defer it intact when it cannot fit, retaining source bytes.
+    const uint8_t late_quote[]="甲甲甲甲甲甲“乙”甲甲甲";
+    m=(memory_t){late_quote,sizeof late_quote-1};source.size=m.size;
+    layout=(pn_layout_t){.width=30,.height=31,.line_height=10,.ascent=8};
+    assert(pn_text_open(&reader,&source,PN_TEXT_UTF8)==PN_OK);
+    assert(pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK && page.end==18 && page.count==6);
+    assert(glyphs[0].baseline==8 && glyphs[3].baseline==18);
+    assert(pn_text_paginate(&reader,&layout,&metrics,page.next_paragraph_start,&page)==PN_OK);
+    assert(page.begin==18 && page.end==m.size && glyphs[1].quote && glyphs[1].baseline==9);
     const uint8_t rail[]="第二章 书页\n正文";
     m=(memory_t){rail,sizeof rail-1};source.size=m.size;assert(pn_text_open(&reader,&source,PN_TEXT_UTF8)==PN_OK);
     layout=(pn_layout_t){.width=100,.height=60,.line_height=10,.ascent=8,.chapter_style_txt=true,.chapter_style=true};

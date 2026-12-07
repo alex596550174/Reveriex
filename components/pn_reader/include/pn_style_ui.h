@@ -24,7 +24,7 @@
 #define PN_SUI_PRESET 10 ///< 10..12为舒适/紧凑/大字 / 10..12 are comfortable/compact/large
 #define PN_SUI_BACKGROUND 13 ///< 打开阅读背景图库 / Open the reading background gallery
 #define PN_SUI_BACKGROUND_BACK 15 ///< 返回排版草稿 / Return to the typesetting draft
-#define PN_SUI_BACKGROUND_ITEM 64 ///< 命令保留持久ID：64无、68竹影、71纯色中 / Commands retain persistent IDs: None 64, bamboo 68, paper 71
+#define PN_SUI_BACKGROUND_ITEM 64 ///< 白底背景命令 / Plain-paper command
 #define PN_SUI_BACKGROUND_PREVIOUS 76 ///< 外部背景上一页 / Previous external paper page
 #define PN_SUI_BACKGROUND_NEXT 77 ///< 外部背景下一页 / Next external paper page
 #define PN_SUI_BACKGROUND_EXTERNAL 96 ///< 96..101为当前六张外部背景 / 96..101 select the six current external papers

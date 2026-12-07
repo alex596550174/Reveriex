@@ -74,27 +74,6 @@ static void slash(const grid_t *g,int x1,int y1,int x2,int y2){
     pn_w_line(g->frame,g->x+pn_press_scale(x1,g->width),g->y+grid_y(g,y1),
               g->x+pn_press_scale(x2,g->width),g->y+grid_y(g,y2),g->width>=500?2:1,0);
 }
-typedef struct {int width,height;const uint8_t *data;} ornament_t;
-#include "pn_chapter_ornaments.inc"
-
-// 按印版的一段横向采样，仅在纸面叠墨，无整页临时画布。/ Sample a horizontal range of a plate, depositing ink on the existing paper.
-static void ink_strip(pn_frame_t *frame,const ornament_t *o,int source_x,int source_w,int x,int y,int w,int h){
-    if(w<=0 || h<=0 || source_w<=0)return;
-    for(int row=0;row<h;row++){
-        int sy=(row*2+1)*o->height/(2*h);
-        for(int col=0;col<w;col++){
-            int sx=source_x+(col*2+1)*source_w/(2*w);
-            unsigned ink=(o->data[sy*((o->width+1)/2)+sx/2]>>((sx&1)*4))&15u;
-            if(ink){int paper=pn_frame_get(frame,x+col,y+row);pn_frame_pixel(frame,x+col,y+row,(uint8_t)((paper*(15-ink)+7)/15));}
-        }
-    }
-}
-static void ornament(const grid_t *g,int x,int y,const ornament_t *small,const ornament_t *large){
-    int reference=g->width<390?268:620;
-    const ornament_t *o=reference==268?small:large;
-    int w=(o->width*g->width+reference/2)/reference,h=(o->height*g->width+reference/2)/reference;
-    ink_strip(g->frame,o,0,o->width,g->x+pn_press_scale(x,g->width),g->y+grid_y(g,y),w,h);
-}
 static void rule_box(const grid_t *g,int x,int y,int w,int h,int weight){
     block(g,x,y,w,weight);block(g,x,y+h-weight,w,weight);
     block(g,x,y,weight,h);block(g,x+w-weight,y,weight,h);
@@ -168,31 +147,6 @@ static pn_status_t folio(pn_font_t *font,const grid_t *g,const char *label,int x
     return pn_chapter_print_label(g->upright_pool,font,g->frame,label,g->x+pn_press_scale(x,g->width),g->y+pn_press_scale(y+h,g->width),
                                   pn_press_scale(w,g->width),pn_press_scale(h,g->width),align,&used);
 }
-static const ornament_t *art_plate(unsigned design,bool small){
-    if(design==PN_CHAPTER_DRYBRUSH)return small?&drybrush_268:&drybrush_620;
-    return small?&engraving_268:&engraving_620;
-}
-// 保留起笔的宽度，题名下的低段随字宽伸缩，上扬的线条留在末字右侧。/ Preserve the entry stroke, stretch the low run beneath the title and turn upward beyond its last glyph.
-static void underprint(const grid_t *g,unsigned design,int title_end){
-    const ornament_t *o=art_plate(design,g->width<390);
-    bool brush=design==PN_CHAPTER_DRYBRUSH;
-    int first=o->width*14/100,bend=o->width*(brush?61:59)/100;
-    int left=pn_press_scale(17,g->width),head=left+pn_press_scale(114,g->width);
-    int turn=title_end+pn_press_scale(25,g->width),minimum=pn_press_scale(325,g->width);
-    if(turn<minimum)turn=minimum;
-    int tail=turn+pn_press_scale(329,g->width),limit=g->width-pn_press_scale(14,g->width);
-    if(tail>limit)tail=limit;
-    int y=g->y+g->extra+pn_press_scale(brush?110:44,g->width),h=pn_press_scale(brush?120:226,g->width);
-    ink_strip(g->frame,o,0,first,g->x+left,y,head-left,h);
-    ink_strip(g->frame,o,first,bend-first,g->x+head,y,turn-head,h);
-    ink_strip(g->frame,o,bend,o->width-bend,g->x+turn,y,tail-turn,h);
-}
-static pn_status_t art_opening(pn_font_t *font,const grid_t *g,unsigned design,pn_chapter_span_t title,bool numbered){
-    const pn_press_geometry_t *p=pn_press_geometry(design);
-    int label=(title.left*1024+g->width/2)/g->width;
-    underprint(g,design,title.right);
-    return numbered?folio(font,g,title.label,label,p->number_y,p->number_w,p->number_h,PN_ALIGN_LEFT):PN_OK;
-}
 static void fishtail(const grid_t *g,int center,int y){
     int h=pn_press_scale(17,g->width),half=pn_press_scale(22,g->width);
     for(int row=0;row<h;row++){
@@ -242,22 +196,6 @@ static pn_status_t wide_press(pn_font_t *font,const grid_t *g,unsigned design,in
             block(&head,318,45,109,3);block(&head,597,45,109,3);
             if(numbered)specimen_number(&head,ordinal,454,15,116,59,13,0);
             return PN_OK;
-        case PN_CHAPTER_DRYBRUSH:{
-            const ornament_t *o=art_plate(design,g->width<390);
-            int h=pn_press_scale(85,g->width),w=h*o->width/o->height;
-            ink_strip(g->frame,o,0,o->width,g->x+pn_press_scale(12,g->width),foot.y,w,h);break;
-        }
-        case PN_CHAPTER_ENGRAVED_WAVE:{
-            // 保持起笔和浪头的原始纵横比，只延长中段平缓的刻线。/ Keep the entry and crest at their original aspect ratio and extend the low middle strokes.
-            const ornament_t *o=art_plate(design,g->width<390);
-            int start=o->width*14/100,crest=o->width*59/100;
-            int h=pn_press_scale(177,g->width),w=pn_press_scale(899,g->width);
-            int x=g->x+pn_press_scale(20,g->width),entry=h*start/o->height,tail=h*(o->width-crest)/o->height;
-            ink_strip(g->frame,o,0,start,x,foot.y,entry,h);
-            ink_strip(g->frame,o,start,crest-start,x+entry,foot.y,w-entry-tail,h);
-            ink_strip(g->frame,o,crest,o->width-crest,x+w-tail,foot.y,tail,h);break;
-        }
-        case PN_CHAPTER_RIDGE:case PN_CHAPTER_TIDE:case PN_CHAPTER_RAIN:break;
         default:return PN_INVALID;
     }
     return folio(font,&head,title.label,design==PN_CHAPTER_FOLIO?34:12,11,970,47,PN_ALIGN_LEFT);
@@ -271,7 +209,6 @@ static pn_status_t press_draw(pn_font_t *font,pn_frame_t *frame,unsigned design,
     if(design>=PN_CHAPTER_OPEN_FRAME || design==PN_CHAPTER_FAULT || design==PN_CHAPTER_TICKET)
         return pn_chapter_graphic_draw(font,frame,design,x,y,width,extra,title,mark);
     bool numbered=mark>=2 && mark!=PN_CHAPTER_PLAIN_START;
-    if(pn_chapter_art_plate(design) && (mark&PN_CHAPTER_KEEP_NUMBER))numbered=false;
     unsigned ordinal=numbered?(unsigned)((mark&~PN_CHAPTER_KEEP_NUMBER)-2):0;
     grid_t g={frame,x,y,width,extra,p,title.upright_pool};
     if(title.wide)return wide_press(font,&g,design,band,title,mark);
@@ -283,18 +220,6 @@ static pn_status_t press_draw(pn_font_t *font,pn_frame_t *frame,unsigned design,
         return folio(font,&g,title.label,32,43,960,37,PN_ALIGN_CENTER);
     }
     switch(design){
-        case PN_CHAPTER_RIDGE:
-            ornament(&side,602,100,&ridge_268,&ridge_620);break;
-        case PN_CHAPTER_TIDE:
-            {
-                grid_t foot=g;foot.y+=extra;foot.extra=0;
-                int top=title.right>pn_press_scale(680,width)?152:108;
-                ornament(&foot,500,top,&tide_268,&tide_620);break;
-            }
-        case PN_CHAPTER_RAIN:
-            ornament(&g,716,36,&corner_eave_268,&corner_eave_620);break;
-        case PN_CHAPTER_DRYBRUSH:case PN_CHAPTER_ENGRAVED_WAVE:
-            return art_opening(font,&g,design,title,numbered);
         case PN_CHAPTER_FOLIO:
             block(&g,27,25,4,177);block(&g,36,25,2,177);block(&g,27,202,920,3);block(&g,36,210,911,2);break;
         case PN_CHAPTER_SEAL:

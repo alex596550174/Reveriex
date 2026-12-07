@@ -260,16 +260,6 @@ static void binding_focus(pn_frame_t *frame,const binding_t *b){
     int width=b->front?62:24;
     pn_frame_rect(frame,b->face.x+(b->width-width)/2,ART_Y+native_y(tiers[b->row].foot)+6,width,3,PN_UI_INK);
 }
-// 从现有书架插画和内置封面中稳定抽取，无需读卡或分配像素。/ Pick reproducibly from existing shelf illustrations and built-in covers without I/O or allocation.
-static pn_status_t binding_fallback(const char *path,pn_frame_t *cover){
-    uint32_t hash=2166136261u;
-    for(const unsigned char *p=(const unsigned char *)path;*p;p++)hash=(hash^*p)*16777619u;
-    unsigned pick=(hash^(hash>>16))%(BINDING_ROWS+2);
-    if(pick>=BINDING_ROWS)return pn_builtin_cover_frame(path,cover);
-    pn_frame_t art=binding_art();grid_box_t area=print_area(tiers[pick].print,0);
-    *cover=view_of(&art,area.x,area.y-ART_Y,area.w,area.h);
-    return PN_OK;
-}
 static pn_status_t binding_print(const pn_catalog_item_t *item,const pn_shelf_covers_t *covers,const binding_t *b,size_t slot,pn_font_t *font,pn_frame_t *frame,bool favorite,const pn_shelf_options_t *o){
     grid_box_t f=b->face;pn_frame_t cover;
     char title[PN_CATALOG_NAME_MAX];title_of(item,b->front?covers:NULL,slot,title,sizeof title);
@@ -277,20 +267,11 @@ static pn_status_t binding_print(const pn_catalog_item_t *item,const pn_shelf_co
     if(b->front){
         grid_box_t p=b->print;
         pn_frame_rect(frame,p.x,p.y,p.w,p.h,14);
-        bool fallback=!pn_shelf_cover_frame(covers,slot,&cover);
-        if(fallback)st=binding_fallback(item->path,&cover);
-        if(st==PN_OK){
+        if(pn_shelf_cover_frame(covers,slot,&cover)){
             int width=p.w,height=width*cover.height/cover.width;
             if(height>p.h){height=p.h;width=height*cover.width/cover.height;}
             blit_scaled(frame,&cover,p.x+(p.w-width)/2,p.y+(p.h-height)/2,width,height);
-            if(fallback){
-                int strip=23;pn_frame_rect(frame,p.x,p.y+p.h-strip,p.w,strip,14);
-                st=pn_font_size(font,17);
-                size_t prefix=strspn(title,"0123456789");
-                const char *name=prefix && (title[prefix]=='-' || title[prefix]=='_') && title[prefix+1]?title+prefix+1:title;
-                if(st==PN_OK)st=pn_w_text_ex(font,frame,name,p.x+3,p.y+p.h-5,p.w-6,PN_ALIGN_CENTER,PN_UI_INK,false);
-            }
-        }
+        }else st=pn_font_missing_cover(font,frame,title,p.x,p.y,p.w,p.h);
     }else st=binding_title(font,frame,b,title);
     int center=f.x+f.w/2,mark=b->front?62:22;
     if(favorite)favorite_badge(frame,f.x+4,f.y+5,16);

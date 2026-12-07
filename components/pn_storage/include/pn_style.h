@@ -28,7 +28,7 @@ static inline int pn_style_bold_weight(int base){
 typedef struct {
     uint16_t pixels; ///< 正文28..128px / Body 28..128 px
     uint16_t line_percent; ///< 行距100..220百分比 / Line spacing 100..220 percent
-    uint16_t gap_percent; ///< 段距0..100字号百分比 / Paragraph gap 0..100 percent of size
+    uint16_t gap_percent; ///< 旧值0..100为字号百分比；新整行值由段距API编码 / Legacy 0..100 percent of size; the paragraph API encodes whole lines
     uint16_t indent_em; ///< 首行0..2个em / First-line zero through two em
     uint16_t margin; ///< 左边距（旧记录同时作为右边距），0..160偶数像素 / Left margin (also right margin in legacy records), even 0..160 px
     uint16_t gl_before_clear; ///< 历史字段仅兼容读写，不控制刷新 / Legacy field retained for record compatibility, never controls refresh
@@ -125,10 +125,15 @@ static inline bool pn_style_has_extended_layout(const pn_style_t *s){return s &&
 /// Compare typesetting, bar visibility, body margins, guide/chapter extensions and image policy; changing paper or paper margins preserves semantic neighbors.
 static inline bool pn_style_same_typesetting(const pn_style_t *a,const pn_style_t *b){return a && b && a->vertical==b->vertical && a->hide_images==b->hide_images && a->hide_bars==b->hide_bars && a->margin_top==b->margin_top && a->margin_bottom==b->margin_bottom && a->margin_right_delta==b->margin_right_delta && a->reading_line_thickness_extra==b->reading_line_thickness_extra && a->reading_line_follow==b->reading_line_follow && a->chapter_scale_percent==b->chapter_scale_percent && a->chapter_align==b->chapter_align && a->chapter_bold==b->chapter_bold && a->chapter_gap==b->chapter_gap && a->footer_title_mode==b->footer_title_mode && a->footer_font_pixels==b->footer_font_pixels && a->reading_line_dash==b->reading_line_dash && a->reading_line_gap==b->reading_line_gap && pn_style_type_options(a)==pn_style_type_options(b) && !memcmp(&a->chapter_font,&b->chapter_font,sizeof a->chapter_font) && !memcmp(&a->quote_font,&b->quote_font,sizeof a->quote_font) && !memcmp(a,b,offsetof(pn_style_t,background));}
 /// 产品默认舒适模式字号。/ Product default comfortable-mode body size.
-enum { PN_STYLE_DEFAULT_PIXELS = 44 };
-/// 舒适模式间距：145%行距、40%段距、缩进2字、32px边距；调用方可指定字号。
-/// Comfortable spacing: 145% line height, 40% paragraph gap, two-em indent, 32px margins; callers may specify body size.
+enum { PN_STYLE_DEFAULT_PIXELS = 44, PN_STYLE_PARAGRAPH_MAX_LINES = 5 };
+/// 默认间距：160%行距、0行段距、缩进2字、32px边距。/ Default spacing: 160% line height, 0 extra paragraph lines, two-em indent, 32px margins.
 pn_style_t pn_style_default(int pixels);
+/// 显示当前整行档；旧百分比显示最接近的整行数。/ Show the current line step, rounding a legacy percentage to the nearest line.
+unsigned pn_style_paragraph_lines(const pn_style_t *style);
+/// 设置整行段距，0继续使用兼容旧版的零值。/ Set a whole number of lines, keeping zero compatible with legacy records.
+void pn_style_set_paragraph_lines(pn_style_t *style,unsigned lines);
+/// 渲染段距：新设置按实际行距，旧书百分比保留原结果直到用户调整。/ New settings use the effective line pitch; legacy settings retain their gap until edited.
+int pn_style_paragraph_gap(const pn_style_t *style,int pixels,int pitch);
 /// 校验所有范围。/ Validate every range.
 /// 阅读线自定义线段长度（px），未设返回默认 12。/ Custom reading-line dash length in px (default 12).
 static inline int pn_style_guide_dash(const pn_style_t *s){return (s && s->reading_line_dash>=4 && s->reading_line_dash<=40)?(int)s->reading_line_dash:12;}

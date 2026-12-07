@@ -159,13 +159,116 @@ bool pn_device_ripple_end(void){
 
 #if defined(ESP_PLATFORM)
 #include "output_common/lut.h"
+#include "e0470_epaper_waveform.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_rom_sys.h"
+#include "esp_timer.h"
 _Static_assert((int)MODE_PACKING_1PPB_DIFFERENCE==(int)PACKING_1PPB_DIFFERENCE && (int)MODE_GC16==(int)GC16_TYPE && (int)MODE_GL16==(int)GL16_TYPE,"epdiy mode values");
+
+static struct {
+    const uint8_t *difference;
+    uint8_t *tables[PN_RIPPLE_BANDS];
+    uint8_t row_band[PN_RIPPLE_ROWS];
+    pn_ripple_lookup_fn lookup;
+    bool armed,selected,invalid;
+} reader_stagger;
+static uint8_t reader_text_luts[E0470_GC16_FRAMES*64u] PN_EXT_BSS;
+
+static void IRAM_ATTR reader_stagger_lookup(const uint32_t *line,uint8_t *out,const uint8_t *lut,uint32_t width){
+    (void)lut;
+    uintptr_t at=(uintptr_t)line,base=(uintptr_t)reader_stagger.difference;
+    if(width!=PN_RIPPLE_COLUMNS || at<base || at-base>=(uintptr_t)PN_RIPPLE_ROWS*PN_RIPPLE_COLUMNS || (at-base)%PN_RIPPLE_COLUMNS){
+        reader_stagger.invalid=true;
+        memset(out,0,width/4u);
+        return;
+    }
+    unsigned row=(unsigned)((at-base)/PN_RIPPLE_COLUMNS);
+    reader_stagger.lookup(line,out,reader_stagger.tables[reader_stagger.row_band[row]],width);
+}
+
+static void free_reader_tables(uint8_t *block){
+    if(block)heap_caps_free(block);
+    else for(unsigned i=0;i<PN_RIPPLE_BANDS;i++)if(reader_stagger.tables[i])heap_caps_free(reader_stagger.tables[i]);
+    memset(reader_stagger.tables,0,sizeof reader_stagger.tables);
+}
+
+bool pn_device_reader_ripple(EpdiyHighlevelState *hl,const EpdWaveform *wave,int temperature,bool reverse,enum EpdDrawError *result){
+    if(!hl || !wave || !result || active.armed || reader_stagger.armed || !hl->difference_fb ||
+       ((uintptr_t)hl->difference_fb&15u) || epd_get_rotation()!=EPD_ROT_INVERTED_PORTRAIT ||
+       epd_width()!=PN_RIPPLE_COLUMNS || epd_height()!=PN_RIPPLE_ROWS)return false;
+    const EpdWaveformPhases *original=e0470_waveform_phases(wave,MODE_GC16);
+    if(!original || original->phases!=E0470_GC16_FRAMES || !original->luts || original->phase_times)return false;
+    const unsigned caps=MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
+    const size_t table_size=EPD_1PPB_LUT_1K_SIZE,total=(size_t)PN_RIPPLE_BANDS*table_size;
+    if(heap_caps_get_free_size(caps)<total+16u*1024u)return false;
+    if(!pn_reader_ripple_text_wave(original->luts,(unsigned)original->phases,reader_text_luts,sizeof reader_text_luts))return false;
+    uint8_t *block=heap_caps_aligned_alloc(16,total,caps);
+    for(unsigned b=0;b<PN_RIPPLE_BANDS;b++){
+        reader_stagger.tables[b]=block?block+b*table_size:heap_caps_aligned_alloc(16,table_size,caps);
+        if(!reader_stagger.tables[b]){free_reader_tables(block);return false;}
+    }
+    EpdWaveformPhases text=*original;text.luts=reader_text_luts;
+    // 单拍载体只含保持动作。选表钩子未命中时可原样退回普通翻页。/ The single-tick carrier only holds, so a missing hook can fall back without changing the panel.
+    static const uint8_t no_drive[64];
+    EpdWaveformPhases single={.phases=1,.luts=no_drive};
+    const EpdWaveformPhases *ranges[]={&single};
+    EpdWaveformMode mode={.type=MODE_GC16,.temp_ranges=1,.range_data=ranges};
+    const EpdWaveformMode *modes[]={&mode};
+    EpdWaveform scan={.num_modes=1,.num_temp_ranges=1,.mode_data=modes,.temp_intervals=wave->temp_intervals};
+    EpdRect area=epd_full_screen();
+    epd_difference_image_cropped(hl->front_fb,hl->back_fb,area,hl->difference_fb,hl->dirty_lines,hl->dirty_columns);
+    memset(hl->dirty_columns,0xff,PN_RIPPLE_COLUMNS/2u);
+    for(unsigned row=0;row<PN_RIPPLE_ROWS;row++)reader_stagger.row_band[row]=(uint8_t)pn_reader_ripple_band(row,reverse);
+    unsigned ticks=(unsigned)original->phases+(PN_RIPPLE_BANDS-1u)*PN_READER_RIPPLE_BAND_GAP;
+    int prefill=epd_lcd_prefill_lines();
+    epd_lcd_set_prefill_lines(127);
+    reader_stagger.difference=hl->difference_fb;
+    reader_stagger.armed=true;reader_stagger.invalid=false;
+    bool attempted=false;
+    int64_t started=esp_timer_get_time();
+    for(unsigned tick=0;tick<ticks;tick++){
+        int64_t before=esp_timer_get_time();
+        bool enabled[PN_RIPPLE_BANDS];
+        for(unsigned b=0;b<PN_RIPPLE_BANDS;b++){
+            int phase=(int)tick-(int)(b*PN_READER_RIPPLE_BAND_GAP);
+            enabled[b]=phase>=0 && phase<original->phases;
+            if(enabled[b])epd_build_1ppB_lut_1k(reader_stagger.tables[b],&text,phase);
+            else memset(reader_stagger.tables[b],0,table_size);
+        }
+        for(unsigned row=0;row<PN_RIPPLE_ROWS;row++)hl->dirty_lines[row]=enabled[reader_stagger.row_band[row]];
+        reader_stagger.selected=false;
+        *result=epd_draw_base(area,hl->difference_fb,area,MODE_PACKING_1PPB_DIFFERENCE|MODE_GC16,
+            temperature,hl->dirty_lines,hl->dirty_columns,&scan);
+        if(reader_stagger.selected)attempted=true;
+        if(!reader_stagger.selected || reader_stagger.invalid){
+            if(attempted && *result==EPD_DRAW_SUCCESS)*result=EPD_DRAW_LOOKUP_NOT_IMPLEMENTED;
+            break;
+        }
+        if(*result!=EPD_DRAW_SUCCESS)break;
+        int64_t elapsed=esp_timer_get_time()-before;
+        if(elapsed<PN_READER_RIPPLE_TICK_US)esp_rom_delay_us((uint32_t)(PN_READER_RIPPLE_TICK_US-elapsed));
+    }
+    reader_stagger.armed=false;reader_stagger.lookup=NULL;reader_stagger.difference=NULL;
+    epd_lcd_set_prefill_lines(prefill);
+    epd_leading_skip_discard();
+    if(attempted && *result==EPD_DRAW_SUCCESS)memcpy(hl->back_fb,hl->front_fb,(size_t)PN_RIPPLE_ROWS*PN_RIPPLE_COLUMNS/2u);
+    if(attempted)ESP_LOGI("PicoNanoWave","Reader stagger bands=%u phases=%d ticks=%u reverse=%d wall=%lld ms result=0x%x",
+        PN_RIPPLE_BANDS,original->phases,ticks,reverse,(long long)((esp_timer_get_time()-started)/1000),(unsigned)*result);
+    free_reader_tables(block);
+    return attempted;
+}
 /// 链接包装：仅render.c对外部选表函数的引用被替换，非水波纹任务原样返回。
 /// Link wrapper: only render.c's external selector reference is replaced; non-ripple jobs return unchanged.
 LutFunctionPair __real_find_lut_functions(enum EpdDrawMode mode,uint32_t size);
 LutFunctionPair __wrap_find_lut_functions(enum EpdDrawMode mode,uint32_t size){
     LutFunctionPair pair=__real_find_lut_functions(mode,size);
     if(size<1024u)return pair;
+    if(reader_stagger.armed && (mode&MODE_PACKING_1PPB_DIFFERENCE) && (mode&0x3f)==MODE_GC16 && pair.lookup_func){
+        reader_stagger.lookup=pair.lookup_func;reader_stagger.selected=true;
+        pair.lookup_func=reader_stagger_lookup;
+        return pair;
+    }
     pn_ripple_build_fn build=pair.build_func;pn_ripple_lookup_fn lookup=pair.lookup_func;
     if(pn_device_ripple_select((int)mode,&build,&lookup)){pair.build_func=build;pair.lookup_func=lookup;}
     return pair;

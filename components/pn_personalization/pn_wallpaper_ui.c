@@ -7,6 +7,8 @@
  * Frozen: the preview draft is separate from the saved selection; failed applies reload the saved selection instead of assuming nothing committed.
  */
 #define _POSIX_C_SOURCE 200809L
+#include "pn_cancel.h"
+#include "pn_brand.h"
 #include "pn_wallpaper_ui.h"
 #include "pn_widgets.h"
 #include "pn_image.h"
@@ -147,7 +149,7 @@ static pn_status_t build_preview(ui_t *u){
     if(u->draft.mode==PN_LOCK_CUSTOM || u->draft.cached_book)memcpy(u->canvas_px,u->bitmap_px,PN_WALLPAPER_BYTES);
     if(u->draft.mode==PN_LOCK_MASK){
         pn_frame_clear(&u->canvas,15);
-        for(int y=180;y<1060;y+=70){pn_status_t text=pn_w_text(&u->font,&u->canvas,"PicoNano 阅读文字预览",48,y,580,PN_ALIGN_LEFT);if(text!=PN_OK)return text;}
+        for(int y=180;y<1060;y+=70){pn_status_t text=pn_w_text(&u->font,&u->canvas,PN_BRAND_NAME " 阅读文字预览",48,y,580,PN_ALIGN_LEFT);if(text!=PN_OK)return text;}
         status=pn_wallpaper_mask_render(&u->bitmap,&u->alpha,&u->canvas);if(status!=PN_OK)return status;
     }
     // 有效书封与自定义使用相同预览/持久路径；无候选保留系统默认占位。/ Valid book covers share the custom preview/persistence path; no candidate retains default artwork.
@@ -295,13 +297,13 @@ static pn_status_t show(pn_wallpaper_ui_t *ui,pn_wallpaper_present_fn present,vo
     if(s==PN_OK)ui->presented=true;
     return s;
 }
-// 先确认等待画面，再开始解码或保存；复用画布，不占用额外整屏内存。/ Confirm the busy frame before decoding or saving; reuse the canvas without another full frame.
-static pn_status_t show_busy(pn_wallpaper_ui_t *ui,pn_wallpaper_present_fn present,void *ctx,const char *title){
-    ui_t *u=ui->impl;u->busy=true;ui->presented=false;pn_frame_clear(&u->canvas,PN_UI_PAPER);
-    pn_status_t s=pn_w_header(&u->font,&u->canvas,"","锁屏设置",NULL);
-    if(s==PN_OK)s=pn_w_loading(&u->font,&u->canvas,title,"请稍候，完成后将自动返回",-1,-1);
-    if(s==PN_OK)s=present(ctx,&u->canvas,PN_REFRESH_GL16);
-    return s;
+static pn_status_t begin_busy(pn_wallpaper_ui_t *ui,pn_wallpaper_present_fn present,void *ctx){
+    ui_t *u=ui->impl;
+    u->busy=true;
+    ui->presented=false;
+    pn_status_t status=pn_cancel_checkpoint();
+    // 保留原画面，先获取显示回执再读取或写入。/ Keep the current pixels and wait for the display receipt before reading or writing.
+    return status==PN_OK?present(ctx,&u->canvas,PN_REFRESH_GL16):status;
 }
 pn_status_t pn_wallpaper_ui_open_tabbed(pn_wallpaper_ui_t *ui,pn_pool_t *pool,pn_media_t *images_media,const char *directory,
     const pn_wallpaper_store_t *store,bool tabbed,pn_wallpaper_present_fn present,void *ctx,const char *cache_dir){
@@ -376,7 +378,7 @@ pn_status_t pn_wallpaper_ui_event(pn_wallpaper_ui_t *ui,int command,pn_wallpaper
         if(command==PN_WUI_BACK){ui->request=0;ui->active=false;return PN_OK;}
         if(command==PN_WUI_TAB_WALLPAPER && u->tabbed)return PN_OK;
         if(command==PN_WUI_TAB_LOCK && u->tabbed){thumbnail_close(u);ui->request=PN_WUI_TAB_LOCK;ui->active=false;return PN_OK;}
-        else if(command==PN_WUI_DEFAULT){bool clearing_mask=u->chosen==PN_LOCK_MASK;thumbnail_close(u);begin_preview(u,(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT});status=show_busy(ui,present,ctx,clearing_mask?"正在关闭阅读遮罩":"正在应用锁屏");if(status==PN_OK)status=apply(ui,clearing_mask);ui->last=status;if(status==PN_OK && !clearing_mask)u->chosen=PN_LOCK_CUSTOM;}
+        else if(command==PN_WUI_DEFAULT){bool clearing_mask=u->chosen==PN_LOCK_MASK;thumbnail_close(u);begin_preview(u,(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT});status=begin_busy(ui,present,ctx);if(status==PN_OK)status=apply(ui,clearing_mask);ui->last=status;if(status==PN_OK && !clearing_mask)u->chosen=PN_LOCK_CUSTOM;}
         else if(command==PN_WUI_ROTATION && u->chosen!=PN_LOCK_BOOKMARK){
             status=u->has_store?pn_wallpaper_rotation_toggle(&u->store,rotation_flag(u),&u->rotation):PN_UNSUPPORTED;
             if(status!=PN_OK)snprintf(u->message,sizeof u->message,"轮播设置保存失败，请重试");
@@ -402,7 +404,7 @@ pn_status_t pn_wallpaper_ui_event(pn_wallpaper_ui_t *ui,int command,pn_wallpaper
     }else{
         bool custom=u->draft.mode==PN_LOCK_CUSTOM || u->draft.mode==PN_LOCK_MASK,cover=custom && u->draft.transform.fit==PN_WALLPAPER_COVER;
         if(command==PN_WUI_CANCEL){ui->screen=PN_WUI_LIST;u->message[0]=0;}
-        else if(command==PN_WUI_APPLY){status=show_busy(ui,present,ctx,"正在应用锁屏");if(status==PN_OK)status=apply(ui,u->draft.mode==PN_LOCK_MASK);ui->last=status;}
+        else if(command==PN_WUI_APPLY){status=begin_busy(ui,present,ctx);if(status==PN_OK)status=apply(ui,u->draft.mode==PN_LOCK_MASK);ui->last=status;}
         else if(command==PN_WUI_FIT && custom){u->draft.transform.fit=cover?PN_WALLPAPER_CONTAIN:PN_WALLPAPER_COVER;u->draft.transform.shift=0;rebuild=true;}
         else if(command==PN_WUI_ROTATE && custom){u->draft.transform.rotation=(uint8_t)((u->draft.transform.rotation+1)&3);rebuild=true;}
         else if((command==PN_WUI_LEFT || command==PN_WUI_RIGHT) && cover){int shift=u->draft.transform.shift+(command==PN_WUI_LEFT?-1:1);
@@ -417,7 +419,7 @@ pn_status_t pn_wallpaper_ui_event(pn_wallpaper_ui_t *ui,int command,pn_wallpaper
             if(n<=0 || (size_t)n>=sizeof dst){snprintf(u->message,sizeof u->message,"目标路径过长，未移动");status=PN_LIMIT;}
             else{
                 thumbnail_close(u);
-                status=show_busy(ui,present,ctx,to_mask?"正在移至阅读遮罩目录":"正在移至锁屏壁纸目录");
+                status=begin_busy(ui,present,ctx);
                 if(status==PN_OK){
                     pn_media_lease_t lease={0};bool exists=false;
                     status=pn_media_acquire(u->images,PN_MEDIA_WRITE,&lease);
@@ -451,7 +453,7 @@ pn_status_t pn_wallpaper_ui_event(pn_wallpaper_ui_t *ui,int command,pn_wallpaper
         }
         else return PN_EMPTY;
     }
-    if(rebuild){status=show_busy(ui,present,ctx,"正在生成预览");
+    if(rebuild){status=begin_busy(ui,present,ctx);
         // 提示未确认时恢复草稿，不能把旧像素与新裁切参数提交。/ Restore drafts after an unconfirmed notice; never commit old pixels with new crop parameters.
         if(status!=PN_OK){u->draft=old_draft;u->bitmap_valid=old_bitmap_valid;u->chosen=old_chosen;u->busy=false;snprintf(u->message,sizeof u->message,"显示未完成，请重试");(void)show(ui,present,ctx);return status;}
         status=build_preview(u);

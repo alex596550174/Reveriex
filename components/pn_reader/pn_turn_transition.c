@@ -26,8 +26,7 @@ pn_status_t pn_turn_present(void *ctx,const pn_frame_t *next,pn_refresh_t profil
     if(t->style>PN_TURN_RIPPLE)return PN_INVALID;
     // 历史样式都直接显示一次；不分配动画帧。/ All legacy styles present once, without animation frame allocation.
     if(t->before && (!t->before->pixels || t->before->stride<(size_t)(next->width+1)/2 || t->before->width!=next->width || t->before->height!=next->height))return PN_INVALID;
-    // 普通翻页按模式路由：水波纹走弧形错峰、高清走完整48相GL16、极速走20相DU；周期清理页除水波纹外均走完整GC16。
-    // Route ordinary turns by style: ripple arc-staggered, crisp full 48-phase GL16, fast 20-phase DU; periodic cleans use full GC16 (or GC16 ripple).
+    // 普通水波纹页使用 ThingsOS 直带，保洁轮次保持整刷。/ Ordinary ripple turns use ThingsOS bands and cleaning turns retain a full refresh.
     if(t->style==PN_TURN_RIPPLE && t->before && profile==PN_REFRESH_GL16)profile=t->reverse?PN_REFRESH_RIPPLE_REVERSE:PN_REFRESH_RIPPLE;
     else if(t->style==PN_TURN_RIPPLE && t->before && profile==PN_REFRESH_GC16)profile=t->reverse?PN_REFRESH_RIPPLE_CLEAN_REVERSE:PN_REFRESH_RIPPLE_CLEAN;
     else if(t->style==PN_TURN_CRISP && t->before && profile==PN_REFRESH_GL16)profile=PN_REFRESH_CRISP;

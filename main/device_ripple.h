@@ -47,3 +47,9 @@ void pn_device_ripple_ghost_forget(void);
 void pn_device_ripple_ghost_clear(void);
 /// 下一次清残影是否只驱动账上像素（测试/日志）。/ Whether the next clean drives only ledger pixels (tests/logs).
 bool pn_device_ripple_ghost_selective(void);
+
+#if defined(ESP_PLATFORM)
+#include "epd_highlevel.h"
+/// 按 ThingsOS 节奏扫描正文直带。未开始扫描时 false，保留原参考供普通翻页。/ Scan the reader bands with ThingsOS timing. False before any active scan keeps the reference available for a normal turn.
+bool pn_device_reader_ripple(EpdiyHighlevelState *,const EpdWaveform *,int temperature,bool reverse,enum EpdDrawError *);
+#endif

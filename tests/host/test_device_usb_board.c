@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0
  * 中文：真实板级代码的回调栅栏、异步写排空、PHY和失败重试。/ English: real board-code callback fences, deferred writes, PHY and failure retries. */
 #include "usb_board_stubs.h"
+#include "pn_brand.h"
 #include <assert.h>
 #include <string.h>
 static bool mounted=true,host,msc,usb,storage,deferred,remount_busy,phy_fail,callback_stop;
@@ -38,7 +39,7 @@ extern void tud_msc_inquiry_cb(uint8_t,uint8_t *,uint8_t *,uint8_t *);
 int main(void){
     port=pn_device_usb_board_port();
     uint8_t vendor[8],product[16],revision[4];tud_msc_inquiry_cb(0,vendor,product,revision);
-    assert(!memcmp(vendor,"PicoNano",8) && !memcmp(product,"TF Card",7));
+    assert(!memcmp(vendor,"Reverie ",sizeof vendor) && !memcmp(product,PN_BRAND_NAME " TF    ",sizeof product));
     presence_result=PN_IO;assert(port.unmount(NULL)==PN_IO && mounted && !host);
     presence_result=PN_STALE_MEDIA;assert(port.unmount(NULL)==PN_STALE_MEDIA && mounted && !host);
     presence_result=PN_OK;

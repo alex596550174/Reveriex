@@ -197,7 +197,8 @@ static void inline_style(pn_xhtml_style_t *style,const char *css,cascade_t *casc
                         if(valid){pn_xhtml_length_t *lengths[]={&style->width,&style->height,&style->max_width,&style->max_height};*lengths[i-5]=value_length;}}
                     if(i==9){if(css_word(value,n,"left") || css_word(value,n,"start"))style->align=PN_XHTML_ALIGN_LEFT;
                         else if(css_word(value,n,"center"))style->align=PN_XHTML_ALIGN_CENTER;
-                        else if(css_word(value,n,"right") || css_word(value,n,"end"))style->align=PN_XHTML_ALIGN_RIGHT;else valid=false;}
+                        else if(css_word(value,n,"right") || css_word(value,n,"end"))style->align=PN_XHTML_ALIGN_RIGHT;
+                        else if(css_word(value,n,"justify"))style->align=PN_XHTML_ALIGN_JUSTIFY;else valid=false;}
                     if(i==10){if(css_word(value,n,"super"))style->sup=true;
                         else if(css_word(value,n,"baseline") || css_word(value,n,"middle") || css_word(value,n,"bottom") || css_word(value,n,"sub"))style->sup=false;else valid=false;}
                     if(valid)cascade->rank[i]=rank;
