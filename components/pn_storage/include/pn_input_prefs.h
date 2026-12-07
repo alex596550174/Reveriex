@@ -194,6 +194,17 @@ typedef enum {
     PN_LP_COUNT
 } pn_long_press_mode_t;
 
+/// 阅读正文时长按中键（KEY2 满 600ms）动作；仅作用于阅读正文态，不影响子页/弹窗的长按返回规范。
+/// Reading-body middle-key (KEY2 600 ms) long-press action; applies only to active reading body, never subpages/modals.
+typedef enum {
+    PN_KEY2_LONG_LOCK=0, ///< 锁屏（默认，保持既有行为）/ Lock screen (default)
+    PN_KEY2_LONG_MENU=1, ///< 呼出阅读菜单（工具栏）/ Open reading toolbar menu
+    PN_KEY2_LONG_TYPESET=2, ///< 打开本书排版设置（受限格式安全回退至工具栏）/ Open book typesetting (safe toolbar fallback)
+    PN_KEY2_LONG_HOME=3, ///< 离开阅读返回首页 / Leave reading and return Home
+    PN_KEY2_LONG_OFF=4, ///< 关闭（阅读正文长按中键无动作，防误触）/ Off (no-op in reading body to prevent accidental presses)
+    PN_KEY2_LONG_COUNT
+} pn_key2_long_action_t;
+
 /// 体感晃动翻页灵敏度 / Shake-to-turn sensitivity
 typedef enum {
     PN_SHAKE_SENS_LOW=0, ///< 低灵敏度（防误触，需明显甩动）/ Low (anti-false-trigger)
@@ -221,6 +232,7 @@ typedef struct {
     uint8_t root_ripple; ///< 一级页面柔和切换，默认直接 / Gentle root-tab transition, direct by default
     uint8_t middle_hold_wake; ///< 锁屏长按中键唤醒，默认关闭 / Hold the middle key to wake, off by default
     uint8_t double_tap_wake; ///< 锁屏双击唤醒，默认关闭 / Double-tap to wake while locked, off by default
+    uint8_t key2_long_action; ///< 阅读正文长按中键动作（pn_key2_long_action_t）：0锁屏（默认）、1菜单、2排版、3首页、4关闭 / Reading-body KEY2 long action: 0 lock (default), 1 menu, 2 typeset, 3 home, 4 off
 } pn_gesture_prefs_t;
 
 /// 默认手势与交互配置（屏幕内上滑=目录、下滑=阅读菜单、顶部下拉=阅读菜单，其余边缘关闭；左右两分；默认三键；长按查词；自动翻页15秒）。

@@ -9,7 +9,7 @@ with tempfile.TemporaryDirectory() as folder:
         r=subprocess.run([sys.argv[1],'--library',str(books),'--state-dir',str(state)],env=env,capture_output=True,text=True,timeout=120)
         assert r.returncode==0 and 'used=0 live=0' in r.stdout,(r.stdout,r.stderr)
         return r.stdout,capture
-    out,cap=run('press:100:660,wait:80,move:100:850,release:100:850,quit,quit','leave')
+    out,cap=run('press:100:318,wait:80,move:100:850,release:100:850,quit,quit','leave')
     assert 'feedback pressed=1 hit=5 ' in out and 'feedback pressed=0 hit=5 ' in out,out
     assert 'settings command=5 ' not in out and 'settings command=7 ' not in out,out
     normal=sorted(cap.glob('frame-*.pgm'));feedback=sorted(cap.glob('feedback-*.pgm'))
@@ -21,16 +21,16 @@ with tempfile.TemporaryDirectory() as folder:
     assert original!=pressed
     for y in range(1216):
         for x in range(684):
-            if not (32<=x<652 and 640<=y<722):assert original[y*684+x]==pressed[y*684+x]
+            if not (32<=x<652 and 274<=y<362):assert original[y*684+x]==pressed[y*684+x]
     lines=[line for line in out.splitlines() if line.startswith('feedback ')]
     assert lines[0].split('revision=')[1].split()[0]==lines[1].split('revision=')[1].split()[0],out
-    out,cap=run('press:100:746,wait:60,release:100:746,tap:120:240,tap:340:240,back,back,quit','commit')
+    out,cap=run('press:100:726,wait:60,release:100:726,tap:120:278,tap:340:278,back,back,quit','commit')
     assert out.count('settings command=6 status=0')==1 and 'settings command=13 status=0 flags=208' in out and 'settings command=12 status=0 flags=192' in out,out
     assert 'feedback pressed=0 hit=6 ' not in out,out  # 新内容回执替代反馈 / New content supersedes feedback.
-    out,cap=run('press:100:660,focus-lost,release:100:660,quit,quit','focus')
+    out,cap=run('press:100:318,focus-lost,release:100:318,quit,quit','focus')
     assert 'settings command=5 ' not in out and 'feedback pressed=0 hit=5 ' in out,out
-    out,cap=run('tap:100:746,tap:340:240,back,back,quit','same')
+    out,cap=run('tap:100:726,tap:340:278,back,back,quit','same')
     assert 'settings command=12 status=0' in out and 'feedback pressed=0 hit=12' in out,out
-    out,cap=run('tap:100:360,press:342:574,wait:60,release:342:574,back,back,quit','tile')
-    assert 'settings command=22 status=0' in out and 'box=244,500,196,148' in out,out
+    out,cap=run('tap:100:550,press:342:578,wait:60,release:342:578,back,back,quit','tile')
+    assert 'settings command=22 status=0' in out and 'box=244,508,196,142' in out,out
 print('feedback window: press-only, release once, leave/focus cancellation, exact restoration/outer pixels, no-op restoration and unchanged feedback revision passed')

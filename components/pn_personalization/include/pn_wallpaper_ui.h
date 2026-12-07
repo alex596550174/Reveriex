@@ -29,6 +29,8 @@
 #define PN_WUI_ROW 16
 #define PN_WUI_MOVE_OTHER 23 ///< 预览页把图片在「锁屏壁纸」与「阅读遮罩」目录间移动 / Move previewed image between wallpapers and masks directories
 #define PN_WUI_ROTATION 24 ///< 切换当前类别的随机轮播 / Toggle random rotation for the current category
+#define PN_WUI_TAB_LOCK 25 ///< 切换到「锁屏与唤醒」页签 / Switch to the "Lock & Wake" tab
+#define PN_WUI_TAB_WALLPAPER 26 ///< 当前「壁纸与遮罩」页签 / Current "Wallpaper & Mask" tab
 typedef pn_status_t (*pn_wallpaper_present_fn)(void *,const pn_frame_t *,pn_refresh_t); ///< 与阅读呈现回调同签名 / Same signature as reader presentation callbacks
 /// 页面：列表或预览。/ Screen: list or preview.
 typedef enum {PN_WUI_LIST=0,PN_WUI_PREVIEW=1} pn_wallpaper_screen_t;
@@ -38,6 +40,7 @@ typedef struct {
     bool presented; ///< 最近一次绘制已呈现 / Latest drawing was presented
     pn_wallpaper_screen_t screen; ///< 当前页面 / Current screen
     pn_status_t last; ///< 最近一次应用结果，未应用为EMPTY / Latest apply result, EMPTY before any apply
+    int request; ///< 0或切页请求（如PN_WUI_TAB_LOCK），关闭后由调用方处理 / Zero or a tab-switch request handled by the caller after closing
 } pn_wallpaper_ui_t;
 
 /// 打开页面：images_media/directory为原图目录（可不存在），store可NULL表示内部分区不可用（仍可预览，应用会失败）。
@@ -48,6 +51,9 @@ pn_status_t pn_wallpaper_ui_open(pn_wallpaper_ui_t *ui,pn_pool_t *pool,pn_media_
     const pn_wallpaper_store_t *store,pn_wallpaper_present_fn present,void *ctx);
 /// 同上，owner提供可重建图片缓存目录；已有缩略图首帧复用，完整预览仍核对源SHA。/ As above with an owner-owned rebuildable cache; reuse thumbnails in the first frame, and still verify source SHA for full previews.
 pn_status_t pn_wallpaper_ui_open_cached(pn_wallpaper_ui_t *,pn_pool_t *,pn_media_t *,const char *,const pn_wallpaper_store_t *,pn_wallpaper_present_fn,void *,const char *cache_dir);
+/// 带「锁屏与唤醒 | 壁纸与遮罩」双页签开关的打开入口；tabbed为假时与 pn_wallpaper_ui_open_cached 相同。
+/// Open with optional 2-tab "Lock & Wake | Wallpaper & Mask" mode; behaves identically to pn_wallpaper_ui_open_cached when tabbed is false.
+pn_status_t pn_wallpaper_ui_open_tabbed(pn_wallpaper_ui_t *,pn_pool_t *,pn_media_t *,const char *,const pn_wallpaper_store_t *,bool tabbed,pn_wallpaper_present_fn,void *,const char *cache_dir);
 /// 配置独立的阅读遮罩目录与缓存目录（未调用时兼容回退至锁屏壁纸目录）。/ Configure a separate reading-mask source directory and thumbnail cache (falls back to wallpaper dir if unset).
 pn_status_t pn_wallpaper_ui_set_mask_dir(pn_wallpaper_ui_t *ui,const char *mask_dir,const char *mask_cache_dir);
 /// 处理一个命令（PN_WUI_*或ROW+i）并重绘。/ Handle one command (PN_WUI_* or ROW+i) and repaint.

@@ -659,7 +659,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/run_sim.ps1
 
 新版探针另输出首屏后NEXT/PREVIOUS的`turn_io`，与冷开计数分开；`--compare-io`在前后探针均提供该行时也检查翻页原书IO不增及字体读取保持。旧探针缺少此行时不推断其翻页IO。
 
-实体中间键在阅读中短按回主页、长按600ms打开阅读工具栏；排版/字体页短按保存成功才回原书。SDL用数字2或`key-home`模拟短按，用F10或`key-middle-long`模拟长按；此脚本别名不代替真实按住/释放资格测试。
+实体中间键在阅读正文中短按默认回主页（可配置 5 项动作）、长按 600ms 默认锁屏（可配置锁屏/菜单/排版/首页/关闭）；子页与弹窗长按仍保持返回/取消；排版/字体页短按保存成功才回原书。SDL用数字2或`key-home`模拟短按，用F10或`key-middle-long`模拟长按；此脚本别名不代替真实按住/释放资格测试。
 
 ```powershell
 python tools/dev.py epub-sample --archive "build-dev/sim-library/piconano/books/05-章节目录与书签.epub" --all-resources

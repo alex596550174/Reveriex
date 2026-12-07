@@ -21,6 +21,8 @@
 #define PN_FMU_SYSTEM 8 ///< 设为/恢复系统（界面）字体 / Set or restore the system (UI) font
 #define PN_FMU_RESET_SYSTEM 9 ///< 列表顶部：系统字体恢复为固件字体 / List top: reset the system font to the firmware face
 #define PN_FMU_RESET_READING 10 ///< 列表顶部：阅读字体恢复为固件字体 / List top: reset the reading font to the firmware face
+#define PN_FMU_TAB_APPEARANCE 11 ///< 切换到「界面与书架」页签 / Switch to the "UI & Shelf" tab
+#define PN_FMU_TAB_FONTS 12 ///< 当前「字体管理」页签 / Current "Font Management" tab
 #define PN_FMU_ROW 16
 typedef pn_status_t (*pn_font_manage_present_fn)(void *,const pn_frame_t *,pn_refresh_t); ///< 与阅读呈现同签名 / Same signature as reader presentation
 typedef enum {PN_FMU_LIST=0,PN_FMU_DETAIL=1,PN_FMU_CONFIRMING=2} pn_font_manage_screen_t; ///< 列表/详情/删除确认 / List/detail/delete confirmation
@@ -31,6 +33,7 @@ typedef struct {
     pn_font_manage_screen_t screen; ///< 当前页面 / Current screen
     pn_status_t last; ///< 最近一次写操作结果，未操作EMPTY / Latest write result, EMPTY before any
     bool system_changed; ///< 改过系统字体，调用方关闭后须重载界面字体 / The system font changed; callers must reload the UI face after closing
+    int request; ///< 0或切页请求（如PN_FMU_TAB_APPEARANCE），关闭后由调用方处理 / Zero or a tab-switch request handled by the caller after closing
 } pn_font_manage_t;
 
 /// 安静时由控制层调用：每轮最多准备一个可见字体小样，全部结论就绪后合并一次GL16；绘制函数不打开小样字体。
@@ -43,6 +46,10 @@ pn_status_t pn_font_manage_samples_idle(pn_font_manage_t *,uint64_t,pn_font_mana
 /// Open: font_media/font_dir locate TF fonts; state_media/state_dir hold the global font record (NULL disables setting the default).
 pn_status_t pn_font_manage_open(pn_font_manage_t *ui,pn_pool_t *pool,pn_media_t *font_media,const char *font_dir,
     pn_media_t *state_media,const char *state_dir,pn_font_manage_present_fn present,void *ctx);
+/// 带双页签模式开关的打开入口：tabbed为真时显示「字体与界面」双页签并自适应5行列表，为假时保持独立单页。
+/// Open with optional 2-tab mode: when tabbed is true, renders the "Fonts & UI" 2-tab bar with a 5-row list; when false, keeps the standalone layout.
+pn_status_t pn_font_manage_open_tabbed(pn_font_manage_t *ui,pn_pool_t *pool,pn_media_t *font_media,const char *font_dir,
+    pn_media_t *state_media,const char *state_dir,bool tabbed,pn_font_manage_present_fn present,void *ctx);
 /// 处理命令（PN_FMU_*或ROW+i）并重绘。/ Handle a command (PN_FMU_* or ROW+i) and repaint.
 pn_status_t pn_font_manage_event(pn_font_manage_t *ui,int command,pn_font_manage_present_fn present,void *ctx);
 /// 重画。/ Repaint.

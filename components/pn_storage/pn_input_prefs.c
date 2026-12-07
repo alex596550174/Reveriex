@@ -225,6 +225,7 @@ pn_gesture_prefs_t pn_gesture_prefs_default(void){
     g.long_press_mode=PN_LP_MENU;
     g.auto_turn_sec=PN_AUTO_TURN_DEFAULT_SEC;
     g.key2_short_action=0;
+    g.key2_long_action=PN_KEY2_LONG_LOCK;
     g.swipe_turn=PN_SWIPE_TURN_LR;
     g.shake_turn=0;
     g.shake_sensitivity=PN_SHAKE_SENS_MED;
@@ -234,7 +235,7 @@ pn_status_t pn_gesture_prefs_validate(const pn_gesture_prefs_t *p){
     if(!p)return PN_INVALID;
     for(unsigned i=0;i<PN_GSLOT_COUNT;i++)if(p->slots[i]>=PN_GACT_COUNT)return PN_INVALID;
     if(p->tap_zone>=PN_TAP_ZONE_COUNT || p->key_map>=PN_KEY_MAP_COUNT || p->long_press_mode>=PN_LP_COUNT)return PN_INVALID;
-    if(p->auto_turn_sec<PN_AUTO_TURN_MIN_SEC || p->auto_turn_sec>PN_AUTO_TURN_MAX_SEC || p->key2_short_action>4u)return PN_INVALID;
+    if(p->auto_turn_sec<PN_AUTO_TURN_MIN_SEC || p->auto_turn_sec>PN_AUTO_TURN_MAX_SEC || p->key2_short_action>4u || p->key2_long_action>=PN_KEY2_LONG_COUNT)return PN_INVALID;
     if(p->swipe_turn>=PN_SWIPE_TURN_COUNT || p->double_tap_wake>1u || p->root_ripple>1u || p->middle_hold_wake>1u || p->shake_turn>1u || p->shake_sensitivity>=PN_SHAKE_SENS_COUNT)return PN_INVALID;
     return PN_OK;
 }
@@ -249,8 +250,8 @@ pn_status_t pn_gesture_prefs_load(const pn_journal_io_t *io,pn_gesture_prefs_t *
     pn_record_t r;pn_status_t s=pn_journal_load(io,&r);if(s!=PN_OK)return s;
     if(r.size<20 || memcmp(r.payload,"PNGS",4))return PN_CORRUPT;
     uint8_t ver=r.payload[4];
-    if((ver!=1 && ver!=2 && ver!=3 && ver!=4) || r.payload[5]!=0)return PN_UNSUPPORTED;
-    if((ver==1 && r.size!=20) || (ver==2 && r.size!=24) || (ver==3 && r.size!=25) || (ver==4 && r.size!=26))return PN_CORRUPT;
+    if(ver<1 || ver>5 || r.payload[5]!=0)return PN_UNSUPPORTED;
+    if((ver==1 && r.size!=20) || (ver==2 && r.size!=24) || (ver==3 && r.size!=25) || (ver==4 && r.size!=26) || (ver==5 && r.size!=27))return PN_CORRUPT;
     pn_gesture_prefs_t v=pn_gesture_prefs_default();
     for(unsigned i=0;i<PN_GSLOT_COUNT;i++)v.slots[i]=r.payload[6+i];
     v.tap_zone=r.payload[15];v.key_map=r.payload[16];v.long_press_mode=r.payload[17];
@@ -263,6 +264,7 @@ pn_status_t pn_gesture_prefs_load(const pn_journal_io_t *io,pn_gesture_prefs_t *
     }
     if(ver>=3)v.middle_hold_wake=r.payload[24];
     if(ver>=4)v.root_ripple=r.payload[25];
+    if(ver>=5)v.key2_long_action=r.payload[26];
     if(pn_gesture_prefs_validate(&v)!=PN_OK)return PN_CORRUPT;
     *prefs=v;return PN_OK;
 }
@@ -270,10 +272,12 @@ pn_status_t pn_gesture_prefs_save(const pn_journal_io_t *io,const pn_gesture_pre
     if(!io || pn_gesture_prefs_validate(prefs)!=PN_OK)return PN_INVALID;
     pn_gesture_prefs_t prev;pn_status_t s=pn_gesture_prefs_load(io,&prev);
     if(s!=PN_OK && s!=PN_EMPTY)return s;
-    uint8_t payload[26]={'P','N','G','S',4,0};
+    // PNGS v5（27 字节）：兼容读取 v1–v4（旧记录自动回退为锁屏），新增阅读正文长按中键动作。
+    // PNGS v5 (27 bytes): backwards-compatible with v1–v4 (legacy records default to lock), adding reading-body KEY2 long-press action.
+    uint8_t payload[27]={'P','N','G','S',5,0};
     for(unsigned i=0;i<PN_GSLOT_COUNT;i++)payload[6+i]=prefs->slots[i];
     payload[15]=prefs->tap_zone;payload[16]=prefs->key_map;payload[17]=prefs->long_press_mode;
     payload[18]=prefs->auto_turn_sec;payload[19]=prefs->key2_short_action;
-    payload[20]=prefs->swipe_turn;payload[21]=prefs->shake_turn;payload[22]=prefs->shake_sensitivity;payload[23]=prefs->double_tap_wake;payload[24]=prefs->middle_hold_wake;payload[25]=prefs->root_ripple;
+    payload[20]=prefs->swipe_turn;payload[21]=prefs->shake_turn;payload[22]=prefs->shake_sensitivity;payload[23]=prefs->double_tap_wake;payload[24]=prefs->middle_hold_wake;payload[25]=prefs->root_ripple;payload[26]=prefs->key2_long_action;
     return pn_journal_save(io,payload,sizeof payload);
 }

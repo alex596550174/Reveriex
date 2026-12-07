@@ -204,7 +204,7 @@ int main(void){
     ota_result.phase=PN_DEVICE_OTA_STOPPING;update_ota_ui(true);retry_settings_ui(4000,&retry_at);assert(presents==retry_frames);
     ota_state_result=PN_IO;assert(ota_display_frozen());ota_state_result=PN_OK;
     ota_result.radio_released=true;assert(!ota_display_frozen());update_ota_ui(false);retry_settings_ui(5000,&retry_at);assert(settings_ui.presented && presents==retry_frames+1);ota.impl=NULL;
-    assert(pn_settings_ui_event(&settings_ui,PN_SETUI_BACK,present,NULL)==PN_OK && pn_settings_ui_event(&settings_ui,PN_SETUI_BACK,present,NULL)==PN_OK);
+    assert(pn_settings_ui_event(&settings_ui,PN_SETUI_BACK,present,NULL)==PN_OK && pn_settings_ui_screen(&settings_ui)==0);
     assert(root_navigation_hit(80,1150)==PN_SETUI_HOME && root_navigation_hit(342,888)==-1);
     root_merge_checks();
     assert(pn_settings_ui_event(&settings_ui,PN_SETUI_REFRESH,present,NULL)==PN_OK && pn_settings_ui_screen(&settings_ui)==2);
@@ -403,9 +403,59 @@ int main(void){
     // 前面的USB故障用例可留下离线内部介质；本用例验证正常首页返回，先恢复真实启动的可读存储条件。
     // Earlier USB-failure cases may leave internal media offline; this case checks a normal Home return with readable storage as after a real boot.
     if(!data_media.available)assert(pn_media_attach(&data_media,1)==PN_OK);
-    status_page=false;unsigned exit_calls=screen_full_calls,exit_clears=clear_calls;
-    handle_key(PN_KEY_2,PN_KEY_SHORT);assert(!reader_active() && home_mode && !*selected_path);
-    assert(screen_full_calls==exit_calls+1 && clear_calls==exit_clears && last_screen_wave==&E0470_WAVEFORM && last_screen_mode==MODE_GC16);
+    status_page=false;
+    // 阅读正文态 KEY2 长按 5 档分发：关闭/菜单/排版/锁屏/首页；子页与浮层内长按仍保持返回/取消不变。
+    // Reading-body KEY2 long-press dispatch across all 5 actions (Off/Menu/Typeset/Lock/Home); overlays/subpages keep Back/Cancel.
+    {
+        uint8_t saved_long_act=gesture_prefs.key2_long_action;
+        unsigned locks_before=sleep_calls;
+        // 4: 关闭 — 阅读正文长按不触发任何动作 / Off: no-op in reading body
+        gesture_prefs.key2_long_action=PN_KEY2_LONG_OFF;
+        handle_key(PN_KEY_2,PN_KEY_LONG);
+        assert(reader_active() && !toolbar_open && !styles.active && !home_mode && sleep_calls==locks_before);
+        // 1: 菜单 — 呼出工具栏，工具栏打开后再长按中键仍关闭工具栏 / Menu: opens toolbar, second long press still closes it
+        gesture_prefs.key2_long_action=PN_KEY2_LONG_MENU;
+        handle_key(PN_KEY_2,PN_KEY_LONG);
+        assert(reader_active() && toolbar_open && !styles.active && !home_mode && sleep_calls==locks_before);
+        handle_key(PN_KEY_2,PN_KEY_LONG);
+        assert(reader_active() && !toolbar_open && !home_mode);
+        // 2: 排版 — 直接打开本书排版，排版页内长按中键仍返回正文 / Typeset: opens styles, long press inside cancels back to body
+        gesture_prefs.key2_long_action=PN_KEY2_LONG_TYPESET;
+        handle_key(PN_KEY_2,PN_KEY_LONG);
+        assert(reader_active() && styles.active && !toolbar_open && !home_mode);
+        handle_key(PN_KEY_2,PN_KEY_LONG);
+        assert(reader_active() && !styles.active && !toolbar_open && !home_mode);
+        // 0: 锁屏 — 触发保存并锁屏睡眠，唤醒后热恢复正文 / Lock: locks and sleeps, then warm-resumes body
+        gesture_prefs.key2_long_action=PN_KEY2_LONG_LOCK;
+        bool saved_unchanged=stub_media_unchanged,sa=sd_async,sp=sd_probing;unsigned spol=sd_polls;
+        stub_media_unchanged=true;sd_async=sd_probing=true;sd_polls=3;
+        wake_idle=true;locks_before=sleep_calls;
+        handle_key(PN_KEY_2,PN_KEY_LONG);
+        wake_idle=false;stub_media_unchanged=saved_unchanged;sd_async=sa;sd_probing=sp;sd_polls=spol;
+        assert(sleep_calls==locks_before+1 && !locked && reader_active() && !home_mode);
+        // 3: 首页 — 离开阅读返回首页，与短按回首页一致 / Home: leaves reader and returns Home
+        gesture_prefs.key2_long_action=PN_KEY2_LONG_HOME;
+        unsigned exit_calls=screen_full_calls,exit_clears=clear_calls;
+        handle_key(PN_KEY_2,PN_KEY_LONG);
+        assert(!reader_active() && home_mode && !*selected_path);
+        assert(screen_full_calls==exit_calls+1 && clear_calls==exit_clears && last_screen_wave==&E0470_WAVEFORM && last_screen_mode==MODE_GC16);
+        // 设置子页中即便配置为关闭，长按中键仍按三键规范逐级返回 / Settings subpages still navigate back on KEY2 long press even when reading action is Off.
+        gesture_prefs.key2_long_action=PN_KEY2_LONG_OFF;
+        assert(pn_settings_ui_open(&settings_ui,&pool,NULL,NULL,present,NULL)==PN_OK);
+        assert(settings_ui.active && pn_settings_ui_event(&settings_ui,PN_SETUI_KEYS,present,NULL)==PN_OK);
+        assert(pn_settings_ui_event(&settings_ui,PN_SETUI_KEY_HIGHLIGHT,present,NULL)==PN_OK && pn_settings_ui_screen(&settings_ui)==1);
+        handle_key(PN_KEY_2,PN_KEY_LONG);
+        assert(settings_ui.active && pn_settings_ui_screen(&settings_ui)==0);
+        // 含子页的二级入口（全局排版 → 边距详调）逐级返回 / Nested subpage (Global Style -> Margins) still unwinds step by step.
+        assert(pn_settings_ui_event(&settings_ui,PN_SETUI_GLOBAL_STYLE,present,NULL)==PN_OK);
+        assert(pn_settings_ui_event(&settings_ui,PN_SETUI_GSTYLE_MARGINS,present,NULL)==PN_OK);
+        handle_key(PN_KEY_2,PN_KEY_LONG);
+        assert(settings_ui.active && pn_settings_ui_screen(&settings_ui)!=0);
+        handle_key(PN_KEY_2,PN_KEY_LONG);
+        assert(settings_ui.active && pn_settings_ui_screen(&settings_ui)==0);
+        pn_settings_ui_close(&settings_ui);settings_parent=0;
+        gesture_prefs.key2_long_action=saved_long_act;
+    }
     assert(stop_reader());
     // 连续两次从锁屏回到首页，每次只清一次并从白场绘制完整首页。/ Two consecutive unlocks clear once each and draw the complete home frame from white.
     bool saved_async=sd_async,saved_probing=sd_probing,saved_data_ready=data_ready,saved_wallpaper_ready=wallpaper_ready;
@@ -482,9 +532,9 @@ int main(void){
     feedback_begin(100,600);assert(press_feedback.active && memcmp(stub_back,original,sizeof stub_back) && hardware.hl.waveform==wave && last_scan==READ_PICO_EPD_SCAN_FULL && maintenance.management==management_before && async_port.revision==revision);
     feedback_restore();assert(!press_feedback.active && !memcmp(stub_back,original,sizeof stub_back) && maintenance.management==management_before);
     assert(feedback_idle.pending && feedback_idle_tick(feedback_idle.due-1,false)==PN_EMPTY && feedback_idle_tick(feedback_idle.due+1,true)==PN_EMPTY);
-    maintenance.bands[7]=maintenance.bands[8]=maintenance.bands[9]=maintenance.bands[10]=3;maintenance.bands[5]=2;size_t attempts=pool.attempts;unsigned areas=area_full_calls;
+    maintenance.bands[8]=maintenance.bands[9]=maintenance.bands[10]=maintenance.bands[11]=3;maintenance.bands[5]=2;size_t attempts=pool.attempts;unsigned areas=area_full_calls;
     clock_us=(int64_t)(feedback_idle.due+1)*1000;assert(feedback_idle_tick(now_ms(),false)==PN_OK && !feedback_idle.pending && feedback_idle.completed==1 && pool.attempts==attempts && area_full_calls==areas+1);
-    assert(last_full_area.y==512 && last_full_area.height==128 && maintenance.management==management_before && maintenance.bands[7]==3 && !maintenance.bands[8] && !maintenance.bands[9] && maintenance.bands[10]==3 && maintenance.bands[5]==2 && !memcmp(stub_back,original,sizeof stub_back) && async_port.revision==revision);
+    assert(last_full_area.y==576 && last_full_area.height==128 && maintenance.management==management_before && maintenance.bands[8]==3 && !maintenance.bands[9] && !maintenance.bands[10] && maintenance.bands[11]==3 && maintenance.bands[5]==2 && !memcmp(stub_back,original,sizeof stub_back) && async_port.revision==revision);
     feedback_begin(100,600);feedback_restore();panel_fault=true;clock_us=(int64_t)(feedback_idle.due+1)*1000;
     assert(feedback_idle_tick(now_ms(),false)==PN_IO && feedback_idle.pending && !panel_known && settle_recoverable);panel_fault=false;
     clock_us=(int64_t)(feedback_idle.due+1)*1000;assert(feedback_idle_tick(now_ms(),false)==PN_OK && !feedback_idle.pending && panel_known && !memcmp(stub_back,original,sizeof stub_back));

@@ -20,8 +20,8 @@ with tempfile.TemporaryDirectory() as folder:
     for path in phases:
         pixels=pgm(path)
         for y in range(1216):
-            for x0,x1 in ((0,32),(652,684)) if 334<=y<934 else ((0,684),):assert pixels[y*684+x0:y*684+x1]==normalized[y*684+x0:y*684+x1]
-    settled=pgm(next(capture.glob('follow-*-3.pgm')));assert any(v not in (0,255) for y in range(334,934) for v in settled[y*684+32:y*684+652])
+            for x0,x1 in ((0,32),(652,684)) if 434<=y<1034 else ((0,684),):assert pixels[y*684+x0:y*684+x1]==normalized[y*684+x0:y*684+x1]
+    settled=pgm(next(capture.glob('follow-*-3.pgm')));assert any(v not in (0,255) for y in range(434,1034) for v in settled[y*684+32:y*684+652])
     # 故障恢复、失焦与导航采用真实窗口/队列路径，不改变字体内容。 / Fault recovery, focus loss and navigation use the real window/queue path, retaining font contents.
     journeys={
         'failed':('library,fonts,press:400:820,move:400:520,move:400:350,release:400:350,wait:1800,quit,quit',{'PN_SIM_FOLLOW_FAIL_ONCE':'1'}),

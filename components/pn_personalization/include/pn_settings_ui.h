@@ -69,6 +69,11 @@
 #define PN_SETUI_DIRECTION_H 851 ///< 设为横排阅读 / Set horizontal reading direction
 #define PN_SETUI_DIRECTION_V 852 ///< 设为竖排阅读 / Set vertical reading direction
 #define PN_SETUI_GSTYLE_TAB 854 ///< 854..855切换排版分页（0基础排版/1样式与显示）/ 854..855 switch typesetting tabs (0 basic / 1 style & display)
+#define PN_SETUI_LOCK 860 ///< 打开「锁屏与唤醒」二级页 / Open the "Lock & Wake" sub-page
+#define PN_SETUI_KEYS_TAB 862 ///< 862..865切换「翻页与按键」四页签（0屏下三键/1屏幕手势/2触控区域/3摘录自翻）/ 862..865 switch "Page Turn & Keys" 4 tabs
+#define PN_SETUI_ABOUT_TAB 866 ///< 866..867切换「时间、更新与关于」双页签（0时间与更新/1设备与存储）/ 866..867 switch "Time, Update & About" 2 tabs
+#define PN_SETUI_FONTS_TAB 868 ///< 当前「字体与界面 → 界面与书架」右页签 / Active right tab on "Fonts & UI"
+#define PN_SETUI_LOCK_TAB 869 ///< 当前「锁屏与唤醒 → 锁屏与唤醒」左页签 / Active left tab on "Lock & Wake"
 #define PN_SETUI_GSTYLE_BARS 55 ///< 全局去上下栏开关 / Toggle global hide top/bottom bars
 #define PN_SETUI_GSTYLE_RESET 56 ///< 恢复全局默认排版 / Reset global default typesetting
 #define PN_SETUI_GSTYLE_ADJ 60 ///< 60..75对应8项全局排版减/加 / 60..75 for dec/inc of 8 global style controls
@@ -119,6 +124,7 @@
 #define PN_SETUI_KEY_HIGHLIGHT 437 ///< 打开“三键、摘录与自动翻页”子页 / Open bottom keys, highlight & auto-turn sub-page
 #define PN_SETUI_KEY_MAP 438 ///< 438..441底部三键映射（默认/反手/双下页/关闭）/ 438..441 bottom 3-key map
 #define PN_SETUI_KEY2_SHORT 470 ///< 470..474中键短按快捷动作（0首页默认/1菜单/2全刷/3书签/4自翻）/ 470..474 KEY2 short shortcut (0 home default .. 4 auto-turn)
+#define PN_SETUI_KEY2_LONG 475 ///< 475..479中键长按动作（阅读时：0锁屏默认/1菜单/2排版/3首页/4关闭）/ 475..479 reading-body KEY2 long action (0 lock default .. 4 off)
 #define PN_SETUI_LP_MODE 490 ///< 490..493正文长按行为（查词/摘录/关闭/双选浮条）/ 490..493 long-press mode
 #define PN_SETUI_SWIPE_TURN 496 ///< 496..498滑动翻页方向（左右/上下/关闭）/ 496..498 swipe page-turn mode (LR/TB/off)
 #define PN_SETUI_MIDDLE_HOLD_WAKE 610 ///< 长按中键唤醒 / Hold middle key to wake
@@ -179,6 +185,7 @@ typedef struct {
     bool has_home;pn_home_prefs_t home;
     bool has_global_style;pn_style_t global_style;
     bool has_about;pn_settings_about_t about;
+    bool has_initial_screen;int initial_screen;uint8_t initial_tab; ///< 可选直达子页命令与分页，避免跨页签切换时闪现主页 / Optional direct-entry screen command and tab to avoid flashing root
 } pn_settings_snapshot_t;
 /// 可选设置主屏整页帧缓存适配器（由控制层挂接到 pn_menu_cache，不引入跨组件依赖）。
 /// Optional Settings-root whole-frame cache adapter wired by the controller to pn_menu_cache without cross-component coupling.
@@ -242,8 +249,13 @@ pn_status_t pn_settings_ui_wifi_candidate(const pn_settings_ui_t *,pn_network_cr
 /// Report the connection test: OK saves and returns to the network page; EMPTY no network, INVALID authentication, IO timeout, BUSY radio in use, UNSUPPORTED untestable, CANCELLED; all keep the input and, except cancellation, offer saving anyway.
 pn_status_t pn_settings_ui_scan_result(pn_settings_ui_t *,pn_status_t,const pn_network_scan_t *,pn_settings_present_fn,void *); ///< 交付扫描结果 / Deliver a completed scan
 pn_status_t pn_settings_ui_wifi_result(pn_settings_ui_t *,pn_status_t result,pn_settings_present_fn present,void *ctx);
-/// 当前子页：0首页，1按键，2刷新，3关于，4书架外观，5日期时间。/ Current screen: root, keys, refresh, about, appearance, date/time.
+/// 当前子页：0首页，1翻页与按键，2屏幕刷新，3时间更新与关于，4界面与书架，5锁屏与唤醒等。/ Current screen: 0 root, 1 keys, 2 refresh, 3 about/time/update, 4 appearance, 5 lock & wake, etc.
 int pn_settings_ui_screen(const pn_settings_ui_t *ui);
+/// 当前分页序号（带页签子页返回0..3，其余返回0）。/ Active tab index on tabbed sub-pages (0 otherwise).
+int pn_settings_ui_tab(const pn_settings_ui_t *ui);
+/// 当前是否正在显示「时间与更新」页签（用于控制层推送时间或OTA状态）。/ Whether the Time & Update tab is currently shown for controller clock/OTA repaints.
+bool pn_settings_ui_showing_time(const pn_settings_ui_t *ui);
+bool pn_settings_ui_showing_update(const pn_settings_ui_t *ui);
 /// 刷新策略对应的整屏刷新间隔（页）。/ Pages between full refreshes for the saved refresh policy.
 unsigned pn_settings_refresh_pages(uint8_t flags);
 

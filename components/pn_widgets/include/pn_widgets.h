@@ -42,7 +42,7 @@ typedef enum {PN_ALIGN_LEFT=0,PN_ALIGN_CENTER,PN_ALIGN_RIGHT} pn_align_t;
 typedef enum {
     PN_ICON_SEARCH=0,PN_ICON_GRID,PN_ICON_LIST,PN_ICON_BACK,PN_ICON_CHEVRON,PN_ICON_SHELF,PN_ICON_TRANSFER,PN_ICON_SETTINGS,
     PN_ICON_TOC,PN_ICON_BOOKMARK,PN_ICON_TYPESET,PN_ICON_REFRESH,PN_ICON_CLOSE,PN_ICON_PLUS,PN_ICON_MINUS,PN_ICON_ARROW,
-    PN_ICON_FONT,PN_ICON_IMAGE,PN_ICON_LOCK,PN_ICON_TRASH,PN_ICON_CHECK,PN_ICON_WIFI,PN_ICON_MORE,PN_ICON_IMPORT,PN_ICON_PROGRESS,PN_ICON_HOME,PN_ICON_LOADING,PN_ICON_COUNT
+    PN_ICON_FONT,PN_ICON_IMAGE,PN_ICON_LOCK,PN_ICON_TRASH,PN_ICON_CHECK,PN_ICON_WIFI,PN_ICON_MORE,PN_ICON_IMPORT,PN_ICON_PROGRESS,PN_ICON_HOME,PN_ICON_LOADING,PN_ICON_INFO,PN_ICON_COUNT
 } pn_icon_t;
 
 /// 四个一级页使用同源导航。/ Four root pages share navigation.
@@ -171,8 +171,22 @@ int pn_w_battery_level(void);
 void pn_w_set_charging(bool charging);
 /// 分段控件：count个等宽格，selected为黑底白字，notes可为NULL（每格第二行说明）。/ Segmented control with count equal cells, selected drawn white on black; notes may be NULL (a second line per cell).
 pn_status_t pn_w_segments(pn_font_t *font,pn_frame_t *frame,const char *const *labels,const char *const *notes,unsigned count,int selected,int y,int height);
+/// 带禁用弱化态的分段控件：disabled为真时整组置灰弱化且仍清晰可读。/ Segmented control with dimmed disabled visual state that stays readable on e-ink.
+pn_status_t pn_w_segments_ex(pn_font_t *font,pn_frame_t *frame,const char *const *labels,const char *const *notes,unsigned count,int selected,int y,int height,bool disabled);
 /// 分段命中：格序号，空白-1。/ Segment hit: cell index, or -1.
 int pn_w_segments_hit(unsigned count,int y,int height,int x,int hit_y);
+#define PN_W_TABS_X PN_UI_MARGIN ///< 共享顶部分页签左边界 / Shared top tab bar left edge
+#define PN_W_TABS_W (PN_UI_WIDTH-2*PN_UI_MARGIN) ///< 共享顶部分页签总宽（620px）/ Shared top tab bar width (620 px)
+#define PN_W_TABS_Y 136 ///< 共享顶部分页签默认顶边（紧随顶栏细线下方）/ Default top Y of shared top tab bar below header rule
+#define PN_W_TABS_H 54 ///< 共享顶部分页签高度（54px）/ Shared top tab bar height (54 px)
+/// 共享顶部分页签（2或4页签）：圆角浅灰底槽、墨黑选中胶囊配加粗白字，disabled_mask按位灰化禁用项。
+/// Shared top tab bar (2 or 4 tabs): rounded light-gray track, solid ink active capsule with bold white text, and bitmask-dimmed disabled tabs.
+pn_status_t pn_w_tabs_ex(pn_font_t *font,pn_frame_t *frame,const char *const *labels,unsigned count,unsigned active,unsigned disabled_mask,int y,int height);
+/// 共享顶部分页签（全部可用）。/ Shared top tab bar with all tabs enabled.
+pn_status_t pn_w_tabs(pn_font_t *font,pn_frame_t *frame,const char *const *labels,unsigned count,unsigned active,int y,int height);
+/// 共享顶部分页签命中：返回0..count-1或-1；disabled_mask置位的页签返回-1。/ Shared top tab bar hit test: returns 0..count-1 or -1; disabled tabs return -1.
+int pn_w_tabs_hit_ex(unsigned count,unsigned disabled_mask,int y,int height,int x,int hit_y);
+int pn_w_tabs_hit(unsigned count,int y,int height,int x,int hit_y);
 /// 顶栏命中：1返回，2右侧按钮，0空白。has_action为假时右侧不命中。/ Header hit test: 1 back, 2 the right button, 0 blank; no right-side hit when has_action is false.
 int pn_w_header_hit(int x,int y,bool has_action);
 /// 小节标题（28px，下方细线）。baseline是文字基线。/ Section title (28 px with a rule below); baseline is the text baseline.

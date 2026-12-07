@@ -297,41 +297,139 @@ int main(void) {
     pn_status_bar_set_return_bar(false);
     assert(pn_settings_ui_event(&set, PN_SETUI_BACK, present, scr) == PN_OK && pn_settings_ui_screen(&set) == 0);
 
-    // 进入 按键与手势 → 屏幕手势（含浮层动作选择器）、阅读触控区域、三键/摘录/自动翻页。
-    // Enter Keys & Gestures -> Gestures (with modal), Tap Zones, 3-Key/Highlight/Auto-Turn.
+    // 进入 翻页与按键（V2 4 页签直达）：屏幕手势（含浮层动作选择器）、触控区域、屏下三键、摘录自翻。
+    // Enter Page Turn & Keys (V2 4 direct tabs): Gestures (with modal), Tap Zones, 3-Key, Highlight & Auto-Turn.
     assert(pn_settings_ui_event(&set, PN_SETUI_KEYS, present, scr) == PN_OK);
     scr->capture_name = "ux_gestures";
-    assert(pn_settings_ui_event(&set, PN_SETUI_GESTURES, present, scr) == PN_OK);
+    assert(pn_settings_ui_event(&set, PN_SETUI_GESTURES, present, scr) == PN_OK && pn_settings_ui_tab(&set) == 1);
     scr->capture_name = "ux_gesture_modal";
     assert(pn_settings_ui_event(&set, PN_SETUI_GSLOT + PN_GSLOT_SWIPE_DOWN, present, scr) == PN_OK);
     assert(pn_settings_ui_event(&set, PN_SETUI_GACT_PICK + PN_GACT_TOC, present, scr) == PN_OK);
     assert(set.gestures.slots[PN_GSLOT_SWIPE_DOWN] == PN_GACT_TOC);
-    assert(pn_settings_ui_event(&set, PN_SETUI_BACK, present, scr) == PN_OK);
 
     scr->capture_name = "ux_tap_zones";
-    assert(pn_settings_ui_event(&set, PN_SETUI_TAP_ZONES, present, scr) == PN_OK);
+    assert(pn_settings_ui_event(&set, PN_SETUI_TAP_ZONES, present, scr) == PN_OK && pn_settings_ui_tab(&set) == 2);
     assert(pn_settings_ui_event(&set, PN_SETUI_TAP_ZONE_PICK + PN_TAP_ZONE_ONE_HAND_R, present, scr) == PN_OK);
     assert(set.gestures.tap_zone == PN_TAP_ZONE_ONE_HAND_R);
-    assert(pn_settings_ui_event(&set, PN_SETUI_BACK, present, scr) == PN_OK);
 
     scr->capture_name = "ux_key_highlight";
-    assert(pn_settings_ui_event(&set, PN_SETUI_KEY_HIGHLIGHT, present, scr) == PN_OK);
+    assert(pn_settings_ui_event(&set, PN_SETUI_KEY_HIGHLIGHT, present, scr) == PN_OK && pn_settings_ui_tab(&set) == 0);
     assert(set.gestures.key2_short_action == 0); // 默认返回首页 / Default: Home
+    assert(set.gestures.key2_long_action == PN_KEY2_LONG_LOCK); // 默认锁屏 / Default: Lock
+    // 全屏控件热区扫描（Tab 0 屏下三键）：验证所有预期控件在屏内命中、尺寸 ≥ 36×36、互不重叠且区块纵向严格分离。
+    // Full-screen hit-box scan (Tab 0 Bottom 3-Key): verify every control is in-bounds, >= 36x36, pairwise disjoint, and vertically separated.
+    {
+        static const int expected_cmds[] = {
+            PN_SETUI_BACK,
+            PN_SETUI_KEYS_TAB + 0, PN_SETUI_KEYS_TAB + 1, PN_SETUI_KEYS_TAB + 2, PN_SETUI_KEYS_TAB + 3,
+            PN_SETUI_KEY_MAP + 0, PN_SETUI_KEY_MAP + 1, PN_SETUI_KEY_MAP + 2, PN_SETUI_KEY_MAP + 3,
+            PN_SETUI_KEY2_SHORT + 0, PN_SETUI_KEY2_SHORT + 1, PN_SETUI_KEY2_SHORT + 2, PN_SETUI_KEY2_SHORT + 3, PN_SETUI_KEY2_SHORT + 4,
+            PN_SETUI_KEY2_LONG + 0, PN_SETUI_KEY2_LONG + 1, PN_SETUI_KEY2_LONG + 2, PN_SETUI_KEY2_LONG + 3, PN_SETUI_KEY2_LONG + 4
+        };
+        enum { NCMD = (int)(sizeof expected_cmds / sizeof expected_cmds[0]) };
+        int min_x[NCMD], max_x[NCMD], min_y[NCMD], max_y[NCMD];
+        for (int i = 0; i < NCMD; i++) { min_x[i] = 9999; max_x[i] = -1; min_y[i] = 9999; max_y[i] = -1; }
+        for (int y = 0; y < 1216; y += 2) {
+            for (int x = 0; x < 684; x += 2) {
+                int h = pn_settings_ui_hit(&set, x, y);
+                if (h < 0) continue;
+                int found = -1;
+                for (int i = 0; i < NCMD; i++) if (expected_cmds[i] == h) { found = i; break; }
+                assert(found >= 0);
+                if (x < min_x[found]) min_x[found] = x;
+                if (x > max_x[found]) max_x[found] = x;
+                if (y < min_y[found]) min_y[found] = y;
+                if (y > max_y[found]) max_y[found] = y;
+            }
+        }
+        for (int i = 0; i < NCMD; i++) {
+            assert(min_x[i] >= 0 && max_x[i] < 684 && min_y[i] >= 0 && max_y[i] < 1216);
+            assert(max_x[i] - min_x[i] + 2 >= 36 && max_y[i] - min_y[i] + 2 >= 36);
+        }
+        for (int i = 0; i < NCMD; i++) {
+            for (int j = i + 1; j < NCMD; j++) {
+                bool disjoint = (max_x[i] < min_x[j]) || (max_x[j] < min_x[i]) || (max_y[i] < min_y[j]) || (max_y[j] < min_y[i]);
+                assert(disjoint);
+            }
+        }
+        assert(max_y[0] < min_y[1]);   // header < tabs
+        assert(max_y[1] < min_y[5]);   // tabs < key_map
+        assert(max_y[5] < min_y[9]);   // key_map < key2_short
+        assert(max_y[9] < min_y[14]);  // key2_short < key2_long
+        assert(pn_settings_ui_hit(&set, 340, (max_y[1] + min_y[5]) / 2) == -1);
+        assert(pn_settings_ui_hit(&set, 340, (max_y[5] + min_y[9]) / 2) == -1);
+        assert(pn_settings_ui_hit(&set, 340, (max_y[9] + min_y[14]) / 2) == -1);
+    }
     assert(pn_settings_ui_event(&set, PN_SETUI_KEY_MAP + PN_KEY_MAP_SWAP_LR, present, scr) == PN_OK);
     assert(pn_settings_ui_event(&set, PN_SETUI_KEY2_SHORT + 4, present, scr) == PN_OK); // 切到自动翻页 / Switch to auto-turn
     assert(set.gestures.key2_short_action == 4);
     assert(pn_settings_ui_event(&set, PN_SETUI_KEY2_SHORT + 0, present, scr) == PN_OK); // 可设回默认返回首页 / Can restore default Home
     assert(set.gestures.key2_short_action == 0);
     assert(pn_settings_ui_event(&set, PN_SETUI_KEY2_SHORT + 3, present, scr) == PN_OK);
+    for (int act = 1; act < (int)PN_KEY2_LONG_COUNT; act++) {
+        assert(pn_settings_ui_event(&set, PN_SETUI_KEY2_LONG + act, present, scr) == PN_OK);
+        assert(set.gestures.key2_long_action == (uint8_t)act);
+    }
+    assert(pn_settings_ui_event(&set, PN_SETUI_KEY2_LONG + PN_KEY2_LONG_TYPESET, present, scr) == PN_OK);
+    assert(set.gestures.key2_long_action == PN_KEY2_LONG_TYPESET);
+    // 切换到 Tab 3 摘录自翻，执行全屏热区扫描并验证摘录/自翻设置。
+    // Switch to Tab 3 Highlight & Auto-Turn, run full-screen hit-box scan, and verify highlight/auto-turn settings.
+    assert(pn_settings_ui_event(&set, PN_SETUI_KEYS_TAB + 3, present, scr) == PN_OK && pn_settings_ui_tab(&set) == 3);
+    {
+        static const int expected_hl[] = {
+            PN_SETUI_BACK,
+            PN_SETUI_KEYS_TAB + 0, PN_SETUI_KEYS_TAB + 1, PN_SETUI_KEYS_TAB + 2, PN_SETUI_KEYS_TAB + 3,
+            PN_SETUI_LP_MODE + 0, PN_SETUI_LP_MODE + 1, PN_SETUI_LP_MODE + 2, PN_SETUI_LP_MODE + 3,
+            PN_SETUI_AUTO_TURN_DEC, PN_SETUI_AUTO_TURN_INC,
+            PN_SETUI_SHAKE_TOGGLE,
+            PN_SETUI_SHAKE_SENS + 0, PN_SETUI_SHAKE_SENS + 1, PN_SETUI_SHAKE_SENS + 2, PN_SETUI_SHAKE_SENS + 3
+        };
+        enum { NCMD = (int)(sizeof expected_hl / sizeof expected_hl[0]) };
+        int min_x[NCMD], max_x[NCMD], min_y[NCMD], max_y[NCMD];
+        for (int i = 0; i < NCMD; i++) { min_x[i] = 9999; max_x[i] = -1; min_y[i] = 9999; max_y[i] = -1; }
+        for (int y = 0; y < 1216; y += 2) {
+            for (int x = 0; x < 684; x += 2) {
+                int h = pn_settings_ui_hit(&set, x, y);
+                if (h < 0) continue;
+                int found = -1;
+                for (int i = 0; i < NCMD; i++) if (expected_hl[i] == h) { found = i; break; }
+                assert(found >= 0);
+                if (x < min_x[found]) min_x[found] = x;
+                if (x > max_x[found]) max_x[found] = x;
+                if (y < min_y[found]) min_y[found] = y;
+                if (y > max_y[found]) max_y[found] = y;
+            }
+        }
+        for (int i = 0; i < NCMD; i++) {
+            assert(min_x[i] >= 0 && max_x[i] < 684 && min_y[i] >= 0 && max_y[i] < 1216);
+            assert(max_x[i] - min_x[i] + 2 >= 36 && max_y[i] - min_y[i] + 2 >= 36);
+        }
+        for (int i = 0; i < NCMD; i++) {
+            for (int j = i + 1; j < NCMD; j++) {
+                bool disjoint = (max_x[i] < min_x[j]) || (max_x[j] < min_x[i]) || (max_y[i] < min_y[j]) || (max_y[j] < min_y[i]);
+                assert(disjoint);
+            }
+        }
+        assert(max_y[0] < min_y[1] && max_y[1] < min_y[5] && max_y[5] < min_y[9] && max_y[9] < min_y[11] && max_y[11] < min_y[12]);
+    }
     assert(pn_settings_ui_event(&set, PN_SETUI_LP_MODE + PN_LP_HIGHLIGHT, present, scr) == PN_OK);
     assert(pn_settings_ui_event(&set, PN_SETUI_AUTO_TURN_INC, present, scr) == PN_OK);
     assert(set.gestures.auto_turn_sec == 20);
+    // 112% 大系统字号下正常绘制「翻页与按键」（Tab 3 / Tab 0）及设置首页。/ Clean render at 112% large system font size on Keys tabs & Settings root.
+    pn_w_set_system_size(2);
+    assert(pn_settings_ui_present(&set, present, scr) == PN_OK);
+    assert(pn_settings_ui_event(&set, PN_SETUI_KEYS_TAB + 0, present, scr) == PN_OK);
+    assert(pn_settings_ui_present(&set, present, scr) == PN_OK);
+    assert(pn_settings_ui_event(&set, PN_SETUI_BACK, present, scr) == PN_OK && pn_settings_ui_screen(&set) == 0);
+    assert(pn_settings_ui_present(&set, present, scr) == PN_OK);
+    pn_w_set_system_size(0);
     pn_gesture_prefs_t g_reloaded = {0};
     assert(pn_settings_load_gestures(&state_media, state, &g_reloaded) == PN_OK);
     assert(g_reloaded.slots[PN_GSLOT_SWIPE_DOWN] == PN_GACT_TOC);
     assert(g_reloaded.tap_zone == PN_TAP_ZONE_ONE_HAND_R);
     assert(g_reloaded.key_map == PN_KEY_MAP_SWAP_LR);
     assert(g_reloaded.key2_short_action == 3);
+    assert(g_reloaded.key2_long_action == PN_KEY2_LONG_TYPESET);
     assert(g_reloaded.long_press_mode == PN_LP_HIGHLIGHT);
     assert(g_reloaded.auto_turn_sec == 20);
     pn_settings_ui_close(&set);
@@ -774,7 +872,18 @@ int main(void) {
         assert(pn_lp_menu_hit(&lpm, 430, 120) == PN_LPM_DICT);
         pn_free(hpx);
 
-        // 7d. PNGS v1 (20B) 向后兼容加载 + v2 (24B) 往返。
+        // 7d. PNGS v1–v4 向后兼容加载 + v5 (27B) key2_long_action 校验与往返。
+        // 7d. PNGS v1–v4 backward-compatible loading + v5 (27B) key2_long_action validation and round-trip.
+        pn_gesture_prefs_t def_g = pn_gesture_prefs_default();
+        assert(def_g.key2_long_action == PN_KEY2_LONG_LOCK && pn_gesture_prefs_validate(&def_g) == PN_OK);
+        for (uint8_t act = 0; act < PN_KEY2_LONG_COUNT; act++) {
+            def_g.key2_long_action = act;
+            assert(pn_gesture_prefs_validate(&def_g) == PN_OK);
+        }
+        def_g.key2_long_action = PN_KEY2_LONG_COUNT;
+        assert(pn_gesture_prefs_validate(&def_g) == PN_INVALID);
+        def_g.key2_long_action = 255u;
+        assert(pn_gesture_prefs_validate(&def_g) == PN_INVALID);
         pn_media_lease_t gl = {0};
         assert(pn_media_acquire(&state_media, PN_MEDIA_WRITE, &gl) == PN_OK);
         pn_journal_files_t gf;
@@ -785,21 +894,39 @@ int main(void) {
         pn_gesture_prefs_t g1 = {0};
         assert(pn_gesture_prefs_load(&gio, &g1) == PN_OK);
         assert(g1.tap_zone == PN_TAP_ZONE_THREE_COL && g1.key_map == PN_KEY_MAP_SWAP_LR && g1.key2_short_action == 2 && g1.long_press_mode == PN_LP_DICT && g1.auto_turn_sec == 30);
-        assert(g1.double_tap_wake == 0 && g1.swipe_turn == PN_SWIPE_TURN_LR && g1.shake_turn == 0 && g1.shake_sensitivity == PN_SHAKE_SENS_MED);
+        assert(g1.double_tap_wake == 0 && g1.swipe_turn == PN_SWIPE_TURN_LR && g1.shake_turn == 0 && g1.shake_sensitivity == PN_SHAKE_SENS_MED && g1.key2_long_action == PN_KEY2_LONG_LOCK);
+        uint8_t v2[24]={0};memcpy(v2,v1,sizeof v1);v2[4]=2;v2[19]=5;
+        pn_gesture_prefs_t legacy;
+        assert(pn_journal_save(&gio,v2,sizeof v2)==PN_OK && pn_gesture_prefs_load(&gio,&legacy)==PN_OK && !legacy.double_tap_wake && !legacy.middle_hold_wake && !legacy.key2_short_action && legacy.key2_long_action==PN_KEY2_LONG_LOCK);
+        uint8_t v3[25]={0};memcpy(v3,v2,sizeof v2);v3[4]=3;v3[19]=1;v3[24]=1;
+        assert(pn_journal_save(&gio,v3,sizeof v3)==PN_OK && pn_gesture_prefs_load(&gio,&legacy)==PN_OK && legacy.middle_hold_wake==1 && !legacy.root_ripple && legacy.key2_short_action==1 && legacy.key2_long_action==PN_KEY2_LONG_LOCK);
+        uint8_t v4[26]={0};memcpy(v4,v3,sizeof v3);v4[4]=4;v4[25]=1;
+        assert(pn_journal_save(&gio,v4,sizeof v4)==PN_OK && pn_gesture_prefs_load(&gio,&legacy)==PN_OK && legacy.middle_hold_wake==1 && legacy.root_ripple==1 && legacy.key2_long_action==PN_KEY2_LONG_LOCK);
         g1.tap_zone = PN_TAP_ZONE_ONE_HAND_L;
         g1.swipe_turn = PN_SWIPE_TURN_TB;
         g1.key_map = PN_KEY_MAP_OFF;
         g1.long_press_mode = PN_LP_MENU;
-        uint8_t v2[24]={0};memcpy(v2,v1,sizeof v1);v2[4]=2;v2[19]=5;
-        pn_gesture_prefs_t legacy;
-        assert(pn_journal_save(&gio,v2,sizeof v2)==PN_OK && pn_gesture_prefs_load(&gio,&legacy)==PN_OK && !legacy.double_tap_wake && !legacy.middle_hold_wake && !legacy.key2_short_action);
-        g1.double_tap_wake = 1;g1.middle_hold_wake=1;
+        g1.double_tap_wake = 1;g1.middle_hold_wake=1;g1.root_ripple=1;
         g1.shake_turn = 1;
         g1.shake_sensitivity = PN_SHAKE_SENS_HIGH;
-        assert(pn_gesture_prefs_save(&gio, &g1) == PN_OK);
-        pn_gesture_prefs_t g2 = {0};
-        assert(pn_gesture_prefs_load(&gio, &g2) == PN_OK);
-        assert(g2.tap_zone == PN_TAP_ZONE_ONE_HAND_L && g2.swipe_turn == PN_SWIPE_TURN_TB && g2.key_map == PN_KEY_MAP_OFF && g2.long_press_mode == PN_LP_MENU && g2.double_tap_wake == 1 && g2.middle_hold_wake && g2.shake_turn == 1 && g2.shake_sensitivity == PN_SHAKE_SENS_HIGH);
+        for (uint8_t act = 0; act < PN_KEY2_LONG_COUNT; act++) {
+            g1.key2_long_action = act;
+            assert(pn_gesture_prefs_save(&gio, &g1) == PN_OK);
+            pn_gesture_prefs_t g2 = {0};
+            assert(pn_gesture_prefs_load(&gio, &g2) == PN_OK);
+            assert(g2.tap_zone == PN_TAP_ZONE_ONE_HAND_L && g2.swipe_turn == PN_SWIPE_TURN_TB && g2.key_map == PN_KEY_MAP_OFF && g2.long_press_mode == PN_LP_MENU && g2.double_tap_wake == 1 && g2.middle_hold_wake && g2.root_ripple && g2.shake_turn == 1 && g2.shake_sensitivity == PN_SHAKE_SENS_HIGH && g2.key2_long_action == act);
+        }
+        // 非法 v5 长度或超界值返回 PN_CORRUPT；未知 v6 返回 PN_UNSUPPORTED 且拒绝覆盖。
+        // Invalid v5 length/value yields PN_CORRUPT; unknown v6 yields PN_UNSUPPORTED and save refuses to overwrite.
+        uint8_t bad_v5[27]={0};memcpy(bad_v5,v4,sizeof v4);bad_v5[4]=5;bad_v5[26]=PN_KEY2_LONG_COUNT;
+        assert(pn_journal_save(&gio,bad_v5,sizeof bad_v5)==PN_OK && pn_gesture_prefs_load(&gio,&legacy)==PN_CORRUPT);
+        uint8_t short_v5[26]={0};memcpy(short_v5,v4,sizeof v4);short_v5[4]=5;
+        assert(pn_journal_save(&gio,short_v5,sizeof short_v5)==PN_OK && pn_gesture_prefs_load(&gio,&legacy)==PN_CORRUPT);
+        uint8_t v6[28]={0};memcpy(v6,v4,sizeof v4);v6[4]=6;
+        assert(pn_journal_save(&gio,v6,sizeof v6)==PN_OK && pn_gesture_prefs_load(&gio,&legacy)==PN_UNSUPPORTED);
+        assert(pn_gesture_prefs_save(&gio,&g1)==PN_UNSUPPORTED);
+        // 恢复合法记录以便后续状态干净。/ Restore a valid record so state remains clean.
+        assert(pn_journal_save(&gio,v4,sizeof v4)==PN_OK && pn_gesture_prefs_save(&gio,&g1)==PN_OK);
         assert(pn_media_release(&state_media, &gl) == PN_OK);
 
         // 7e. 体感翻页检测器：重力姿态免疫、300ms 唤醒稳定期、单脉冲抗干扰、三档灵敏度触发与冷却防连翻。

@@ -435,7 +435,7 @@ pn_status_t pn_w_header(pn_font_t *font,pn_frame_t *frame,const char *back,const
     if(status==PN_OK && back[0]=='<' && back[1]==' '){pn_w_icon(frame,PN_ICON_BACK,PN_UI_MARGIN-6,72,32,PN_UI_INK);status=pn_w_text(font,frame,back+2,PN_UI_MARGIN+28,100,170,PN_ALIGN_LEFT);}
     else if(status==PN_OK)status=pn_w_text(font,frame,back,PN_UI_MARGIN,100,200,PN_ALIGN_LEFT);
     if(status==PN_OK)status=pn_font_size(font,36);
-    if(status==PN_OK)status=pn_w_text_ex(font,frame,title,180,102,PN_UI_WIDTH-360,PN_ALIGN_CENTER,PN_UI_INK,true);
+    if(status==PN_OK){int tx=action?180:160,tw=PN_UI_WIDTH-2*tx;status=pn_w_text_ex(font,frame,title,tx,102,tw,PN_ALIGN_CENTER,PN_UI_INK,true);}
     if(status==PN_OK)status=pn_font_size(font,28);
     if(status==PN_OK && action)status=pn_w_button(font,frame,action,524,62,128,54,PN_W_SELECTED);
     pn_frame_rect(frame,0,PN_W_HEADER_H-2,PN_UI_WIDTH,2,PN_UI_SELECT);
@@ -446,25 +446,73 @@ int pn_w_header_hit(int x,int y,bool has_action){
     if(x<240)return 1;
     return has_action && x>=500 && x<672 && y>=44?2:0;
 }
-/* 分段控件：浅灰雾面槽内等宽格子，选中项深色胶囊白字，可选第二行小字说明。/ Segmented control: equal cells in a light fog track, the selected one a dark capsule with white text, with an optional small second line. */
-pn_status_t pn_w_segments(pn_font_t *font,pn_frame_t *frame,const char *const *labels,const char *const *notes,unsigned count,int selected,int y,int height){
+/* 分段控件：浅灰雾面槽内等宽格子，选中项深色胶囊白字，可选第二行小字说明；disabled为真时整组置灰弱化。
+ * Segmented control: equal cells in a light fog track, selected drawn as a dark capsule with white text and optional second-line note; dimmed when disabled. */
+pn_status_t pn_w_segments_ex(pn_font_t *font,pn_frame_t *frame,const char *const *labels,const char *const *notes,unsigned count,int selected,int y,int height,bool disabled){
     if(!font || !font->impl || !frame || !labels || !count || count>6 || height<=0)return PN_INVALID;
     int original=font->pixels,gap=12,width=(PN_UI_WIDTH-2*PN_UI_MARGIN-gap*(int)(count-1))/(int)count;pn_status_t status=PN_OK;
     pn_w_round_fill(frame,PN_UI_MARGIN-6,y-6,PN_UI_WIDTH-2*PN_UI_MARGIN+12,height+12,PN_UI_CHIP_RADIUS,PN_UI_SURFACE);
+    if(disabled)pn_w_round_stroke(frame,PN_UI_MARGIN-6,y-6,PN_UI_WIDTH-2*PN_UI_MARGIN+12,height+12,PN_UI_CHIP_RADIUS,1.0f,PN_UI_SELECT);
     for(unsigned i=0;i<count && status==PN_OK;i++){
         int x=PN_UI_MARGIN+(int)i*(width+gap);bool on=(int)i==selected;
         bool two=notes && notes[i] && *notes[i];
+        if(disabled && on){
+            pn_w_round_fill(frame,x,y,width,height,PN_UI_CHIP_RADIUS-6,PN_UI_SELECT);
+            pn_w_round_stroke(frame,x,y,width,height,PN_UI_CHIP_RADIUS-6,1.5f,PN_UI_ACTIVE);
+        }
+        uint8_t label_ink=disabled?(on?6u:8u):PN_UI_INK;
+        uint8_t note_ink=disabled?(on?7u:9u):(on?PN_UI_INK:PN_UI_MUTED);
         status=pn_font_size(font,30);
-        if(status==PN_OK)status=pn_w_text_ex(font,frame,labels[i],x+6,two?y+height/2-2:y+height/2+11,width-12,PN_ALIGN_CENTER,PN_UI_INK,on);
-        if(status==PN_OK && two){status=pn_font_size(font,22);if(status==PN_OK)status=pn_w_text_ex(font,frame,notes[i],x+6,y+height/2+28,width-12,PN_ALIGN_CENTER,on?PN_UI_INK:PN_UI_MUTED,false);}
-        if(on)pn_w_invert_round(frame,x,y,width,height,PN_UI_CHIP_RADIUS-6);
+        if(status==PN_OK)status=pn_w_text_ex(font,frame,labels[i],x+6,two?y+height/2-2:y+height/2+11,width-12,PN_ALIGN_CENTER,label_ink,on && !disabled);
+        if(status==PN_OK && two){status=pn_font_size(font,22);if(status==PN_OK)status=pn_w_text_ex(font,frame,notes[i],x+6,y+height/2+28,width-12,PN_ALIGN_CENTER,note_ink,false);}
+        if(on && !disabled)pn_w_invert_round(frame,x,y,width,height,PN_UI_CHIP_RADIUS-6);
     }
     pn_status_t restored=pn_font_size(font,original);return status==PN_OK?restored:status;
+}
+pn_status_t pn_w_segments(pn_font_t *font,pn_frame_t *frame,const char *const *labels,const char *const *notes,unsigned count,int selected,int y,int height){
+    return pn_w_segments_ex(font,frame,labels,notes,count,selected,y,height,false);
 }
 int pn_w_segments_hit(unsigned count,int y,int height,int x,int hit_y){
     if(!count || count>6 || hit_y<y || hit_y>=y+height || x<PN_UI_MARGIN || x>=PN_UI_WIDTH-PN_UI_MARGIN)return -1;
     int gap=12,width=(PN_UI_WIDTH-2*PN_UI_MARGIN-gap*(int)(count-1))/(int)count,slot=(x-PN_UI_MARGIN)/(width+gap);
     return (x-PN_UI_MARGIN)%(width+gap)<width && slot<(int)count?slot:-1;
+}
+/* 共享顶部分页签：浅灰底槽 + 1.5px细描边，选中态为墨黑实心胶囊配加粗白字，适配2或4页签及112%大系统字号。
+ * Shared top tab bar: light fog track + 1.5 px border, solid ink active capsule with bold white text for 2 or 4 tabs at 100% and 112% UI text. */
+pn_status_t pn_w_tabs_ex(pn_font_t *font,pn_frame_t *frame,const char *const *labels,unsigned count,unsigned active,unsigned disabled_mask,int y,int height){
+    if(!font || !font->impl || !frame || !labels || !count || count>4 || height<36)return PN_INVALID;
+    int original=font->pixels;
+    pn_w_round_fill(frame,PN_W_TABS_X,y,PN_W_TABS_W,height,14,PN_UI_SURFACE);
+    pn_w_round_stroke(frame,PN_W_TABS_X,y,PN_W_TABS_W,height,14,1.5f,10);
+    int pad=4,inner_w=PN_W_TABS_W-2*pad,inner_h=height-2*pad;
+    int font_px=count<=2u?25:24;
+    pn_status_t status=pn_font_size(font,font_px);
+    int baseline=y+height/2+font_px*3/8;
+    for(unsigned i=0;i<count && status==PN_OK;i++){
+        int x0=PN_W_TABS_X+pad+(int)(inner_w*(int)i/(int)count);
+        int x1=PN_W_TABS_X+pad+(int)(inner_w*(int)(i+1)/(int)count);
+        int cw=x1-x0;
+        bool disabled=(disabled_mask&(1u<<i))!=0;
+        bool on=(i==active) && !disabled;
+        if(on)pn_w_round_fill(frame,x0+1,y+pad,cw-2,inner_h,10,PN_UI_INK);
+        else if(i+1<count && i+1!=active && !disabled && !(disabled_mask&(1u<<(i+1))))pn_frame_rect(frame,x1,y+12,1,height-24,PN_UI_SELECT);
+        uint8_t ink=on?PN_UI_PAPER:disabled?PN_UI_DISABLED:4u;
+        status=pn_w_text_ex(font,frame,labels[i],x0+4,baseline,cw-8,PN_ALIGN_CENTER,ink,on);
+    }
+    pn_status_t restored=pn_font_size(font,original);
+    return status==PN_OK?restored:status;
+}
+pn_status_t pn_w_tabs(pn_font_t *font,pn_frame_t *frame,const char *const *labels,unsigned count,unsigned active,int y,int height){
+    return pn_w_tabs_ex(font,frame,labels,count,active,0u,y,height);
+}
+int pn_w_tabs_hit_ex(unsigned count,unsigned disabled_mask,int y,int height,int x,int hit_y){
+    if(!count || count>4 || height<=0 || hit_y<y || hit_y>=y+height || x<PN_W_TABS_X || x>=PN_W_TABS_X+PN_W_TABS_W)return -1;
+    int slot=(int)((unsigned)(x-PN_W_TABS_X)*count/(unsigned)PN_W_TABS_W);
+    if(slot<0 || (unsigned)slot>=count || (disabled_mask&(1u<<(unsigned)slot)))return -1;
+    return slot;
+}
+int pn_w_tabs_hit(unsigned count,int y,int height,int x,int hit_y){
+    return pn_w_tabs_hit_ex(count,0u,y,height,x,hit_y);
 }
 pn_status_t pn_w_section(pn_font_t *font,pn_frame_t *frame,const char *title,int baseline){
     if(!font || !font->impl || !frame || !title)return PN_INVALID;

@@ -3,51 +3,94 @@ import os,pathlib,subprocess,sys,tempfile
 with tempfile.TemporaryDirectory() as folder:
     root=pathlib.Path(folder);books=root/'books';books.mkdir();(books/'a.txt').write_text('设置窗口测试。\n'*200,encoding='utf-8')
     state=root/'state';state.mkdir();fonts=root/'fonts';fonts.mkdir()
+    wallpapers=root/'wallpapers';wallpapers.mkdir()
     def run(script,*extra):
         r=subprocess.run([sys.argv[1],'--library',str(books),'--state-dir',str(state),*extra],env=dict(os.environ,SDL_VIDEODRIVER='dummy',PN_SIM_LIBRARY_SCRIPT="library,"+script+",window-close"),capture_output=True,text=True,timeout=120)
         assert r.returncode==0,(r.stdout,r.stderr)
         assert 'used=0 live=0' in r.stdout,r.stdout
         return r.stdout
-    # 从当前手势页配置翻页方式并检查持久记录。/ Set turn methods through the current gesture pages and check the journal.
-    out=run('settings,tap:100:660,tap:200:390,tap:560:170,back,tap:200:480,tap:150:1020,back,back,back')
+    # V2 翻页与按键 4 页签直达：Tab 1 屏幕手势关闭滑动，Tab 2 触控区域关闭点击，保存后一次 Back 即回设置首页。
+    # V2 Page Turn & Keys 4 direct tabs: Tab 1 Gestures (swipe off), Tab 2 Tap Zones (tap off), single Back returns to Settings root.
+    out=run('settings,tap:100:318,tap:264:162,tap:560:235,tap:419:162,tap:150:1060,back,back')
     assert 'settings command=498 status=0' in out and 'settings command=486 status=0' in out,out
     assert 'settings closed request=0' in out and list(state.glob('gestures.[ab]')),out
-    # 日期页在关于页内，PC联网按钮禁用，返回层级不跳回书架。 / The date page is inside About; PC network action is disabled and Back preserves hierarchy.
-    out=run('settings,tap:100:950,tap:100:750,tap:100:740,back,back,back,quit')
-    assert 'settings command=29 status=0' in out and 'settings command=30' not in out and 'settings command=31' not in out,out
-    assert out.count('settings command=1 status=0')==3,out
+    # V2 时间、更新与关于 2 页签直达：Tab 0（时间与更新）PC 校时按钮禁用，可切 Tab 1（设备与存储），一次 Back 回设置首页。
+    # V2 Time, Update & About 2 direct tabs: Tab 0 disables PC sync, Tab 1 shows Device & Storage, single Back returns to Settings root.
+    out=run('settings,tap:100:958,tap:300:445,tap:496:162,tap:186:162,back,back,quit')
+    assert 'settings command=867 status=0' in out and 'settings command=866 status=0' in out,out
+    assert 'settings command=30' not in out and 'settings command=31' not in out,out
+    assert out.count('settings command=1 status=0')==2,out
     # WiFi网络：屏幕键盘输入名称ab与密码12345678；PC不能测试连接，选择仍然保存后写入状态目录。/ WiFi: type the name ab and password 12345678; the PC cannot test the connection, so saving anyway writes the state directory.
-    out=run('settings,tap:100:850,tap:510:571,tap:78:948,tap:403:1044,tap:550:632,tap:46:756,tap:111:756,tap:176:756,tap:241:756,tap:306:756,tap:371:756,tap:436:756,tap:501:756,tap:550:632,tap:300:536,back,back,quit')
+    out=run('settings,tap:100:870,tap:510:571,tap:78:948,tap:403:1044,tap:550:632,tap:46:756,tap:111:756,tap:176:756,tap:241:756,tap:306:756,tap:371:756,tap:436:756,tap:501:756,tap:550:632,tap:300:536,back,back,quit')
     assert 'settings command=37 status=0' in out and 'settings command=225 status=0' in out and 'settings command=226 status=0' in out and out.count('settings command=40 status=0')==2 and 'settings wifi_test status=0' in out and 'settings command=48 status=0' in out,out
     assert (state/'network.a').exists() or (state/'network.b').exists(),out
-    # 不能关掉全部翻页方式。/ All page-turn methods cannot be switched off.
-    out=run('settings,tap:100:660,tap:200:570,tap:580:230,back,back,back')
+    # 不能关掉全部翻页方式（在 Tab 0 屏下三键关闭 KEY1/KEY3 时返回 PN_LIMIT=4）。/ All page-turn methods cannot be switched off.
+    out=run('settings,tap:100:318,tap:580:290,back,back')
     assert 'settings command=441 status=4' in out,out
-    # 子页：字体管理在给出--font-dir时打开。/ Sub-page: font management opens when --font-dir is given.
-    # 字体管理返回设置页（不是书架），再返回才到书架。/ Back from font management returns to Settings, not the shelf; one more Back reaches the shelf.
-    out=run('settings,tap:100:220,back,back,quit','--font-dir',str(fonts));assert 'settings closed request=3' in out and 'font_manage command=1 status=0 screen=0 active=0' in out and 'settings closed request=0' in out.split('font_manage command=1')[1],out
+    # V2 字体与界面双页签：点「字体与界面」先进入字体管理，顶栏切 Tab 1 无缝切到「界面与书架」，再切回 Tab 0，返回回到设置首页。
+    # V2 Fonts & UI 2-tab handoff: Fonts <-> Appearance seamlessly, Back returns to Settings root, second Back to shelf.
+    out=run('settings,tap:100:550,tap:496:162,tap:186:162,back,back,quit','--font-dir',str(fonts))
+    assert 'settings closed request=3' in out and 'font_manage command=11 status=0' in out and 'font_manage command=1 status=0 screen=0 active=0' in out,out
+    assert 'settings closed request=0' in out.split('font_manage command=1 ')[1],out
+    # V2 锁屏与唤醒双页签：点「锁屏与唤醒」打开锁屏与唤醒 Tab 0，顶栏切 Tab 1 进入「壁纸与遮罩」，再切回 Tab 0，返回回到设置首页。
+    # V2 Lock & Wake 2-tab handoff: Lock <-> Wallpaper seamlessly, Back returns to Settings root.
+    out=run('settings,tap:100:638,tap:496:162,tap:186:162,back,back,quit','--wallpaper-dir',str(wallpapers))
+    assert 'settings command=860 status=0' in out and 'settings closed request=2' in out and 'wallpaper_ui command=25 status=0' in out,out
+    assert 'settings command=1 status=0' in out,out
+    # V2 全局排版（样式与显示）→ 正文字体：独立非双页签模式打开，点右半页签位不切换界面，返回回到全局排版而非设置首页。
+    # V2 Global Typesetting (Style tab) -> Body Font: standalone non-tabbed font manager, returning back to Global Typesetting.
+    out=run('settings,tap:100:230,tap:500:420,tap:180:560,tap:496:162,back,back,back,quit','--font-dir',str(fonts))
+    assert 'settings closed request=527' in out and 'font_manage command=11' not in out and 'font_manage command=1 status=0' in out,out
+    assert out.split('font_manage command=1 ')[1].count('settings command=1 status=0')==2,out
     # 验证刷新周期、锁屏恢复和从持久配置读取新档位。/ Verify refresh policies, lock/wake and persisted levels.
-    out=run('settings,tap:100:740,tap:100:240,back,back,library,enter,next,previous,lock,lock,back')
+    out=run('settings,tap:100:726,tap:100:278,back,back,library,enter,next,previous,lock,lock,back')
     assert 'settings command=13 status=0 flags=208' in out and 'lock_preview wake status=0' in out,out
-    out=run('settings,tap:100:740,tap:560:240,back,back')
+    out=run('settings,tap:100:726,tap:560:278,back,back')
     assert 'settings open status=0 flags=208' in out and 'settings command=14 status=0 flags=224' in out,out
     # 上下两分方案重开后可在下半屏前翻，在上半屏回到起点。/ Test the persisted top/bottom tap scheme on real reader pages.
-    out=run('settings,tap:100:660,tap:200:480,tap:500:250,back,back,back')
+    out=run('settings,tap:100:318,tap:419:162,tap:500:350,back,back')
     assert 'settings command=481 status=0' in out,out
     out=run('enter,tap:340:900,tap:340:200,back')
     assert out.count('library_turn pointer=1 status=0')==2 and 'library_confirmed offset=0' in out.split('library_turn pointer=1 status=0')[2],out
-    out=run('settings,tap:100:660,tap:200:480,tap:160:250,back,back,back')
+    out=run('settings,tap:100:318,tap:419:162,tap:160:350,back,back')
     assert 'settings command=480 status=0' in out,out
     # 中键与手势分别锁屏，书签手势存入后可以直接在正文打开书签列表。/ Lock via both bindings and inspect the bookmark directly from the body.
-    out=run('settings,tap:100:660,tap:200:390,tap:342:500,tap:342:710,tap:342:700,tap:342:968,back,back,back')
+    out=run('settings,tap:100:318,tap:264:162,tap:342:538,tap:342:710,tap:342:730,tap:342:968,back,back')
     assert 'settings command=426 status=0' in out and 'settings command=430 status=0' in out,out
     out=run('enter,press:340:800,release:340:440,bookmarks,mark-back,press:340:420,release:340:810,enter,key-middle-long,enter,back')
     assert 'bookmark_ui open status=0 mode=1 count=1' in out and out.count('lock_preview wake status=0')==2,out
     # 同一组绑定在四个一级页的真实触控入口生效。/ Exercise both bindings on each root using ordinary pointer events.
-    run('settings,tap:100:660,tap:200:390,tap:342:500,tap:342:842,tap:342:700,tap:342:968,back,back,back')
+    run('settings,tap:100:318,tap:264:162,tap:342:538,tap:342:842,tap:342:730,tap:342:968,back,back')
     for tab,view in ((80,16),(255,17),(428,11),(596,8)):
         out=run(f'tap:{tab}:1150,press:340:800,release:340:440,press:340:420,release:340:810,enter,press:340:800,release:340:440')
         refresh=[line for line in out.splitlines() if line.startswith('root full refresh')]
         assert refresh==[f'root full refresh view={view} status=0']*2,out
         assert out.count('lock_preview status=0')==1 and out.count('lock_preview wake status=0')==1,out
-print('settings window: gesture persistence, vertical taps, refresh levels, lock/wake, all-off refusal and sub-page navigation passed')
+    # 阅读正文「中键长按动作」5 档配置切换、持久化与阅读内真实触发回归（V2 屏下三键直达，KEY2_LONG 在 y=548..632）。
+    # Reading-body KEY2 long-press action: switching all 5 segments, persistence, and live trigger regression.
+    # 1) 菜单 (476): 阅读中长按打开工具栏，工具栏打开态再长按仍按子页/浮层规范关闭。
+    out=run('settings,tap:100:318,tap:215:590,back,back')
+    assert 'settings command=476 status=0' in out,out
+    out=run('enter,key-middle-long,key-middle-long,back')
+    assert 'toolbar open status=0' in out and 'reading settings middle status=0 active=0' in out and 'lock_preview' not in out,out
+    # 2) 排版 (477): 阅读中长按直接打开本书排版，排版页内再长按仍取消返回正文。
+    out=run('settings,tap:100:318,tap:341:590,back,back')
+    assert 'settings command=477 status=0' in out,out
+    out=run('enter,key-middle-long,key-middle-long,back')
+    assert 'style_ui open status=0' in out and 'lock_preview' not in out,out
+    # 3) 首页 (478): 阅读中长按离开阅读返回首页。
+    out=run('settings,tap:100:318,tap:467:590,back,back')
+    assert 'settings command=478 status=0' in out,out
+    out=run('enter,key-middle-long')
+    assert 'reading middle home status=0' in out and 'lock_preview' not in out,out
+    # 4) 关闭 (479): 阅读中长按无动作，不锁屏也不开工具栏/排版/回首页。
+    out=run('settings,tap:100:318,tap:593:590,back,back')
+    assert 'settings command=479 status=0' in out,out
+    out=run('enter,key-middle-long,back')
+    assert 'reading middle long off' in out and 'lock_preview' not in out and 'toolbar open' not in out and 'style_ui open' not in out and 'reading middle home' not in out,out
+    # 5) 恢复默认锁屏 (475): 阅读中长按重新触发锁屏并可正常唤醒。
+    out=run('settings,tap:100:318,tap:89:590,back,back')
+    assert 'settings command=475 status=0' in out,out
+    out=run('enter,key-middle-long,enter,back')
+    assert 'lock_preview status=0' in out and 'lock_preview wake status=0' in out,out
+print('settings window: V2 2-layer tabs, seamless handoffs, gesture persistence, vertical taps, refresh levels, lock/wake, all-off refusal, key2 long actions and sub-page navigation passed')

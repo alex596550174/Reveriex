@@ -77,7 +77,7 @@ int main(int argc,char **argv){
     pn_media_t media;pn_media_init(&media);assert(pn_media_attach(&media,1)==PN_OK);
     pn_settings_ui_t ui={0};assert(pn_settings_ui_open(&ui,&pool,&media,root,present,NULL)==PN_OK);
     capture_name="settings-main";assert(pn_settings_ui_present(&ui,present,NULL)==PN_OK);
-    assert(pn_settings_ui_hit(&ui,100,850)==PN_SETUI_WIFI && press(&ui,PN_SETUI_WIFI)==PN_OK && pn_settings_ui_screen(&ui)==7);
+    assert(pn_settings_ui_hit(&ui,100,860)==PN_SETUI_WIFI && press(&ui,PN_SETUI_WIFI)==PN_OK && pn_settings_ui_screen(&ui)==6);
     assert(pn_settings_ui_event(&ui,PN_SETUI_WIFI_FORGET,present,NULL)==PN_EMPTY); // 未保存时没有忘记按钮 / No forget button before saving
     assert(pn_settings_ui_hit(&ui,130,565)==PN_SETUI_WIFI_SCAN && press(&ui,PN_SETUI_WIFI_SCAN)==PN_OK);
     assert(ui.request==PN_SETUI_WIFI_SCAN);
@@ -85,56 +85,56 @@ int main(int argc,char **argv){
     pn_network_scan_t nearby={.count=1,.names={"中文网络"}};
     assert(pn_settings_ui_scan_result(&ui,PN_OK,&nearby,present,NULL)==PN_OK);
     assert(pn_settings_ui_hit(&ui,170,210)==PN_SETUI_WIFI_SCAN_PICK);
-    assert(press(&ui,PN_SETUI_WIFI_SCAN_PICK)==PN_OK && pn_settings_ui_screen(&ui)==8);
-    assert(press(&ui,PN_SETUI_BACK)==PN_OK && press(&ui,PN_SETUI_BACK)==PN_OK && pn_settings_ui_screen(&ui)==7);
-    assert(press(&ui,PN_SETUI_WIFI_EDIT)==PN_OK && pn_settings_ui_screen(&ui)==8);
-    unsigned before=presents;assert(pn_settings_ui_event(&ui,PN_SETUI_WIFI_NEXT,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==8 && presents==before+1); // 空名提示 / Empty-name notice
+    assert(press(&ui,PN_SETUI_WIFI_SCAN_PICK)==PN_OK && pn_settings_ui_screen(&ui)==7);
+    assert(press(&ui,PN_SETUI_BACK)==PN_OK && press(&ui,PN_SETUI_BACK)==PN_OK && pn_settings_ui_screen(&ui)==6);
+    assert(press(&ui,PN_SETUI_WIFI_EDIT)==PN_OK && pn_settings_ui_screen(&ui)==7);
+    unsigned before=presents;assert(pn_settings_ui_event(&ui,PN_SETUI_WIFI_NEXT,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==7 && presents==before+1); // 空名提示 / Empty-name notice
     assert(pn_settings_ui_hit(&ui,100,630)<0);
     type(&ui,"Home-5G_Ab");
     assert(pn_settings_ui_hit(&ui,100,630)==PN_SETUI_WIFI_CLEAR);
     capture_name="wifi-name";assert(pn_settings_ui_present(&ui,present,NULL)==PN_OK);
-    assert(press(&ui,PN_SETUI_WIFI_NEXT)==PN_OK && pn_settings_ui_screen(&ui)==8);
+    assert(press(&ui,PN_SETUI_WIFI_NEXT)==PN_OK && pn_settings_ui_screen(&ui)==7);
     // 返回回到名称步并保留名称，再进入密码步。/ Back returns to the name step keeping the name, then advance again.
-    assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==8 && press(&ui,PN_SETUI_WIFI_NEXT)==PN_OK);
-    type(&ui,"abc");assert(press(&ui,PN_SETUI_WIFI_NEXT)==PN_OK && pn_settings_ui_screen(&ui)==8 && !ui.network_changed); // 少于8位拒绝 / Under eight rejected
+    assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==7 && press(&ui,PN_SETUI_WIFI_NEXT)==PN_OK);
+    type(&ui,"abc");assert(press(&ui,PN_SETUI_WIFI_NEXT)==PN_OK && pn_settings_ui_screen(&ui)==7 && !ui.network_changed); // 少于8位拒绝 / Under eight rejected
     assert(press(&ui,PN_SETUI_WIFI_CLEAR)==PN_OK);
     const char *password="P@ss w0rd!#$%^&*()-_=+[]{}\\|;:'\",.<>/?`~";type(&ui,password);
     assert(press(&ui,PN_SETUI_WIFI_REVEAL)==PN_OK);capture_name="wifi-password-hidden";assert(pn_settings_ui_present(&ui,present,NULL)==PN_OK);
     assert(press(&ui,PN_SETUI_WIFI_REVEAL)==PN_OK);capture_name="wifi-password";assert(pn_settings_ui_present(&ui,present,NULL)==PN_OK);
     assert(press(&ui,PN_SETUI_KB_DELETE)==PN_OK && press(&ui,PN_SETUI_CHAR+'~')==PN_OK);
     /* 测试中：只给控制层候选凭据，其他输入忽略，只能取消。/ While testing: candidates go to the controller, other input is ignored and only cancel works. */
-    assert(press(&ui,PN_SETUI_WIFI_NEXT)==PN_OK && ui.request==PN_SETUI_WIFI_TEST && pn_settings_ui_screen(&ui)==8);ui.request=0;
+    assert(press(&ui,PN_SETUI_WIFI_NEXT)==PN_OK && ui.request==PN_SETUI_WIFI_TEST && pn_settings_ui_screen(&ui)==7);ui.request=0;
     pn_network_credentials_t cand={0};assert(pn_settings_ui_wifi_candidate(&ui,&cand)==PN_OK && !strcmp(cand.ssid,"Home-5G_Ab") && !strcmp(cand.password,password));pn_network_wipe(&cand);
     capture_name="wifi-testing";assert(pn_settings_ui_present(&ui,present,NULL)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_CHAR+'a',present,NULL)==PN_BUSY && pn_settings_ui_event(&ui,PN_SETUI_HOME,present,NULL)==PN_BUSY && !ui.request);
     assert(reachable(&ui,PN_SETUI_WIFI_TEST_CANCEL) && !reachable(&ui,PN_SETUI_CHAR+'a') && !reachable(&ui,PN_SETUI_WIFI_NEXT));
     /* 测试失败：不保存，保留输入，可仍然保存。/ Failed test: nothing saved, input kept, saving anyway offered. */
-    assert(pn_settings_ui_wifi_result(&ui,PN_INVALID,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==8 && !ui.network_changed);
+    assert(pn_settings_ui_wifi_result(&ui,PN_INVALID,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==7 && !ui.network_changed);
     capture_name="wifi-test-failed";assert(pn_settings_ui_present(&ui,present,NULL)==PN_OK);
     pn_network_credentials_t c={0};assert(load(&media,root,&c)==PN_EMPTY);
     assert(reachable(&ui,PN_SETUI_WIFI_FORCE) && pn_settings_ui_wifi_result(&ui,PN_OK,present,NULL)==PN_EMPTY && pn_settings_ui_wifi_candidate(&ui,&cand)==PN_EMPTY);
     /* 再测并用返回取消：请求控制层取消，取消结果不提供仍然保存。/ Retest and cancel with Back: the controller is asked to cancel and a cancelled result offers no save-anyway. */
     assert(press(&ui,PN_SETUI_WIFI_NEXT)==PN_OK && ui.request==PN_SETUI_WIFI_TEST);ui.request=0;
-    assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_BUSY && ui.request==PN_SETUI_WIFI_TEST_CANCEL && pn_settings_ui_screen(&ui)==8);ui.request=0;
-    assert(pn_settings_ui_wifi_result(&ui,PN_CANCELLED,present,NULL)==PN_OK && !reachable(&ui,PN_SETUI_WIFI_FORCE) && pn_settings_ui_screen(&ui)==8);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_BUSY && ui.request==PN_SETUI_WIFI_TEST_CANCEL && pn_settings_ui_screen(&ui)==7);ui.request=0;
+    assert(pn_settings_ui_wifi_result(&ui,PN_CANCELLED,present,NULL)==PN_OK && !reachable(&ui,PN_SETUI_WIFI_FORCE) && pn_settings_ui_screen(&ui)==7);
     /* 测试成功才保存。/ Save only after a successful test. */
-    confirm(&ui,PN_OK);assert(pn_settings_ui_screen(&ui)==7 && ui.network_changed);ui.network_changed=false;
+    confirm(&ui,PN_OK);assert(pn_settings_ui_screen(&ui)==6 && ui.network_changed);ui.network_changed=false;
     capture_name="wifi-saved";assert(pn_settings_ui_present(&ui,present,NULL)==PN_OK);
     assert(load(&media,root,&c)==PN_OK && !strcmp(c.ssid,"Home-5G_Ab") && !strcmp(c.password,password));pn_network_wipe(&c);
     /* 名称上限32字节；再编辑预填已保存名称。/ Names cap at 32 bytes; editing again prefills the saved name. */
     assert(press(&ui,PN_SETUI_WIFI_EDIT)==PN_OK);
     for(int i=0;i<30;i++)assert(pn_settings_ui_event(&ui,PN_SETUI_CHAR+'z',present,NULL)==PN_OK);
-    assert(press(&ui,PN_SETUI_WIFI_NEXT)==PN_OK);type(&ui,"12345678");confirm(&ui,PN_OK);assert(pn_settings_ui_screen(&ui)==7);
+    assert(press(&ui,PN_SETUI_WIFI_NEXT)==PN_OK);type(&ui,"12345678");confirm(&ui,PN_OK);assert(pn_settings_ui_screen(&ui)==6);
     assert(load(&media,root,&c)==PN_OK && strlen(c.ssid)==32 && !strncmp(c.ssid,"Home-5G_Ab",10) && !strcmp(c.password,"12345678"));pn_network_wipe(&c);
     /* 开放网络：找不到网络后仍然保存空密码。/ Open network: after "network not found", save the empty password anyway. */
     assert(press(&ui,PN_SETUI_WIFI_EDIT)==PN_OK && press(&ui,PN_SETUI_WIFI_CLEAR)==PN_OK);type(&ui,"Cafe");
-    assert(press(&ui,PN_SETUI_WIFI_NEXT)==PN_OK);confirm(&ui,PN_EMPTY);assert(pn_settings_ui_screen(&ui)==8);
+    assert(press(&ui,PN_SETUI_WIFI_NEXT)==PN_OK);confirm(&ui,PN_EMPTY);assert(pn_settings_ui_screen(&ui)==7);
     assert(load(&media,root,&c)==PN_OK && strlen(c.ssid)==32);pn_network_wipe(&c);
-    assert(press(&ui,PN_SETUI_WIFI_FORCE)==PN_OK && pn_settings_ui_screen(&ui)==7 && ui.network_changed);ui.network_changed=false;
+    assert(press(&ui,PN_SETUI_WIFI_FORCE)==PN_OK && pn_settings_ui_screen(&ui)==6 && ui.network_changed);ui.network_changed=false;
     assert(load(&media,root,&c)==PN_OK && !strcmp(c.ssid,"Cafe") && !*c.password);pn_network_wipe(&c);
     /* 输入页返回丢弃未保存修改。/ Back from the entry page discards unsaved edits. */
     assert(press(&ui,PN_SETUI_WIFI_EDIT)==PN_OK);type(&ui,"X");
-    assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==7);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==6);
     assert(load(&media,root,&c)==PN_OK && !strcmp(c.ssid,"Cafe"));pn_network_wipe(&c);
     /* 重新打开显示已保存名称；忘记需两次点击。/ Reopening shows the saved name; forgetting needs two taps. */
     pn_settings_ui_close(&ui);assert(!pool.used);
@@ -177,7 +177,7 @@ int main(int argc,char **argv){
     pn_settings_ui_close(&ui);assert(!pool.used && !pool.live);
     /* 无内部存储：保存明确失败，不离开输入页。/ No internal storage: saving fails explicitly and stays on the entry page. */
     assert(pn_settings_ui_open(&ui,&pool,NULL,NULL,present,NULL)==PN_OK && press(&ui,PN_SETUI_WIFI)==PN_OK && press(&ui,PN_SETUI_WIFI_EDIT)==PN_OK);
-    type(&ui,"Net");assert(press(&ui,PN_SETUI_WIFI_NEXT)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_WIFI_NEXT,present,NULL)==PN_UNSUPPORTED && pn_settings_ui_screen(&ui)==8);
+    type(&ui,"Net");assert(press(&ui,PN_SETUI_WIFI_NEXT)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_WIFI_NEXT,present,NULL)==PN_UNSUPPORTED && pn_settings_ui_screen(&ui)==7);
     pn_settings_ui_close(&ui);assert(!pool.used && !pool.live);
     puts("WiFi settings: keyboard covers printable ASCII within bounds; entry validation, test-before-save, failed/cancelled tests, save-anyway, read-back, back discard and two-step forget passed");
     return 0;

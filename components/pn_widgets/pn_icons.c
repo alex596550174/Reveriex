@@ -97,6 +97,8 @@ void pn_w_icon(pn_frame_t *frame,pn_icon_t icon,int x,int y,int size,uint8_t sha
         line(&c,0.22f,0.12f,0.78f,0.12f);line(&c,0.22f,0.88f,0.78f,0.88f);
         line(&c,0.28f,0.12f,0.28f,0.28f);line(&c,0.28f,0.28f,0.72f,0.72f);line(&c,0.72f,0.72f,0.72f,0.88f);
         line(&c,0.72f,0.12f,0.72f,0.28f);line(&c,0.72f,0.28f,0.28f,0.72f);line(&c,0.28f,0.72f,0.28f,0.88f);break;
+    case PN_ICON_INFO:
+        ring(&c,0.50f,0.50f,0.38f);dot(&c,0.50f,0.30f,0.055f);line(&c,0.50f,0.45f,0.50f,0.72f);break;
     default: break;
     }
 }
