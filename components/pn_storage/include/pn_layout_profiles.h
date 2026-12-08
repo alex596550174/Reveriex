@@ -4,7 +4,7 @@
 #include "pn_font_preferences.h"
 #include "pn_input_prefs.h"
 
-#define PN_LAYOUT_SLOTS 6 ///< 可命名的本机方案数 / Named device-local layouts
+#define PN_LAYOUT_SLOTS 16 ///< 可命名的本机方案数（2列×8行） / Named device-local layouts (2x8 grid)
 #define PN_LAYOUT_NAME 49 ///< 含终止符的 UTF-8 名称容量 / UTF-8 name capacity including NUL
 typedef struct {
     pn_style_t style; ///< 排版与纸张 / Typography and paper

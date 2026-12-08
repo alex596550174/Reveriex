@@ -45,11 +45,18 @@ with TemporaryDirectory() as temp:
     settings = "settings,tap:100:230"
     save = "tap:330:1110,tap:510:620"
     load = "tap:540:1110"
+    slot2 = "tap:500:238"
+    slot16 = "tap:500:910"
     # 全局基线为紧凑；编号二存默认名称。/ Save the compact global baseline in slot two.
-    run(f"{settings},tap:264:350,{picker},tap:310:360,{save}")
+    run(f"{settings},tap:264:350,{picker},{slot2},{save}")
     assert "排版2".encode() in latest("layout-2", b"PNLP")
+    # 编号十六同样可正常保存，且空槽位 3..15 不写盘。/ Slot 16 persists cleanly while empty slots 3..15 write nothing.
+    run(f"{settings},{picker},{slot16},{save}")
+    assert "排版16".encode() in latest("layout-16", b"PNLP")
+    for empty_slot in range(3, 16):
+        assert not list(state.glob(f"layout-{empty_slot}.*")), empty_slot
     # 改一个底栏槽，再保存当前书的实际正文和备用字体。/ Capture a custom bottom slot and the two effective font files.
-    run(f"settings,tap:100:406,tap:337:380,tap:320:902,back,back,enter,styles,tap:420:350,tap:570:500,{picker},{save}",
+    run(f"settings,tap:100:406,tap:337:380,tap:320:902,back,back,enter,styles,tap:420:350,tap:250:540,{picker},{save}",
         "--font", str(primary), "--fallback-font", str(fallback))
     record = latest("layout-1.0.fonts", b"PNFP")
     assert str(primary).encode() in record and str(fallback).encode() in record, record
@@ -64,7 +71,7 @@ with TemporaryDirectory() as temp:
     assert struct.unpack_from("<H",latest("global-layout.0.style",b"PNTS"),36)[0]==56
     assert struct.unpack_from("<H",latest("global-layout.0.style",b"PNTS"))[0] & 0x200
     # 从同一列表将紧凑方案载入 EPUB，正文重开，其他书与全局保持独立。/ Apply compact to EPUB and reopen at its reading position.
-    out=run(f"toc-down,toc-down,enter,styles,{picker},tap:310:360,{load},wait:250,styles")
+    out=run(f"toc-down,toc-down,enter,styles,{picker},{slot2},{load},wait:250,styles")
     assert out.count("library_open name=b.epub") >= 2 and "pixels=36" in out, out
     book=hashlib.sha256(epub.read_bytes()).hexdigest()+".layout"
     assert struct.unpack_from("<H",latest(book+".0.style",b"PNTS"),36)[0]==36
@@ -75,7 +82,7 @@ with TemporaryDirectory() as temp:
     assert str(primary).encode() in latest(book+".1.fonts",b"PNFP")
     assert struct.unpack_from("<H",latest(book+".1.style",b"PNTS"))[0] & 0x200
     # 人为移走测试字体，整组载入必须失败，原生效组保持不变。/ Removing the sample font must leave the active group untouched.
-    run(f"{settings},{picker},tap:310:360,{load}")
+    run(f"{settings},{picker},{slot2},{load}")
     # 书内跟随全局应同时清除字体、状态栏、排版覆盖。/ Following global drops all three book overrides together.
     out=run("toc-down,toc-down,enter,styles,tap:140:1150,wait:250,styles")
     assert "pixels=56" in out and "pixels=36" in out,out
@@ -83,11 +90,11 @@ with TemporaryDirectory() as temp:
     out=run(f"enter,styles,{picker},{load},wait:250,styles")
     assert out.count("library_open name=a.txt")>=2 and "pixels=56" in out,out
     for source in (txt,epub):
-        env=dict(os.environ, SDL_VIDEODRIVER="dummy", PN_SIM_INPUT_SCRIPT=f"styles,{picker},tap:310:360,{load},styles,window-close")
+        env=dict(os.environ, SDL_VIDEODRIVER="dummy", PN_SIM_INPUT_SCRIPT=f"styles,{picker},{slot2},{load},styles,window-close")
         direct=subprocess.run([exe,"--book",str(source),"--state-dir",str(state)],env=env,capture_output=True,text=True,timeout=35)
         assert direct.returncode==0 and "used=0 live=0" in direct.stdout and "pixels=36" in direct.stdout,(source,direct.stdout,direct.stderr)
     # 中文名称在重新运行后仍能读回。/ A composed Chinese name persists across sessions.
-    run(f"{settings},{picker},tap:310:360,tap:120:1110,tap:100:620,tap:465:1040,tap:505:850,tap:510:620")
+    run(f"{settings},{picker},{slot2},tap:120:1110,tap:100:620,tap:465:1040,tap:505:850,tap:510:620")
     chinese=latest("layout-2",b"PNLP")[2:-1].decode("utf8")
     assert len(chinese)==1 and ord(chinese)>127,chinese
     before={p.name:p.read_bytes() for p in state.glob("global-layout*")}

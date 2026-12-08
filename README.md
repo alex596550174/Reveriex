@@ -2,11 +2,11 @@
 
 ReverieOS 是面向小纸阅读器 Read Pico 的固件，基于 PicoNano。目标设备为 RDP-G01-W（ESP32-S3、E0470A01 墨水屏、684 × 1216、16 灰阶、8 MiB PSRAM、16 MiB Flash）。设备与 PC 模拟器共用解析、字体、排版和界面源码。
 
-当前源码基于 **PicoNano 1.3.3**，沿用其系统设置 V2、本书与全局排版分页表单，以及阅读时长按中键（KEY2）的五档动作。上游版本见 [PicoNano 1.3.3 发布页](https://github.com/windssea/pico_nano/releases/tag/v1.3.3)。
+当前源码基于 **PicoNano 1.3.4**。这一版支持 16 槽排版方案、书库目录分页和 5×2 基础排版网格，「锁屏与唤醒」默认打开「壁纸与遮罩」页签。上游版本见 [PicoNano 1.3.4 发布页](https://github.com/windssea/pico_nano/releases/tag/v1.3.4)。
 
 开发使用 ESP-IDF v6.1。Windows 开发环境可运行 `tools/run_sim.ps1 -Demo`，用仓库提供的原创演示资源预览。固件与模拟器入口见[构建文档](docs/BUILDING.md#开发时保持可见模拟器)。
 
-本次同步提供 ReverieOS 源码。PicoNano 的签名 OTA、保留数据升级包与完整安装包属于 PicoNano 发行版，适用范围和镜像摘要见其[安装文档](https://github.com/windssea/pico_nano/blob/v1.3.3/docs/INSTALLATION.md)。
+本仓库提供 ReverieOS 源码。PicoNano 的签名 OTA、保留数据升级包与完整安装包属于 PicoNano 发行版，适用范围和镜像摘要见其[安装文档](https://github.com/windssea/pico_nano/blob/v1.3.4/docs/INSTALLATION.md)。
 
 ## ReverieOS 的改动
 

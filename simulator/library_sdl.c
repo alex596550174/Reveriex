@@ -84,6 +84,7 @@ typedef struct {
     size_t shelf_folder_count;
     bool folder_picker;
     size_t folder_focus;
+    size_t folder_page;
     size_t shelf_folder_index;
     uint8_t *home_banner_pixels; ///< 主页顶部自定义背景缓冲（684×146）/ Home custom top banner buffer (684x146)
     pn_frame_t home_banner_frame;
@@ -215,7 +216,7 @@ static pn_shelf_options_t shelf_options(const library_t *s){
     const char *charging=getenv("PN_SIM_CHARGING");pn_w_set_charging(charging && !strcmp(charging,"1"));
     pn_w_set_battery(sim_battery());bool query=!s->recent_mode && !s->fav_mode && *s->query;
     const char *folder_lbl=(!s->home && !s->recent_mode && !s->fav_mode && !query && s->shelf_folder_count>0)?(s->shelf_folder_index==0?"全部":s->shelf_folders[s->shelf_folder_index-1u].label):NULL;
-    pn_shelf_options_t o={.home=s->home,.home_header=s->home_prefs.header,.home_banner=(s->home && s->home_banner_pixels)?&s->home_banner_frame:NULL,.entertainment_tab=true,.entertainment=s->home?0:s->entertainment,.battery_percent=-1,.tools_hidden=s->shelf_prefs.tools_hidden,.columns=s->shelf_prefs.columns,.style=s->shelf_prefs.style,.sort=(uint8_t)s->shelf_sort,.folder_label=folder_lbl,.folder_choices=s->folder_picker?s->shelf_folders:NULL,.folder_count=s->shelf_folder_count,.folder_selected=s->shelf_folder_index,.folder_focus=s->folder_focus,.actions=s->actions_mode?&s->actions:NULL,.search=true,.layout_toggle=true,.favorites_tab=true,.favorites=s->fav_mode,.list_mode=s->list_mode || query,.query=query};
+    pn_shelf_options_t o={.home=s->home,.home_header=s->home_prefs.header,.home_banner=(s->home && s->home_banner_pixels)?&s->home_banner_frame:NULL,.entertainment_tab=true,.entertainment=s->home?0:s->entertainment,.battery_percent=-1,.tools_hidden=s->shelf_prefs.tools_hidden,.columns=s->shelf_prefs.columns,.style=s->shelf_prefs.style,.sort=(uint8_t)s->shelf_sort,.folder_label=folder_lbl,.folder_choices=s->folder_picker?s->shelf_folders:NULL,.folder_count=s->shelf_folder_count,.folder_selected=s->shelf_folder_index,.folder_focus=s->folder_focus,.folder_page=s->folder_page,.actions=s->actions_mode?&s->actions:NULL,.search=true,.layout_toggle=true,.favorites_tab=true,.favorites=s->fav_mode,.list_mode=s->list_mode || query,.query=query};
     if(o.home){uint64_t utc=0;bool dated=stats_clock(&utc);o.reading=pn_reading_stats_summary(&s->reading_stats,dated,utc);
         o.reading.known=o.reading.known && s->covers && s->covers->has_last && s->covers->last.identified && !memcmp(s->covers->last.expected.sha256,s->reading_stats.book.id.sha256,32);
         unsigned year,month,day,weekday;if(dated && pn_bookmark_lock_date((uint32_t)(utc/1000u),&year,&month,&day,&weekday)){o.reading.dated=true;o.reading.weekday=weekday;snprintf(o.home_date,sizeof o.home_date,"%u月%u日 · 周%s",month,day,((const char *const[]){"一","二","三","四","五","六","日"})[weekday]);}
@@ -1826,8 +1827,10 @@ static int library_worker(void *ctx){
             SDL_Keycode key=event.key.keysym.sym;
             if(key==SDLK_RETURN || key==SDLK_2){s->folder_picker=false;s->shelf_folder_index=s->folder_focus;s->selected=-1;status=page(s,false,true);}
             else if(key==SDLK_ESCAPE){s->folder_picker=false;status=draw(s);}
-            else if(key==SDLK_UP || key==SDLK_DOWN || key==SDLK_1 || key==SDLK_3){
-                s->folder_focus=(s->folder_focus+(key==SDLK_UP || key==SDLK_1?s->shelf_folder_count:1))%(s->shelf_folder_count+1);
+            else if(key==SDLK_UP || key==SDLK_DOWN || key==SDLK_LEFT || key==SDLK_RIGHT || key==SDLK_1 || key==SDLK_3){
+                bool prev=(key==SDLK_UP || key==SDLK_LEFT || key==SDLK_1);
+                s->folder_focus=(s->folder_focus+(prev?s->shelf_folder_count:1))%(s->shelf_folder_count+1);
+                s->folder_page=s->folder_focus/PN_SHELF_FOLDER_PAGE_SIZE;
                 status=draw(s);
             }
             continue;
@@ -2919,8 +2922,10 @@ static int library_worker(void *ctx){
                     if(s->state_dir){pn_media_lease_t lease={0};if(pn_media_acquire(&s->state_media,PN_MEDIA_WRITE,&lease)==PN_OK){pn_journal_files_t files;pn_journal_io_t io;if(pn_shelf_sort_files(&files,&s->state_media,&lease,s->state_dir,&io)==PN_OK)(void)pn_shelf_sort_save(&io,s->shelf_sort);(void)pn_media_release(&s->state_media,&lease);}}
                     status=page(s,false,true);printf("shelf_sort mode=%u status=%d\n",(unsigned)s->shelf_sort,(int)status);}
                 else if(hit==PN_SHELF_FOLDER && !s->home && !s->entertainment && !s->recent_mode && !s->fav_mode && !*s->query && s->shelf_folder_count>0){
-                    s->folder_focus=s->shelf_folder_index;s->folder_picker=true;status=draw(s);}
+                    s->folder_focus=s->shelf_folder_index;s->folder_page=s->folder_focus/PN_SHELF_FOLDER_PAGE_SIZE;s->folder_picker=true;status=draw(s);}
                 else if(s->folder_picker && hit==PN_SHELF_FOLDER_CANCEL){s->folder_picker=false;status=draw(s);}
+                else if(s->folder_picker && hit==PN_SHELF_FOLDER_PREV){if(s->folder_page>0){s->folder_page--;s->folder_focus=s->folder_page*PN_SHELF_FOLDER_PAGE_SIZE;status=draw(s);}}
+                else if(s->folder_picker && hit==PN_SHELF_FOLDER_NEXT){if((s->folder_page+1u)*PN_SHELF_FOLDER_PAGE_SIZE<=s->shelf_folder_count){s->folder_page++;s->folder_focus=s->folder_page*PN_SHELF_FOLDER_PAGE_SIZE;status=draw(s);}}
                 else if(s->folder_picker && hit>=PN_SHELF_FOLDER_PICK && (size_t)(hit-PN_SHELF_FOLDER_PICK)<=s->shelf_folder_count){
                     s->folder_picker=false;s->shelf_folder_index=(size_t)(hit-PN_SHELF_FOLDER_PICK);s->selected=-1;
                     status=page(s,false,true);printf("shelf_folder index=%zu status=%d\n",s->shelf_folder_index,(int)status);}

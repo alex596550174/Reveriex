@@ -410,22 +410,74 @@ static pn_status_t entertainment_body(pn_font_t *font,pn_frame_t *frame,bool det
 }
 
 
-enum {FOLDER_ROW_H=56,FOLDER_HEAD_H=72,FOLDER_LEFT=52,FOLDER_WIDTH=580};
-static int folder_top(size_t count){return (1216-FOLDER_HEAD_H-((int)count+1)*FOLDER_ROW_H-16)/2;}
+enum {
+    FOLDER_LEFT = 36,
+    FOLDER_WIDTH = 612,
+    FOLDER_PAD_X = 22,
+    FOLDER_HEAD_H = 78,
+    FOLDER_GRID_TOP = 98,
+    FOLDER_COLS = 2,
+    FOLDER_ROWS = 4,
+    FOLDER_CELL_W = 276,
+    FOLDER_CELL_H = 66,
+    FOLDER_COL_PITCH = 292,
+    FOLDER_ROW_PITCH = 80,
+    FOLDER_PAGER_TOP = 426,
+    FOLDER_PAGER_H = 64,
+    FOLDER_HEIGHT = 512,
+    FOLDER_TOP = (1216 - FOLDER_HEIGHT) / 2
+};
+/// 计算书库目录弹窗的总项数、当前页与总页数（绘制与命中共用）。/ Resolve folder-modal item count, clamped page index and page count (shared by drawing and hit testing).
+static void folder_page_bounds(const pn_shelf_options_t *o,size_t *total_out,size_t *page_out,size_t *pages_out){
+    size_t total=o->folder_count+1u;
+    size_t pages=(total+PN_SHELF_FOLDER_PAGE_SIZE-1u)/PN_SHELF_FOLDER_PAGE_SIZE;
+    if(!pages)pages=1u;
+    size_t page=o->folder_page<pages?o->folder_page:pages-1u;
+    *total_out=total;*page_out=page;*pages_out=pages;
+}
 static pn_status_t folder_dialog(const pn_shelf_options_t *o,pn_font_t *font,pn_frame_t *frame){
-    int top=folder_top(o->folder_count),height=1216-2*top;
-    pn_w_round_fill(frame,FOLDER_LEFT,top,FOLDER_WIDTH,height,18,PN_UI_PAPER);
-    pn_w_round_stroke(frame,FOLDER_LEFT,top,FOLDER_WIDTH,height,18,2,PN_UI_INK);
+    size_t total=0,page=0,pages=0;folder_page_bounds(o,&total,&page,&pages);
+    int top=FOLDER_TOP;
+    pn_w_round_fill(frame,FOLDER_LEFT+2,top+4,FOLDER_WIDTH-4,FOLDER_HEIGHT,18,PN_UI_SELECT);
+    pn_w_round_fill(frame,FOLDER_LEFT,top,FOLDER_WIDTH,FOLDER_HEIGHT,18,PN_UI_PAPER);
+    pn_w_round_stroke(frame,FOLDER_LEFT,top,FOLDER_WIDTH,FOLDER_HEIGHT,18,2.0f,PN_UI_INK);
     pn_status_t s=pn_font_size(font,30);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,"选择书库目录",FOLDER_LEFT+28,top+50,440,PN_ALIGN_LEFT,PN_UI_INK,true);
+    if(s==PN_OK)s=pn_w_text_ex(font,frame,"选择书库目录",FOLDER_LEFT+FOLDER_PAD_X,top+50,430,PN_ALIGN_LEFT,PN_UI_INK,true);
     if(s==PN_OK)s=pn_font_size(font,24);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,"取消",FOLDER_LEFT+FOLDER_WIDTH-108,top+48,80,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
-    for(size_t i=0;i<=o->folder_count && s==PN_OK;i++){
-        int y=top+FOLDER_HEAD_H+(int)i*FOLDER_ROW_H;
-        if(i==o->folder_focus)pn_w_round_fill(frame,FOLDER_LEFT+12,y,FOLDER_WIDTH-24,FOLDER_ROW_H-2,10,PN_UI_SURFACE);
-        const char *label=i?o->folder_choices[i-1].label:"全部目录";
-        s=pn_w_text_ex(font,frame,label,FOLDER_LEFT+28,y+36,FOLDER_WIDTH-108,PN_ALIGN_LEFT,PN_UI_INK,i==o->folder_selected);
-        if(i==o->folder_selected)pn_w_icon(frame,PN_ICON_CHECK,FOLDER_LEFT+FOLDER_WIDTH-58,y+15,26,PN_UI_INK);
+    if(s==PN_OK)s=pn_w_text_ex(font,frame,"取消",FOLDER_LEFT+FOLDER_WIDTH-122,top+48,100,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
+    pn_frame_rect(frame,FOLDER_LEFT+1,top+FOLDER_HEAD_H,FOLDER_WIDTH-2,1,PN_UI_RULE);
+    size_t start=page*PN_SHELF_FOLDER_PAGE_SIZE;
+    for(size_t k=0;k<PN_SHELF_FOLDER_PAGE_SIZE && start+k<total && s==PN_OK;k++){
+        size_t idx=start+k;
+        int cx=FOLDER_LEFT+FOLDER_PAD_X+(int)(k%FOLDER_COLS)*FOLDER_COL_PITCH;
+        int cy=top+FOLDER_GRID_TOP+(int)(k/FOLDER_COLS)*FOLDER_ROW_PITCH;
+        bool selected=(idx==o->folder_selected);
+        bool focused=(idx==o->folder_focus);
+        const char *label=idx?o->folder_choices[idx-1u].label:"全部目录";
+        if(selected){
+            pn_w_round_fill(frame,cx,cy,FOLDER_CELL_W,FOLDER_CELL_H,14,12);
+            if(focused)pn_w_round_stroke(frame,cx,cy,FOLDER_CELL_W,FOLDER_CELL_H,14,1.5f,8);
+            int tw=0;(void)pn_w_text_width_ex(font,label,true,&tw);
+            const int icon_w=20,icon_gap=8,pad=16;
+            int max_text=FOLDER_CELL_W-2*pad-icon_w-icon_gap;
+            int shown_w=tw>max_text?max_text:tw;
+            int start_x=cx+(FOLDER_CELL_W-(icon_w+icon_gap+shown_w))/2;
+            pn_w_icon(frame,PN_ICON_CHECK,start_x,cy+(FOLDER_CELL_H-icon_w)/2,icon_w,PN_UI_INK);
+            s=pn_w_text_ex(font,frame,label,start_x+icon_w+icon_gap,cy+FOLDER_CELL_H/2+9,max_text,PN_ALIGN_LEFT,PN_UI_INK,true);
+        }else{
+            pn_w_round_fill(frame,cx,cy,FOLDER_CELL_W,FOLDER_CELL_H,14,PN_UI_PAPER);
+            pn_w_round_stroke(frame,cx,cy,FOLDER_CELL_W,FOLDER_CELL_H,14,focused?2.5f:1.5f,focused?PN_UI_INK:8);
+            s=pn_w_text_ex(font,frame,label,cx+14,cy+FOLDER_CELL_H/2+9,FOLDER_CELL_W-28,PN_ALIGN_CENTER,PN_UI_INK,false);
+        }
+    }
+    int py=top+FOLDER_PAGER_TOP;
+    bool has_prev=page>0,has_next=page+1u<pages;
+    for(int side=0;side<2 && s==PN_OK;side++){
+        bool enabled=side==0?has_prev:has_next;
+        int bx=FOLDER_LEFT+FOLDER_PAD_X+side*FOLDER_COL_PITCH;
+        pn_w_round_fill(frame,bx,py,FOLDER_CELL_W,FOLDER_PAGER_H,14,PN_UI_SURFACE);
+        pn_w_round_stroke(frame,bx,py,FOLDER_CELL_W,FOLDER_PAGER_H,14,1.5f,enabled?7:12);
+        s=pn_w_text_ex(font,frame,side==0?"上一页":"下一页",bx+14,py+FOLDER_PAGER_H/2+9,FOLDER_CELL_W-28,PN_ALIGN_CENTER,enabled?PN_UI_INK:PN_UI_DISABLED,false);
     }
     return s;
 }
@@ -604,11 +656,24 @@ int pn_shelf_hit_ex(const pn_catalog_page_t *page,int x,int y,const pn_shelf_opt
     if(!page || x<0 || x>=684 || y<0 || y>=1216)return -1;
     if(!options)options=&default_options;
     if(options->folder_choices){
-        int top=folder_top(options->folder_count);
-        if(x<FOLDER_LEFT || x>=FOLDER_LEFT+FOLDER_WIDTH || y<top || y>=1216-top)return PN_SHELF_FOLDER_CANCEL;
-        if(y<top+FOLDER_HEAD_H)return x>=FOLDER_LEFT+FOLDER_WIDTH-108?PN_SHELF_FOLDER_CANCEL:-1;
-        int index=(y-top-FOLDER_HEAD_H)/FOLDER_ROW_H;
-        return (size_t)index<=options->folder_count?PN_SHELF_FOLDER_PICK+index:-1;
+        size_t total=0,page=0,pages=0;folder_page_bounds(options,&total,&page,&pages);
+        if(x<FOLDER_LEFT || x>=FOLDER_LEFT+FOLDER_WIDTH || y<FOLDER_TOP || y>=FOLDER_TOP+FOLDER_HEIGHT)return PN_SHELF_FOLDER_CANCEL;
+        if(y<FOLDER_TOP+FOLDER_HEAD_H)return x>=FOLDER_LEFT+FOLDER_WIDTH-124?PN_SHELF_FOLDER_CANCEL:-1;
+        int rx=x-(FOLDER_LEFT+FOLDER_PAD_X);
+        if(y>=FOLDER_TOP+FOLDER_GRID_TOP && y<FOLDER_TOP+FOLDER_GRID_TOP+FOLDER_ROWS*FOLDER_ROW_PITCH && rx>=0){
+            int ry=y-(FOLDER_TOP+FOLDER_GRID_TOP);
+            unsigned col=(unsigned)rx/FOLDER_COL_PITCH,row=(unsigned)ry/FOLDER_ROW_PITCH;
+            if(col<FOLDER_COLS && row<FOLDER_ROWS && rx%FOLDER_COL_PITCH<FOLDER_CELL_W && ry%FOLDER_ROW_PITCH<FOLDER_CELL_H){
+                size_t idx=page*PN_SHELF_FOLDER_PAGE_SIZE+row*FOLDER_COLS+col;
+                return idx<total?PN_SHELF_FOLDER_PICK+(int)idx:-1;
+            }
+            return -1;
+        }
+        if(y>=FOLDER_TOP+FOLDER_PAGER_TOP && y<FOLDER_TOP+FOLDER_PAGER_TOP+FOLDER_PAGER_H && rx>=0){
+            if(rx<FOLDER_CELL_W)return page>0?PN_SHELF_FOLDER_PREV:-1;
+            if(rx>=FOLDER_COL_PITCH && rx<FOLDER_COL_PITCH+FOLDER_CELL_W)return page+1u<pages?PN_SHELF_FOLDER_NEXT:-1;
+        }
+        return -1;
     }
     if(y>=TAB_Y){int tab=pn_w_navigation_hit(x,y);return tab==PN_NAV_HOME?PN_SHELF_READING_HOME:tab==PN_NAV_LIBRARY?PN_SHELF_HOME:tab==PN_NAV_TRANSFER?PN_SHELF_TRANSFER:tab==PN_NAV_SETTINGS?PN_SHELF_MENU:-1;}
     if(options->home){

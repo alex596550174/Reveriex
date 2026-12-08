@@ -45,31 +45,34 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
     assert(pn_style_ui_event(&ui,PN_SUI_APPLY,2,present,&screen)==PN_BUSY && ui.active);
     screen.fail=false;screen.capture=true;assert(pn_style_ui_event(&ui,PN_SUI_RETRY,2,present,&screen)==PN_OK && ui.presented);
     /* 验证两分页全部可交互热区均被焦点扫描识别且严格两两不重叠。/ Verify all interactive hit rects on both tabs are discovered and strictly pairwise disjoint. */
-    assert_focus_disjoint(&ui,26);
+    assert_focus_disjoint(&ui,29);
     assert(pn_style_ui_event(&ui,PN_SUI_TAB+1,2,present,&screen)==PN_OK && ui.tab==1);
     assert_focus_disjoint(&ui,17);
     assert(pn_style_ui_event(&ui,PN_SUI_TAB,2,present,&screen)==PN_OK && ui.tab==0);
-    /* 基础排版页（Tab 0）：顶部预览无遮挡、独立阅读方向分段、四行八项大热区步进卡片；边距详调胶囊与左右切换严格不重叠。
-     * Basic tab (Tab 0): unobstructed preview, dedicated direction row, 4x2 spacious steppers; Margin detail pill and left/right buttons are strictly disjoint. */
-    {static const unsigned rows[8]={0,1,2,5,3,4,9,10};
+    /* 基础排版页（Tab 0）：5 行 × 2 列半宽卡片（阅读方向|字号、行距|段距、边距|边距详调、首行缩进|字间距、字重|清晰度）。
+     * Basic tab (Tab 0): 5x2 half-width cards (Direction|Size, Line|Para, Margin|MarginDetails, Indent|Tracking, Weight|Clarity). */
+    {static const struct {int row,col;unsigned field;} grid[8]={
+         {0,1,0},{1,0,1},{1,1,2},{2,0,5},{3,0,3},{3,1,4},{4,0,9},{4,1,10}
+     };
      for(unsigned i=0;i<8;i++){
-         int left=32+(int)(i%2)*320,top=554+(int)(i/2)*136;
+         int left=32+grid[i].col*320,top=466+grid[i].row*126;
          /* 卡片上方标签区不误触发步进；中段数值区为防误触死区。/ Label band never triggers steppers; center value band is a dead zone. */
          assert(pn_style_ui_hit(&ui,left+40,top+20)==-1);
-         assert(pn_style_ui_hit(&ui,left+150,top+80)==-1);
-         assert(pn_style_ui_hit(&ui,left+40,top+80)==PN_SUI_FIELD+(int)rows[i]*2);
-         if(rows[i]==3)continue;
-         int hit=pn_style_ui_hit(&ui,left+260,top+80);
-         assert(hit==PN_SUI_FIELD+(int)rows[i]*2+1);
+         assert(pn_style_ui_hit(&ui,left+150,top+72)==-1);
+         assert(pn_style_ui_hit(&ui,left+40,top+72)==PN_SUI_FIELD+(int)grid[i].field*2);
+         if(grid[i].field==3)continue;
+         int hit=pn_style_ui_hit(&ui,left+260,top+72);
+         assert(hit==PN_SUI_FIELD+(int)grid[i].field*2+1);
          assert(pn_style_ui_event(&ui,hit,2,present,&screen)==PN_OK && !ui.more);
      }}
-    for(unsigned i=0;i<2;i++){int hit=pn_style_ui_hit(&ui,70,900);assert(hit==PN_SUI_FIELD+6);assert(pn_style_ui_event(&ui,hit,2,present,&screen)==PN_OK);}
-    /* 列间隙、行间隙与预览顶栏外不误触。/ Column gutters, row gaps and card gutters return -1. */
-    assert(pn_style_ui_hit(&ui,340,620)==-1 && pn_style_ui_hit(&ui,100,680)==-1 && pn_style_ui_hit(&ui,100,490)==-1);
-    /* 预览卡全区统一进入全屏预览（原阅读方向位置不再拦截），方向移至独立分段卡片。/ Entire preview card opens preview; direction lives in its own segmented row. */
+    for(unsigned i=0;i<2;i++){int hit=pn_style_ui_hit(&ui,70,916);assert(hit==PN_SUI_FIELD+6);assert(pn_style_ui_event(&ui,hit,2,present,&screen)==PN_OK);}
+    /* 列间隙、行间隙与卡片间隙不误触。/ Column gutters, row gaps and card gutters return -1. */
+    assert(pn_style_ui_hit(&ui,340,620)==-1 && pn_style_ui_hit(&ui,100,586)==-1 && pn_style_ui_hit(&ui,100,486)==-1 && pn_style_ui_hit(&ui,182,535)==-1);
+    /* 预览卡全区统一进入全屏预览；阅读方向与字号同行，边距与边距详调同行。
+     * Entire preview card opens preview; direction pairs with size, and margin pairs with margin details. */
     assert(pn_style_ui_hit(&ui,300,200)==PN_SUI_PREVIEW && pn_style_ui_hit(&ui,330,160)==PN_SUI_PREVIEW);
-    assert(pn_style_ui_hit(&ui,440,500)==PN_SUI_DIRECTION_H && pn_style_ui_hit(&ui,570,500)==PN_SUI_DIRECTION_V);
-    assert(pn_style_ui_hit(&ui,590,710)==PN_SUI_MARGINS && pn_style_ui_hit(&ui,590,770)==PN_SUI_FIELD+11);
+    assert(pn_style_ui_hit(&ui,100,535)==PN_SUI_DIRECTION_H && pn_style_ui_hit(&ui,250,535)==PN_SUI_DIRECTION_V);
+    assert(pn_style_ui_hit(&ui,500,775)==PN_SUI_MARGINS && pn_style_ui_hit(&ui,260,735)==-1 && pn_style_ui_hit(&ui,260,785)==PN_SUI_FIELD+11);
     assert(pn_style_ui_hit(&ui,180,420)==PN_SUI_TAB && pn_style_ui_hit(&ui,500,420)==PN_SUI_TAB+1);
     assert(pn_style_ui_hit(&ui,100,60)==PN_SUI_CANCEL && pn_style_ui_hit(&ui,600,90)==PN_SUI_RESET && pn_style_ui_hit(&ui,150,1150)==PN_SUI_USE_GLOBAL && pn_style_ui_hit(&ui,300,1150)==PN_SUI_APPLY);
     assert(pn_style_ui_event(&ui,PN_SUI_MORE,2,present,&screen)==PN_OK && !ui.more && pn_style_ui_hit(&ui,100,60)==PN_SUI_CANCEL);
@@ -164,7 +167,7 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
     assert(pn_style_ui_event(&ui,PN_SUI_SBAR_ACTION+PN_SBAR_UI_BACK,2,present,&screen)==PN_OK && !ui.status_bar_page && ui.tab==1);
     assert(pn_style_ui_event(&ui,PN_SUI_TOGGLE_BARS,2,present,&screen)==PN_OK && ui.draft.hide_bars==1);
     assert(pn_style_ui_event(&ui,PN_SUI_TAB,2,present,&screen)==PN_OK && ui.tab==0);
-    assert(pn_style_ui_hit(&ui,590,710)==PN_SUI_MARGINS);
+    assert(pn_style_ui_hit(&ui,500,775)==PN_SUI_MARGINS);
     assert(pn_style_ui_event(&ui,PN_SUI_TAB+1,2,present,&screen)==PN_OK && ui.tab==1);
     pn_style_t guide_origin=ui.draft;
     assert(pn_style_ui_hit(&ui,180,865)==PN_SUI_GUIDE);

@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert not (books/'b.txt').exists() and (books/'c.txt').exists() and 'actions command=5 status=0 active=0' in r.stdout,r.stdout
     nested=books/'待删目录'/'嵌套';nested.mkdir(parents=True)
     sample=nested/'示例.txt';sample.write_text('仅用于删除回归。',encoding='utf-8')
-    folder_hold='tap:340:242,tap:340:658,press:340:242,wait:720,release:340:242'
+    folder_hold='tap:340:242,tap:488:483,press:340:242,wait:720,release:340:242'
     # 新书库默认收起目录入口，点标题展开后才能操作目录。/ A new shelf hides the folder control until its title is tapped.
     run(folder_hold+',window-close')
     assert sample.exists()
@@ -56,4 +56,13 @@ with tempfile.TemporaryDirectory() as folder:
     out=run(folder_hold+',tap:500:940,window-close')
     assert 'shelf folder confirmation status=0' in out,out
     assert not nested.parent.exists() and (books/'c.txt').exists(),out
+    # 超过 8 项时目录弹窗支持 2 列×4 行翻页与第 2 页筛选。/ Folder modal paginates cleanly in 2x4 grid and filters page-2 folders.
+    for idx in range(1, 10):
+        d = books / f'分组{idx:02d}'
+        d.mkdir(exist_ok=True)
+        (d / f'b{idx:02d}.txt').write_text('目录分页测试。\n', encoding='utf-8')
+    # 点目录胶囊 → 下一页 → 选中第 2 页第 1 项（索引 8）→ 再次打开目录弹窗点上一页并取消。
+    # Tap folder pill -> Next page -> select page-2 item 0 (index 8) -> reopen, Prev page, Cancel.
+    out = run('tap:340:242,tap:488:810,tap:196:483,tap:340:242,tap:196:810,tap:600:390,window-close')
+    assert 'shelf_folder index=8 status=0' in out, out
 print('actions window: long press sheet, favorites toggle and page, confirmed delete (with and without system font) and unobstructed cover passed')

@@ -2389,7 +2389,9 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
         if(y>=READ_CARD_Y+2*MAIN_ROW_H && y<READ_CARD_Y+3*MAIN_ROW_H)return PN_SETUI_STATUS_BAR;
         /* 分组 2：外观与屏幕（字体与界面 / 锁屏与唤醒 / 屏幕刷新）。/ Group 2: Look & Screen. */
         if(y>=LOOK_CARD_Y && y<LOOK_CARD_Y+MAIN_ROW_H)return PN_SETUI_FONTS;
-        if(y>=LOOK_CARD_Y+MAIN_ROW_H && y<LOOK_CARD_Y+2*MAIN_ROW_H)return PN_SETUI_LOCK;
+        /* 「锁屏与唤醒」默认直达右侧「壁纸与遮罩」页签，顶部左页签仍可无缝切换至时间/唤醒设置。
+         * "Lock & Wake" opens the right "Wallpaper & Mask" tab by default; the left tab switches seamlessly to timeout/wake settings. */
+        if(y>=LOOK_CARD_Y+MAIN_ROW_H && y<LOOK_CARD_Y+2*MAIN_ROW_H)return PN_SETUI_WALLPAPER;
         if(y>=LOOK_CARD_Y+2*MAIN_ROW_H && y<LOOK_CARD_Y+3*MAIN_ROW_H)return PN_SETUI_REFRESH;
         /* 分组 3：设备与系统（WiFi 网络 / 时间、更新与关于）。/ Group 3: Device & System. */
         if(y>=SYS_CARD_Y && y<SYS_CARD_Y+MAIN_ROW_H)return PN_SETUI_WIFI;

@@ -102,34 +102,26 @@ enum {
     TAB_H = 64,
     TAB_HALF_W = 310,
 
-    /* 分页 0：阅读方向独立卡片 / Tab 0: dedicated reading direction card */
-    DIR_X = 32,
-    DIR_Y = 462,
-    DIR_W = 620,
-    DIR_H = 76,
-    DIR_SEG_X = 376,
-    DIR_SEG_Y = 474,
-    DIR_SEG_W = 264,
-    DIR_SEG_H = 52,
-    DIR_SEG_MID = 508,
-
-    /* 分页 0：2×4 基础步进卡片网格 / Tab 0: 2x4 core stepper grid */
+    /* 分页 0：5×2 半宽卡片网格（10 张卡片：阅读方向+8 步进+独立边距详调入口）/ Tab 0: 5x2 half-width card grid (10 cards: direction + 8 steppers + margins detail) */
     STEP_GRID_X = 32,
-    STEP_GRID_Y = 554,
+    STEP_GRID_Y = 466,
     STEP_COL_PITCH = 320,
-    STEP_ROW_PITCH = 136,
+    STEP_ROW_PITCH = 126,
     STEP_CELL_W = 300,
-    STEP_CELL_H = 120,
-    STEP_BTN_Y_OFF = 46,
+    STEP_CELL_H = 114,
+    STEP_BTN_Y_OFF = 44,
     STEP_BTN_W = 74,
-    STEP_BTN_H = 62,
-    STEP_HIT_TOP_OFF = 42,
+    STEP_BTN_H = 58,
+    STEP_HIT_TOP_OFF = 40,
     STEP_HIT_SIDE_W = 92,
-    STEP_DETAIL_X_OFF = 188,
-    STEP_DETAIL_Y_OFF = 8,
-    STEP_DETAIL_W = 100,
-    STEP_DETAIL_H = 30,
-    STEP_DETAIL_HIT_X = 180,
+    DIR_SEG_X_OFF = 12,
+    DIR_SEG_Y_OFF = 44,
+    DIR_SEG_W = 276,
+    DIR_SEG_H = 58,
+    DIR_HIT_LEFT_MIN = 10,
+    DIR_HIT_LEFT_MAX = 148,
+    DIR_HIT_RIGHT_MIN = 152,
+    DIR_HIT_RIGHT_MAX = 290,
 
     /* 分页 1：两组 2×2 样式与显示卡片 / Tab 1: two grouped 2x2 sections */
     STYLE_GROUP0_Y = 490,
@@ -141,18 +133,32 @@ enum {
     STYLE_CELL_W = 300,
     STYLE_CELL_H = 116,
 
-    GSTYLE_FIELD_COUNT = 8
+    BASIC_CELL_COUNT = 10
 };
 
-/// 基础排版页的八个步进控件（2×4 网格，绘制和命中共用）。/ Eight steppers on the basic tab (2x4 grid, shared by drawing and hit testing).
+typedef enum {
+    BASIC_KIND_DIRECTION = 0, ///< 半宽阅读方向分段卡（横排/竖排）/ Half-width reading direction segmented card
+    BASIC_KIND_STEPPER = 1,   ///< 半宽步进调节卡（-/+ 或 </>）/ Half-width stepper card
+    BASIC_KIND_MARGINS = 2    ///< 独立边距详调入口卡 / Dedicated 4-side margin detail entry card
+} basic_cell_kind_t;
+
+/// 基础排版页的十张半宽卡片（5 行 × 2 列，绘制和命中共用）。/ Ten half-width cards on the basic tab (5x2 grid, shared by drawing and hit testing).
 static const struct {
-    const char *label; ///< 设置名称 / Setting label
-    int command; ///< 减少命令，加一为增加 / Decrement command; plus one increments
-} stepper_cells[GSTYLE_FIELD_COUNT]={
-    {"字号",PN_SETUI_GSTYLE_ADJ},        {"行距",PN_SETUI_GSTYLE_ADJ+2},
-    {"段距",PN_SETUI_GSTYLE_ADJ+4},      {"边距",PN_SETUI_GSTYLE_ADJ+6},
-    {"首行缩进",PN_SETUI_GSTYLE_ADJ+8},  {"字间距",PN_SETUI_GSTYLE_ADJ+10},
-    {"字重",PN_SETUI_GSTYLE_ADJ+12},     {"清晰度",PN_SETUI_GSTYLE_ADJ+14}
+    const char *label;      ///< 卡片标题 / Card title
+    int command;            ///< 主命令（步进项为减少命令，加一为增加）/ Primary command (decrement for steppers, +1 increments)
+    basic_cell_kind_t kind; ///< 卡片形态 / Card kind
+    bool choice;            ///< 档位切换用 </> 图标，数值调节用 -/+ / Choice steppers use </> icons, numeric use -/+
+} basic_cells[BASIC_CELL_COUNT]={
+    {"阅读方向", PN_SETUI_DIRECTION,      BASIC_KIND_DIRECTION, false},
+    {"字号",     PN_SETUI_GSTYLE_ADJ,     BASIC_KIND_STEPPER,   false},
+    {"行距",     PN_SETUI_GSTYLE_ADJ+2,   BASIC_KIND_STEPPER,   false},
+    {"段距",     PN_SETUI_GSTYLE_ADJ+4,   BASIC_KIND_STEPPER,   false},
+    {"边距",     PN_SETUI_GSTYLE_ADJ+6,   BASIC_KIND_STEPPER,   true},
+    {"边距详调", PN_SETUI_GSTYLE_MARGINS, BASIC_KIND_MARGINS,   false},
+    {"首行缩进", PN_SETUI_GSTYLE_ADJ+8,   BASIC_KIND_STEPPER,   false},
+    {"字间距",   PN_SETUI_GSTYLE_ADJ+10,  BASIC_KIND_STEPPER,   false},
+    {"字重",     PN_SETUI_GSTYLE_ADJ+12,  BASIC_KIND_STEPPER,   true},
+    {"清晰度",   PN_SETUI_GSTYLE_ADJ+14,  BASIC_KIND_STEPPER,   true}
 };
 
 /// 样式与显示页的八张分组卡片（上组字体与装饰，下组阅读辅助与栏位）。/ Eight grouped cards on the style tab (top: fonts & styling, bottom: guides & chrome).
@@ -179,43 +185,36 @@ static pn_status_t draw_tab_bar(pn_font_t *font,pn_frame_t *f,unsigned tab){
     return pn_w_tabs(font,f,titles,PN_TYPESET_TAB_COUNT,tab,TAB_Y,TAB_H);
 }
 
-/// 绘制独立阅读方向卡片（左标题，右横排/竖排二选一分段）。/ Draw the dedicated reading-direction card with left label and right segmented toggle.
-static pn_status_t draw_direction_card(pn_font_t *font,pn_frame_t *f,bool vertical){
-    pn_w_round_fill(f,DIR_X+2,DIR_Y+2,DIR_W-4,DIR_H,14,PN_UI_SELECT);
-    pn_w_round_fill(f,DIR_X,DIR_Y,DIR_W,DIR_H,14,PN_UI_PAPER);
-    pn_w_round_stroke(f,DIR_X,DIR_Y,DIR_W,DIR_H,14,1.5f,9);
-    pn_status_t s=pn_font_size(font,26);
-    if(s==PN_OK)s=pn_w_text_ex(font,f,"阅读方向",DIR_X+18,DIR_Y+47,280,PN_ALIGN_LEFT,PN_UI_INK,true);
-    pn_w_round_fill(f,DIR_SEG_X,DIR_SEG_Y,DIR_SEG_W,DIR_SEG_H,12,PN_UI_SURFACE);
-    pn_w_round_stroke(f,DIR_SEG_X,DIR_SEG_Y,DIR_SEG_W,DIR_SEG_H,12,1.5f,10);
-    static const char *const opts[2]={"横排","竖排"};
-    if(s==PN_OK)s=pn_font_size(font,24);
-    for(unsigned i=0;i<2 && s==PN_OK;i++){
-        int sx=DIR_SEG_X+3+(int)i*130,sw=128;
-        bool active=(i==1)==vertical;
-        if(active)pn_w_round_fill(f,sx,DIR_SEG_Y+3,sw,DIR_SEG_H-6,9,PN_UI_INK);
-        s=pn_w_text_ex(font,f,opts[i],sx+4,DIR_SEG_Y+35,sw-8,PN_ALIGN_CENTER,active?PN_UI_PAPER:4,active);
-    }
-    return s;
-}
-
-/// 绘制宽裕型双列步进卡片：上方标题（边距带独立「详调 >」胶囊），下方居中大按钮与数值。
-/// Draw a spacious two-column stepper card: top label (plus a dedicated "Details >" pill on Margins), centered large buttons and value below.
-static pn_status_t draw_stepper_cell(pn_font_t *font,pn_frame_t *f,unsigned index,const char *value,int x,int y,bool selected){
-    const char *label=stepper_cells[index].label;
+/// 绘制半宽阅读方向卡片（上方标题，下方横排/竖排二选一分段轨道）。/ Draw the half-width reading-direction card with top label and bottom horizontal/vertical segmented toggle.
+static pn_status_t draw_direction_cell(pn_font_t *font,pn_frame_t *f,bool vertical,int x,int y,bool selected){
     pn_w_round_fill(f,x+2,y+2,STEP_CELL_W-4,STEP_CELL_H,14,PN_UI_SELECT);
     pn_w_round_fill(f,x,y,STEP_CELL_W,STEP_CELL_H,14,PN_UI_PAPER);
     pn_w_round_stroke(f,x,y,STEP_CELL_W,STEP_CELL_H,14,selected?2.5f:1.5f,selected?PN_UI_INK:9);
     pn_status_t s=pn_font_size(font,22);
-    if(s==PN_OK)s=pn_w_text_ex(font,f,label,x+16,y+32,index==3?172:268,PN_ALIGN_LEFT,4,false);
-    if(index==3 && s==PN_OK){
-        int dx=x+STEP_DETAIL_X_OFF,dy=y+STEP_DETAIL_Y_OFF;
-        pn_w_round_fill(f,dx,dy,STEP_DETAIL_W,STEP_DETAIL_H,8,PN_UI_SURFACE);
-        pn_w_round_stroke(f,dx,dy,STEP_DETAIL_W,STEP_DETAIL_H,8,1.0f,10);
-        s=pn_font_size(font,18);
-        if(s==PN_OK)s=pn_w_text_ex(font,f,"详调 >",dx+4,dy+21,STEP_DETAIL_W-8,PN_ALIGN_CENTER,PN_UI_INK,true);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,"阅读方向",x+16,y+30,268,PN_ALIGN_LEFT,4,false);
+    int tx=x+DIR_SEG_X_OFF,ty=y+DIR_SEG_Y_OFF;
+    pn_w_round_fill(f,tx,ty,DIR_SEG_W,DIR_SEG_H,12,PN_UI_SURFACE);
+    pn_w_round_stroke(f,tx,ty,DIR_SEG_W,DIR_SEG_H,12,1.5f,10);
+    static const char *const opts[2]={"横排","竖排"};
+    if(s==PN_OK)s=pn_font_size(font,24);
+    for(unsigned i=0;i<2 && s==PN_OK;i++){
+        int sx=tx+4+(int)i*136,sw=132;
+        bool active=(i==1)==vertical;
+        if(active)pn_w_round_fill(f,sx,ty+4,sw,DIR_SEG_H-8,9,PN_UI_INK);
+        s=pn_w_text_ex(font,f,opts[i],sx+4,ty+37,sw-8,PN_ALIGN_CENTER,active?PN_UI_PAPER:4,active);
     }
-    bool choice=index==3 || index==6 || index==7;
+    return s;
+}
+
+/// 绘制半宽步进调节卡片：上方标题，下方左右大按钮与居中数值。/ Draw a half-width stepper card: top label with centered large buttons and value below.
+static pn_status_t draw_stepper_cell(pn_font_t *font,pn_frame_t *f,unsigned index,const char *value,int x,int y,bool selected){
+    const char *label=basic_cells[index].label;
+    bool choice=basic_cells[index].choice;
+    pn_w_round_fill(f,x+2,y+2,STEP_CELL_W-4,STEP_CELL_H,14,PN_UI_SELECT);
+    pn_w_round_fill(f,x,y,STEP_CELL_W,STEP_CELL_H,14,PN_UI_PAPER);
+    pn_w_round_stroke(f,x,y,STEP_CELL_W,STEP_CELL_H,14,selected?2.5f:1.5f,selected?PN_UI_INK:9);
+    pn_status_t s=pn_font_size(font,22);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,label,x+16,y+30,268,PN_ALIGN_LEFT,4,false);
     int by=y+STEP_BTN_Y_OFF,lx=x+10,rx=x+STEP_CELL_W-10-STEP_BTN_W;
     pn_w_round_fill(f,lx,by,STEP_BTN_W,STEP_BTN_H,10,PN_UI_SURFACE);
     pn_w_round_stroke(f,lx,by,STEP_BTN_W,STEP_BTN_H,10,1.5f,8);
@@ -225,6 +224,24 @@ static pn_status_t draw_stepper_cell(pn_font_t *font,pn_frame_t *f,unsigned inde
     pn_w_icon(f,choice?PN_ICON_CHEVRON:PN_ICON_PLUS,rx+(STEP_BTN_W-24)/2,by+(STEP_BTN_H-24)/2,24,PN_UI_INK);
     if(s==PN_OK)s=pn_font_size(font,26);
     if(s==PN_OK)s=pn_w_text_ex(font,f,value,lx+STEP_BTN_W+2,by+STEP_BTN_H/2+10,rx-(lx+STEP_BTN_W)-4,PN_ALIGN_CENTER,PN_UI_INK,true);
+    return s;
+}
+
+/// 绘制半宽「边距详调」独立入口卡片：上方标题，下方四周边距实时摘要与右箭头。
+/// Draw the dedicated half-width "Margin Details" entry card: top label, live 4-side margin summary and trailing chevron.
+static pn_status_t draw_margins_detail_cell(pn_font_t *font,pn_frame_t *f,const pn_style_t *st,int x,int y,bool selected){
+    char summary[48];
+    snprintf(summary,sizeof summary,"上%d 下%d 左%d 右%d",
+        pn_style_margin_top(st),pn_style_margin_bottom(st),
+        pn_style_margin_left(st),pn_style_margin_right(st));
+    pn_w_round_fill(f,x+2,y+2,STEP_CELL_W-4,STEP_CELL_H,14,PN_UI_SELECT);
+    pn_w_round_fill(f,x,y,STEP_CELL_W,STEP_CELL_H,14,PN_UI_PAPER);
+    pn_w_round_stroke(f,x,y,STEP_CELL_W,STEP_CELL_H,14,selected?2.5f:1.5f,selected?PN_UI_INK:9);
+    pn_status_t s=pn_font_size(font,22);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,"边距详调",x+16,y+30,236,PN_ALIGN_LEFT,4,false);
+    if(s==PN_OK)s=pn_font_size(font,21);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,summary,x+16,y+81,242,PN_ALIGN_LEFT,PN_UI_INK,true);
+    pn_w_icon(f,PN_ICON_CHEVRON,x+262,y+46,22,6);
     return s;
 }
 
@@ -321,24 +338,27 @@ pn_status_t pn_typeset_panel_draw(pn_font_t *font,pn_frame_t *f,const pn_style_t
     if(s==PN_OK)s=draw_tab_bar(font,f,tab);
 
     if(tab==PN_TYPESET_TAB_BASIC){
-        if(s==PN_OK)s=draw_direction_card(font,f,st->vertical);
-        char vals[GSTYLE_FIELD_COUNT][32];
-        snprintf(vals[0],sizeof vals[0],"%u",(unsigned)st->pixels);
-        snprintf(vals[1],sizeof vals[1],"%u.%02u",(unsigned)(st->line_percent/100u),(unsigned)(st->line_percent%100u));
+        char vals[BASIC_CELL_COUNT][32];
+        memset(vals,0,sizeof vals);
+        snprintf(vals[1],sizeof vals[1],"%u",(unsigned)st->pixels);
+        snprintf(vals[2],sizeof vals[2],"%u.%02u",(unsigned)(st->line_percent/100u),(unsigned)(st->line_percent%100u));
         unsigned paragraph_lines=pn_style_paragraph_lines(st);
         bool legacy_gap=st->gap_percent && pn_style_paragraph_gap(st,100,st->line_percent)!=
             (int)paragraph_lines*st->line_percent;
-        snprintf(vals[2],sizeof vals[2],legacy_gap?"约 %u 行":"%u 行",paragraph_lines);
-        if(st->margin_top || st->margin_bottom || st->margin_right_delta || st->margin<16 || st->margin>80)snprintf(vals[3],sizeof vals[3],"自定义");
-        else snprintf(vals[3],sizeof vals[3],st->margin<=20?"窄":st->margin<=32?"中":"宽");
-        snprintf(vals[4],sizeof vals[4],"%u 字",(unsigned)st->indent_em);
-        snprintf(vals[5],sizeof vals[5],"%d%%",(int)st->tracking_percent);
-        snprintf(vals[6],sizeof vals[6],"%d",(int)st->weight);
-        snprintf(vals[7],sizeof vals[7],"%s",clarities[st->clarity<4?st->clarity:0]);
-        for(unsigned i=0;i<GSTYLE_FIELD_COUNT && s==PN_OK;i++){
+        snprintf(vals[3],sizeof vals[3],legacy_gap?"约 %u 行":"%u 行",paragraph_lines);
+        if(st->margin_top || st->margin_bottom || st->margin_right_delta || st->margin<16 || st->margin>80)snprintf(vals[4],sizeof vals[4],"自定义");
+        else snprintf(vals[4],sizeof vals[4],st->margin<=20?"窄":st->margin<=32?"中":"宽");
+        snprintf(vals[6],sizeof vals[6],"%u 字",(unsigned)st->indent_em);
+        snprintf(vals[7],sizeof vals[7],"%d%%",(int)st->tracking_percent);
+        snprintf(vals[8],sizeof vals[8],"%d",(int)st->weight);
+        snprintf(vals[9],sizeof vals[9],"%s",clarities[st->clarity<4?st->clarity:0]);
+        for(unsigned i=0;i<BASIC_CELL_COUNT && s==PN_OK;i++){
             int x=STEP_GRID_X+(int)(i%2)*STEP_COL_PITCH;
             int y=STEP_GRID_Y+(int)(i/2)*STEP_ROW_PITCH;
-            s=draw_stepper_cell(font,f,i,vals[i],x,y,stepper_cells[i].command==panel->selected_command);
+            bool selected=(basic_cells[i].command==panel->selected_command);
+            if(basic_cells[i].kind==BASIC_KIND_DIRECTION)s=draw_direction_cell(font,f,st->vertical,x,y,selected);
+            else if(basic_cells[i].kind==BASIC_KIND_MARGINS)s=draw_margins_detail_cell(font,f,st,x,y,selected);
+            else s=draw_stepper_cell(font,f,i,vals[i],x,y,selected);
         }
         return s;
     }
@@ -378,19 +398,21 @@ int pn_typeset_panel_hit(unsigned tab,int x,int y){
         return PN_SETUI_GSTYLE_TAB+(x<TAB_X+TAB_HALF_W?PN_TYPESET_TAB_BASIC:PN_TYPESET_TAB_STYLE);
     }
     if(tab==PN_TYPESET_TAB_BASIC){
-        if(y>=DIR_Y && y<DIR_Y+DIR_H){
-            if(x>=DIR_SEG_X && x<DIR_SEG_MID)return PN_SETUI_DIRECTION_H;
-            if(x>=DIR_SEG_MID && x<DIR_SEG_X+DIR_SEG_W)return PN_SETUI_DIRECTION_V;
-            return -1;
-        }
         if(y<STEP_GRID_Y)return -1;
         unsigned row=(unsigned)(y-STEP_GRID_Y)/STEP_ROW_PITCH;
         unsigned col=(unsigned)(x-STEP_GRID_X)/STEP_COL_PITCH;
         unsigned index=row*2+col;
         int dx=(x-STEP_GRID_X)%STEP_COL_PITCH,dy=(y-STEP_GRID_Y)%STEP_ROW_PITCH;
-        if(index>=GSTYLE_FIELD_COUNT || dx>=STEP_CELL_W || dy>=STEP_CELL_H)return -1;
-        int cmd=stepper_cells[index].command;
-        if(dy<STEP_HIT_TOP_OFF)return index==3 && dx>=STEP_DETAIL_HIT_X?PN_SETUI_GSTYLE_MARGINS:-1;
+        if(index>=BASIC_CELL_COUNT || dx>=STEP_CELL_W || dy>=STEP_CELL_H)return -1;
+        if(basic_cells[index].kind==BASIC_KIND_DIRECTION){
+            if(dy<STEP_HIT_TOP_OFF)return -1;
+            if(dx>=DIR_HIT_LEFT_MIN && dx<DIR_HIT_LEFT_MAX)return PN_SETUI_DIRECTION_H;
+            if(dx>=DIR_HIT_RIGHT_MIN && dx<DIR_HIT_RIGHT_MAX)return PN_SETUI_DIRECTION_V;
+            return -1;
+        }
+        if(basic_cells[index].kind==BASIC_KIND_MARGINS)return PN_SETUI_GSTYLE_MARGINS;
+        int cmd=basic_cells[index].command;
+        if(dy<STEP_HIT_TOP_OFF)return -1;
         if(dx<STEP_HIT_SIDE_W)return cmd;
         if(dx>=STEP_CELL_W-STEP_HIT_SIDE_W)return cmd+1;
         return -1;
