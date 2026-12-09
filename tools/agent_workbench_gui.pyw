@@ -1,4 +1,4 @@
-"""PicoNano 本地监控窗口与 Windows 托盘。 / Local session monitor and Windows notification area."""
+"""Reveriex 本地监控窗口与 Windows 托盘。 / Local session monitor and Windows notification area."""
 import ctypes
 import json
 import os
@@ -26,7 +26,7 @@ PAPER, WHITE, INK, MUTED, LINE = "#f5f5ef", "#ffffff", "#20312b", "#53675e", "#d
 GREEN, PALE, AMBER = "#226854", "#e4eee5", "#925812"
 FONT = "Microsoft YaHei UI"
 AUTO = "自动检测"
-APP_NAME = "PicoNano · AI看板"
+APP_NAME = "Reveriex · AI看板"
 
 
 def icon_image(size):
@@ -76,7 +76,7 @@ def ports_available():
 class Monitor(threading.Thread):
     """后台线程独占串口，Tk 主线程只处理显示。 / The worker owns serial I/O; only the main thread touches Tk."""
     def __init__(self, settings, messages):
-        super().__init__(daemon=True, name="PicoNano USB")
+        super().__init__(daemon=True, name="Reveriex USB")
         self.settings = settings
         self.messages = messages
         self.commands = queue.Queue()
@@ -181,7 +181,7 @@ class Dashboard:
         menu = pystray.Menu(pystray.MenuItem("打开 AI看板", lambda *_: self.messages.put(("show", None)), default=True),
                             pystray.MenuItem("退出", lambda *_: self.messages.put(("exit", None))))
         self.tray = pystray.Icon("piconano-dashboard", icon_image(32), APP_NAME, menu)
-        threading.Thread(target=self.tray.run, args=(self.tray_setup,), daemon=True, name="PicoNano tray").start()
+        threading.Thread(target=self.tray.run, args=(self.tray_setup,), daemon=True, name="Reveriex tray").start()
         self.worker.start()
         root.after(120, self.poll)
 
@@ -196,7 +196,7 @@ class Dashboard:
         tk.Label(header, image=self.logo, bg=PAPER).pack(side="left", padx=(0, 12))
         title = tk.Frame(header, bg=PAPER)
         title.pack(side="left")
-        text(title, "PicoNano", 9, GREEN, PAPER, True).pack(anchor="w")
+        text(title, "Reveriex", 9, GREEN, PAPER, True).pack(anchor="w")
         text(title, "AI看板", 19, INK, PAPER, True).pack(anchor="w")
         self.tray_btn = button(header, "收起到托盘", self.hide)
         self.tray_btn.pack(side="right")
@@ -387,7 +387,7 @@ class Dashboard:
 
 def main():
     if os.name != "nt":
-        raise SystemExit("PicoNano desktop currently targets Windows")
+        raise SystemExit("Reveriex desktop currently targets Windows")
     if len(sys.argv) == 3 and sys.argv[1] == "--write-icon":
         icon_image(128).save(sys.argv[2], sizes=[(16,16), (24,24), (32,32), (48,48), (128,128)])
         return

@@ -7,7 +7,7 @@ for(const [label,kind,transparent] of [['封面','cover',false],['壁纸','wallp
   const canvas=document.createElement('canvas');canvas.width=1368;canvas.height=2432;const g=canvas.getContext('2d');
   if(!transparent){const gradient=g.createLinearGradient(0,0,canvas.width,canvas.height);gradient.addColorStop(0,'#b4d9e9');gradient.addColorStop(0.5,'#536475');gradient.addColorStop(1,'#e4d0a3');g.fillStyle=gradient;g.fillRect(0,0,canvas.width,canvas.height);}
   for(let i=0;i<96;i++){g.fillStyle='rgba(35,62,83,'+(transparent?(i%16)/15:0.4)+')';g.fillRect(40+i*10,180+i*19,300,12);}
-  g.fillStyle='#202932';g.font='96px serif';g.fillText('PicoNano',80,150);
+  g.fillStyle='#202932';g.font='96px serif';g.fillText('Reveriex',80,150);
   const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png')),name='演练'+label+'.png';control.title=canvas.width+'×'+canvas.height+' · 原始 '+blob.size+' B';
   document.querySelector('[data-kind="'+kind+'"]').click();const transfer=new DataTransfer();transfer.items.add(new File([blob],name,{type:'image/png'}));const input=document.getElementById('files');input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));
  }finally{control.disabled=false;}};

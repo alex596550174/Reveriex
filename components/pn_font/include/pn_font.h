@@ -70,7 +70,7 @@ pn_status_t pn_font_warm(pn_font_t *,uint32_t codepoint,int32_t x_64);
 /// 可选绘制到独立预备帧，同时复用/补充同一字形缓存；调用方提供speculative范围，不抢占其他缓存。
 /// Paint an independent prepared frame while reusing/populating the same glyph cache; callers provide a speculative scope without evicting other caches.
 pn_status_t pn_font_prerender(pn_font_t *,pn_frame_t *,uint32_t,int32_t,int,pn_font_render_t);
-/// 以 ReverieOS 样式绘制缺封面，独立于用户配置的字体。 / Draw the ReverieOS missing-cover design independently of user font settings.
+/// 以 Reveriex 样式绘制缺封面，独立于用户配置的字体。 / Draw the Reveriex missing-cover design independently of user font settings.
 pn_status_t pn_font_missing_cover(pn_font_t *,pn_frame_t *,const char *title,int x,int y,int w,int h);
 /// 常驻子集源，不分配、不访问卡；没有完整中文fallback承诺。
 /// Resident HarmonyOS UI primary with a separate resident CJK subset fallback; no card access.

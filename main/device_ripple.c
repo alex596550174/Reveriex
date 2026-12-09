@@ -2,6 +2,7 @@
  * 中文：每拍为8个弧形等级各构一张原GC16相位LUT，查表时按输入行指针确定物理行、按段选表；未起步/已完成的等级输出保持。
  * English: each tick builds one original GC16 phase LUT per arc level; lookup derives the physical row from the input pointer and picks a table per run, with not-yet-started or finished levels holding. */
 #include "device_ripple.h"
+#include "pn_brand.h"
 #include <string.h>
 #if defined(ESP_PLATFORM)
 #include "esp_attr.h"
@@ -253,7 +254,7 @@ bool pn_device_reader_ripple(EpdiyHighlevelState *hl,const EpdWaveform *wave,int
     epd_lcd_set_prefill_lines(prefill);
     epd_leading_skip_discard();
     if(attempted && *result==EPD_DRAW_SUCCESS)memcpy(hl->back_fb,hl->front_fb,(size_t)PN_RIPPLE_ROWS*PN_RIPPLE_COLUMNS/2u);
-    if(attempted)ESP_LOGI("PicoNanoWave","Reader stagger bands=%u phases=%d ticks=%u reverse=%d wall=%lld ms result=0x%x",
+    if(attempted)ESP_LOGI(PN_BRAND_NAME "Wave","Reader stagger bands=%u phases=%d ticks=%u reverse=%d wall=%lld ms result=0x%x",
         PN_RIPPLE_BANDS,original->phases,ticks,reverse,(long long)((esp_timer_get_time()-started)/1000),(unsigned)*result);
     free_reader_tables(block);
     return attempted;

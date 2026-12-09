@@ -7,6 +7,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "device_online.h"
 #include "device_upload_storage.h"
+#include "pn_brand.h"
 #include "pn_network_store.h"
 #include "pn_sd_layout.h"
 #include "pn_upload_files.h"
@@ -176,7 +177,7 @@ static esp_http_client_handle_t http_open_https(online_t *s, const char *url, ui
             .buffer_size = 16384,
             .buffer_size_tx = 1024,
             .disable_auto_redirect = true,
-            .user_agent = "PicoNano/OnlineAssets",
+            .user_agent = PN_BRAND_NAME "/OnlineAssets",
             .event_handler = online_http_event,
             .user_data = s,
         };

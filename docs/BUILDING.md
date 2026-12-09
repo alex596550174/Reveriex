@@ -1,8 +1,8 @@
-# PicoNano 构建、运行与验证
+# Reveriex 构建、运行与验证
 
 ## AI看板
 
-Windows 桌面管理器可勾选 Codex、Antigravity、Grok Build、DeepSeek Harness，查看当前发送到设备的会话和更新时间。运行 `powershell -ExecutionPolicy Bypass -File tools/install_agent_dashboard.ps1` 安装到当前用户环境并创建「PicoNano AI看板」桌面快捷方式。安装器需要支持 Tk 的 Python 3、py 启动器与安装依赖所需的网络；可传 `-Python` 指定解释器。首次选择设备的 COM 端口后，「自动检测」会按设备 USB 序列号重新识别。管理器独占所选串口，切换前请退出旧的命令行桥接器。
+Windows 桌面管理器可勾选 Codex、Antigravity、Grok Build、DeepSeek Harness，查看当前发送到设备的会话和更新时间。运行 `powershell -ExecutionPolicy Bypass -File tools/install_agent_dashboard.ps1` 安装到当前用户环境并创建「Reveriex AI看板」桌面快捷方式。安装器需要支持 Tk 的 Python 3、py 启动器与安装依赖所需的网络；可传 `-Python` 指定解释器。首次选择设备的 COM 端口后，「自动检测」会按设备 USB 序列号重新识别。管理器独占所选串口，切换前请退出旧的命令行桥接器。
 
 在「接入设置」中将 hook 合并到对应客户端的配置，修改前自动备份已有文件。Codex 可在「设置 → Hooks」查看和信任新增的具体命令。Grok Build 可直接读取本地会话日志，合并 hook 后也可收到客户端推送。DeepSeek Harness 桌面版和 CLI 的 v4 压缩会话日志由管理器自动读取。在「接入设置 → 检查本地会话」可核对最近事件。取消勾选会清除该来源在本机看板中的缓存并停止显示；选择会保留到下次启动。窗口最小化、点击「收起到托盘」或关闭主窗口，均继续监控。点击托盘图标或再次打开快捷方式可恢复同一窗口；在托盘菜单选「退出」结束进程。刷机或诊断前可点「暂停 USB」释放端口，操作完后点「连接 USB」。
 

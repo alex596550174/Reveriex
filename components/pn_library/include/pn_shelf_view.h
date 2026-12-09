@@ -73,7 +73,7 @@ bool pn_shelf_gesture_feed(pn_shelf_gesture_t *,bool active,bool swipe,unsigned 
 typedef struct {
     bool home; ///< 首页读取实际最近快照，书库不画继续卡 / Home reads actual recent snapshots; library omits the continue card
     char home_date[40]; ///< owner准备的当地日期，空串表示未校时 / Owner-prepared local date; empty when unsynchronized
-    const char *home_header; ///< 主页左上角自定义文案，NULL或空串显示ReverieOS / Custom Home top-left text; NULL/empty shows ReverieOS
+    const char *home_header; ///< 主页左上角自定义文案，NULL或空串显示Reveriex / Custom Home top-left text; NULL/empty shows Reveriex
     const pn_frame_t *home_banner; ///< 正在阅读上方自定义背景帧（684×146），NULL保留白底 / Custom Home top banner frame (684x146); NULL leaves plain paper
     pn_reading_summary_t reading; ///< 已加载的统计快照；known只对应继续卡同一本书 / Loaded statistics; known applies only to the Continue book
     int battery_percent; ///< 0–100，<0不显示 / 0–100, hidden when negative

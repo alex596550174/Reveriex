@@ -12,6 +12,8 @@ import time
 import urllib.parse
 
 ROOT=pathlib.Path(__file__).resolve().parents[1]
+PRODUCT=dict(re.findall(r'^#define PN_(BRAND_NAME|PRODUCT_VERSION) "([^"]+)"$',
+                        (ROOT/"components/pn_core/include/pn_brand.h").read_text(encoding="utf-8"), re.MULTILINE))
 KINDS={'book':1,'font':2,'cover':3,'wallpaper':4,'background':5}
 NAMES={value:key for key,value in KINDS.items()}
 MESSAGES={1:'输入参数无效',2:'资源正在使用或同名文件已存在',3:'没有找到该文件或上传会话',4:'空间、配额或大小超过限制',5:'内存不足，请稍后重试',6:'存储介质已失效',7:'文件身份已经变化',8:'上传已取消',9:'暂不支持此格式',10:'摘要或文件格式校验失败',11:'读写失败，请重新查询后续传'}
@@ -117,7 +119,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
    if self.command=='GET' and path in ('/','/qa','/qa.mjs','/app.js','/style.css','/sha256.mjs','/hash-worker.mjs'):
     filename='index.html' if path in ('/','/qa') else path[1:];data=(ROOT/'assets/transfer'/filename).read_bytes();data=data.replace(b'</body>',b'<script type="module" src="/qa.mjs"></script></body>') if path=='/qa' else data;mime='text/html' if filename.endswith('.html') else 'text/css' if filename.endswith('.css') else 'text/javascript'
     self.send_response(200);self.send_header('Content-Type',mime+'; charset=utf-8');self.send_header('Content-Length',str(len(data)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; worker-src 'self'; img-src 'self' data: blob: https://cdn.jsdelivr.net https://windssea.github.io https://raw.githubusercontent.com; font-src 'self' data: blob: https://cdn.jsdelivr.net https://windssea.github.io https://raw.githubusercontent.com; connect-src 'self' https://cdn.jsdelivr.net https://windssea.github.io https://raw.githubusercontent.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");self.end_headers();self.wfile.write(data);return
-   if self.command=='GET' and path=='/api/v1/status':self.send_json(200,{'name':'PicoNano','version':'0.0.56','chunk_size':65536,'preview':True});return
+   if self.command=='GET' and path=='/api/v1/status':self.send_json(200,{'name':PRODUCT['BRAND_NAME'],'version':PRODUCT['PRODUCT_VERSION'],'chunk_size':65536,'preview':True});return
    if self.command=='GET' and path=='/api/v1/session':
     with self.server.app.auth_lock:
      if self.server.app.closed:self.error(503,'传输服务已停止');return

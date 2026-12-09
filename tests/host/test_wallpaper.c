@@ -1,6 +1,7 @@
 /* 壁纸预处理、A/B记录与锁屏绘制驱动。/ Wallpaper preprocessing, A/B record and lock-screen drawing driver. */
 #include "pn_wallpaper.h"
 #include "pn_brand_image.h"
+#include "pn_brand.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -99,8 +100,8 @@ static int lock(const char *prefix){
     // 开机版本号只改右下角，非法字符不改帧。/ The boot version only touches the bottom-right corner; invalid characters leave the frame unchanged.
     memcpy(snapshot=malloc(PN_WALLPAPER_BYTES),p,PN_WALLPAPER_BYTES);assert(snapshot);
     assert(pn_brand_version_render(&frame,"0.x")==PN_INVALID && !memcmp(snapshot,p,PN_WALLPAPER_BYTES));
-    assert(pn_brand_version_render(&frame,"0.6")==PN_OK && attempts==pool.attempts);unsigned inked=0;
-    for(int y=0;y<1216;y++)for(int x=0;x<684;x++)if(pn_frame_get(&frame,x,y)!=(snapshot[(size_t)y*342+x/2]>>((x&1)?4:0)&15u)){assert(x>=600 && x<660 && y>=1171 && y<1192);inked++;}
+    assert(pn_brand_version_render(&frame,PN_PRODUCT_VERSION)==PN_OK && attempts==pool.attempts);unsigned inked=0;
+    for(int y=0;y<1216;y++)for(int x=0;x<684;x++)if(pn_frame_get(&frame,x,y)!=(snapshot[(size_t)y*342+x/2]>>((x&1)?4:0)&15u)){assert(x>=510 && x<660 && y>=1171 && y<1192);inked++;}
     assert(inked>100);memcpy(p,snapshot,PN_WALLPAPER_BYTES);free(snapshot);
     pn_lock_selection_t bad={.mode=(pn_lock_mode_t)7};assert(pn_lock_render(&bad,&font,hint,&frame)==PN_INVALID);
     pn_font_close(&font);free(p);assert(!pool.used && !pool.live);puts("lock ok");return 0;

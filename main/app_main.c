@@ -2601,7 +2601,7 @@ static void update_ota_ui(bool paint){
     pn_device_ota_state_t state={0};if(ota.impl)(void)pn_device_ota_state(&ota,&state);
     pn_settings_update_t value={.available=pn_device_ota_configured() && *saved_network && clock_known};
     if(ota.impl){value.running=!state.radio_released;value.install=state.phase==PN_DEVICE_OTA_AVAILABLE;value.reboot=state.phase==PN_DEVICE_OTA_READY;value.determinate=state.phase==PN_DEVICE_OTA_DOWNLOADING && state.total;memcpy(value.version,state.version,sizeof value.version);if(state.total)value.percent=(unsigned)((uint64_t)state.bytes*100u/state.total);}
-    const char *text=*ota_notice?ota_notice:!pn_device_ota_configured()?"此固件尚未配置正式更新公钥及回滚能力。":!*saved_network?"请先在设置的“WiFi 网络”中保存家庭 WiFi。":!clock_known?"请先联网校时，以验证 HTTPS 证书。":"从 Gitee 检查经过签名校验的正式更新。";
+    const char *text=*ota_notice?ota_notice:!pn_device_ota_configured()?"请从 GitHub Releases 下载 Reveriex 固件，通过 USB 更新。":!*saved_network?"请先在设置的“WiFi 网络”中保存家庭 WiFi。":!clock_known?"请先联网校时，以验证 HTTPS 证书。":"从 Gitee 检查经过签名校验的正式更新。";
     snprintf(value.message,sizeof value.message,"%s",text);pn_settings_ui_set_update(&settings_ui,&value);
     if(paint && !ota_display_frozen() && settings_ui.impl && pn_settings_ui_showing_update(&settings_ui))(void)pn_settings_ui_present(&settings_ui,present,NULL);
 }

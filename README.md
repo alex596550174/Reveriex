@@ -1,20 +1,20 @@
-# ReverieOS for Read Pico
+# Reveriex
 
-ReverieOS 是面向小纸阅读器 Read Pico 的固件，基于 PicoNano。目标设备为 RDP-G01-W（ESP32-S3、E0470A01 墨水屏、684 × 1216、16 灰阶、8 MiB PSRAM、16 MiB Flash）。设备与 PC 模拟器共用解析、字体、排版和界面源码。
+Reveriex 是面向小纸阅读器 Read Pico 的固件，基于 PicoNano。目标设备为 RDP-G01-W（ESP32-S3、E0470A01 墨水屏、684 × 1216、16 灰阶、8 MiB PSRAM、16 MiB Flash）。设备与 PC 模拟器共用解析、字体、排版和界面源码。
 
-当前源码基于 **PicoNano 1.3.4**。这一版支持 16 槽排版方案、书库目录分页和 5×2 基础排版网格，「锁屏与唤醒」默认打开「壁纸与遮罩」页签。上游版本见 [PicoNano 1.3.4 发布页](https://github.com/windssea/pico_nano/releases/tag/v1.3.4)。
+当前版本为 **Reveriex 1.3.4-1.1**，基于 PicoNano 1.3.4。这一版支持 16 槽排版方案、书库目录分页和 5×2 基础排版网格，「锁屏与唤醒」默认打开「壁纸与遮罩」页签。上游版本见 [PicoNano 1.3.4 发布页](https://github.com/windssea/pico_nano/releases/tag/v1.3.4)。
 
 开发使用 ESP-IDF v6.1。Windows 开发环境可运行 `tools/run_sim.ps1 -Demo`，用仓库提供的原创演示资源预览。固件与模拟器入口见[构建文档](docs/BUILDING.md#开发时保持可见模拟器)。
 
-本仓库提供 ReverieOS 源码。PicoNano 的签名 OTA、保留数据升级包与完整安装包属于 PicoNano 发行版，适用范围和镜像摘要见其[安装文档](https://github.com/windssea/pico_nano/blob/v1.3.4/docs/INSTALLATION.md)。
+Reveriex 应用镜像、校验值与适用范围见 [GitHub Releases](https://github.com/alex596550174/Reveriex/releases)。已有兼容双槽布局的 Read Pico 可通过 USB 更新。
 
-## ReverieOS 的改动
+## Reveriex 的改动
 
-- 系统界面与正文默认使用寒蝉端黑宋，已有的字体选择继续生效。设备界面和内置传书页使用 ReverieOS 标识。
+- 系统界面与正文默认使用寒蝉端黑宋，已有的字体选择继续生效。设备界面和内置传书页使用 Reveriex 标识。
 - 正文默认行距为 1.6，段距为 0 行，首行缩进 2 字。全局和单书段距均可按 0–5 行调整，旧的百分比段距在手动调整前继续生效。
 - TXT 与 EPUB 横排按设定行距分页，根据字形墨迹平衡版心上下留白。中文标点压缩空白，在可用页边距内条件悬挂。修复 EPUB 竖排插图位置、横排左对齐和行内小图后的页尾间距。
 - 移植 ThingsOS 的八条直带水波纹和 GC16 文字刷新波形，前翻和后翻采用相反的扫屏方向，保留周期全刷。
-- 移除默认开机图、首页山水、默认锁屏图、等待插画、内置阅读背景和章首花饰。缺封面时使用 ReverieOS 的题签与大首字样式。
+- 移除默认开机图、首页山水、默认锁屏图、等待插画、内置阅读背景和章首花饰。缺封面时使用 Reveriex 的题签与大首字样式。
 
 详见[变更记录](docs/CHANGELOG.md#本地定制)。
 
@@ -53,7 +53,7 @@ ReverieOS 是面向小纸阅读器 Read Pico 的固件，基于 PicoNano。目�
 | [ZXing载荷说明](https://github.com/zxing/zxing/wiki/Barcode-Contents) | Wi-Fi二维码内容格式参考。 |
 | [lunar-javascript](https://github.com/6tail/lunar-javascript) | 离线中式黄历数据的生成来源；[固定提交与MIT许可](LICENSES/calendar-manifest.json)。 |
 | [Noto Sans SC / Google Fonts](https://github.com/google/fonts/tree/main/ofl/notosanssc) | 内置中文与应急字库的OFL源字体；[UI字库清单](LICENSES/ui-font-manifest.json)、[正文字库清单](LICENSES/reading-font-manifest.json)。 |
-| [寒蝉端黑宋](https://github.com/Warren2060/ChillDuanHeiSong) | ReverieOS 系统和正文默认字体，见[字库清单](assets/fonts/reverie-default.json)与 [SIL OFL 1.1 许可](assets/fonts/CHILLDUANHEISONG-OFL.txt)。 |
+| [寒蝉端黑宋](https://github.com/Warren2060/ChillDuanHeiSong) | Reveriex 系统和正文默认字体，见[字库清单](assets/fonts/reverie-default.json)与 [SIL OFL 1.1 许可](assets/fonts/CHILLDUANHEISONG-OFL.txt)。 |
 | [HarmonyOS Sans / 华为](https://developer.huawei.com/consumer/cn/design/resource) | 原始字体资源；使用范围、摘要及原许可见[字体来源清单](LICENSES/harmony-font-manifest.json)。 |
 | [ECDICT](https://github.com/skywind3000/ECDICT) / [chinese-xinhua](https://github.com/pwxcoo/chinese-xinhua) / [CC-CEDICT](https://www.mdbg.net/chinese/dictionary?page=cc-cedict) | 网页刷机页可选开源 StarDict 离线词典数据（MIT / MIT / CC BY-SA 4.0）；原许可分别见 [ECDICT](LICENSES/ECDICT-LICENSE.txt)、[chinese-xinhua](LICENSES/chinese-xinhua-LICENSE.txt)、[CC-CEDICT](LICENSES/CC-CEDICT-LICENSE.txt)。 |
 | [SDL2](https://github.com/libsdl-org/SDL/tree/SDL2) / [fontTools](https://github.com/fonttools/fonttools) | PC模拟器显示与字体资源生成工具。 |

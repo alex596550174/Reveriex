@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory() as directory:
   try:
    with urllib.request.urlopen(request,timeout=30) as response:return response.status,json.load(response)
   except urllib.error.HTTPError as error:return error.code,json.load(error)
- assert call('/api/v1/status')==(200,{'name':'PicoNano','version':'0.0.56','chunk_size':65536,'preview':True})
+ assert call('/api/v1/status')==(200,{'name':'Reveriex','version':'1.3.4-1.1','chunk_size':65536,'preview':True})
  assert call('/api/v1/uploads','POST',{})[0]==401
  assert call('/api/v1/session',origin='http://evil.test')[0]==403
  code,result=call('/api/v1/session');assert code==200;token=result['token']

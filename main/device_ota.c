@@ -162,7 +162,7 @@ static esp_http_client_handle_t http_open(ota_t *s,const char *url,uint32_t from
     for(unsigned redirects=0;redirects<4;redirects++){
         if(atomic_load(&s->stop)){*status=PN_CANCELLED;return NULL;}
         s->location[0]=0;s->range[0]=0;
-        esp_http_client_config_t config={.url=current,.crt_bundle_attach=esp_crt_bundle_attach,.timeout_ms=OTA_TIMEOUT_MS,.buffer_size=4096,.buffer_size_tx=1024,.disable_auto_redirect=true,.user_agent="PicoNano/OTA",.event_handler=http_event,.user_data=s};
+        esp_http_client_config_t config={.url=current,.crt_bundle_attach=esp_crt_bundle_attach,.timeout_ms=OTA_TIMEOUT_MS,.buffer_size=4096,.buffer_size_tx=1024,.disable_auto_redirect=true,.user_agent=PN_BRAND_NAME "/OTA",.event_handler=http_event,.user_data=s};
         esp_http_client_handle_t h=esp_http_client_init(&config);if(!h)return NULL;
         if(from){char value[32];snprintf(value,sizeof value,"bytes=%lu-",(unsigned long)from);if(esp_http_client_set_header(h,"Range",value)!=ESP_OK){esp_http_client_cleanup(h);return NULL;}}
         if(esp_http_client_open(h,0)!=ESP_OK || esp_http_client_fetch_headers(h)<0){esp_http_client_cleanup(h);return NULL;}

@@ -39,7 +39,7 @@ extern void tud_msc_inquiry_cb(uint8_t,uint8_t *,uint8_t *,uint8_t *);
 int main(void){
     port=pn_device_usb_board_port();
     uint8_t vendor[8],product[16],revision[4];tud_msc_inquiry_cb(0,vendor,product,revision);
-    assert(!memcmp(vendor,"Reverie ",sizeof vendor) && !memcmp(product,PN_BRAND_NAME " TF    ",sizeof product));
+    assert(!memcmp(vendor,PN_BRAND_NAME,sizeof vendor) && !memcmp(product,PN_BRAND_NAME " TF     ",sizeof product));
     presence_result=PN_IO;assert(port.unmount(NULL)==PN_IO && mounted && !host);
     presence_result=PN_STALE_MEDIA;assert(port.unmount(NULL)==PN_STALE_MEDIA && mounted && !host);
     presence_result=PN_OK;

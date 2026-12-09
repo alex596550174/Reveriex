@@ -53,7 +53,8 @@ int32_t __wrap_tud_msc_write10_cb(uint8_t l,uint32_t b,uint32_t o,uint8_t *p,uin
 bool __wrap_tud_msc_test_unit_ready_cb(uint8_t l){if(!enter_callback())return false;bool r=__real_tud_msc_test_unit_ready_cb(l);leave_callback();return r;}
 void __wrap_tud_msc_capacity_cb(uint8_t l,uint32_t *b,uint16_t *n){if(!enter_callback()){*b=0;*n=512;return;}__real_tud_msc_capacity_cb(l,b,n);leave_callback();}
 bool tud_msc_start_stop_cb(uint8_t l,uint8_t p,bool s,bool e){if(!enter_callback())return false;bool r=pn_usb_library_start_stop_cb(l,p,s,e);leave_callback();return r;}
-void tud_msc_inquiry_cb(uint8_t l,uint8_t v[8],uint8_t p[16],uint8_t r[4]){(void)l;memset(v,' ',8);memset(p,' ',16);memset(r,' ',4);memcpy(v,"Reverie",7);memcpy(p,PN_BRAND_NAME " TF",sizeof(PN_BRAND_NAME " TF")-1);memcpy(r,"066",3);}
+_Static_assert(sizeof(PN_BRAND_NAME)-1<=8, "MSC vendor name must fit eight bytes");
+void tud_msc_inquiry_cb(uint8_t l,uint8_t v[8],uint8_t p[16],uint8_t r[4]){(void)l;memset(v,' ',8);memset(p,' ',16);memset(r,' ',4);memcpy(v,PN_BRAND_NAME,sizeof(PN_BRAND_NAME)-1);memcpy(p,PN_BRAND_NAME " TF",sizeof(PN_BRAND_NAME " TF")-1);memcpy(r,"066",3);}
 static pn_status_t status(esp_err_t r){return r==ESP_OK?PN_OK:r==ESP_ERR_NO_MEM?PN_NO_MEMORY:r==ESP_ERR_NOT_FINISHED?PN_BUSY:PN_IO;}
 static pn_status_t unmount_local(void *ctx){
     (void)ctx;board.remount_started=false;

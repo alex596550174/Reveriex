@@ -1,4 +1,4 @@
-"""PicoNano AI看板的 USB 桥接器与只读事件钩子。 / USB bridge and observational hooks for the PicoNano AI dashboard."""
+"""Reveriex AI看板的 USB 桥接器与只读事件钩子。 / USB bridge and observational hooks for the Reveriex AI dashboard."""
 import argparse
 import contextlib
 import hashlib

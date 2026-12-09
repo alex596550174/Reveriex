@@ -1,4 +1,4 @@
-menu "PicoNano OTA"
+menu "Reveriex OTA"
 config PN_DEVICE_OTA
     bool "Enable signed Gitee Wi-Fi OTA"
     depends on BOOTLOADER_APP_ROLLBACK_ENABLE
@@ -14,7 +14,7 @@ config PN_OTA_PUBLIC_KEY_HEX
         Public key only: 04 followed by the 32-byte X and Y coordinates.
         An empty or malformed key disables OTA. Never put the private key here.
 endmenu
-menu "PicoNano diagnostics"
+menu "Reveriex diagnostics"
 config PN_PROFILE
     bool "Log memory and phase timing"
     default n
@@ -64,7 +64,7 @@ config PN_UI_FOLLOW
         Enable only in a panel qualification image. Gray normalization, settling,
         failed scans and navigation/media/USB/sleep barriers require device testing.
 endmenu
-menu "PicoNano power"
+menu "Reveriex power"
 config PN_POWER_DFS
     bool "Dynamic CPU frequency while idle"
     depends on PM_ENABLE

@@ -57,7 +57,7 @@ def epub(path, title, version, illustrated=False):
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
         z.writestr("mimetype", "application/epub+zip", compress_type=zipfile.ZIP_STORED)
         z.writestr("META-INF/container.xml", '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
-        z.writestr("OPS/book.opf", f'<package xmlns="http://www.idpf.org/2007/opf" xmlns:d="http://purl.org/dc/elements/1.1/" version="{version}" unique-identifier="uid"><metadata><d:identifier id="uid">pico-demo-{path.stem}</d:identifier><d:title>{esc}</d:title><d:language>zh-CN</d:language><d:creator>PicoNano 示例书库</d:creator><d:rights>CC0-1.0</d:rights>{modified}</metadata><manifest>{items}{nav}{image}</manifest><spine{toc}>{spine}</spine></package>')
+        z.writestr("OPS/book.opf", f'<package xmlns="http://www.idpf.org/2007/opf" xmlns:d="http://purl.org/dc/elements/1.1/" version="{version}" unique-identifier="uid"><metadata><d:identifier id="uid">pico-demo-{path.stem}</d:identifier><d:title>{esc}</d:title><d:language>zh-CN</d:language><d:creator>Reveriex 示例书库</d:creator><d:rights>CC0-1.0</d:rights>{modified}</metadata><manifest>{items}{nav}{image}</manifest><spine{toc}>{spine}</spine></package>')
         if version == "3.0":
             z.writestr("OPS/nav.xhtml", f'<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>目录</title></head><body><nav epub:type="toc"><ol>{links}</ol></nav></body></html>')
         else:

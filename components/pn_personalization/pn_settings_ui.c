@@ -450,7 +450,7 @@ static pn_status_t draw_about_device(su_t *u){
     };
     pn_w_card(f,ABOUT_Y,4);
     for(int i=0;i<4 && s==PN_OK;i++)s=pn_w_card_row(font,f,rows[i][0],rows[i][1],NULL,-1,0u,ABOUT_Y+i*ROW_H,i==3);
-    if(s==PN_OK)s=pn_w_callout(font,f,PN_BRAND_NAME " 独立墨水屏阅读器 · 默认字体 " PN_FONT_DEFAULT_NAME "。阅读记录与设置仅保存在本机，不上传云端。",ABOUT_INFO_Y,ABOUT_INFO_H,3u);
+    if(s==PN_OK)s=pn_w_callout(font,f,PN_BRAND_NAME " 独立墨水屏阅读器。默认字体为 " PN_FONT_DEFAULT_NAME "，亦内置 HarmonyOS Sans。阅读记录与设置保存在本机。",ABOUT_INFO_Y,ABOUT_INFO_H,3u);
     return s;
 }
 static pn_status_t draw_about(pn_settings_ui_t *ui,su_t *u){

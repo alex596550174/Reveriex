@@ -19,7 +19,7 @@ $icon = Join-Path $appDir "dashboard.ico"
 & $pythonExe $gui --write-icon $icon
 if ($LASTEXITCODE) { throw "Dashboard icon could not be generated" }
 $desktop = [Environment]::GetFolderPath("DesktopDirectory")
-$name = "PicoNano AI" + [char]0x770B + [char]0x677F
+$name = "Reveriex AI" + [char]0x770B + [char]0x677F
 $shortcutPath = Join-Path $desktop ($name + ".lnk")
 $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)
 $link.TargetPath = $windowExe
