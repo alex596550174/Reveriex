@@ -56,10 +56,78 @@ static void cover_paint(pn_frame_t *frame,const pn_frame_t *cover){
         pn_frame_pixel(frame,x,y,(uint8_t)(top*(1-fy)+bottom*fy+0.5f));
     }
 }
+static pn_status_t render_landscape_bookmark(const pn_bookmark_lock_t *s,const pn_frame_t *cover,pn_font_t *font,pn_frame_t *frame){
+    int original=font->pixels;pn_status_t status=PN_OK;char line[160];unsigned year=0,month=0,day=0,weekday=0;
+    pn_frame_clear(frame,15);
+    pn_w_round_stroke(frame,28,24,1160,636,16,1.0f,10);
+    pn_frame_rect(frame,608,44,1,596,12);
+    pn_frame_t default_cover;if(!cover && *s->book.title && pn_builtin_cover_frame(s->book.title,&default_cover)==PN_OK)cover=&default_cover;
+    bool dated=s->date_known && pn_bookmark_lock_date(s->utc,&year,&month,&day,&weekday);
+#define LTEXT(value,size,x,y,width,align,bold) do {if(status==PN_OK)status=text(font,frame,value,size,x,y,width,align,bold);}while(0)
+    // 左栏：品牌标头 + 当前书名/作者 + 进度条 + 阅读统计。/ Left column: brand, title/author, progress bar, and reading summary.
+    LTEXT(PN_BRAND_NAME,22,56,66,240,PN_ALIGN_LEFT,true);
+    if(s->battery>=0)snprintf(line,sizeof line,"电量 %d%%",s->battery);else snprintf(line,sizeof line,"电量 —");
+    LTEXT(line,20,420,66,156,PN_ALIGN_RIGHT,false);
+    const char *title=*s->book.title?s->book.title:"暂无阅读信息";int tw=0,tsize=52;
+    if(status==PN_OK){status=pn_font_size(font,tsize);if(status==PN_OK)status=pn_w_text_width_ex(font,title,true,&tw);}
+    if(tw>510)tsize=38;
+    if(status==PN_OK){status=pn_font_size(font,tsize);if(status==PN_OK)status=pn_w_text_lines_ex(font,frame,title,56,148,520,2,54,0,true);}
+    LTEXT("作者",22,56,248,60,PN_ALIGN_LEFT,true);LTEXT(*s->book.author?s->book.author:"—",22,124,248,452,PN_ALIGN_LEFT,false);
+    pn_w_book_percent(line,sizeof line,s->progress_known?s->basis:PN_RECENT_UNKNOWN_PROGRESS);
+    LTEXT(line,56,56,348,260,PN_ALIGN_LEFT,true);
+    if(s->count)snprintf(line,sizeof line,"第 %zu / %zu 章",s->section+1,s->count);else snprintf(line,sizeof line,"—");
+    LTEXT(line,22,320,342,256,PN_ALIGN_RIGHT,false);
+    pn_w_round_fill(frame,56,368,520,14,6,12);
+    if(s->progress_known && s->basis)pn_w_round_fill(frame,56,368,(int)(520u*s->basis/10000u),14,6,1);
+    pn_w_round_stroke(frame,56,416,250,180,12,1.0f,11);pn_w_round_stroke(frame,326,416,250,180,12,1.0f,11);
+    LTEXT("今日阅读",20,76,454,210,PN_ALIGN_LEFT,true);
+    if(s->reading.known && s->reading.dated)snprintf(line,sizeof line,"%" PRIu64 " 次",s->reading.today_turns);else snprintf(line,sizeof line,"— 次");
+    LTEXT(line,28,76,506,210,PN_ALIGN_LEFT,true);
+    if(s->reading.known && !s->reading.dated)snprintf(line,sizeof line,"待校时");else format_hm(line,sizeof line,s->reading.known?s->reading.today_ms:0);
+    LTEXT(line,22,76,558,210,PN_ALIGN_LEFT,false);
+    LTEXT("累计阅读",20,346,454,210,PN_ALIGN_LEFT,true);
+    if(s->reading.known)snprintf(line,sizeof line,"%" PRIu64 " 次",s->reading.total_turns);else snprintf(line,sizeof line,"— 次");
+    LTEXT(line,28,346,506,210,PN_ALIGN_LEFT,true);
+    format_hm(line,sizeof line,s->reading.known?s->reading.total_ms:0);
+    LTEXT(line,22,346,558,210,PN_ALIGN_LEFT,false);
+    // 右栏：日期/黄历 + 周阅读柱状图。/ Right column: date/calendar and weekly chart.
+    if(dated)snprintf(line,sizeof line,"%04u.%02u.%02u  星期%s",year,month,day,((const char *const[]){"一","二","三","四","五","六","日"})[weekday]);
+    else snprintf(line,sizeof line,"日期待校时");
+    LTEXT(line,24,644,72,516,PN_ALIGN_LEFT,true);
+    if(dated){
+        pn_chinese_calendar_t cal;
+        if(pn_chinese_calendar_lookup(year,month,day,&cal)==PN_OK){
+            LTEXT(cal.lunar,44,644,142,260,PN_ALIGN_LEFT,true);
+            LTEXT(cal.ganzhi,18,644,182,260,PN_ALIGN_LEFT,false);
+            LTEXT(*cal.festival?cal.festival:cal.term,20,916,120,244,PN_ALIGN_LEFT,true);
+            if(status==PN_OK){status=pn_font_size(font,18);if(status==PN_OK)status=pn_w_text_lines(font,frame,cal.yi,916,154,244,2,24,NULL);}
+            if(status==PN_OK){status=pn_font_size(font,18);if(status==PN_OK)status=pn_w_text_lines(font,frame,cal.ji,916,204,244,2,24,NULL);}
+        }
+    }
+    pn_frame_rect(frame,644,256,516,1,12);
+    uint64_t total=0,peak=0;
+    for(unsigned i=0;i<7;i++){uint64_t ms=s->reading.dated?s->reading.week_ms[i]:0;if(UINT64_MAX-total<ms)total=UINT64_MAX;else total+=ms;if(ms>peak)peak=ms;}
+    LTEXT("本周阅读趋势",22,644,296,220,PN_ALIGN_LEFT,true);
+    if(s->reading.dated)snprintf(line,sizeof line,"共 %" PRIu64 " 分",total/60000u);else snprintf(line,sizeof line,"暂无统计");
+    LTEXT(line,20,880,296,280,PN_ALIGN_RIGHT,false);
+    if(peak){
+        uint64_t axis=peak/60000u+(peak%60000u!=0);
+        for(unsigned i=0;i<7;i++)if(s->reading.week_ms[i]){
+            int bh=(int)(s->reading.week_ms[i]/(long double)axis/60000u*190);if(bh<2)bh=2;
+            pn_frame_rect(frame,668+(int)i*70,546-bh,34,bh,2);
+        }
+    }else LTEXT("校时后记录每日阅读统计",22,644,446,516,PN_ALIGN_CENTER,false);
+    for(unsigned i=0;i<7;i++)LTEXT(((const char *const[]){"一","二","三","四","五","六","日"})[i],20,664+(int)i*70,584,42,PN_ALIGN_CENTER,false);
+#undef LTEXT
+    pn_status_t restored=pn_font_size(font,original);
+    return status==PN_OK?restored:status;
+}
 pn_status_t pn_bookmark_lock_render(const pn_bookmark_lock_t *s,const pn_frame_t *cover,pn_font_t *font,const char *hint,pn_frame_t *frame){
-    if(!s || !font || !font->impl || !hint || !frame || !frame->pixels || frame->width!=684 || frame->height!=1216 || frame->stride!=342 ||
+    if(!s || !font || !font->impl || !hint || !frame || !frame->pixels ||
        s->basis>10000 || s->battery>100 || (s->count && s->section>=s->count) ||
        (cover && (!cover->pixels || cover->width!=PN_COVER_WIDTH || cover->height!=PN_COVER_HEIGHT || cover->stride!=PN_COVER_WIDTH/2)))return PN_INVALID;
+    if(frame->width==1216 && frame->height==684 && frame->stride==608)return render_landscape_bookmark(s,cover,font,frame);
+    if(frame->width!=684 || frame->height!=1216 || frame->stride!=342)return PN_INVALID;
     int original=font->pixels;pn_status_t status=pn_bookmark_art_draw(frame);char line[160];unsigned year=0,month=0,day=0,weekday=0;
     pn_frame_t default_cover;if(!cover && *s->book.title && pn_builtin_cover_frame(s->book.title,&default_cover)==PN_OK)cover=&default_cover;
     bool dated=s->date_known && pn_bookmark_lock_date(s->utc,&year,&month,&day,&weekday);

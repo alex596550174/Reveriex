@@ -9,6 +9,8 @@
 #include "pn_crc32.h"
 #include "pn_input_prefs.h"
 #include "pn_profile.h"
+#include "pn_orientation.h"
+#include "pn_landscape_prefs.h"
 #include "pn_sd_layout.h"
 #include "pn_reading_store.h"
 #include <dirent.h>
@@ -19,9 +21,8 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 #define RH 2304u
-#define ROW 342u
-#define HEIGHT 1216u
-#define LIMIT (RH + HEIGHT * (ROW + 2u))
+#define ROW_MAX 608u
+#define LIMIT (RH + 1216u * (342u + 2u))
 #define KEEP (128u * 1024u)
 #ifndef ESP_PLATFORM
 #define rstat lstat
@@ -44,9 +45,10 @@ typedef struct {
     uint32_t crc, expected;
     size_t size, offset;
     unsigned row, phase, decoded;
+    unsigned row_bytes, height_rows; ///< 当前方向每行字节数（342或608）与总行数（1216或684）/ Row stride (342 or 608) and row count (1216 or 684)
     uint32_t decoded_crc;
     size_t decoded_size;
-    uint8_t previous[ROW];
+    uint8_t previous[ROW_MAX];
     bool owned, root_owned;
     uint8_t write_slot; ///< 取消时还原对应待写资格，不改变磁盘格式 / Restore the matching dirty flag on cancellation, without changing disk format
 } resume_t;
@@ -77,7 +79,10 @@ static pn_status_t checked(resume_t *r) {
     return s == PN_OK ? pn_media_validate(r->state, &r->trust) : s;
 }
 static bool frame_valid(const pn_frame_t *f) {
-    return f && f->pixels && f->width == 684 && f->height == 1216 && f->stride == 342;
+    if (!f || !f->pixels) return false;
+    int w = pn_ui_width(), h = pn_ui_height();
+    size_t s = (size_t)pn_ui_stride();
+    return f->width == w && f->height == h && f->stride == s;
 }
 bool pn_resume_location_equal(const pn_epub_location_t *a, const pn_epub_location_t *b) {
     return !strcmp(a->path, b->path) && a->version == b->version && a->chapter_start == b->chapter_start &&
@@ -166,7 +171,7 @@ pn_status_t pn_resume_bind(pn_resume_t *h, pn_pool_t *pool, pn_media_t *media, c
     pn_resume_close(h);
     if (!tf || !*tf || pool->used > pool->limit || sizeof(resume_t) + KEEP > pool->limit - pool->used)
         return PN_EMPTY;
-    uint8_t key[320] = {0};
+    uint8_t key[324] = {0};
     memcpy(key, layout->sha256, 32);
     memcpy(key + 32, "PN-resume-render-2", 18);
     // 含图片策略、去上下栏及四周边距/背景边距的完整绘制键；启用标题样式时跳过标题阅读线。
@@ -229,8 +234,18 @@ pn_status_t pn_resume_bind(pn_resume_t *h, pn_pool_t *pool, pn_media_t *media, c
     resume_t *r = pn_alloc_optional(pool, PN_MEM_INDEX, sizeof *r);
     if (!r)
         return PN_EMPTY;
-    *r = (resume_t){.pool = pool, .media = media, .state = state, .guard = *guard, .trust = *trust, .book = *book};
-    pn_status_t s = pn_identity_bytes(key, sizeof key, &r->key);
+    *r = (resume_t){.pool = pool, .media = media, .state = state, .guard = *guard, .trust = *trust, .book = *book,
+                    .row_bytes = (unsigned)pn_ui_stride(), .height_rows = (unsigned)pn_ui_height()};
+    size_t key_len = 320u;
+    if (pn_ui_landscape()) {
+        pn_landscape_prefs_t lp = pn_landscape_prefs_active();
+        key[320] = (uint8_t)pn_ui_orientation();
+        key[321] = lp.columns;
+        key[322] = lp.divider_style;
+        key[323] = (uint8_t)lp.gutter_px;
+        key_len = 324u;
+    }
+    pn_status_t s = pn_identity_bytes(key, key_len, &r->key);
     int a = snprintf(r->directory, sizeof r->directory, "%s/" PN_SD_RESUME_LEAF, tf),
         b = snprintf(r->roots, sizeof r->roots, "%s/resume", root);
     if (a < 0 || b < 0 || (size_t)a >= sizeof r->directory || (size_t)b >= sizeof r->roots)
@@ -265,24 +280,24 @@ static pn_status_t hash_read(void *ctx, uint64_t offset, uint8_t *out, size_t ca
 static bool trust_read(resume_t *r,const char *path,pn_book_id_t hashes[2]){
     (void)r;return pn_reading_root_load(path,"PNRR",hashes,NULL,NULL)==PN_OK;
 }
-static size_t pack(const uint8_t *in, uint8_t *out) {
+static size_t pack(const uint8_t *in, size_t row_bytes, uint8_t *out) {
     size_t i = 0, n = 0;
-    while (i < ROW) {
+    while (i < row_bytes) {
         size_t run = 1;
-        while (i + run < ROW && run < 128 && in[i + run] == in[i])
+        while (i + run < row_bytes && run < 128 && in[i + run] == in[i])
             run++;
         if (run >= 2) {
-            if (n + 2 > ROW)
-                return ROW;
+            if (n + 2 > row_bytes)
+                return row_bytes;
             out[n++] = (uint8_t)(257 - run);
             out[n++] = in[i];
             i += run;
         } else {
             size_t lit = 1;
-            while (i + lit < ROW && lit < 128 && !(i + lit + 1 < ROW && in[i + lit] == in[i + lit + 1]))
+            while (i + lit < row_bytes && lit < 128 && !(i + lit + 1 < row_bytes && in[i + lit] == in[i + lit + 1]))
                 lit++;
-            if (n + 1 + lit > ROW)
-                return ROW;
+            if (n + 1 + lit > row_bytes)
+                return row_bytes;
             out[n++] = (uint8_t)(lit - 1);
             memcpy(out + n, in + i, lit);
             n += lit;
@@ -291,14 +306,14 @@ static size_t pack(const uint8_t *in, uint8_t *out) {
     }
     return n;
 }
-static bool unpack(const uint8_t *in, size_t n, uint8_t *out) {
+static bool unpack(const uint8_t *in, size_t n, size_t row_bytes, uint8_t *out) {
     size_t at = 0, used = 0;
     while (at < n) {
         unsigned c = in[at++];
         if (c == 128)
             return false;
         size_t count = c < 128 ? c + 1u : 257u - c;
-        if (count > ROW - used)
+        if (count > row_bytes - used)
             return false;
         if (c < 128) {
             if (count > n - at)
@@ -312,44 +327,45 @@ static bool unpack(const uint8_t *in, size_t n, uint8_t *out) {
         }
         used += count;
     }
-    return used == ROW;
+    return used == row_bytes;
 }
 static pn_status_t decode(resume_t *r, pn_frame_t *out, uint32_t *checksum) {
+    const unsigned rb = r->row_bytes, hr = r->height_rows;
     if (!r->decoded) {
         if (fseek(r->file, RH, SEEK_SET))
             return PN_IO;
-        memset(r->previous, 0, ROW);
+        memset(r->previous, 0, rb);
         r->decoded_crc = 0;
         r->decoded_size = RH;
     }
-    uint8_t row[ROW], encoded[ROW + 4], length[2];
+    uint8_t row[ROW_MAX], encoded[ROW_MAX + 4], length[2];
     pn_status_t s = checked(r);
     if (s != PN_OK)
         return s;
-    for (unsigned i = 0; i < 8 && r->decoded < HEIGHT; i++, r->decoded++) {
+    for (unsigned i = 0; i < 8 && r->decoded < hr; i++, r->decoded++) {
         if (fread(length, 1, 2, r->file) != 2)
             return PN_CORRUPT;
         unsigned tag = (unsigned)get(length, 2), n = tag & 0x7fffu;
         bool raw = (tag & 0x8000u) != 0;
-        if (!n || n > ROW || (raw && n != ROW) || fread(encoded, 1, n, r->file) != n)
+        if (!n || n > rb || (raw && n != rb) || fread(encoded, 1, n, r->file) != n)
             return PN_CORRUPT;
         if (raw)
-            memcpy(row, encoded, ROW);
-        else if (!unpack(encoded, n, row))
+            memcpy(row, encoded, rb);
+        else if (!unpack(encoded, n, rb, row))
             return PN_CORRUPT;
-        for (unsigned x = 0; x < ROW; x++)
+        for (unsigned x = 0; x < rb; x++)
             row[x] ^= r->previous[x];
         // 写入读回逐字节对照仍被借用的原帧，再授予可信摘要。/ Grant a trusted digest only after byte-exact readback against the
         // borrowed original frame.
-        if (!out && memcmp(row, r->frame.pixels + (size_t)r->decoded * ROW, ROW))
+        if (!out && memcmp(row, r->frame.pixels + (size_t)r->decoded * rb, rb))
             return PN_CORRUPT;
-        r->decoded_crc = pn_crc32_update(r->decoded_crc, row, ROW);
-        memcpy(r->previous, row, ROW);
+        r->decoded_crc = pn_crc32_update(r->decoded_crc, row, rb);
+        memcpy(r->previous, row, rb);
         if (out)
-            memcpy(out->pixels + (size_t)r->decoded * ROW, row, ROW);
+            memcpy(out->pixels + (size_t)r->decoded * rb, row, rb);
         r->decoded_size += 2 + n;
     }
-    if (r->decoded < HEIGHT)
+    if (r->decoded < hr)
         return PN_BUSY;
     if (r->decoded_size != r->size || fgetc(r->file) != EOF || ferror(r->file))
         return PN_CORRUPT;
@@ -596,27 +612,28 @@ pn_status_t pn_resume_step(pn_resume_t *h) {
         break;
     }
     case 3: {
-        uint8_t output[8 * (ROW + 2)], row[ROW], encoded[ROW + 4];
+        const unsigned rb = r->row_bytes, hr = r->height_rows;
+        uint8_t output[8 * (ROW_MAX + 2)], row[ROW_MAX], encoded[ROW_MAX + 4];
         size_t used = 0;
-        for (unsigned i = 0; i < 8 && r->row < HEIGHT; i++, r->row++) {
-            const uint8_t *pixels = r->frame.pixels + (size_t)r->row * ROW;
-            for (unsigned x = 0; x < ROW; x++)
-                row[x] = pixels[x] ^ (r->row ? r->frame.pixels[(size_t)(r->row - 1) * ROW + x] : 0);
-            size_t n = pack(row, encoded);
-            bool raw = n >= ROW;
+        for (unsigned i = 0; i < 8 && r->row < hr; i++, r->row++) {
+            const uint8_t *pixels = r->frame.pixels + (size_t)r->row * rb;
+            for (unsigned x = 0; x < rb; x++)
+                row[x] = pixels[x] ^ (r->row ? r->frame.pixels[(size_t)(r->row - 1) * rb + x] : 0);
+            size_t n = pack(row, rb, encoded);
+            bool raw = n >= rb;
             if (raw)
-                n = ROW;
+                n = rb;
             put(output + used, n | (raw ? 0x8000u : 0u), 2);
             used += 2;
             memcpy(output + used, raw ? row : encoded, n);
             used += n;
-            r->crc = pn_crc32_update(r->crc, pixels, ROW);
+            r->crc = pn_crc32_update(r->crc, pixels, rb);
         }
         if (fwrite(output, 1, used, r->file) != used)
             s = PN_IO;
         else {
             r->size += used;
-            if (r->row == HEIGHT)
+            if (r->row == hr)
                 r->phase++;
         }
         break;

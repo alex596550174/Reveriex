@@ -10,6 +10,8 @@
  */
 #include "pn_alloc.h"
 #include "pn_hardware.h"
+#include "pn_orientation.h"
+#include "pn_landscape_prefs.h"
 #include "pn_frame.h"
 #include "pn_display.h"
 #include "reader_capture.h"
@@ -33,8 +35,8 @@ static int save_pgm(const char *path, const pn_frame_t *frame) {
     FILE *file=fopen(path,"wb");
     if (!file) { perror(path); return 1; }
     int failed=fprintf(file,"P5\n%d %d\n255\n",frame->width,frame->height)<0;
-    uint8_t row[684];
-    for (int y=0;y<frame->height && !failed;y++) {
+    uint8_t row[1216];
+    for (int y=0;y<frame->height && !failed && frame->width<=(int)sizeof row;y++) {
         for (int x=0;x<frame->width;x++) row[x]=(uint8_t)(pn_frame_get(frame,x,y)*17);
         failed=fwrite(row,1,(size_t)frame->width,file)!=(size_t)frame->width;
     }
@@ -71,7 +73,8 @@ static pn_status_t ownership_scenario(pn_display_t *display, pn_display_job_t *v
 }
 
 int main(int argc, char **argv) {
-    bool headless=false, ownership=false, budget_explicit=false;
+    bool headless=false, ownership=false, budget_explicit=false, orient_explicit=false;
+    pn_orientation_t orient=PN_ORIENT_PORTRAIT;
     const char *capture=NULL,*book=NULL,*font_path=NULL,*fallback_path=NULL,*state_dir=NULL,*library=NULL,*cover_cache=NULL,*wallpaper_dir=NULL,*wallpaper_store=NULL,*font_dir=NULL,*ble_script=NULL;
     unsigned book_page=1;int font_pixels=PN_STYLE_DEFAULT_PIXELS;
     size_t budget=1024*1024;
@@ -86,6 +89,14 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i],"--wallpaper-store")==0 && i+1<argc) wallpaper_store=argv[++i];
         else if (strcmp(argv[i],"--font-dir")==0 && i+1<argc) font_dir=argv[++i];
         else if (strcmp(argv[i],"--ble-script")==0 && i+1<argc) ble_script=argv[++i];
+        else if (strcmp(argv[i],"--orientation")==0 && i+1<argc) {
+            const char *ov=argv[++i];
+            if(strcmp(ov,"portrait")==0)orient=PN_ORIENT_PORTRAIT;
+            else if(strcmp(ov,"landscape-r")==0)orient=PN_ORIENT_LANDSCAPE_R;
+            else if(strcmp(ov,"landscape-l")==0)orient=PN_ORIENT_LANDSCAPE_L;
+            else{fprintf(stderr,"Invalid --orientation: %s (expected portrait|landscape-r|landscape-l)\n",ov);return 2;}
+            orient_explicit=true;
+        }
         else if (strcmp(argv[i],"--fallback-font")==0 && i+1<argc) fallback_path=argv[++i];
         else if (strcmp(argv[i],"--font")==0 && i+1<argc) font_path=argv[++i];
         else if ((strcmp(argv[i],"--page")==0 || strcmp(argv[i],"--size")==0) && i+1<argc) {
@@ -123,6 +134,25 @@ int main(int argc, char **argv) {
     if(book){FILE *file=fopen(book,"rb");if(file){uint8_t prefix[4];size_t n=fread(prefix,1,4,file);fclose(file);epub_book=n==4 && prefix[0]=='P' && prefix[1]=='K' && prefix[2]==3 && prefix[3]==4;}}
     if(epub_book && !budget_explicit)budget=PN_HW_POOL_BYTES;
     if(budget>PN_HW_POOL_BYTES){fprintf(stderr,"PicoNano hardware pool limit: %u bytes\n",PN_HW_POOL_BYTES);return 2;}
+    if (orient_explicit) {
+        pn_ui_set_orientation(orient);
+    } else if (state_dir && *state_dir) {
+        pn_media_t sm; pn_media_init(&sm);
+        if (pn_media_attach(&sm, 1) == PN_OK) {
+            pn_orientation_t saved = PN_ORIENT_PORTRAIT;
+            if (pn_display_orient_load_dir(&sm, state_dir, &saved) == PN_OK) orient = saved;
+            pn_landscape_prefs_t lp = pn_landscape_prefs_default();
+            if (pn_landscape_prefs_load_dir(&sm, state_dir, &lp) == PN_OK) pn_landscape_prefs_set_active(&lp);
+        }
+        pn_ui_set_orientation(orient);
+    }
+    if (orient_explicit && state_dir && *state_dir) {
+        pn_media_t sm; pn_media_init(&sm);
+        if (pn_media_attach(&sm, 1) == PN_OK) {
+            pn_landscape_prefs_t lp = pn_landscape_prefs_default();
+            if (pn_landscape_prefs_load_dir(&sm, state_dir, &lp) == PN_OK) pn_landscape_prefs_set_active(&lp);
+        }
+    }
     pn_pool_t pool;
     if (pn_pool_init(&pool,budget,NULL,NULL,NULL)!=0) return 1;
     if(library){

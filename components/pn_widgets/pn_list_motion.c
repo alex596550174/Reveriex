@@ -3,6 +3,7 @@
  * English: account input and physical phases separately, with one controller supplying all visible positions. */
 #include "pn_list_motion.h"
 #include "pn_cancel.h"
+#include "pn_orientation.h"
 #include <stdlib.h>
 typedef struct {
     pn_pool_t *pool;pn_follow_box_t area;int offset,maximum,start_offset,start_x,start_y,last_y,velocity;
@@ -13,7 +14,8 @@ typedef struct {
 static int clamp(int64_t value,int maximum){return value<0?0:value>maximum?maximum:(int)value;}
 static bool contains(pn_follow_box_t b,int x,int y){return x>=b.x && y>=b.y && x<b.x+b.width && y<b.y+b.height;}
 pn_status_t pn_list_motion_open(pn_list_motion_t *h,pn_pool_t *pool,pn_follow_box_t area,int content,int initial,pn_list_render_fn render,void *rctx,pn_list_present_fn present,void *pctx){
-    if(!h || !pool || !render || !present || area.x<0 || area.x>=684 || area.y<0 || area.y>=1216 || area.width<1 || area.height<1 || area.width>684-area.x || area.height>1216-area.y || content<0)return PN_INVALID;
+    int uw=pn_ui_width(),uh=pn_ui_height();
+    if(!h || !pool || !render || !present || area.x<0 || area.x>=uw || area.y<0 || area.y>=uh || area.width<1 || area.height<1 || area.width>uw-area.x || area.height>uh-area.y || content<0)return PN_INVALID;
     if(h->impl)return PN_BUSY;
     if(content<=area.height)return PN_EMPTY;
     motion_t *m=pn_alloc_optional(pool,PN_MEM_UI,sizeof *m);if(!m)return PN_EMPTY;
@@ -50,7 +52,7 @@ bool pn_list_motion_pointer(pn_list_motion_t *h,unsigned count,int x,int y,bool 
     if(status)*status=PN_OK;
     if(!h || !h->impl || !click_y || !status)return false;
     motion_t *m=h->impl;
-    if(!valid || count>1 || (count && (x<0 || x>=684 || y<0 || y>=1216))){bool consumed=m->down || m->dragging || m->swallow;m->swallow=consumed;m->down=m->dragging=m->coasting=false;m->velocity=0;m->quiet=now;m->settling=m->active;return consumed;}
+    if(!valid || count>1 || (count && (x<0 || x>=pn_ui_width() || y<0 || y>=pn_ui_height()))){bool consumed=m->down || m->dragging || m->swallow;m->swallow=consumed;m->down=m->dragging=m->coasting=false;m->velocity=0;m->quiet=now;m->settling=m->active;return consumed;}
     if(m->swallow){if(!count)m->swallow=false;return true;}
     if(m->recover){if(count && contains(m->area,x,y)){m->swallow=true;return true;}return false;}
     if(count){

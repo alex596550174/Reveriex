@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0
  * 中文：IDF输入与唯一显示任务；不并发调用产品模型/池。/ English: IDF input and sole display tasks without concurrent model/pool calls. */
 #include "device_async.h"
+#include "pn_orientation.h"
 #include "pn_reader_input.h"
 #include "pn_input_prefs.h"
 #include "pn_shake_turn.h"
@@ -162,7 +163,14 @@ static void input_task(void *ctx){
             atomic_fetch_add(valid?&p->touch_reads:&p->touch_errors,1);
             // 键语义以按下时为准，跨首屏确认的返回不能变成上一页；新右键可暂存一次下一页。 / Latch key semantics at press: Back spanning confirmation never becomes Previous, while a fresh Right can hold one Next.
             if(!keys.down && valid && touch.count==1){key_first=atomic_load(&p->first_reader);key_opening=(view&0xffffu)==18u || key_first;}
+            // 先用原始CST836U坐标判三键（ty>=1300），再按屏幕方向重映射逻辑键位与显示触控坐标。
+            // Run 3-key hit detection on raw CST836U coords (ty>=1300) before remapping logical key and display touch coords.
+            pn_orientation_t orient=pn_ui_orientation();
             int key=-1;pn_key_event_t ke=pn_key_feed(&keys,touch.count,touch.x,touch.y,valid,now,&key);
+            if(key>=0)key=pn_orient_map_key(orient,key);
+            bool in_key_strip=touch.count && touch.y>=PN_KEY_AREA_TOP;
+            int lx=touch.x,ly=touch.y;
+            if(!in_key_strip && (touch.count || ending))pn_orient_map_touch(orient,touch.x,touch.y,&lx,&ly);
             unsigned flags=atomic_load(&p->flags);
             bool keys_enabled=gcopy.key_map!=PN_KEY_MAP_OFF;
             if(key_opening){
@@ -174,7 +182,7 @@ static void input_task(void *ctx){
             reader.config=(pn_reader_input_config_t){.left_hand=(flags&PN_INPUT_LEFT_HAND)!=0,.no_swipe=(flags&PN_INPUT_NO_SWIPE)!=0,.no_edge_tap=(flags&PN_INPUT_NO_EDGE_TAP)!=0,.no_keys=true,.vertical_turn=atomic_load(&p->vertical_turn),.full_screen=atomic_load(&p->full_screen),.vertical_layout=(rails&1u)!=0,.left_bar=(uint16_t)((rails>>1)&0x3ffu),.right_bar=(uint16_t)((rails>>11)&0x3ffu),.use_gestures=true,.gestures=gcopy};
             pn_reader_action_t action=PN_APP_OPEN;
             if(body && !jump.view){
-                if(pn_reader_input_feed_timed_ex(&reader,touch.count,touch.x,touch.y,valid,ending,now,&action)){
+                if(pn_reader_input_feed_timed_ex(&reader,touch.count,lx,ly,valid,ending,now,&action)){
                     pn_device_input_event_t e={.kind=PN_DASYNC_ACTION,.at=now,.x=reader.start_x,.y=reader.start_y,.tap=reader.last_tap,.action=action};
                     bool urgent=(action!=PN_APP_NEXT && action!=PN_APP_PREVIOUS && action!=PN_APP_TAP);
                     send(p,&e,true,urgent);
@@ -185,13 +193,13 @@ static void input_task(void *ctx){
             }
             // 两个空边沿保证抬起识别；持有每100ms保留一次，避免邮箱被10ms采样淹没。/ Two empty edges detect release; held samples are capped at 100 ms to avoid flooding the mailbox.
             // 多指变化不能被持有采样限频吞掉。/ Never throttle a change in the number of contacts.
-            bool post=!valid || (touch.count && (touch.count!=last_count || empty || last_x<0 || abs(touch.x-last_x)>=8 || abs(touch.y-last_y)>=8 || now-last_hold>=100)) || (!touch.count && empty<2);
-            if(post){last_count=touch.count;last_x=touch.count?touch.x:-1;last_y=touch.count?touch.y:-1;}
+            bool post=!valid || (touch.count && (touch.count!=last_count || empty || last_x<0 || abs(lx-last_x)>=8 || abs(ly-last_y)>=8 || now-last_hold>=100)) || (!touch.count && empty<2);
+            if(post){last_count=touch.count;last_x=touch.count?lx:-1;last_y=touch.count?ly:-1;}
             if(touch.count){if(post)last_hold=now;empty=0;}else empty++;
-            pn_device_input_event_t e={.kind=PN_DASYNC_TOUCH,.at=now,.count=touch.count,.x=touch.x,.y=touch.y,.valid=valid,.ending=ending};
+            pn_device_input_event_t e={.kind=PN_DASYNC_TOUCH,.at=now,.count=touch.count,.x=lx,.y=ly,.valid=valid,.ending=ending};
             if((view&0xffffu)==PN_JUI_VIEW && touch.count==1 &&
                ((touch.points[0].event==1 && touch.points[1].active) || (touch.points[1].event==1 && touch.points[0].active)))e.count=2;
-            if(!jump_sample(p,&jump,view,e,post) && post && (touch.y<PN_KEY_AREA_TOP || !touch.count))send(p,&e,false,false);
+            if(!jump_sample(p,&jump,view,e,post) && post && (!in_key_strip || !touch.count))send(p,&e,false,false);
         }
 #if defined(SC7A20H_AXIS_XYZ)
         // 体感翻页（实验性，默认关闭）：仅在阅读正文且用户显式开启时唤醒 SC7A20H 并以 50 Hz 采样，其余任何时刻保持掉电（~0.5 uA）。
@@ -327,7 +335,10 @@ bool pn_device_async_off(pn_device_async_t *p){
 static int lock_touch_sample(void *ctx,int *x,int *y,bool *ending){
     cst836u_touch_t raw={0};
     if(cst836u_read(ctx,&raw)!=ESP_OK || pn_device_touch_normalize(&raw,ending)!=PN_OK)return -1;
-    *x=raw.x;*y=raw.y;return (int)raw.count;
+    // 电容三键保留原始坐标，显示区域坐标映射到当前方向。/ Keep raw coords for capacitive keys and map display coords to active orientation.
+    if(raw.y>=PN_KEY_AREA_TOP){*x=raw.x;*y=raw.y;}
+    else pn_orient_map_touch(pn_ui_orientation(),raw.x,raw.y,x,y);
+    return (int)raw.count;
 }
 static pn_status_t peripherals_suspend(void *ctx){pn_device_async_t *p=ctx;if(!pn_device_power_sleep_pins())return PN_IO;return pn_device_sleep_peripherals_suspend(p->hardware->touch_ready && !p->gestures.double_tap_wake && !p->gestures.middle_hold_wake?p->hardware->touch:NULL);}
 static pn_status_t peripherals_resume(void *ctx){(void)ctx;return pn_device_sleep_peripherals_resume();}

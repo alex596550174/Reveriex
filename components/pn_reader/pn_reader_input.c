@@ -8,25 +8,29 @@
  */
 #include "pn_reader_input.h"
 #include "pn_key.h"
+#include "pn_landscape_prefs.h"
+#include "pn_orientation.h"
 #include <stdlib.h>
 /* 默认按当前激活状态栏留白确定正文区；竖排排除左右侧栏带并仅在返回条生效时排除底部。工具栏由调用方的专用命中处理。
  * Body region respects active status bar insets; vertical layout excludes side rails and only reserves the bottom when the return strip is active. */
 static void body_bounds(const pn_reader_input_config_t *cfg,int *x0,int *x1,int *y0,int *y1){
+    int lw=pn_ui_width(),lh=pn_ui_height();
     int top_in=0,bot_in=0;
     pn_status_bar_insets(cfg->full_screen || cfg->vertical_layout,&top_in,&bot_in);
     *x0=cfg->vertical_layout?(int)cfg->left_bar:0;
-    *x1=cfg->vertical_layout?(684-(int)cfg->right_bar):684;
+    *x1=cfg->vertical_layout?(lw-(int)cfg->right_bar):lw;
     *y0=top_in;
-    *y1=1216-bot_in;
+    *y1=lh-bot_in;
 }
-/* 显示底沿与屏下三键之间的过渡带仅用于自定义底部上滑，不触发正文轻点或长按。
- * The transition band between display bottom and touch keys only feeds custom bottom-up swipes, never body taps or long-press. */
+/* 显示底沿与屏下三键之间的过渡带仅用于竖屏自定义底部上滑，不触发正文轻点或长按。
+ * The transition band between display bottom and touch keys only feeds portrait custom bottom-up swipes. */
 static bool in_bottom_chin(const pn_reader_input_config_t *cfg,int x,int y){
-    return cfg->use_gestures && x>=0 && x<684 && y>=1216 && y<PN_KEY_AREA_TOP;
+    return !pn_ui_landscape() && cfg->use_gestures && x>=0 && x<684 && y>=1216 && y<PN_KEY_AREA_TOP;
 }
 static int region(const pn_reader_input_config_t *cfg,int x,int y,bool allow_edges){
+    int lw=pn_ui_width(),lh=pn_ui_height();
     if(in_bottom_chin(cfg,x,y))return 5;
-    if(x<0 || x>=684 || y<0 || y>=1216)return -1;
+    if(x<0 || x>=lw || y<0 || y>=lh)return -1;
     if(cfg->full_screen || allow_edges)return 4;
     int x0,x1,y0,y1;body_bounds(cfg,&x0,&x1,&y0,&y1);
     return x>=x0 && x<x1 && y>=y0 && y<y1?4:-1;
@@ -55,25 +59,28 @@ static bool swipe_binding(bool root,uint8_t action,pn_reader_action_t *out){
     return (!root || global_binding(action)) && map_gesture_action(action,out);
 }
 static bool swipe_action(const pn_gesture_prefs_t *g,int x,int y,int dx,int dy,bool root,pn_reader_action_t *out){
+    int lw=pn_ui_width(),lh=pn_ui_height();
+    int nav_y=pn_ui_landscape()?596:1104;
+    int bot_y=lh-176,vert_top=lh<800?140:260;
     bool horiz=abs(dx)>=64 && 2*abs(dx)>=3*abs(dy);
     bool vert=abs(dy)>=64 && 2*abs(dy)>=3*abs(dx);
     // 顶部下拉 / Top edge swipe down.
     if(vert && dy>0 && y<112 && swipe_binding(root,g->slots[PN_GSLOT_TOP_DOWN],out))return true;
     // 左下/右下边缘上滑 / Bottom-left & bottom-right edge swipe up.
-    if(vert && dy<0 && y>=1040){
-        uint8_t act=x<342?g->slots[PN_GSLOT_BOT_LEFT_UP]:g->slots[PN_GSLOT_BOT_RIGHT_UP];
+    if(vert && dy<0 && y>=bot_y){
+        uint8_t act=x<lw/2?g->slots[PN_GSLOT_BOT_LEFT_UP]:g->slots[PN_GSLOT_BOT_RIGHT_UP];
         if(swipe_binding(root,act,out))return true;
     }
-    // 左/右边缘内滑：覆盖全内容高度（一级页避开 y>=1104 底栏），边带 112px 与顶边一致，方向与左右垂直滑严格互斥。
-    // Left & right edge inward swipes: full content height (excluding y>=1104 bottom nav on root views), 112 px band matching top edge, orthogonal to vertical edge swipes.
-    if(horiz && (!root || y<1104)){
+    // 左/右边缘内滑：覆盖全内容高度（一级页避开底栏），边带 112px 与顶边一致，方向与左右垂直滑严格互斥。
+    // Left & right edge inward swipes: full content height (excluding bottom nav on root views), 112 px band matching top edge, orthogonal to vertical edge swipes.
+    if(horiz && (!root || y<nav_y)){
         if(dx>0 && x<112 && swipe_binding(root,g->slots[PN_GSLOT_LEFT_EDGE_IN],out))return true;
-        if(dx<0 && x>=572 && swipe_binding(root,g->slots[PN_GSLOT_RIGHT_EDGE_IN],out))return true;
+        if(dx<0 && x>=lw-112 && swipe_binding(root,g->slots[PN_GSLOT_RIGHT_EDGE_IN],out))return true;
     }
     // 左/右边缘垂直滑 / Left & right edge vertical swipes.
-    if(vert && y>=260 && y<1040){
+    if(vert && y>=vert_top && y<bot_y){
         if(x<84 && swipe_binding(root,g->slots[PN_GSLOT_LEFT_EDGE_VERT],out))return true;
-        if(x>=600 && swipe_binding(root,g->slots[PN_GSLOT_RIGHT_EDGE_VERT],out))return true;
+        if(x>=lw-84 && swipe_binding(root,g->slots[PN_GSLOT_RIGHT_EDGE_VERT],out))return true;
     }
     // 屏幕内上滑/下滑（非上下滑动翻页模式下生效）/ Center up/down swipes (active when swipe-turn is not vertical).
     bool vert_swipe=!root && g->swipe_turn==PN_SWIPE_TURN_TB;
@@ -88,11 +95,13 @@ bool pn_root_swipe_delays_nav(const pn_gesture_prefs_t *g){
            global_binding(g->slots[PN_GSLOT_SWIPE_UP]) || global_binding(g->slots[PN_GSLOT_SWIPE_DOWN]);
 }
 bool pn_root_swipe_feed(pn_root_swipe_t *s,const pn_gesture_prefs_t *g,unsigned view,unsigned count,int x,int y,bool valid,bool ending,pn_reader_action_t *action){
+    int lw=pn_ui_width(),lh=pn_ui_height();
+    int y_limit=pn_ui_landscape()?lh:PN_KEY_AREA_TOP;
     *action=PN_APP_OPEN;
     if(!view && !s->down && !s->blocked)return false;
     if(!valid || count>1 || (s->down && s->view!=view))s->blocked=true;
-    if(!s->blocked && !s->claimed && view && (count || ending) && x>=0 && x<684 && y>=0 && y<PN_KEY_AREA_TOP){
-        int cy=y>=1216?1215:y;
+    if(!s->blocked && !s->claimed && view && (count || ending) && x>=0 && x<lw && y>=0 && y<y_limit){
+        int cy=y>=lh?lh-1:y;
         if(!s->down && count){s->down=true;s->view=view;s->x=x;s->y=cy;}
         else if(s->down && swipe_action(g,s->x,s->y,x-s->x,cy-s->y,true,action))s->claimed=true;
     }
@@ -128,27 +137,30 @@ static bool feed_impl(pn_reader_input_t *i,unsigned count,int x,int y,bool valid
                     if(i->start_x<x0 || i->start_x>=x1 || i->start_y<y0 || i->start_y>=y1){submit=false;}
                     else{
                         tap=true;
+                        int lw=pn_ui_width(),lh=pn_ui_height();
+                        int mid_x=lw/2,c1=lw/3,c2=lw*2/3;
+                        bool vflip=pn_ui_landscape() && i->config.vertical_layout && pn_landscape_prefs_active().vertical_flip_turn!=0;
                         if(i->config.use_gestures){
-                            // 新版统一手势与触控区：7 套可视化触控区直接生效，不再被旧开关覆盖或反转。
-                            // Unified gestures & tap zones: all 7 visual tap-zone layouts apply directly without legacy toggle overrides.
+                            // 新版统一手势与触控区：7 套可视化触控区直接生效，横屏竖排默认开启顺向点按翻页（左点=下页）。
+                            // Unified gestures & tap zones: all 7 visual layouts apply; landscape vertical mode enables natural right-to-left turns by default.
                             switch(i->config.gestures.tap_zone){
                                 case PN_TAP_ZONE_TB:{
                                     int mid_y=y0+(y1-y0)/2;
                                     action=i->start_y<mid_y?PN_APP_PREVIOUS:PN_APP_NEXT;break;
                                 }
                                 case PN_TAP_ZONE_THREE_COL:
-                                    if(i->start_x>=228 && i->start_x<456)action=PN_APP_TOOLS;
-                                    else action=(i->start_x<228)?PN_APP_PREVIOUS:PN_APP_NEXT;
+                                    if(i->start_x>=c1 && i->start_x<c2)action=PN_APP_TOOLS;
+                                    else action=((i->start_x<c1)!=vflip)?PN_APP_PREVIOUS:PN_APP_NEXT;
                                     break;
                                 case PN_TAP_ZONE_ONE_HAND_R:{
                                     int mid_y=y0+(y1-y0)/2;
-                                    if(i->start_x<228)action=PN_APP_PREVIOUS;
+                                    if(i->start_x<c1)action=PN_APP_PREVIOUS;
                                     else action=i->start_y<mid_y?PN_APP_PREVIOUS:PN_APP_NEXT;
                                     break;
                                 }
                                 case PN_TAP_ZONE_ONE_HAND_L:{
                                     int mid_y=y0+(y1-y0)/2;
-                                    if(i->start_x>=456)action=PN_APP_PREVIOUS;
+                                    if(i->start_x>=c2)action=PN_APP_PREVIOUS;
                                     else action=i->start_y<mid_y?PN_APP_PREVIOUS:PN_APP_NEXT;
                                     break;
                                 }
@@ -157,32 +169,34 @@ static bool feed_impl(pn_reader_input_t *i,unsigned count,int x,int y,bool valid
                                 case PN_TAP_ZONE_OFF:
                                     submit=false;break;
                                 default:
-                                    action=(i->start_x<342)?PN_APP_PREVIOUS:PN_APP_NEXT;break;
+                                    action=((i->start_x<mid_x)!=vflip)?PN_APP_PREVIOUS:PN_APP_NEXT;break;
                             }
                         }else if(i->config.no_edge_tap){submit=false;}
                         else if(i->config.vertical_turn){
-                            int mid_y=i->config.full_screen?608:588;
+                            int mid_y=i->config.full_screen?lh/2:(lh/2-20);
                             action=i->start_y<mid_y?PN_APP_PREVIOUS:PN_APP_NEXT;
                         }else{
-                            bool left=i->start_x<342;
-                            action=(left!=i->config.left_hand)?PN_APP_PREVIOUS:PN_APP_NEXT;
+                            bool left=i->start_x<mid_x;
+                            action=((left!=i->config.left_hand)!=vflip)?PN_APP_PREVIOUS:PN_APP_NEXT;
                         }
                     }
                 }else if(i->config.use_gestures){
+                    bool vflip=pn_ui_landscape() && i->config.vertical_layout && pn_landscape_prefs_active().vertical_flip_turn!=0;
                     uint8_t st=i->config.gestures.swipe_turn;
                     if(st==PN_SWIPE_TURN_OFF)submit=false;
                     else if(st==PN_SWIPE_TURN_TB){
                         if(abs(dy)>=64 && 2*abs(dy)>=3*abs(dx))action=dy<0?PN_APP_NEXT:PN_APP_PREVIOUS;
                         else submit=false;
                     }else{
-                        if(abs(dx)>=64 && 2*abs(dx)>=3*abs(dy))action=dx<0?PN_APP_NEXT:PN_APP_PREVIOUS;
+                        if(abs(dx)>=64 && 2*abs(dx)>=3*abs(dy))action=((dx<0)!=vflip)?PN_APP_NEXT:PN_APP_PREVIOUS;
                         else submit=false;
                     }
                 }else if(i->config.vertical_turn){
                     if(abs(dy)>=64 && 2*abs(dy)>=3*abs(dx)){if(i->config.no_swipe)submit=false;else action=dy<0?PN_APP_NEXT:PN_APP_PREVIOUS;}
                     else submit=false;
                 }else{
-                    if(abs(dx)>=64 && 2*abs(dx)>=3*abs(dy)){if(i->config.no_swipe)submit=false;else action=dx<0?PN_APP_NEXT:PN_APP_PREVIOUS;}
+                    bool vflip=pn_ui_landscape() && i->config.vertical_layout && pn_landscape_prefs_active().vertical_flip_turn!=0;
+                    if(abs(dx)>=64 && 2*abs(dx)>=3*abs(dy)){if(i->config.no_swipe)submit=false;else action=((dx<0)!=vflip)?PN_APP_NEXT:PN_APP_PREVIOUS;}
                     else submit=false;
                 }
             }else submit=false;

@@ -13,6 +13,8 @@
 #include "pn_ble_turner.h"
 #include "pn_shelf_prefs.h"
 #include "pn_home_prefs.h"
+#include "pn_landscape_prefs.h"
+#include "pn_orientation.h"
 #include "pn_style.h"
 #define PN_SETUI_BACK 1
 #define PN_SETUI_WALLPAPER 2
@@ -186,6 +188,14 @@
 #define PN_SETUI_BLE_LEARN_OPT 1038 ///< 1038..1043 可选扩展动作，控制层接收基值 / Optional learning actions, controller receives the base value
 #define PN_SETUI_HOME_RECENT_STYLE 1044 ///< 1044..1047 选择首页最近阅读样式 / Select Home recent reading style
 #define PN_SETUI_HOME_RHYTHM 1048 ///< 1048..1049 选择首页阅读节奏样式 / Select Home reading rhythm style
+#define PN_SETUI_ORIENT_PORTRAIT 1060 ///< 请求切换屏幕方向为竖屏 / Request portrait screen orientation
+#define PN_SETUI_ORIENT_LAND_R 1061 ///< 请求切换屏幕方向为横屏·右手 / Request right-hand landscape orientation
+#define PN_SETUI_ORIENT_CONFIRM 1062 ///< 确认切换屏幕方向并落盘重启 / Confirm orientation change, persist, and restart
+#define PN_SETUI_ORIENT_CANCEL 1063 ///< 取消切换屏幕方向弹窗 / Dismiss orientation switch confirmation modal
+#define PN_SETUI_COLUMN_SINGLE 1064 ///< 横屏分栏布局：单栏 / Landscape column layout: single column
+#define PN_SETUI_COLUMN_DUAL 1065 ///< 横屏分栏布局：双栏 / Landscape column layout: dual column
+#define PN_SETUI_DIVIDER 1066 ///< 1066..1068 双栏中缝线（0细线/1古籍双线/2隐藏）/ Dual-column divider (thin/classic/none)
+#define PN_SETUI_VERT_FLIP_TURN 1070 ///< 切换竖排顺向翻页开关 / Toggle vertical natural-order page turns
 
 /// 蓝牙设置页向控制层提交的目标参数（只读副本，无内部指针）。/ Target parameters emitted by BLE settings to the controller.
 typedef struct {
@@ -249,6 +259,8 @@ typedef struct {
     uint8_t flags; ///< 当前已保存翻页标志 / Saved page-turn flags
     pn_shelf_prefs_t shelf; ///< 当前已保存书架外观 / Saved shelf appearance
     pn_home_prefs_t home; ///< 当前已保存主页个性化（左上角文案与顶部背景）/ Saved Home personalization (top-left motto and top banner)
+    pn_landscape_prefs_t landscape; ///< 当前已保存横屏阅读与布局偏好 / Saved landscape reading and layout preferences
+    pn_orientation_t pending_orientation; ///< 已确认待重启生效的新屏幕方向 / Confirmed orientation awaiting restart
     bool network_changed; ///< 本页保存或忘记了WiFi，调用方刷新网络名后清零 / WiFi was saved or forgotten here; callers refresh the network name and clear it
 } pn_settings_ui_t;
 /// 打开并读取翻页记录；state_media为NULL时只读默认且不能保存。/ Open and read the page-turn record; NULL state_media shows defaults without saving.

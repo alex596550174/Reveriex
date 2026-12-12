@@ -509,7 +509,8 @@ int main(int argc,char **argv){
             PN_SETUI_BACK,PN_SETUI_FULL_REFRESH,
             PN_SETUI_LEVEL+1,PN_SETUI_LEVEL,PN_SETUI_LEVEL+2,
             PN_SETUI_TURN,PN_SETUI_TURN_CRISP,PN_SETUI_TURN+1,PN_SETUI_TURN_FAST,
-            PN_SETUI_ROOT_EFFECT,PN_SETUI_ROOT_EFFECT+1
+            PN_SETUI_ROOT_EFFECT,PN_SETUI_ROOT_EFFECT+1,
+            PN_SETUI_ORIENT_PORTRAIT,PN_SETUI_ORIENT_LAND_R
         };
         scan_settings_hitboxes(&ui,refresh_cmds,sizeof refresh_cmds/sizeof refresh_cmds[0]);
     }

@@ -153,6 +153,7 @@ add_library(pn_core STATIC ${ui_font_c} ${reading_font_c} ${harmony_font_c} ${ar
     ${PN_ROOT}/components/pn_core/pn_cancel.c
     ${PN_ROOT}/components/pn_core/pn_async.c
     ${PN_ROOT}/components/pn_core/pn_crc32.c
+    ${PN_ROOT}/components/pn_core/pn_orientation.c
     ${PN_ROOT}/components/pn_ui/pn_frame.c
     ${PN_ROOT}/components/pn_ui/pn_tap.c
     ${PN_ROOT}/components/pn_ui/pn_key.c
@@ -172,6 +173,7 @@ add_library(pn_core STATIC ${ui_font_c} ${reading_font_c} ${harmony_font_c} ${ar
     ${PN_ROOT}/components/pn_ble_turner/pn_ble_turner.c
     ${PN_ROOT}/components/pn_ble_turner/pn_ble_decode.c
     ${PN_ROOT}/components/pn_storage/pn_input_prefs.c
+    ${PN_ROOT}/components/pn_storage/pn_landscape_prefs.c
     ${PN_ROOT}/components/pn_storage/pn_shelf_prefs.c
     ${PN_ROOT}/components/pn_storage/pn_identity.c
     ${PN_ROOT}/components/pn_storage/pn_progress.c

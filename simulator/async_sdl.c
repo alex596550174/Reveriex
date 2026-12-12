@@ -2,6 +2,7 @@
  * 中文：窗口线程只处理端口消息，所有长I/O留产品worker。/ English: window thread handles port messages only; long I/O stays on the product worker. */
 #include "async_sdl.h"
 #include "pn_brand.h"
+#include "pn_orientation.h"
 #include "pn_widgets.h"
 #include "pn_jump_ui.h"
 #include <stdlib.h>
@@ -13,11 +14,13 @@ bool pn_sdl_async_init(pn_sdl_async_t *p,pn_status_t (*render)(void *,const pn_f
     memset(p,0,sizeof *p);pn_async_init(&p->input);atomic_init(&p->done,false);atomic_init(&p->mouse,0);p->render=render;p->render_ctx=ctx;
     if(SDL_Init(SDL_INIT_VIDEO)!=0)return false;
     p->mutex=SDL_CreateMutex();p->display_done=SDL_CreateCond();p->wake=SDL_CreateSemaphore(0);
-    p->window=SDL_CreateWindow(PN_BRAND_NAME,SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,342,608,SDL_WINDOW_RESIZABLE);
+    int uw=pn_ui_width(),uh=pn_ui_height();
+    int ww=pn_ui_landscape()?608:342,wh=pn_ui_landscape()?342:608;
+    p->window=SDL_CreateWindow(PN_BRAND_NAME,SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,ww,wh,SDL_WINDOW_RESIZABLE);
     p->renderer=p->window?SDL_CreateRenderer(p->window,-1,SDL_RENDERER_SOFTWARE):NULL;
-    p->texture=p->renderer?SDL_CreateTexture(p->renderer,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STATIC,684,1216):NULL;
+    p->texture=p->renderer?SDL_CreateTexture(p->renderer,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STATIC,uw,uh):NULL;
     if(!p->mutex || !p->display_done || !p->wake || !p->texture)return false;
-    (void)SDL_SetTextureScaleMode(p->texture,SDL_ScaleModeLinear);if(SDL_RenderSetLogicalSize(p->renderer,684,1216)!=0)return false;
+    (void)SDL_SetTextureScaleMode(p->texture,SDL_ScaleModeLinear);if(SDL_RenderSetLogicalSize(p->renderer,uw,uh)!=0)return false;
     const char *delay=getenv("PN_SIM_PRESENT_DELAY_MS");p->delay_ms=delay?(unsigned)strtoul(delay,NULL,10):0;if(p->delay_ms>5000)p->delay_ms=5000;
     script_init(&p->script,"PN_SIM_LIBRARY_SCRIPT");return true;
 }

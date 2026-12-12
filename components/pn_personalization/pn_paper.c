@@ -3,6 +3,7 @@
 #include "pn_paper.h"
 #include "pn_builtin_art.h"
 #include "pn_catalog.h"
+#include "pn_orientation.h"
 #include "pn_scan_dirs.h"
 #include "pn_sd_layout.h"
 #include <stdlib.h>
@@ -55,7 +56,7 @@ pn_status_t pn_paper_open(pn_paper_t *p,pn_pool_t *pool,pn_media_t *media,const 
         int n=snprintf(path,sizeof path,"%s/%s",pn_paper_directory(),s->background_name);if(n<1 || (size_t)n>=sizeof path)return PN_LIMIT;
     }
     uint8_t *pixels=pn_alloc_tagged(pool,PN_MEM_FRAME,PN_WALLPAPER_BYTES);if(!pixels)return PN_NO_MEMORY;
-    pn_frame_t f;(void)pn_frame_bind(&f,pixels,PN_WALLPAPER_BYTES,684,1216);
+    pn_frame_t f;(void)pn_frame_bind(&f,pixels,PN_WALLPAPER_BYTES,pn_ui_width(),pn_ui_height());
     size_t free=pool->limit>pool->used?pool->limit-pool->used:0,budget=free>256u*1024u?free-256u*1024u:1;
     if(budget>2u*1024u*1024u)budget=2u*1024u*1024u;
     pn_wallpaper_transform_t transform={.fit=PN_WALLPAPER_COVER};
@@ -73,39 +74,46 @@ pn_status_t pn_paper_open(pn_paper_t *p,pn_pool_t *pool,pn_media_t *media,const 
     if(status!=PN_OK){pn_free(pixels);return status;}
     p->frame=f;p->identity=s->background_identity;memcpy(p->name,s->background_name,sizeof p->name);return PN_OK;
 }
+static bool paper_frame_valid(const pn_frame_t *f){
+    return f && f->pixels && ((f->width==684 && f->height==1216 && f->stride>=342) || (f->width==1216 && f->height==684 && f->stride>=608));
+}
 pn_status_t pn_paper_region(const pn_paper_t *p,unsigned id,pn_frame_t *f,int y,int height){
     if(id!=PN_READING_BACKGROUND_EXTERNAL)return pn_reading_background_region(id,f,y,height);
-    if(!f || !f->pixels || f->width!=684 || f->height!=1216 || f->stride<342 || y<0 || height<1 || y>1216-height)return PN_INVALID;
-    if(!p || !p->frame.pixels){pn_frame_rect(f,0,y,684,height,15);return PN_OK;}
-    for(int row=y;row<y+height;row++)memcpy(f->pixels+(size_t)row*f->stride,p->frame.pixels+(size_t)row*342,342);
+    if(!paper_frame_valid(f) || y<0 || height<1 || y>f->height-height)return PN_INVALID;
+    if(!p || !p->frame.pixels || p->frame.width!=f->width || p->frame.height!=f->height){pn_frame_rect(f,0,y,f->width,height,15);return PN_OK;}
+    size_t row_bytes=(size_t)f->width/2u;
+    for(int row=y;row<y+height;row++)memcpy(f->pixels+(size_t)row*f->stride,p->frame.pixels+(size_t)row*p->frame.stride,row_bytes);
     return PN_OK;
 }
-pn_status_t pn_paper_draw(const pn_paper_t *p,unsigned id,pn_frame_t *f){return id==PN_READING_BACKGROUND_EXTERNAL?pn_paper_region(p,id,f,0,1216):pn_reading_background_draw(id,f);}
+pn_status_t pn_paper_draw(const pn_paper_t *p,unsigned id,pn_frame_t *f){
+    if(!f)return PN_INVALID;
+    return id==PN_READING_BACKGROUND_EXTERNAL?pn_paper_region(p,id,f,0,f->height):pn_reading_background_draw(id,f);
+}
 pn_status_t pn_paper_region_style(const pn_paper_t *p,const pn_style_t *s,pn_frame_t *f,int y,int height){
-    if(!s)return PN_INVALID;
+    if(!s || !f)return PN_INVALID;
     if(!pn_style_has_bg_margins(s))return pn_paper_region(p,s->background,f,y,height);
     if(s->background!=PN_READING_BACKGROUND_EXTERNAL)return pn_reading_background_region_margins(s->background,f,y,height,s->bg_margin_top,s->bg_margin_bottom,s->bg_margin_left,s->bg_margin_right);
-    return pn_paper_clip_style(p,s,f,0,y,684,height);
+    return pn_paper_clip_style(p,s,f,0,y,f->width,height);
 }
 pn_status_t pn_paper_clip_style(const pn_paper_t *p,const pn_style_t *s,pn_frame_t *f,int x,int y,int w,int h){
-    if(!s || !f || !f->pixels || f->width!=684 || f->height!=1216 || f->stride<342 ||
-        x<0 || y<0 || w<1 || h<1 || w>684-x || h>1216-y)return PN_INVALID;
+    if(!s || !paper_frame_valid(f) || x<0 || y<0 || w<1 || h<1 || w>f->width-x || h>f->height-y)return PN_INVALID;
     if(s->background!=PN_READING_BACKGROUND_EXTERNAL)
         return pn_reading_background_clip(s->background,f,x,y,w,h,s->bg_margin_top,s->bg_margin_bottom,s->bg_margin_left,s->bg_margin_right);
     pn_frame_rect(f,x,y,w,h,15);
-    if(!p || !p->frame.pixels)return PN_OK;
-    int bx=s->bg_margin_left,by=s->bg_margin_top,bw=684-bx-s->bg_margin_right,bh=1216-by-s->bg_margin_bottom;
+    if(!p || !p->frame.pixels || p->frame.width!=f->width || p->frame.height!=f->height)return PN_OK;
+    int fw=f->width,fh=f->height;
+    int bx=s->bg_margin_left,by=s->bg_margin_top,bw=fw-bx-s->bg_margin_right,bh=fh-by-s->bg_margin_bottom;
     if(bw<1 || bh<1)return PN_INVALID;
     int x0=x>bx?x:bx,x1=x+w<bx+bw?x+w:bx+bw;
     int y0=y>by?y:by,y1=y+h<by+bh?y+h:by+bh;
     for(int dy=y0;dy<y1;dy++){
-        int sy=(dy-by)*1216/bh;
-        for(int dx=x0;dx<x1;dx++)pn_frame_pixel(f,dx,dy,pn_frame_get(&p->frame,(dx-bx)*684/bw,sy));
+        int sy=(dy-by)*fh/bh;
+        for(int dx=x0;dx<x1;dx++)pn_frame_pixel(f,dx,dy,pn_frame_get(&p->frame,(dx-bx)*fw/bw,sy));
     }
     return PN_OK;
 }
 pn_status_t pn_paper_draw_style(const pn_paper_t *p,const pn_style_t *s,pn_frame_t *f){
-    if(!s)return PN_INVALID;
+    if(!s || !f)return PN_INVALID;
     if(!pn_style_has_bg_margins(s))return pn_paper_draw(p,s->background,f);
-    return pn_paper_region_style(p,s,f,0,1216);
+    return pn_paper_region_style(p,s,f,0,f->height);
 }

@@ -8,6 +8,8 @@
  */
 #define _XOPEN_SOURCE 700 // realpath
 #include "pn_brand.h"
+#include "pn_orientation.h"
+#include "pn_landscape_prefs.h"
 #include "pn_profile.h"
 #include "pn_brand_image.h"
 #include "pn_builtin_art.h"
@@ -252,7 +254,7 @@ static pn_status_t active_step(library_t *s,pn_reader_action_t action,uint64_t n
     pn_reader_app_refresh_period(&s->reader,pn_settings_refresh_pages(s->input_flags));
     pn_epub_app_refresh_period(&s->epub,pn_settings_refresh_pages(s->input_flags));
     pn_frame_t before;pn_turn_t effect={.pool=s->pool,.style=(pn_turn_style_t)((s->input_flags&PN_INPUT_TURN_MASK)>>6),.reverse=action==PN_APP_PREVIOUS,.present=present,.ctx=ctx};
-    if((action==PN_APP_NEXT || action==PN_APP_PREVIOUS) && s->page_px && pn_frame_bind(&before,s->page_px,342u*1216u,684,1216))effect.before=&before;else effect.style=PN_TURN_NONE;
+    if((action==PN_APP_NEXT || action==PN_APP_PREVIOUS) && s->page_px && pn_frame_bind(&before,s->page_px,342u*1216u,pn_ui_width(),pn_ui_height()))effect.before=&before;else effect.style=PN_TURN_NONE;
     // 与设备保持相同步数/软时间预算，不把主机耗时当硬件指标。/ Match the device step/soft-time budget without treating host timings as hardware measurements.
     pn_status_t status;uint64_t batch_started=SDL_GetTicks64();unsigned batch_steps=0;
     do{status=s->epub.impl?pn_epub_app_step_yield(&s->epub,action,now,pn_turn_present,&effect):pn_reader_app_step(&s->reader,action,now,pn_turn_present,&effect);}
@@ -311,7 +313,7 @@ static int root_navigation_hit(library_t *s,int x,int y);
 static pn_status_t present_raw(library_t *s,const pn_frame_t *frame){
     // 非一级页呈现立即切断底栏连续上下文，不能等下一轮事件循环。
     // Non-root presentations immediately break continuous navigation context, without waiting for the next event loop.
-    if(root_navigation_hit(s,80,1150)<0)pn_async_set_root(&s->async.input,false);
+    if(root_navigation_hit(s,80,pn_w_nav_y()+40)<0)pn_async_set_root(&s->async.input,false);
     pn_status_t status=pn_sdl_async_present(&s->async,frame,PN_REFRESH_GC16);
     if(status!=PN_OK)return status;
     if(pn_cancel_checkpoint()!=PN_OK && !getenv("PN_SIM_CAPTURE_CANCELLED"))return status; // 已成功呈现可跳过开发截图；竞争验证可显式捕获已呈现但随后取消的帧。/ A successful presentation may skip its dev capture; race checks may explicitly capture a displayed frame even when cancellation follows.
@@ -321,7 +323,7 @@ static pn_status_t present_raw(library_t *s,const pn_frame_t *frame){
         FILE *file=fopen(path,"wb");
         if(file){
             fprintf(file,"P5\n%d %d\n255\n",frame->width,frame->height);
-            uint8_t row[684]; // 行批量写，避免截图自身放大输入延迟。/ Write rows in batches so capture does not inflate input latency.
+            uint8_t row[1216]; // 行批量写，适配竖屏684与横屏1216宽度。/ Write rows in batches, supporting both 684 portrait and 1216 landscape widths.
             for(int y=0;frame->width<=(int)sizeof row && y<frame->height;y++){for(int x=0;x<frame->width;x++)row[x]=(uint8_t)(pn_frame_get(frame,x,y)*17u);if(fwrite(row,1,(size_t)frame->width,file)!=(size_t)frame->width)break;}
             fclose(file);
             if(getenv("PN_SIM_CAPTURE_READING") && reading(s) && !s->locked && !s->toolbar && !s->footnote_ui.active && !s->lp_menu.active && !s->styles.active && !s->fonts.active && !(s->foreground_open.impl || s->index_gate))printf("reading_frame=%u\n",index);
@@ -371,21 +373,22 @@ static pn_status_t present_impl(void *ctx,const pn_frame_t *frame,pn_refresh_t p
     // 备份只供阅读工具栏关闭时恢复；书架/设置不需要，避免挤占封面解码预算。/ Only reading needs the backup for toolbar restoration; shelf/settings copies waste the cover decode budget.
     const pn_frame_t *shown=frame;uint8_t *focus_pixels=NULL;pn_frame_t focus_frame;
     const pn_focus_item_t *focus_item=management_active(s)?pn_focus_current(&s->management_focus):NULL;
-    if(focus_item && frame->width==684 && frame->height==1216 && frame->stride>=342){
+    int uw=pn_ui_width(),uh=pn_ui_height();size_t us=pn_ui_stride();
+    if(focus_item && frame->width==uw && frame->height==uh && frame->stride>=us){
         focus_pixels=pn_alloc_tagged(s->pool,PN_MEM_FRAME,342u*1216u);
-        if(focus_pixels && pn_frame_bind(&focus_frame,focus_pixels,342u*1216u,684,1216)){
-            for(int y=0;y<1216;y++)memcpy(focus_pixels+(size_t)y*342,frame->pixels+(size_t)y*frame->stride,342);
+        if(focus_pixels && pn_frame_bind(&focus_frame,focus_pixels,342u*1216u,uw,uh)){
+            for(int y=0;y<uh;y++)memcpy(focus_pixels+(size_t)y*us,frame->pixels+(size_t)y*frame->stride,us);
             pn_focus_draw(&focus_frame,focus_item);shown=&focus_frame;
         }else{pn_free(focus_pixels);focus_pixels=NULL;}
     }
     pn_status_t status=present_raw(s,shown);s->shown_root=status==PN_OK?target:0;
     pn_free(focus_pixels);
-    if(status==PN_OK){s->feedback_known=true;(void)pn_feedback_discard(&s->feedback);pn_feedback_idle_cover(&s->feedback_idle,(profile==PN_REFRESH_GC16 || profile==PN_REFRESH_EXIT_GC16)?(pn_feedback_box_t){0,0,684,1216}:s->content_area);
+    if(status==PN_OK){s->feedback_known=true;(void)pn_feedback_discard(&s->feedback);pn_feedback_idle_cover(&s->feedback_idle,(profile==PN_REFRESH_GC16 || profile==PN_REFRESH_EXIT_GC16)?(pn_feedback_box_t){0,0,uw,uh}:s->content_area);
         if(game_exit_clean){s->game_exit_clean_pending=false;printf("game_exit_clean destination=entertainment presentations=1 status=0\n");}}
     else if(status!=PN_CANCELLED && status!=PN_BUSY){s->feedback_known=false;(void)pn_feedback_discard(&s->feedback);}
-    if(status==PN_OK && reading(s) && !s->toolbar && !s->footnote_ui.active && !s->lp_menu.active && s->dict_ui.mode==PN_DUI_CLOSED && frame->width==684 && frame->height==1216 && frame->stride>=342){
+    if(status==PN_OK && reading(s) && !s->toolbar && !s->footnote_ui.active && !s->lp_menu.active && s->dict_ui.mode==PN_DUI_CLOSED && frame->width==uw && frame->height==uh && frame->stride>=us){
         if(!s->page_px)s->page_px=pn_alloc_tagged(s->pool,PN_MEM_FRAME,342u*1216u);
-        if(s->page_px && frame->pixels!=s->page_px)for(int y=0;y<1216;y++)memcpy(s->page_px+(size_t)y*342,frame->pixels+(size_t)y*frame->stride,342);
+        if(s->page_px && frame->pixels!=s->page_px)for(int y=0;y<uh;y++)memcpy(s->page_px+(size_t)y*us,frame->pixels+(size_t)y*frame->stride,us);
     }
     return status;
 }
@@ -399,19 +402,20 @@ static pn_status_t present_full(void *ctx,const pn_frame_t *frame,pn_refresh_t p
 }
 static pn_status_t present_raw_main(void *ctx,const pn_frame_t *frame){
     library_t *s=ctx;
-    bool known=s->feedback_known;int x0=684,x1=-1,y0=1216,y1=-1;
+    int fw=frame->width,fh=frame->height;
+    bool known=s->feedback_known;int x0=fw,x1=-1,y0=fh,y1=-1;
     uint64_t t0=SDL_GetTicks64();
-    for(int y=0;y<frame->height;y++)for(int x=0;x<frame->width;x++){
+    for(int y=0;y<fh;y++)for(int x=0;x<fw;x++){
         uint32_t value=pn_frame_get(frame,x,y)*17u,rgba=0xff000000u|value*0x010101u;
-        if(known && s->argb[(size_t)y*frame->width+x]!=rgba){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}
-        s->argb[(size_t)y*frame->width+x]=rgba;
+        if(known && s->argb[(size_t)y*fw+x]!=rgba){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}
+        s->argb[(size_t)y*fw+x]=rgba;
     }
-    if(SDL_UpdateTexture(s->texture,NULL,s->argb,frame->width*(int)sizeof(uint32_t))!=0 || SDL_RenderClear(s->renderer)!=0)return PN_IO;
+    if(SDL_UpdateTexture(s->texture,NULL,s->argb,fw*(int)sizeof(uint32_t))!=0 || SDL_RenderClear(s->renderer)!=0)return PN_IO;
     if(SDL_RenderCopy(s->renderer,s->texture,NULL,NULL)!=0)return PN_IO;
     uint64_t t1=SDL_GetTicks64();SDL_RenderPresent(s->renderer);
-    if(!known)s->content_area=(pn_feedback_box_t){0,0,684,1216};
+    if(!known)s->content_area=(pn_feedback_box_t){0,0,fw,fh};
     else if(x1<0)s->content_area=(pn_feedback_box_t){0};
-    else{int left=x0>8?x0-8:0,right=x1+9<684?x1+9:684,top=(y0&~1)>8?(y0&~1)-8:0,bottom=(y1|1)+9<1216?(y1|1)+9:1216;s->content_area=(pn_feedback_box_t){left,top,right-left,bottom-top};}
+    else{int left=x0>8?x0-8:0,right=x1+9<fw?x1+9:fw,top=(y0&~1)>8?(y0&~1)-8:0,bottom=(y1|1)+9<fh?(y1|1)+9:fh;s->content_area=(pn_feedback_box_t){left,top,right-left,bottom-top};}
     if(timing_on())fprintf(stderr,"timing present convert+upload=%llums swap=%llums\n",(unsigned long long)(t1-t0),(unsigned long long)(SDL_GetTicks64()-t1));
     return PN_OK;
 }
@@ -474,12 +478,13 @@ static pn_status_t motion_window(void *ctx){
     pn_status_t status=PN_OK;
     if(p->stage==PN_LIST_SETTLE || p->stage==PN_LIST_RECOVER)status=present_raw_main(s,p->frame);
     else{
-        pn_follow_box_t b=p->area;for(int y=b.y;y<b.y+b.height;y++)for(int x=b.x;x<b.x+b.width;x++){uint32_t v=pn_frame_get(p->frame,x,y)*17u;s->argb[(size_t)y*684u+x]=0xff000000u|v*0x010101u;}
-        if(SDL_UpdateTexture(s->texture,NULL,s->argb,684u*sizeof *s->argb)!=0 || SDL_RenderClear(s->renderer)!=0 || SDL_RenderCopy(s->renderer,s->texture,NULL,NULL)!=0)return PN_IO;
+        int uw=pn_ui_width();
+        pn_follow_box_t b=p->area;for(int y=b.y;y<b.y+b.height;y++)for(int x=b.x;x<b.x+b.width;x++){uint32_t v=pn_frame_get(p->frame,x,y)*17u;s->argb[(size_t)y*(size_t)uw+x]=0xff000000u|v*0x010101u;}
+        if(SDL_UpdateTexture(s->texture,NULL,s->argb,(int)((size_t)uw*sizeof *s->argb))!=0 || SDL_RenderClear(s->renderer)!=0 || SDL_RenderCopy(s->renderer,s->texture,NULL,NULL)!=0)return PN_IO;
         SDL_RenderPresent(s->renderer);
     }
     const char *capture=getenv("PN_SIM_FOLLOW_CAPTURE");const char *directory=getenv("PN_SIM_FRAME_DIR");
-    if(status==PN_OK && capture && *capture=='1' && directory && strlen(directory)<400){static unsigned sequence;char path[512];snprintf(path,sizeof path,"%s/follow-%04u-%u.pgm",directory,++sequence,(unsigned)p->stage);FILE *file=fopen(path,"wb");if(file){fprintf(file,"P5\n684 1216\n255\n");uint8_t row[684];for(int y=0;y<1216;y++){for(int x=0;x<684;x++)row[x]=(uint8_t)s->argb[(size_t)y*684+x];if(fwrite(row,1,sizeof row,file)!=sizeof row)break;}fclose(file);}}
+    if(status==PN_OK && capture && *capture=='1' && directory && strlen(directory)<400){static unsigned sequence;char path[512];snprintf(path,sizeof path,"%s/follow-%04u-%u.pgm",directory,++sequence,(unsigned)p->stage);FILE *file=fopen(path,"wb");if(file){int uw=pn_ui_width(),uh=pn_ui_height();fprintf(file,"P5\n%d %d\n255\n",uw,uh);uint8_t row[1216];for(int y=0;y<uh;y++){for(int x=0;x<uw;x++)row[x]=(uint8_t)s->argb[(size_t)y*(size_t)uw+x];if(fwrite(row,1,(size_t)uw,file)!=(size_t)uw)break;}fclose(file);}}
     return status;
 }
 static pn_status_t list_motion_present(void *ctx,pn_list_stage_t stage,const pn_frame_t *frame,pn_follow_box_t area,const pn_follow_job_t *job){
@@ -491,7 +496,7 @@ static pn_status_t list_motion_present(void *ctx,pn_list_stage_t stage,const pn_
     pn_status_t status=pn_sdl_async_native(&s->async,motion_window,&p);
     if(p.started && p.fail)s->follow_fail=false;
     if(stage==PN_LIST_PHASE){pn_status_t completed=p.started?pn_follow_complete(job->owner,job,status==PN_OK):pn_follow_unsubmit(job->owner,job);if(completed==PN_STALE_JOB)return completed;}
-    if(status==PN_OK){if(stage==PN_LIST_SETTLE || stage==PN_LIST_RECOVER)pn_feedback_idle_cover(&s->feedback_idle,(pn_feedback_box_t){0,0,684,1216});s->feedback_known=true;}else if(p.started)s->feedback_known=false;
+    if(status==PN_OK){if(stage==PN_LIST_SETTLE || stage==PN_LIST_RECOVER)pn_feedback_idle_cover(&s->feedback_idle,(pn_feedback_box_t){0,0,pn_ui_width(),pn_ui_height()});s->feedback_known=true;}else if(p.started)s->feedback_known=false;
     if(s->follow_trace){bool toc=s->toc.active && s->toc.motion_ctx;pn_list_motion_stats_t state=toc?pn_toc_ui_motion_stats(&s->toc):pn_font_manage_motion_stats(&s->font_manage);printf("%s_motion stage=%u status=%d offset=%d pending=%zu revision=%u\n",toc?"toc":"font",(unsigned)stage,(int)status,state.offset,state.pending,s->async.revision);}
     return status;
 }
@@ -546,7 +551,7 @@ static pn_status_t draw_impl(library_t *s){
     system_font_ready(s);
     if(!s->entertainment)covers_ensure(s);
     pn_wallpaper_mask_close(&s->lock_mask);
-    if(!s->frame.pixels){uint8_t *pixels=pn_alloc_tagged(s->pool,PN_MEM_FRAME,342u*1216u);if(!pixels || !pn_frame_bind(&s->frame,pixels,342u*1216u,684,1216)){pn_free(pixels);return PN_NO_MEMORY;}}
+    if(!s->frame.pixels){uint8_t *pixels=pn_alloc_tagged(s->pool,PN_MEM_FRAME,342u*1216u);if(!pixels || !pn_frame_bind(&s->frame,pixels,342u*1216u,pn_ui_width(),pn_ui_height())){pn_free(pixels);return PN_NO_MEMORY;}}
     if(!s->font.impl){pn_text_source_t builtin=pn_font_builtin_source();pn_status_t opened=pn_font_open(&s->font,s->pool,&builtin,24);if(opened!=PN_OK)return opened;}
     s->font.interface_text=true;
     uint64_t t0=SDL_GetTicks64();
@@ -769,7 +774,7 @@ static pn_status_t open_settings_at(library_t *s,int initial_screen,uint8_t init
     snprintf(snap.about.version,sizeof snap.about.version,"版本 %s · PC 模拟器",PN_PRODUCT_VERSION);
     snprintf(snap.about.storage,sizeof snap.about.storage,"%s",s->storage);
     snprintf(snap.about.internal,sizeof snap.about.internal,"%s",s->state_dir?"可用（--state-dir）":"未指定 --state-dir");
-    snprintf(snap.about.screen,sizeof snap.about.screen,"684×1216 · 16 级灰阶（模拟）");
+    snprintf(snap.about.screen,sizeof snap.about.screen,"%d×%d · 16 级灰阶（模拟）",pn_ui_width(),pn_ui_height());
     snap.has_about=true;
     if(initial_screen){snap.has_initial_screen=true;snap.initial_screen=initial_screen;snap.initial_tab=initial_tab;}
     pn_status_t status=pn_settings_ui_open_fast(&s->settings,s->pool,&s->state_media,s->state_dir,s->pool->limit>=4u*1024u*1024u?&s->font:NULL,&snap,NULL,present,s);
@@ -1072,7 +1077,7 @@ static pn_status_t opening_paint(library_t *s,pn_font_t *font,pn_frame_t *frame,
 }
 static void opening_loading(library_t *s,const pn_catalog_item_t *book){
     uint8_t *pixels=pn_alloc_optional(s->pool,PN_MEM_FRAME,415872);pn_frame_t frame;pn_font_t font={0};pn_text_source_t source=pn_font_builtin_source();char detail[128];snprintf(detail,sizeof detail,"已建立 %u 页 · 中间键取消",s->opening_index.pages);
-    pn_status_t shown=pn_frame_bind(&frame,pixels,415872,684,1216)?pn_font_open(&font,s->pool,&source,28):PN_NO_MEMORY;
+    pn_status_t shown=pn_frame_bind(&frame,pixels,415872,pn_ui_width(),pn_ui_height())?pn_font_open(&font,s->pool,&source,28):PN_NO_MEMORY;
     if(shown==PN_OK)shown=opening_paint(s,&font,&frame,book,s->index_gate?detail:NULL);
     if(shown==PN_OK)(void)present(s,&frame,PN_REFRESH_GL16);
     pn_font_close(&font);pn_free(pixels);
@@ -1227,7 +1232,7 @@ static unsigned toolbar_unavailable(library_t *s){return s->epub.impl?0u:1u;}
 /* 在上一帧页面上叠加工具栏与顶部阅读信息条并呈现。/ Overlay the toolbar and top reading info bar on the last page frame and present it. */
 static pn_status_t toolbar_show_ex(library_t *s,const char *notice,bool bookmarked){
     if(!reading(s) || !s->page_px)return PN_EMPTY;
-    pn_frame_t frame;if(!pn_frame_bind(&frame,s->page_px,342u*1216u,684,1216))return PN_INVALID;
+    pn_frame_t frame;if(!pn_frame_bind(&frame,s->page_px,342u*1216u,pn_ui_width(),pn_ui_height()))return PN_INVALID;
     pn_font_t ui={0};pn_text_source_t builtin=pn_font_builtin_source();pn_status_t status=pn_font_open(&ui,s->pool,&builtin,34);
     ui.interface_text=true;
     pn_w_font_scope_t scope={0};if(status==PN_OK)status=pn_w_font_scope_begin(&scope,s->pool,NULL);
@@ -1255,7 +1260,7 @@ static pn_status_t toolbar_show(library_t *s){return toolbar_show_ex(s,NULL,fals
 static pn_status_t toolbar_close(library_t *s,bool refresh){
     s->toolbar=false;pn_footnote_ui_close(&s->footnote_ui);s->lp_menu.active=false;s->lp_menu_pointer=false;s->lp_menu.active=false;s->lp_menu_pointer=false;
     if(!s->page_px)return PN_EMPTY;
-    pn_frame_t frame;if(!pn_frame_bind(&frame,s->page_px,342u*1216u,684,1216))return PN_INVALID;
+    pn_frame_t frame;if(!pn_frame_bind(&frame,s->page_px,342u*1216u,pn_ui_width(),pn_ui_height()))return PN_INVALID;
     pn_status_t status=present_raw(s,&frame);if(status==PN_OK && refresh){pn_reader_app_refresh_reset(&s->reader);pn_epub_app_refresh_reset(&s->epub);}
     printf("toolbar close refresh=%d status=%d\n",(int)refresh,(int)status);return status;
 }
@@ -1291,7 +1296,7 @@ static pn_status_t dict_open_selection(library_t *s,int x,int y,bool open_search
     pn_dict_ui_options_t opt={
         .selection=selection,.anchor_x=open_search?0:x,
         .anchor_y=open_search?0:y,
-        .page_frame=(s->page_px && pn_frame_bind(&page_frame,s->page_px,342u*1216u,684,1216))?&page_frame:NULL,
+        .page_frame=(s->page_px && pn_frame_bind(&page_frame,s->page_px,342u*1216u,pn_ui_width(),pn_ui_height()))?&page_frame:NULL,
         .pref_media=(s->state_dir && *s->state_dir)?&s->state_media:NULL,
         .pref_dir=(s->state_dir && *s->state_dir)?s->state_dir:NULL
     };
@@ -1303,7 +1308,7 @@ static pn_status_t dict_open_at(library_t *s,int x,int y,bool open_search){retur
 /// 在已显示阅读页上局部叠加呈现 EPUB 脚注弹窗。/ Overlay and present the active EPUB footnote popup on top of the current reading page.
 static pn_status_t footnote_present(library_t *s){
     if(!s->footnote_ui.active || !reading(s) || !s->page_px)return PN_EMPTY;
-    pn_frame_t frame;if(!pn_frame_bind(&frame,s->page_px,342u*1216u,684,1216))return PN_INVALID;
+    pn_frame_t frame;if(!pn_frame_bind(&frame,s->page_px,342u*1216u,pn_ui_width(),pn_ui_height()))return PN_INVALID;
     pn_font_t ui={0};pn_text_source_t builtin=pn_font_builtin_source();pn_status_t status=pn_font_open(&ui,s->pool,&builtin,30);
     pn_w_font_scope_t scope={0};if(status==PN_OK)status=pn_w_font_scope_begin(&scope,s->pool,NULL);
     if(status==PN_OK)status=pn_footnote_ui_present(&s->footnote_ui,s->pool,&ui,&frame,present,s);
@@ -1314,7 +1319,7 @@ static pn_status_t footnote_close(library_t *s,bool repaint){
     if(!s->footnote_ui.active)return PN_EMPTY;
     pn_footnote_ui_close(&s->footnote_ui);
     if(!repaint || !s->page_px)return PN_OK;
-    pn_frame_t frame;if(!pn_frame_bind(&frame,s->page_px,342u*1216u,684,1216))return PN_INVALID;
+    pn_frame_t frame;if(!pn_frame_bind(&frame,s->page_px,342u*1216u,pn_ui_width(),pn_ui_height()))return PN_INVALID;
     pn_status_t status=present_raw(s,&frame);
     printf("footnote_ui close status=%d\n",(int)status);return status;
 }
@@ -1339,13 +1344,13 @@ static pn_status_t footnote_jump(library_t *s,uint64_t now){
     pn_footnote_ui_close(&s->footnote_ui);
     pn_status_t status=pn_epub_app_footnote_jump(&s->epub,&meta,now,present,s);
     printf("footnote_ui jump path=%s frag=%s status=%d\n",meta.path,meta.fragment,(int)status);
-    if(status!=PN_OK && s->page_px){pn_frame_t frame;if(pn_frame_bind(&frame,s->page_px,342u*1216u,684,1216))(void)present_raw(s,&frame);}
+    if(status!=PN_OK && s->page_px){pn_frame_t frame;if(pn_frame_bind(&frame,s->page_px,342u*1216u,pn_ui_width(),pn_ui_height()))(void)present_raw(s,&frame);}
     return status;
 }
 static pn_status_t lp_menu_present(library_t *s){
     if(!s->lp_menu.active || !reading(s) || !s->page_px)return PN_EMPTY;
     uint8_t *pixels=pn_alloc_tagged(s->pool,PN_MEM_FRAME,342u*1216u);pn_frame_t frame;
-    if(!pixels || !pn_frame_bind(&frame,pixels,342u*1216u,684,1216)){pn_free(pixels);return PN_NO_MEMORY;}
+    if(!pixels || !pn_frame_bind(&frame,pixels,342u*1216u,pn_ui_width(),pn_ui_height())){pn_free(pixels);return PN_NO_MEMORY;}
     memcpy(pixels,s->page_px,342u*1216u);
     pn_font_t ui={0};pn_text_source_t builtin=pn_font_builtin_source();pn_status_t status=pn_font_open(&ui,s->pool,&builtin,26);
     pn_w_font_scope_t scope={0};if(status==PN_OK)status=pn_w_font_scope_begin(&scope,s->pool,NULL);
@@ -1375,7 +1380,7 @@ static pn_status_t lp_menu_close(library_t *s,bool repaint){
     if(!s->lp_menu.active)return PN_EMPTY;
     s->lp_menu.active=false;s->lp_menu_pointer=false;
     if(!repaint || !s->page_px)return PN_OK;
-    pn_frame_t frame;if(!pn_frame_bind(&frame,s->page_px,342u*1216u,684,1216))return PN_INVALID;
+    pn_frame_t frame;if(!pn_frame_bind(&frame,s->page_px,342u*1216u,pn_ui_width(),pn_ui_height()))return PN_INVALID;
     return present_raw(s,&frame);
 }
 static pn_status_t lp_menu_open_at(library_t *s,int x,int y){
@@ -1449,27 +1454,29 @@ static pn_status_t root_navigation_merge(library_t *s,pn_tap_press_t *press,SDL_
 /// 从真实显示端口的已确认像素取区域，UI对象关闭后局部原图仍自有。/ Read confirmed port pixels; local originals remain owned after UI closure.
 static pn_status_t feedback_read(void *ctx,pn_feedback_box_t b,pn_frame_t *out){
     library_t *s=ctx;if(!s->feedback_known)return PN_EMPTY;
-    for(int y=0;y<b.height;y++)for(int x=0;x<b.width;x++)pn_frame_pixel(out,x,y,(uint8_t)((s->argb[(size_t)(b.y+y)*684+b.x+x]&255u)/17u));
+    int uw=pn_ui_width();
+    for(int y=0;y<b.height;y++)for(int x=0;x<b.width;x++)pn_frame_pixel(out,x,y,(uint8_t)((s->argb[(size_t)(b.y+y)*(size_t)uw+b.x+x]&255u)/17u));
     return PN_OK;
 }
 static pn_status_t feedback_submit(void *ctx,const pn_feedback_patch_t *p){library_t *s=ctx;pn_status_t r=pn_sdl_async_feedback(&s->async,p);if(r==PN_OK && !p->settle)pn_feedback_idle_note(&s->feedback_idle,p->box,SDL_GetTicks64());return r;}
 /// SDL只由窗口owner调用；局部上传，不改变语义页面。/ SDL is called only by the window owner; upload a local patch without changing the semantic view.
 static pn_status_t feedback_raw_main(void *ctx,const pn_feedback_patch_t *p){
-    library_t *s=ctx;pn_feedback_box_t b=p->box;
+    library_t *s=ctx;pn_feedback_box_t b=p->box;int uw=pn_ui_width(),uh=pn_ui_height();
     if(p->settle){static bool failed;if(getenv("PN_SIM_SETTLE_FAIL_ONCE") && !failed){failed=true;printf("feedback_settle status=%d\n",(int)PN_IO);return PN_IO;}}
-    else for(int y=0;y<b.height;y++)for(int x=0;x<b.width;x++){unsigned value=pn_frame_get(&p->frame,x,y)*17u;s->argb[(size_t)(b.y+y)*684+b.x+x]=0xff000000u|value*0x010101u;}
+    else for(int y=0;y<b.height;y++)for(int x=0;x<b.width;x++){unsigned value=pn_frame_get(&p->frame,x,y)*17u;s->argb[(size_t)(b.y+y)*(size_t)uw+b.x+x]=0xff000000u|value*0x010101u;}
     SDL_Rect rect={b.x,b.y,b.width,b.height};
-    if(SDL_UpdateTexture(s->texture,&rect,s->argb+(size_t)b.y*684+b.x,684*(int)sizeof(uint32_t))!=0 || SDL_RenderClear(s->renderer)!=0 || SDL_RenderCopy(s->renderer,s->texture,NULL,NULL)!=0)return PN_IO;
+    if(SDL_UpdateTexture(s->texture,&rect,s->argb+(size_t)b.y*(size_t)uw+b.x,uw*(int)sizeof(uint32_t))!=0 || SDL_RenderClear(s->renderer)!=0 || SDL_RenderCopy(s->renderer,s->texture,NULL,NULL)!=0)return PN_IO;
     SDL_RenderPresent(s->renderer);printf("feedback pressed=%d hit=%d view=%llu revision=%u box=%d,%d,%d,%d settle=%d\n",(int)p->pressed,p->hit,(unsigned long long)p->view,s->async.revision,b.x,b.y,b.width,b.height,(int)p->settle);
     const char *dump=getenv("PN_SIM_FRAME_DIR");
     if(dump && *dump && strlen(dump)<400){static unsigned index;char path[512];snprintf(path,sizeof path,"%s/feedback-%04u-%s.pgm",dump,++index,p->settle?"settle":p->pressed?"press":"restore");FILE *file=fopen(path,"wb");
-        if(file){fprintf(file,"P5\n684 1216\n255\n");uint8_t row[684];for(int y=0;y<1216;y++){for(int x=0;x<684;x++)row[x]=(uint8_t)(s->argb[(size_t)y*684+x]&255u);if(fwrite(row,1,sizeof row,file)!=sizeof row)break;}fclose(file);}}
+        if(file){fprintf(file,"P5\n%d %d\n255\n",uw,uh);uint8_t row[1216];for(int y=0;y<uh;y++){for(int x=0;x<uw;x++)row[x]=(uint8_t)(s->argb[(size_t)y*(size_t)uw+x]&255u);if(fwrite(row,1,(size_t)uw,file)!=(size_t)uw)break;}fclose(file);}}
     return PN_OK;
 }
 static pn_status_t jump_preview_present(void *ctx,const pn_frame_t *frame,pn_refresh_t profile){
     (void)profile;library_t *s=ctx;
-    pn_feedback_patch_t patch={.box={0,PN_JUI_PREVIEW_Y,684,PN_JUI_PREVIEW_HEIGHT},
-        .frame={frame->pixels+(size_t)PN_JUI_PREVIEW_Y*frame->stride,684,PN_JUI_PREVIEW_HEIGHT,frame->stride},
+    int uw=pn_ui_width(),by=pn_ui_landscape()?186:PN_JUI_PREVIEW_Y,bh=pn_ui_landscape()?228:PN_JUI_PREVIEW_HEIGHT;
+    pn_feedback_patch_t patch={.box={0,by,uw,bh},
+        .frame={frame->pixels+(size_t)by*frame->stride,uw,bh,frame->stride},
         .view=atomic_load(&s->async.input.view),.hit=PN_JUI_PERCENT};
     pn_status_t status=pn_sdl_async_feedback(&s->async,&patch);
     printf("jump_preview value=%u settled=%u status=%d\n",s->jumpui.dragging?s->jumpui.preview:s->jumpui.draft,s->jumpui.draft,status);
@@ -1544,7 +1551,7 @@ static void management_repaint(library_t *s){
 static bool management_dispatch_code(library_t *s,SDL_Event *event,int code){
     for(size_t i=0;i<s->management_focus.count;i++)if(s->management_focus.items[i].code==code){
         // 同命中码可能有分离区域，外接矩形中心未必可点。/ A code can span disjoint regions; its bounding-box center may not be clickable.
-        for(int y=4;y<1216;y+=8)for(int x=4;x<684;x+=8)if(management_hit(s,x,y)==code){
+        for(int y=4;y<pn_ui_height();y+=8)for(int x=4;x<pn_ui_width();x+=8)if(management_hit(s,x,y)==code){
             *event=(SDL_Event){.type=SDL_MOUSEBUTTONUP};event->button.button=SDL_BUTTON_LEFT;event->button.x=x;event->button.y=y;
             s->toc_pointer=true;s->font_pointer=true;s->dict_pointer=true;s->lp_menu_pointer=true;return true;
         }
@@ -1670,7 +1677,7 @@ static pn_status_t lock_preview(library_t *s,uint64_t now){
     if(reading(s)){status=s->epub.impl?pn_epub_app_suspend(&s->epub,now):pn_reader_app_suspend(&s->reader,now);if(status==PN_BUSY)status=active_close(s,now);}
     if(status!=PN_OK)return status;
     s->toolbar=false;pn_footnote_ui_close(&s->footnote_ui);s->lp_menu.active=false;s->lp_menu_pointer=false;
-    if(!s->frame.pixels){uint8_t *pixels=pn_alloc_tagged(s->pool,PN_MEM_FRAME,PN_WALLPAPER_BYTES);if(!pixels)return PN_NO_MEMORY;pn_frame_bind(&s->frame,pixels,PN_WALLPAPER_BYTES,684,1216);}
+    if(!s->frame.pixels){uint8_t *pixels=pn_alloc_tagged(s->pool,PN_MEM_FRAME,PN_WALLPAPER_BYTES);if(!pixels)return PN_NO_MEMORY;pn_frame_bind(&s->frame,pixels,PN_WALLPAPER_BYTES,pn_ui_width(),pn_ui_height());}
     if(!s->font.impl){pn_text_source_t font=pn_font_builtin_source();status=pn_font_open(&s->font,s->pool,&font,32);}
     pn_lock_selection_t selection={.mode=PN_LOCK_DEFAULT,.hint=false},mask_sel={.mode=PN_LOCK_DEFAULT,.hint=false};
     uint8_t rotation=0;uint64_t next_wallpaper=0,next_mask=0;
@@ -1744,7 +1751,7 @@ static int library_worker(void *ctx){
     int result=1;pn_status_t status=PN_NO_MEMORY;
     if(!s->page || !s->recent || !s->frame.pixels || !s->argb)goto cleanup;
     memset(s->page,0,sizeof *s->page);
-    if(!pn_frame_bind(&s->frame,s->frame.pixels,342u*1216u,684,1216))goto cleanup;
+    if(!pn_frame_bind(&s->frame,s->frame.pixels,342u*1216u,pn_ui_width(),pn_ui_height()))goto cleanup;
     if(getenv("PN_SIM_BOOT_PREVIEW")){status=pn_boot_art_draw(pool,&s->frame);if(status!=PN_OK)status=pn_brand_image_render(&s->frame);if(status==PN_OK)status=pn_brand_version_render(&s->frame,PN_PRODUCT_VERSION);if(status==PN_OK)status=present_raw(s,&s->frame);if(status!=PN_OK)goto cleanup;SDL_Delay(900);}
     pn_media_init(&s->media);status=pn_media_attach(&s->media,1);if(status!=PN_OK)goto cleanup;
     // 与设备使用同一系统字库加载器，模拟器只替换目录port。/ Use the same system-font loader as the device with only the directory port replaced.
@@ -1789,7 +1796,7 @@ static int library_worker(void *ctx){
         bool deferred_work=(view%32u==16u || view%32u==17u) && !s->pointer_down && atomic_load(&s->async.mouse)==0 && paint_now>=font_activity && paint_now-font_activity>=800 && pn_hot_session_deferred_pending(&s->hot);
         // EPUB候选分步待续时使用短等待，每轮仍先处理真实输入。/ Use a short wait while an EPUB candidate continues, still handling real input first each tick.
         bool cache_work=background_samples || pn_sudoku_pending(&s->sudoku) || s->reader_turn_pending || pn_wallpaper_ui_pending(&s->wallpaper) || (s->foreground_open.impl || s->index_gate) || (view==15 && (prefetch_work || pn_epub_app_cache_pending(&s->epub))) || pn_cover_work_pending(&s->cover_work) || (!s->entertainment && (view%32u==16u || view%32u==17u) && pn_shelf_covers_pending(s->covers,s->page)) || paint_work || deferred_work;
-        bool on_root=root_navigation_hit(s,80,1150)>=0;
+        bool on_root=root_navigation_hit(s,80,pn_w_nav_y()+40)>=0;
         bool eager_nav=!pn_root_swipe_delays_nav(&s->gestures);
         SDL_Event event;bool got=pn_sdl_async_wait(&s->async,&event,moving.active || moving.coasting || cache_work?1u:((view==15 && s->pointer_down) || view==PN_JUI_VIEW)?20u:100u,view,on_root && eager_nav);uint64_t now=SDL_GetTicks64();prefetch_work=false;background_samples=false;
         if(got && event.type==SDL_KEYDOWN && !event.key.repeat && event.key.keysym.sym==SDLK_F12){
@@ -2331,7 +2338,7 @@ static int library_worker(void *ctx){
                 bool added=false;
                 status=s->lp_menu.dragged?(s->epub.impl?pn_epub_app_toggle_selection(&s->epub,&s->lp_menu.selected,now,present,s,&added,NULL,0):pn_reader_app_toggle_selection(&s->reader,&s->lp_menu.selected,now,present,s,&added,NULL,0)):s->epub.impl?pn_epub_app_highlight_toggle(&s->epub,ax,ay,now,present,s,&added,NULL,0)
                     :pn_reader_app_highlight_toggle(&s->reader,ax,ay,now,present,s,&added,NULL,0);
-                if(status!=PN_OK && s->page_px){pn_frame_t frame;if(pn_frame_bind(&frame,s->page_px,342u*1216u,684,1216))(void)present_raw(s,&frame);}
+                if(status!=PN_OK && s->page_px){pn_frame_t frame;if(pn_frame_bind(&frame,s->page_px,342u*1216u,pn_ui_width(),pn_ui_height()))(void)present_raw(s,&frame);}
                 printf("lp_menu excerpt added=%d status=%d\n",(int)added,(int)status);
             }else if(command==PN_LPM_DICT){
                 int ax=s->lp_menu.anchor_x,ay=s->lp_menu.anchor_y;
@@ -2685,6 +2692,10 @@ static int library_worker(void *ctx){
                 if(s->settings.request==PN_SETUI_WIFI_TEST || s->settings.request==PN_SETUI_WIFI_TEST_CANCEL){int test=s->settings.request;s->settings.request=0;status=pn_settings_ui_wifi_result(&s->settings,test==PN_SETUI_WIFI_TEST?PN_UNSUPPORTED:PN_CANCELLED,present,s);printf("settings wifi_test status=%d\n",(int)status);}
                 if(pn_sim_ble_handle_settings_req(&s->ble,&s->settings,s->settings.request,now)){s->settings.request=0;status=pn_settings_ui_present(&s->settings,present,s);}
                 int request=s->settings.request;
+                if(request==PN_SETUI_ORIENT_CONFIRM){
+                    printf("orientation_changed=%u\n",(unsigned)s->settings.pending_orientation);
+                    pn_settings_ui_close(&s->settings);running=false;continue;
+                }
                 if(request || !s->settings.active){pn_settings_ui_close(&s->settings);
                     bool fonts=request==PN_SETUI_FONTS || request==PN_SETUI_GSTYLE_FONTS;
                     s->settings_parent=request==PN_SETUI_GSTYLE_FONTS?PN_SETUI_GLOBAL_STYLE:(fonts || request==PN_SETUI_WALLPAPER)?PN_SETUI_BACK:0;

@@ -96,7 +96,7 @@ static pn_status_t horizontal_row(pn_font_t *ui,pn_frame_t *frame,const uint8_t 
 
 pn_status_t pn_sbar_horizontal(pn_font_t *font,pn_frame_t *frame,const pn_status_bar_prefs_t *cfg,
     const pn_reader_bar_info_t *info,const pn_w_status_snapshot_t *st){
-    if(!font || !font->impl || !frame || !frame->pixels || frame->width!=PN_UI_WIDTH || frame->height!=PN_UI_HEIGHT ||
+    if(!font || !font->impl || !frame || !frame->pixels || !((frame->width==684 && frame->height==1216) || (frame->width==1216 && frame->height==684)) ||
        !info || !st || pn_status_bar_prefs_validate(cfg)!=PN_OK)return PN_INVALID;
     if(cfg->position==PN_SBAR_POS_OFF)return PN_OK;
     int fpx=cfg->font_px,h=pn_status_bar_text_height(fpx),original=font->pixels;
@@ -110,7 +110,8 @@ pn_status_t pn_sbar_horizontal(pn_font_t *font,pn_frame_t *frame,const pn_status
         pn_frame_t band={frame->pixels+left/2,frame->width-left-right,frame->height,frame->stride};
         int track_h=!bottom && cfg->position==PN_SBAR_POS_DUAL?0:track;
         int margin=pn_status_bar_edge_margin(cfg,bottom);
-        int y=bottom?PN_UI_HEIGHT-margin-h:margin+track_h;
+        if(frame->height==684 && margin>(int)PN_LAND_MARGIN_MAX)margin=(int)PN_LAND_MARGIN_MAX;
+        int y=bottom?frame->height-margin-h:margin+track_h;
         int baseline=y+h-(h-fpx)/2-2;
         const uint8_t *slots=bottom && cfg->position==PN_SBAR_POS_DUAL?cfg->bottom_slots:cfg->slots;
         if(track_h && !draft){
@@ -159,7 +160,7 @@ pn_reading_rails_t pn_reading_rails(const pn_style_t *s,pn_status_bar_prefs_t cf
     r.left=left?(left_gap+r.left_w+5)&~1:0;
     r.right=right?(right_gap+r.right_w+5)&~1:0;
     r.left_x=pn_style_margin_left(s)+left_gap;
-    r.right_x=PN_UI_WIDTH-pn_style_margin_right(s)-right_gap-r.right_w;
+    r.right_x=pn_ui_width()-pn_style_margin_right(s)-right_gap-r.right_w;
     return r;
 }
 static pn_status_t upright_label(pn_font_t *font,pn_frame_t *f,const char *text,int x,int y,int width,int length,pn_align_t align){

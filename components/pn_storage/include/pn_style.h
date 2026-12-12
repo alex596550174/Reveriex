@@ -11,6 +11,8 @@
 #include "pn_progress.h"
 #include "pn_reading_background.h"
 #include "pn_input_prefs.h"
+#include "pn_landscape_prefs.h"
+#include "pn_orientation.h"
 #include <stddef.h>
 #include <string.h>
 
@@ -101,10 +103,27 @@ static inline bool pn_style_has_extended_v3(const pn_style_t *s){return s && (s-
 /// 有效四周边距与正文区域几何辅助。/ Helpers for effective four-side margins and body viewport geometry.
 static inline int pn_style_margin_left(const pn_style_t *s){return s?(int)s->margin:32;}
 static inline int pn_style_margin_right(const pn_style_t *s){return s?(int)s->margin+(int)s->margin_right_delta:32;}
-static inline int pn_style_margin_top(const pn_style_t *s){return s && s->vertical && !s->margin_top?64:s?(int)s->margin_top:0;}
-static inline int pn_style_margin_bottom(const pn_style_t *s){if(!s)return 0;
+static inline int pn_style_margin_top(const pn_style_t *s){
+    if(pn_ui_landscape()){
+        pn_landscape_prefs_t lp=pn_landscape_prefs_active();
+        int m=lp.margin_top!=PN_LAND_MARGIN_INHERIT?(int)lp.margin_top:(s && s->vertical && !s->margin_top?36:s?(int)s->margin_top:0);
+        return m>(int)PN_LAND_MARGIN_MAX?(int)PN_LAND_MARGIN_MAX:m;
+    }
+    return s && s->vertical && !s->margin_top?64:s?(int)s->margin_top:0;
+}
+static inline int pn_style_margin_bottom(const pn_style_t *s){
+    if(pn_ui_landscape()){
+        pn_landscape_prefs_t lp=pn_landscape_prefs_active();
+        if(lp.margin_bottom!=PN_LAND_MARGIN_INHERIT)return lp.margin_bottom>PN_LAND_MARGIN_MAX?(int)PN_LAND_MARGIN_MAX:(int)lp.margin_bottom;
+        if(!s)return 0;
+        if(s->vertical && !s->margin_bottom)return 36;
+        int m=s->vertical && s->margin_bottom<24?24:(int)s->margin_bottom;
+        return m>(int)PN_LAND_MARGIN_MAX?(int)PN_LAND_MARGIN_MAX:m;
+    }
+    if(!s)return 0;
     if(s->vertical && !s->margin_bottom)return 64;
-    return s->vertical && s->margin_bottom<40?40:(int)s->margin_bottom;}
+    return s->vertical && s->margin_bottom<40?40:(int)s->margin_bottom;
+}
 static inline void pn_style_set_margin_left(pn_style_t *s,int left){if(!s)return;int right=pn_style_margin_right(s);s->margin=(uint16_t)left;s->margin_right_delta=(int16_t)(right-left);}
 static inline void pn_style_set_margin_right(pn_style_t *s,int right){if(!s)return;s->margin_right_delta=(int16_t)(right-(int)s->margin);}
 static inline void pn_style_set_margins_lr(pn_style_t *s,int lr){if(!s)return;s->margin=(uint16_t)lr;s->margin_right_delta=0;}
@@ -113,14 +132,15 @@ static inline void pn_style_body_vertical(const pn_style_t *s,int *top,int *heig
     int header,footer;pn_status_bar_insets(s && (s->hide_bars || s->vertical),&header,&footer);
     int first=pn_style_margin_top(s),last=pn_style_margin_bottom(s);
     int sum=first+last;
-    int available=1216-header-footer,limit=available-PN_STYLE_MIN_BODY_HEIGHT;
+    int available=pn_ui_height()-header-footer,limit=available-PN_STYLE_MIN_BODY_HEIGHT;
+    if(limit<0)limit=0;
     // 栏距和正文边距可分别设置，组合过大时按比例缩小实际留白。/ Independently saved margins share the remaining space proportionally on crowded pages.
-    if(sum>limit){first=first*limit/sum;sum=limit;}
+    if(sum>limit){first=sum?first*limit/sum:0;sum=limit;}
     *top=header+first;*height=available-sum;
 }
 static inline int pn_style_body_top(const pn_style_t *s){int top,height;pn_style_body_vertical(s,&top,&height);return top;}
 static inline int pn_style_body_height(const pn_style_t *s){int top,height;pn_style_body_vertical(s,&top,&height);return height;}
-static inline int pn_style_body_width(const pn_style_t *s){return 684-pn_style_margin_left(s)-pn_style_margin_right(s);}
+static inline int pn_style_body_width(const pn_style_t *s){return pn_ui_width()-pn_style_margin_left(s)-pn_style_margin_right(s);}
 static inline bool pn_style_has_bg_margins(const pn_style_t *s){return s && (s->bg_margin_top || s->bg_margin_bottom || s->bg_margin_left || s->bg_margin_right);}
 static inline bool pn_style_has_extended_layout(const pn_style_t *s){return s && (s->hide_bars || s->margin_top || s->margin_bottom || s->margin_right_delta || s->margin<16 || s->margin>80 || pn_style_has_bg_margins(s));}
 /// 比较排版字段、去上下栏、四周边距、阅读线扩展、章节标题与图片策略；仅改背景或背景边距不丢语义邻页。

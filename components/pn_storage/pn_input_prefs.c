@@ -5,6 +5,8 @@
  * English: PNIP v1/v2/v3 payload: magic, version and flags, six bytes total; v3 is used only for turn style 3 (ripple), which older firmware reads as defaults.
  */
 #include "pn_input_prefs.h"
+#include "pn_landscape_prefs.h"
+#include "pn_orientation.h"
 #include "pn_layout_profiles.h"
 #include <errno.h>
 #include <stdio.h>
@@ -216,14 +218,22 @@ void pn_status_bar_insets(bool hide_bars,int *top_px,int *bottom_px){
     if(!hide_bars){
         int text_h=pn_status_bar_text_height(eff->font_px)+4;
         int prog_h=eff->progress_bar!=PN_SBAR_PROG_OFF?6:0;
-        if(!eff->enabled){top=32;bot=72;}
+        int top_m=(int)eff->margin_px,bot_m=(int)eff->bottom_margin_px;
+        if(pn_ui_landscape()){
+            pn_landscape_prefs_t lp=pn_landscape_prefs_active();
+            if(lp.sbar_margin_top!=PN_LAND_MARGIN_INHERIT)top_m=(int)lp.sbar_margin_top;
+            if(lp.sbar_margin_bot!=PN_LAND_MARGIN_INHERIT)bot_m=(int)lp.sbar_margin_bot;
+            if(top_m>(int)PN_LAND_MARGIN_MAX)top_m=(int)PN_LAND_MARGIN_MAX;
+            if(bot_m>(int)PN_LAND_MARGIN_MAX)bot_m=(int)PN_LAND_MARGIN_MAX;
+        }
+        if(!eff->enabled){top=pn_ui_landscape()?28:32;bot=pn_ui_landscape()?56:72;}
         else if(eff->position==PN_SBAR_POS_DUAL){
-            top=(int)eff->margin_px+text_h;
-            bot=(int)eff->bottom_margin_px+text_h+prog_h;
+            top=top_m+text_h;
+            bot=bot_m+text_h+prog_h;
         }else if(eff->position==PN_SBAR_POS_TOP){
-            top=(int)eff->margin_px+text_h+prog_h;
+            top=top_m+text_h+prog_h;
         }else if(eff->position==PN_SBAR_POS_BOTTOM){
-            bot=(int)eff->bottom_margin_px+text_h+prog_h;
+            bot=bot_m+text_h+prog_h;
         }
     }
     // 当处于跳转/摘录预览态且当前模式无底部栏（上方单栏、关闭状态栏或隐藏上下栏）时，在屏幕底部留出独立返回条空间，避免遮挡正文。

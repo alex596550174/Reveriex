@@ -23,7 +23,8 @@ static pn_status_t preview_read(pn_media_t *media,const pn_media_lease_t *lease,
     uint32_t crc=mcrc(0,h,sizeof h);unsigned planes=header[5]==3?2:1;
     for(unsigned p=0;p<planes && status==PN_OK;p++){
         size_t n=0;uint8_t *pixels=p?(alpha?alpha->pixels:NULL):(gray?gray->pixels:NULL);
-        status=unpack(file,pixels,bytes,header[6]!=0,&crc,&n);total+=n;
+        size_t stride=(size_t)mget(header+8,2)/2u;
+        status=unpack(file,pixels,bytes,stride,header[6]!=0,&crc,&n);total+=n;
     }
     if(status==PN_OK && (fread(tail,1,sizeof tail,file)!=8 || mget(tail,4)!=total || mget(tail+4,4)!=crc))status=PN_CORRUPT;
     if(ferror(file) && status==PN_OK)status=PN_IO;
@@ -53,7 +54,7 @@ static pn_status_t preview_store(pn_media_t *media,const char *dir,const char *s
     // 工作块只由串行owner使用，避免4KiB块占输入任务栈。/ The serialized owner alone uses this block, keeping 4 KiB off the input-task stack.
     if(file){
         packer=(packer_t){.file=file,.crc=mcrc(0,header,sizeof header)};if(fwrite(header,1,sizeof header,file)!=sizeof header)status=PN_IO;
-        if(status==PN_OK){if(kind==1)pack(&packer,gray->pixels,(size_t)gray->stride*gray->height);else{pack_plane(&packer,gray->pixels);if(alpha)pack_plane(&packer,alpha->pixels);}if(!pack_finish(&packer))status=PN_IO;}
+        if(status==PN_OK){if(kind==1)pack(&packer,gray->pixels,(size_t)gray->stride*gray->height);else{pack_plane(&packer,gray);if(alpha)pack_plane(&packer,alpha);}if(!pack_finish(&packer))status=PN_IO;}
         uint8_t tail[8];mput(tail,packer.total,4);mput(tail+4,packer.crc,4);
         if(status==PN_OK && (fwrite(tail,1,sizeof tail,file)!=sizeof tail || fflush(file) || fsync(fileno(file))))status=PN_IO;
         if(fclose(file) && status==PN_OK)status=PN_IO;

@@ -87,6 +87,28 @@ static pn_status_t draw_keys_tab_keys(pn_settings_ui_t *ui,su_t *u){
     const pn_gesture_prefs_t *g=&ui->gestures;
     pn_status_t s=draw_keys_header(font,f,KEYS_TAB_KEYS);
     int orig=font->pixels;
+    if(f->width>684){
+        // 横屏双栏：左列 KEY1/3 + KEY2 短按/长按，右列「竖排顺向翻页」开关 + 机身提示。
+        // Landscape 2-column: left column KEY1/3 + KEY2 short/long, right column vertical natural-turn toggle + scope note.
+        if(s==PN_OK)s=pn_w_group(font,f,"KEY1 / KEY3（阅读翻页）",226);
+        if(s==PN_OK)s=pn_w_segments_in(font,f,key_map_names,key_map_notes,PN_KEY_MAP_COUNT,(int)(g->key_map<PN_KEY_MAP_COUNT?g->key_map:0u),32,238,568,78,false);
+        if(s==PN_OK)s=pn_w_group(font,f,"KEY2 中键短按（阅读正文时）",350);
+        if(s==PN_OK)s=pn_w_segments_in(font,f,key2_short_names,key2_short_notes,5,(int)(g->key2_short_action<5u?g->key2_short_action:0u),32,362,568,78,false);
+        if(s==PN_OK)s=pn_w_group(font,f,"KEY2 中键长按（阅读正文时）",474);
+        if(s==PN_OK)s=pn_w_segments_in(font,f,key2_long_names,key2_long_notes,PN_KEY2_LONG_COUNT,(int)(g->key2_long_action<PN_KEY2_LONG_COUNT?g->key2_long_action:0u),32,486,568,78,false);
+        // 右列：竖排顺向翻页（独立持久化至 landscape_prefs）+ 横屏三键说明。
+        // Right column: vertical natural-order turn toggle (saved in landscape_prefs) + landscape 3-key note.
+        pn_w_card_rect(f,624,238,560,1);
+        bool vflip=ui->landscape.vertical_flip_turn!=0u;
+        if(s==PN_OK)s=pn_w_card_row_rect(font,f,"竖排顺向翻页",vflip?"竖排点按左侧/右滑翻下一页":"保持横向一致方向",NULL,-1,vflip?PN_ROW_ON:PN_ROW_OFF,624,238,560,PN_W_CARD_ROW_H,true);
+        pn_w_round_fill(f,624,362,560,202,16,PN_UI_SURFACE);
+        pn_w_round_stroke(f,624,362,560,202,16,1.0f,12);
+        pn_w_round_fill(f,636,380,4,166,2,4);
+        if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,f,"横屏三键说明（右手横屏）",654,404,516,PN_ALIGN_LEFT,PN_UI_INK,true);}
+        if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_lines_ex(font,f,"• 右侧三键由上至下：上键=上页、中键=自定义、下键=下页\n• 设置、目录与弹窗中长按中键固定返回\n• 电源键随时锁屏（自动保存）或唤醒",654,440,516,4,32,4,false);}
+        if(s==PN_OK && *u->message)s=note(u,u->message,616);
+        pn_status_t r=pn_font_size(font,orig);return s==PN_OK?r:s;
+    }
     if(s==PN_OK)s=pn_w_group(font,f,"KEY1 / KEY3（阅读翻页）",KT_KEY_MAP_TITLE_Y);
     if(s==PN_OK)s=pn_w_segments(font,f,key_map_names,key_map_notes,PN_KEY_MAP_COUNT,(int)(g->key_map<PN_KEY_MAP_COUNT?g->key_map:0u),KT_KEY_MAP_Y,KT_KEY_MAP_H);
     if(s==PN_OK)s=pn_w_group(font,f,"KEY2 中键短按（阅读正文时）",KT_KEY2_SHORT_TITLE_Y);
@@ -358,6 +380,13 @@ static int visual_settings_hit(const su_t *u,const pn_settings_ui_t *ui,int x,in
     int tab=pn_w_tabs_hit(KEYS_TAB_COUNT,PN_W_TABS_Y,PN_W_TABS_H,x,y);
     if(tab>=0)return PN_SETUI_KEYS_TAB+tab;
     if(u->keys_tab==KEYS_TAB_KEYS){
+        if(pn_ui_landscape()){
+            int c=pn_w_segments_hit_in(PN_KEY_MAP_COUNT,32,238,568,78,x,y);if(c>=0)return PN_SETUI_KEY_MAP+c;
+            c=pn_w_segments_hit_in(5,32,362,568,78,x,y);if(c>=0)return PN_SETUI_KEY2_SHORT+c;
+            c=pn_w_segments_hit_in(PN_KEY2_LONG_COUNT,32,486,568,78,x,y);if(c>=0)return PN_SETUI_KEY2_LONG+c;
+            if(x>=624 && x<1184 && y>=238 && y<238+PN_W_CARD_ROW_H)return PN_SETUI_VERT_FLIP_TURN;
+            return -1;
+        }
         int c=pn_w_segments_hit(PN_KEY_MAP_COUNT,KT_KEY_MAP_Y,KT_KEY_MAP_H,x,y);if(c>=0)return PN_SETUI_KEY_MAP+c;
         c=pn_w_segments_hit(5,KT_KEY2_SHORT_Y,KT_KEY2_SHORT_H,x,y);if(c>=0)return PN_SETUI_KEY2_SHORT+c;
         c=pn_w_segments_hit(PN_KEY2_LONG_COUNT,KT_KEY2_LONG_Y,KT_KEY2_LONG_H,x,y);if(c>=0)return PN_SETUI_KEY2_LONG+c;

@@ -17,7 +17,7 @@
 int pn_sim_window(const pn_frame_t *frame) {
     if (SDL_Init(SDL_INIT_VIDEO)!=0) { fprintf(stderr,"SDL: %s\n",SDL_GetError()); return 1; }
     SDL_Window *window=SDL_CreateWindow(PN_BRAND_NAME " - 显示测试",
-        SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,342,608,SDL_WINDOW_RESIZABLE);
+        SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,frame->width/2,frame->height/2,SDL_WINDOW_RESIZABLE);
     SDL_Renderer *renderer=window ? SDL_CreateRenderer(window,-1,SDL_RENDERER_SOFTWARE) : NULL;
     SDL_Texture *texture=renderer ? SDL_CreateTexture(renderer,SDL_PIXELFORMAT_ARGB8888,
         SDL_TEXTUREACCESS_STATIC,frame->width,frame->height) : NULL;

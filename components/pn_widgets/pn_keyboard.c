@@ -14,24 +14,23 @@
  * 中文全拼模式下，第0行（650×88px）作为拼音显示与候选字/中文标点栏，整体高度保持480px不变。
  * Layout: each row spans 20 half-key units from x=17 to 667 with 6 px between keys and 8 px between rows; the third letter row is indented by half a key.
  * In Chinese Pinyin mode, row 0 (650×88 px) hosts the pinyin pill and candidate/punctuation bar, keeping total height 480 px unchanged. */
-#define KB_X 17
-#define KB_W 650
 #define KB_UNITS 20
 #define KB_GAP 6
-#define KB_KEY_H (PN_KB_ROW_H-8)
 #define SPACER 0 ///< 占位不可点 / Non-interactive spacer
 
-/* 第0行中文候选栏几何：左拼音徽章118 + 6×68候选（间距4） + 44上页 + 44下页 = 650px（x=17..667）。
- * Row 0 Chinese candidate bar geometry: 118 px pinyin pill + 6×68 px candidates (4 px gap) + 44 px prev + 44 px next = 650 px (x=17..667). */
-#define BAR_PY_X 17
-#define BAR_PY_W 118
-#define BAR_CAND_X 141
-#define BAR_CAND_W 68
-#define BAR_CAND_STEP 72
-#define BAR_PREV_X 575
-#define BAR_PREV_W 44
-#define BAR_NEXT_X 623
-#define BAR_NEXT_W 44
+static int kb_x(void){return pn_ui_landscape()?48:17;}
+static int kb_w(void){return pn_ui_landscape()?1120:650;}
+static int kb_row_h(void){return pn_keyboard_row_h();}
+static int kb_key_h(void){return kb_row_h()-8;}
+static int bar_py_x(void){return kb_x();}
+static int bar_py_w(void){return pn_ui_landscape()?180:118;}
+static int bar_cand_x(void){return bar_py_x()+bar_py_w()+6;}
+static int bar_cand_w(void){return pn_ui_landscape()?124:68;}
+static int bar_cand_step(void){return bar_cand_w()+4;}
+static int bar_prev_x(void){return bar_cand_x()+PN_KB_CAND_COUNT*bar_cand_step()+2;}
+static int bar_prev_w(void){return pn_ui_landscape()?76:44;}
+static int bar_next_x(void){return bar_prev_x()+bar_prev_w()+4;}
+static int bar_next_w(void){return bar_prev_w();}
 
 typedef struct {int code;unsigned char span;} kb_key_t;
 #define K(c) {(c),2}
@@ -72,7 +71,7 @@ void pn_keyboard_set_ime(pn_keyboard_t *kb,bool enabled,bool start_chinese){
     if(!kb)return;
     *kb=(pn_keyboard_t){.ime_enabled=enabled,.chinese=enabled && start_chinese};
 }
-static int unit_x(unsigned unit){return KB_X+(int)(unit*KB_W/KB_UNITS);}
+static int unit_x(unsigned unit){return kb_x()+(int)(unit*(unsigned)kb_w()/KB_UNITS);}
 /// 字母层大写时把字母键映射为大写。/ Map letter keys to upper case while the caps latch is on.
 static int effective(const pn_keyboard_t *kb,int code){return !kb->symbols && !is_cn_mode(kb) && kb->caps && code>='a' && code<='z'?code-'a'+'A':code;}
 static const char *label_of(const pn_keyboard_t *kb,int code,char text[2]){
@@ -90,75 +89,77 @@ static const char *label_of(const pn_keyboard_t *kb,int code,char text[2]){
 /// Render row 0 in Chinese Pinyin mode: pinyin pill + 6 candidates + paging when composing, or quick CJK punctuation when idle.
 static pn_status_t render_cn_bar(const pn_keyboard_t *kb,pn_font_t *font,pn_frame_t *frame,int top){
     pn_status_t s=PN_OK;
+    int kh=kb_key_h(),pyx=bar_py_x(),pyw=bar_py_w(),cx0=bar_cand_x(),cw=bar_cand_w(),cstep=bar_cand_step(),px=bar_prev_x(),pw=bar_prev_w(),nx=bar_next_x(),nw=bar_next_w();
     if(*kb->pinyin){
         char cands[PN_KB_CAND_COUNT][5];size_t total=0;
         size_t n=pn_pinyin_ime_lookup(kb->pinyin,(size_t)kb->cand_page*PN_KB_CAND_COUNT,cands,PN_KB_CAND_COUNT,&total);
         // 左侧拼音胶囊（深框强调，点击可提交原始字母）/ Left pinyin pill (dark border, tap commits raw ASCII).
-        pn_w_round_fill(frame,BAR_PY_X,top,BAR_PY_W,KB_KEY_H,12,PN_UI_SURFACE);
-        pn_w_round_stroke(frame,BAR_PY_X,top,BAR_PY_W,KB_KEY_H,12,2.5f,PN_UI_INK);
+        pn_w_round_fill(frame,pyx,top,pyw,kh,12,PN_UI_SURFACE);
+        pn_w_round_stroke(frame,pyx,top,pyw,kh,12,2.5f,PN_UI_INK);
         s=pn_font_size(font,strlen(kb->pinyin)>4?22:26);
-        if(s==PN_OK)s=pn_w_text_ex(font,frame,kb->pinyin,BAR_PY_X+4,top+KB_KEY_H/2+font->pixels*3/8,BAR_PY_W-8,PN_ALIGN_CENTER,PN_UI_INK,true);
+        if(s==PN_OK)s=pn_w_text_ex(font,frame,kb->pinyin,pyx+4,top+kh/2+font->pixels*3/8,pyw-8,PN_ALIGN_CENTER,PN_UI_INK,true);
         // 6个候选汉字键（首字深框提示空格直出）/ 6 candidate hanzi buttons (first has darker border for Space commit).
         for(size_t i=0;i<PN_KB_CAND_COUNT && s==PN_OK;i++){
-            int cx=BAR_CAND_X+(int)i*BAR_CAND_STEP;
+            int cx=cx0+(int)i*cstep;
             bool has=i<n;
-            pn_w_round_fill(frame,cx,top,BAR_CAND_W,KB_KEY_H,12,has?PN_UI_PAPER:PN_UI_SURFACE);
-            pn_w_round_stroke(frame,cx,top,BAR_CAND_W,KB_KEY_H,12,(has && i==0)?2.5f:1.5f,(has && i==0)?PN_UI_INK:PN_UI_STROKE);
+            pn_w_round_fill(frame,cx,top,cw,kh,12,has?PN_UI_PAPER:PN_UI_SURFACE);
+            pn_w_round_stroke(frame,cx,top,cw,kh,12,(has && i==0)?2.5f:1.5f,(has && i==0)?PN_UI_INK:PN_UI_STROKE);
             if(has){
-                s=pn_font_size(font,38);
-                if(s==PN_OK)s=pn_w_text_ex(font,frame,cands[i],cx+2,top+KB_KEY_H/2+font->pixels*3/8,BAR_CAND_W-4,PN_ALIGN_CENTER,PN_UI_INK,false);
+                s=pn_font_size(font,pn_ui_landscape()?30:38);
+                if(s==PN_OK)s=pn_w_text_ex(font,frame,cands[i],cx+2,top+kh/2+font->pixels*3/8,cw-4,PN_ALIGN_CENTER,PN_UI_INK,false);
             }
         }
         bool has_prev=kb->cand_page>0;
         bool has_next=((size_t)kb->cand_page+1u)*PN_KB_CAND_COUNT<total;
-        pn_w_round_fill(frame,BAR_PREV_X,top,BAR_PREV_W,KB_KEY_H,12,PN_UI_SURFACE);
-        pn_w_round_stroke(frame,BAR_PREV_X,top,BAR_PREV_W,KB_KEY_H,12,1.5f,has_prev?PN_UI_INK:PN_UI_STROKE);
-        pn_w_round_fill(frame,BAR_NEXT_X,top,BAR_NEXT_W,KB_KEY_H,12,PN_UI_SURFACE);
-        pn_w_round_stroke(frame,BAR_NEXT_X,top,BAR_NEXT_W,KB_KEY_H,12,1.5f,has_next?PN_UI_INK:PN_UI_STROKE);
+        pn_w_round_fill(frame,px,top,pw,kh,12,PN_UI_SURFACE);
+        pn_w_round_stroke(frame,px,top,pw,kh,12,1.5f,has_prev?PN_UI_INK:PN_UI_STROKE);
+        pn_w_round_fill(frame,nx,top,nw,kh,12,PN_UI_SURFACE);
+        pn_w_round_stroke(frame,nx,top,nw,kh,12,1.5f,has_next?PN_UI_INK:PN_UI_STROKE);
         if(s==PN_OK)s=pn_font_size(font,28);
-        if(s==PN_OK)s=pn_w_text_ex(font,frame,"<",BAR_PREV_X+2,top+KB_KEY_H/2+font->pixels*3/8,BAR_PREV_W-4,PN_ALIGN_CENTER,has_prev?PN_UI_INK:PN_UI_DISABLED,has_prev);
-        if(s==PN_OK)s=pn_w_text_ex(font,frame,">",BAR_NEXT_X+2,top+KB_KEY_H/2+font->pixels*3/8,BAR_NEXT_W-4,PN_ALIGN_CENTER,has_next?PN_UI_INK:PN_UI_DISABLED,has_next);
+        if(s==PN_OK)s=pn_w_text_ex(font,frame,"<",px+2,top+kh/2+font->pixels*3/8,pw-4,PN_ALIGN_CENTER,has_prev?PN_UI_INK:PN_UI_DISABLED,has_prev);
+        if(s==PN_OK)s=pn_w_text_ex(font,frame,">",nx+2,top+kh/2+font->pixels*3/8,nw-4,PN_ALIGN_CENTER,has_next?PN_UI_INK:PN_UI_DISABLED,has_next);
         return s;
     }
     // 空闲态：左“全拼”标识 + 8个快捷中文标点（、？！：「」《》）/ Idle state: "全拼" badge + 8 quick CJK punctuation keys.
-    pn_w_round_fill(frame,BAR_PY_X,top,BAR_PY_W,KB_KEY_H,12,PN_UI_SURFACE);
-    pn_w_round_stroke(frame,BAR_PY_X,top,BAR_PY_W,KB_KEY_H,12,1.5f,PN_UI_STROKE);
+    pn_w_round_fill(frame,pyx,top,pyw,kh,12,PN_UI_SURFACE);
+    pn_w_round_stroke(frame,pyx,top,pyw,kh,12,1.5f,PN_UI_STROKE);
     s=pn_font_size(font,24);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,"全拼",BAR_PY_X+4,top+KB_KEY_H/2+font->pixels*3/8,BAR_PY_W-8,PN_ALIGN_CENTER,PN_UI_MUTED,false);
+    if(s==PN_OK)s=pn_w_text_ex(font,frame,"全拼",pyx+4,top+kh/2+font->pixels*3/8,pyw-8,PN_ALIGN_CENTER,PN_UI_MUTED,false);
     for(int i=0;i<6 && s==PN_OK;i++){
-        int cx=BAR_CAND_X+i*BAR_CAND_STEP;
-        pn_w_round_fill(frame,cx,top,BAR_CAND_W,KB_KEY_H,12,PN_UI_PAPER);
-        pn_w_round_stroke(frame,cx,top,BAR_CAND_W,KB_KEY_H,12,1.5f,PN_UI_STROKE);
-        s=pn_font_size(font,34);
-        if(s==PN_OK)s=pn_w_text_ex(font,frame,cn_punct[3+i],cx+2,top+KB_KEY_H/2+font->pixels*3/8,BAR_CAND_W-4,PN_ALIGN_CENTER,PN_UI_INK,false);
+        int cx=cx0+i*cstep;
+        pn_w_round_fill(frame,cx,top,cw,kh,12,PN_UI_PAPER);
+        pn_w_round_stroke(frame,cx,top,cw,kh,12,1.5f,PN_UI_STROKE);
+        s=pn_font_size(font,pn_ui_landscape()?28:34);
+        if(s==PN_OK)s=pn_w_text_ex(font,frame,cn_punct[3+i],cx+2,top+kh/2+font->pixels*3/8,cw-4,PN_ALIGN_CENTER,PN_UI_INK,false);
     }
-    pn_w_round_fill(frame,BAR_PREV_X,top,BAR_PREV_W,KB_KEY_H,12,PN_UI_PAPER);
-    pn_w_round_stroke(frame,BAR_PREV_X,top,BAR_PREV_W,KB_KEY_H,12,1.5f,PN_UI_STROKE);
-    pn_w_round_fill(frame,BAR_NEXT_X,top,BAR_NEXT_W,KB_KEY_H,12,PN_UI_PAPER);
-    pn_w_round_stroke(frame,BAR_NEXT_X,top,BAR_NEXT_W,KB_KEY_H,12,1.5f,PN_UI_STROKE);
-    if(s==PN_OK)s=pn_font_size(font,30);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,cn_punct[9],BAR_PREV_X+2,top+KB_KEY_H/2+font->pixels*3/8,BAR_PREV_W-4,PN_ALIGN_CENTER,PN_UI_INK,false);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,cn_punct[10],BAR_NEXT_X+2,top+KB_KEY_H/2+font->pixels*3/8,BAR_NEXT_W-4,PN_ALIGN_CENTER,PN_UI_INK,false);
+    pn_w_round_fill(frame,px,top,pw,kh,12,PN_UI_PAPER);
+    pn_w_round_stroke(frame,px,top,pw,kh,12,1.5f,PN_UI_STROKE);
+    pn_w_round_fill(frame,nx,top,nw,kh,12,PN_UI_PAPER);
+    pn_w_round_stroke(frame,nx,top,nw,kh,12,1.5f,PN_UI_STROKE);
+    if(s==PN_OK)s=pn_font_size(font,pn_ui_landscape()?26:30);
+    if(s==PN_OK)s=pn_w_text_ex(font,frame,cn_punct[9],px+2,top+kh/2+font->pixels*3/8,pw-4,PN_ALIGN_CENTER,PN_UI_INK,false);
+    if(s==PN_OK)s=pn_w_text_ex(font,frame,cn_punct[10],nx+2,top+kh/2+font->pixels*3/8,nw-4,PN_ALIGN_CENTER,PN_UI_INK,false);
     return s;
 }
 
 static int hit_cn_bar(const pn_keyboard_t *kb,int px){
+    int pyx=bar_py_x(),pyw=bar_py_w(),cx0=bar_cand_x(),cw=bar_cand_w(),cstep=bar_cand_step(),prx=bar_prev_x(),prw=bar_prev_w(),nx=bar_next_x(),nw=bar_next_w();
     if(*kb->pinyin){
-        if(px>=BAR_PY_X && px<BAR_PY_X+BAR_PY_W)return PN_KB_IME_RAW;
+        if(px>=pyx && px<pyx+pyw)return PN_KB_IME_RAW;
         for(int i=0;i<PN_KB_CAND_COUNT;i++){
-            int cx=BAR_CAND_X+i*BAR_CAND_STEP;
-            if(px>=cx && px<cx+BAR_CAND_W)return PN_KB_CAND_BASE-i;
+            int cx=cx0+i*cstep;
+            if(px>=cx && px<cx+cw)return PN_KB_CAND_BASE-i;
         }
-        if(px>=BAR_PREV_X && px<BAR_PREV_X+BAR_PREV_W)return PN_KB_IME_PREV;
-        if(px>=BAR_NEXT_X && px<BAR_NEXT_X+BAR_NEXT_W)return PN_KB_IME_NEXT;
+        if(px>=prx && px<prx+prw)return PN_KB_IME_PREV;
+        if(px>=nx && px<nx+nw)return PN_KB_IME_NEXT;
         return PN_KB_NONE;
     }
     for(int i=0;i<6;i++){
-        int cx=BAR_CAND_X+i*BAR_CAND_STEP;
-        if(px>=cx && px<cx+BAR_CAND_W)return PN_KB_PUNCT_BASE-(3+i);
+        int cx=cx0+i*cstep;
+        if(px>=cx && px<cx+cw)return PN_KB_PUNCT_BASE-(3+i);
     }
-    if(px>=BAR_PREV_X && px<BAR_PREV_X+BAR_PREV_W)return PN_KB_PUNCT_BASE-9;
-    if(px>=BAR_NEXT_X && px<BAR_NEXT_X+BAR_NEXT_W)return PN_KB_PUNCT_BASE-10;
+    if(px>=prx && px<prx+prw)return PN_KB_PUNCT_BASE-9;
+    if(px>=nx && px<nx+nw)return PN_KB_PUNCT_BASE-10;
     return PN_KB_NONE;
 }
 
@@ -166,17 +167,18 @@ pn_status_t pn_keyboard_render(const pn_keyboard_t *kb,pn_font_t *font,pn_frame_
     return pn_keyboard_render_changed(kb,NULL,font,frame,y);
 }
 pn_status_t pn_keyboard_render_changed(const pn_keyboard_t *kb,const pn_keyboard_t *before,pn_font_t *font,pn_frame_t *frame,int y){
-    if(!kb || !font || !font->impl || !frame || !frame->pixels || y<0 || y+PN_KB_HEIGHT>frame->height)return PN_INVALID;
+    int rh=kb_row_h(),kh=kb_key_h(),total_h=PN_KB_ROWS*rh;
+    if(!kb || !font || !font->impl || !frame || !frame->pixels || y<0 || y+total_h>frame->height)return PN_INVALID;
     int original=font->pixels;pn_status_t s=PN_OK;
     bool cn=is_cn_mode(kb);
     for(int r=0;r<PN_KB_ROWS && s==PN_OK;r++){
-        int top=y+r*PN_KB_ROW_H;
+        int top=y+r*rh;
         if(before){
             bool layer=kb->symbols!=before->symbols || kb->ime_enabled!=before->ime_enabled || kb->chinese!=before->chinese || kb->caps!=before->caps;
             bool composing=(*kb->pinyin!=0)!=(*before->pinyin!=0);
             bool candidates=cn && (strcmp(kb->pinyin,before->pinyin) || kb->cand_page!=before->cand_page);
             if(!layer && !(r==0 && candidates) && !(cn && r>=3 && composing))continue;
-            pn_frame_rect(frame,0,top,frame->width,PN_KB_ROW_H,PN_UI_PAPER);
+            pn_frame_rect(frame,0,top,frame->width,rh,PN_UI_PAPER);
         }
         if(r==0 && cn){s=render_cn_bar(kb,font,frame,top);continue;}
         unsigned unit=0;
@@ -188,21 +190,22 @@ pn_status_t pn_keyboard_render_changed(const pn_keyboard_t *kb,const pn_keyboard
             bool disabled=k->code==PN_KB_IME_CLEAR && !*kb->pinyin;
             bool latched=(k->code==PN_KB_SHIFT && kb->caps) || (k->code==PN_KB_IME_TOGGLE && cn);
             // 功能键用浅灰底区分；大写锁定与中文激活态反色强调。/ Function keys use a light base; latched caps and active Chinese toggle are inverted.
-            pn_w_round_fill(frame,x,top,w,KB_KEY_H,12,function?PN_UI_SURFACE:PN_UI_PAPER);
-            pn_w_round_stroke(frame,x,top,w,KB_KEY_H,12,2.0f,PN_UI_STROKE);
+            pn_w_round_fill(frame,x,top,w,kh,12,function?PN_UI_SURFACE:PN_UI_PAPER);
+            pn_w_round_stroke(frame,x,top,w,kh,12,2.0f,PN_UI_STROKE);
             char text[2];const char *label=label_of(kb,k->code,text);
-            s=pn_font_size(font,function?26:(is_punct?34:36));
+            s=pn_font_size(font,function?(pn_ui_landscape()?22:26):(is_punct?(pn_ui_landscape()?28:34):(pn_ui_landscape()?28:36)));
             uint8_t ink=disabled?PN_UI_DISABLED:PN_UI_INK;
-            if(s==PN_OK)s=pn_w_text_ex(font,frame,label,x+2,top+KB_KEY_H/2+font->pixels*3/8,w-4,PN_ALIGN_CENTER,ink,latched);
-            if(s==PN_OK && latched)pn_w_invert_round(frame,x,top,w,KB_KEY_H,12);
+            if(s==PN_OK)s=pn_w_text_ex(font,frame,label,x+2,top+kh/2+font->pixels*3/8,w-4,PN_ALIGN_CENTER,ink,latched);
+            if(s==PN_OK && latched)pn_w_invert_round(frame,x,top,w,kh,12);
         }
     }
     pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;
 }
 
 int pn_keyboard_hit(const pn_keyboard_t *kb,int y,int px,int py){
-    if(!kb || py<y || py>=y+PN_KB_HEIGHT || px<KB_X || px>=KB_X+KB_W)return PN_KB_NONE;
-    int r=(py-y)/PN_KB_ROW_H;if((py-y)%PN_KB_ROW_H>=KB_KEY_H)return PN_KB_NONE;
+    int rh=kb_row_h(),kh=kb_key_h(),total_h=PN_KB_ROWS*rh,kx=kb_x(),kw=kb_w();
+    if(!kb || py<y || py>=y+total_h || px<kx || px>=kx+kw)return PN_KB_NONE;
+    int r=(py-y)/rh;if((py-y)%rh>=kh)return PN_KB_NONE;
     if(r==0 && is_cn_mode(kb))return hit_cn_bar(kb,px);
     unsigned unit=0;
     for(const kb_key_t *k=row_keys(kb,r);k->span;k++){

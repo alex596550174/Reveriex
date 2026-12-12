@@ -7,6 +7,7 @@
  * Frozen: painting never operates bookmark storage; glyphs may borrow lease-protected read-only font sources.
  */
 #include "pn_bookmark_ui.h"
+#include "pn_orientation.h"
 #include "pn_widgets.h"
 #include "pn_reader_chrome.h"
 #include <stdio.h>
@@ -102,10 +103,88 @@ static const char saved_notice[]="已保存书签";
 static const char duplicate_notice[]="当前位置已添加";
 static bool failed(const pn_bookmark_ui_t *u){return u->notice && u->notice!=saved_notice && u->notice!=duplicate_notice;}
 static pn_status_t paint(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_t *frame){
-    pn_bookmark_ui_t *u=ctx;if(u->count>PN_BOOKMARK_UI_ROWS || frame->width!=684 || frame->height!=1216 || frame->stride<342)return PN_INVALID;
+    pn_bookmark_ui_t *u=ctx;
+    bool land=(frame && frame->width==1216 && frame->height==684 && frame->stride>=608);
+    if(u->count>PN_BOOKMARK_UI_ROWS || (!land && (frame->width!=684 || frame->height!=1216 || frame->stride<342)))return PN_INVALID;
     pn_frame_clear(frame,15);
     pn_status_t status=pn_w_header(font,frame,u->mode==PN_BUI_LIST?"< 返回阅读":"< 返回",u->mode==PN_BUI_RENAME?"修改名称":u->mode==PN_BUI_DELETE?(u->tab?"删除摘录":"删除书签"):(u->tab?"高亮摘录":"书签与摘录"),failed(u)?"重试":NULL);
     pn_w_set_fallback(metadata);
+    if(land){
+        int fw=frame->width,cw=fw-64;
+        if(status==PN_OK && u->mode==PN_BUI_LIST){
+            if(u->tab==0){
+                status=sized_button(font,frame,"+ 添加当前页为书签",28,32,126,820,66,PN_W_SELECTED);
+                if(status==PN_OK)status=sized_button(font,frame,"高亮摘录 >",26,868,126,316,66,0u);
+            }else{
+                static const char *const tabs[2]={"书签","高亮摘录"};
+                status=pn_w_segments(font,frame,tabs,NULL,2,1,126,66);
+            }
+            for(size_t i=0;i<u->count && status==PN_OK;i++){
+                int col=(int)(i%2u),row=(int)(i/2u);
+                int rx=32+col*584,ry=208+row*120,rw=568,rh=108;
+                char label[128];const pn_txt_bookmark_t *mark=&u->items[i];bool on=(int)i==u->selected;
+                pn_w_round_fill(frame,rx,ry,rw,rh,PN_UI_RADIUS,PN_UI_PAPER);pn_w_round_stroke(frame,rx,ry,rw,rh,PN_UI_RADIUS,on?2.5f:1.5f,on?PN_UI_INK:9);
+                pn_w_round_fill(frame,rx+14,ry+31,46,46,12,PN_UI_SURFACE);
+                pn_w_icon(frame,u->tab?PN_ICON_LIST:PN_ICON_BOOKMARK,rx+23,ry+40,28,PN_UI_INK);pn_w_icon(frame,PN_ICON_MORE,rx+rw-40,ry+41,26,6);
+                if(u->tab){
+                    snprintf(label,sizeof label,"%s",u->highlights[i].text[0]?u->highlights[i].text:"(无摘要)");
+                    status=sized_text(font,frame,label,24,rx+76,ry+46,rw-130,PN_ALIGN_LEFT);
+                    if(status==PN_OK){snprintf(label,sizeof label,"摘录 #%llu · 点击跳转或删除",(unsigned long long)u->highlights[i].id);status=sized_text(font,frame,label,20,rx+76,ry+80,rw-130,PN_ALIGN_LEFT);}
+                }else{
+                    if(*mark->label)snprintf(label,sizeof label,"%s",mark->label);else snprintf(label,sizeof label,"书签 #%llu",(unsigned long long)mark->id);
+                    status=sized_text(font,frame,label,26,rx+76,ry+46,rw-130,PN_ALIGN_LEFT);
+                    if(status==PN_OK){
+                        if(u->epub && u->sections[i] && u->section_count)snprintf(label,sizeof label,"第 %d/%d 节",u->sections[i],u->section_count);
+                        else if(u->epub)snprintf(label,sizeof label,"书签 #%llu",(unsigned long long)mark->id);
+                        else snprintf(label,sizeof label,"已读 %u%%",percent(&mark->position));
+                        status=sized_text(font,frame,label,21,rx+76,ry+80,rw-130,PN_ALIGN_LEFT);
+                    }
+                }
+            }
+            if(status==PN_OK && !u->count){
+                pn_w_icon(frame,u->tab?PN_ICON_LIST:PN_ICON_BOOKMARK,(fw-72)/2,272,72,PN_UI_INK);
+                status=sized_text(font,frame,failed(u)?"暂时无法读取记录":u->tab?"还没有高亮摘录":"还没有书签",32,PN_UI_MARGIN,390,cw,PN_ALIGN_CENTER);
+                if(status==PN_OK)status=sized_text(font,frame,failed(u)?"点右上“重试”再读一次。":u->tab?"长按正文或词典弹窗点「摘录」即可保存整句。":"读到喜欢的地方，随时留个记号。",24,PN_UI_MARGIN,436,cw,PN_ALIGN_CENTER);
+            }
+            if(status==PN_OK)status=sized_button(font,frame,"上一页",28,32,592,220,68,u->page?0u:PN_W_DISABLED);
+            if(status==PN_OK && (u->count || u->page)){char ptext[24];snprintf(ptext,sizeof ptext,"第 %u 页",u->page+1u);status=sized_text(font,frame,ptext,26,260,636,fw-520,PN_ALIGN_CENTER);}
+            if(status==PN_OK)status=sized_button(font,frame,"下一页",28,fw-252,592,220,68,u->more?0u:PN_W_DISABLED);
+        }else if(status==PN_OK){
+            pn_txt_bookmark_t *mark=selected(u);if(!mark){pn_w_set_fallback(NULL);return PN_INVALID;}
+            int original=font->pixels;status=pn_font_size(font,u->tab?26:32);
+            const char *title_txt=u->tab?(u->highlights[u->selected].text[0]?u->highlights[u->selected].text:"高亮摘录"):(*mark->label?mark->label:"未命名书签");
+            if(status==PN_OK)status=pn_w_text_lines(font,frame,title_txt,PN_UI_MARGIN,168,cw,u->tab?3:2,38,NULL);
+            pn_status_t restored=pn_font_size(font,original);if(status==PN_OK)status=restored;
+            if(status==PN_OK && u->mode==PN_BUI_ACTIONS){
+                if(u->tab){
+                    status=sized_button(font,frame,"跳转阅读",30,32,336,564,96,PN_W_SELECTED);
+                    if(status==PN_OK)status=sized_button(font,frame,"删除摘录",30,620,336,564,96,0u);
+                }else{
+                    const char *labels[]={"跳转阅读","修改名称","删除书签"};
+                    for(int i=0;i<3 && status==PN_OK;i++)status=sized_button(font,frame,labels[i],30,32+i*392,336,368,96,i==0?PN_W_SELECTED:0u);
+                }
+            }else if(status==PN_OK && u->mode==PN_BUI_DELETE){
+                status=sized_text(font,frame,u->tab?"删除这条高亮摘录？此操作无法撤销。":"删除这条书签？此操作无法撤销。",30,PN_UI_MARGIN,292,cw,PN_ALIGN_LEFT);
+                if(status==PN_OK)status=sized_button(font,frame,"取消",32,32,384,564,96,0u);
+                if(status==PN_OK)status=sized_button(font,frame,"删除",32,620,384,564,96,0u);
+            }else if(status==PN_OK && u->mode==PN_BUI_RENAME){
+                pn_w_round_outline(frame,32,196,cw,74,PN_UI_RADIUS,2,PN_UI_INK);
+                status=sized_text(font,frame,*u->draft?u->draft:"请输入名称",30,48,244,cw-32,PN_ALIGN_LEFT);
+                for(int row=0;row<5 && status==PN_OK;row++)for(int col=0;col<8 && status==PN_OK;col++){char value=keys[row][col],label[8]={0};
+                    if(u->shift && value>='a' && value<='z')value=(char)(value-'a'+'A');
+                    if(value==' ')strcpy(label,"空");else label[0]=value;
+                    status=sized_button(font,frame,label,26,32+col*98,284+row*76,90,68,0u);
+                }
+                const char *labels[]={u->shift?"小写":"大写","退格","清空"};
+                for(int i=0;i<3 && status==PN_OK;i++)status=sized_button(font,frame,labels[i],26,832,284+i*76,352,68,0u);
+                if(status==PN_OK)status=sized_button(font,frame,"取消",28,832,512,352,68,0u);
+                if(status==PN_OK)status=sized_button(font,frame,"保存名称",28,832,588,352,68,PN_W_SELECTED);
+            }
+        }
+        pn_w_set_fallback(NULL);
+        if(status==PN_OK && u->notice)status=sized_text(font,frame,u->notice,24,PN_UI_MARGIN,u->mode==PN_BUI_RENAME?178:580,cw,PN_ALIGN_LEFT);
+        return status;
+    }
     if(status==PN_OK && u->mode==PN_BUI_LIST){
         if(u->tab==0){
             // 主按钮“添加当前页为书签”+右侧“高亮摘录”页签入口。/ Primary "bookmark this page" button + right "Highlights" tab entry.
@@ -279,10 +358,42 @@ pn_status_t pn_bookmark_ui_event(pn_bookmark_ui_t *u,int command,const char *val
     pn_status_t drawn=pn_bookmark_ui_present(u,present,ctx);return drawn!=PN_OK?drawn:status;
 }
 int pn_bookmark_ui_hit(const pn_bookmark_ui_t *u,int x,int y){
-    if(!u || u->count>PN_BOOKMARK_UI_ROWS || u->mode==PN_BUI_CLOSED || x<0 || x>=684 || y<0 || y>=1216)return -1;
+    int uw=pn_ui_width(),uh=pn_ui_height();
+    if(!u || u->count>PN_BOOKMARK_UI_ROWS || u->mode==PN_BUI_CLOSED || x<0 || x>=uw || y<0 || y>=uh)return -1;
     int header=pn_w_header_hit(x,y,failed(u));
     if(header==1)return PN_BUI_BACK;
     if(header==2)return PN_BUI_RETRY;
+    if(pn_ui_landscape()){
+        if(u->mode==PN_BUI_LIST){
+            if(x>=32 && x<uw-32 && y>=126 && y<192){
+                if(u->tab==0)return x<860?PN_BUI_ADD:PN_BUI_TAB_HIGHLIGHTS;
+                return x<uw/2?PN_BUI_TAB_BOOKMARKS:-1;
+            }
+            if(y>=208 && y<208+3*120){
+                int row=(y-208)/120,col=x>=616?1:0;
+                int rx=32+col*584;
+                if(x>=rx && x<rx+568 && (y-208)%120<108){size_t idx=(size_t)(row*2+col);if(idx<u->count)return PN_BUI_ROW+(int)idx;}
+            }
+            if(y>=592 && y<660){if(x>=32 && x<252)return PN_BUI_PREVIOUS;if(x>=uw-252 && x<uw-32)return PN_BUI_NEXT;}
+        }else if(u->mode==PN_BUI_ACTIONS){
+            if(y>=336 && y<432){
+                if(u->tab){if(x>=32 && x<596)return PN_BUI_JUMP;if(x>=620 && x<1184)return PN_BUI_REMOVE;}
+                else{for(int i=0;i<3;i++)if(x>=32+i*392 && x<32+i*392+368)return i==0?PN_BUI_JUMP:i==1?PN_BUI_EDIT:PN_BUI_REMOVE;}
+            }
+        }else if(u->mode==PN_BUI_DELETE){
+            if(y>=384 && y<480){if(x>=32 && x<596)return PN_BUI_CANCEL;if(x>=620 && x<1184)return PN_BUI_CONFIRM;}
+        }else if(u->mode==PN_BUI_RENAME){
+            if(x>=32 && x<32+8*98 && y>=284 && y<284+5*76 && (x-32)%98<90 && (y-284)%76<68)return PN_BUI_CHARACTER+(unsigned char)keys[(y-284)/76][(x-32)/98];
+            if(x>=832 && x<1184){
+                if(y>=284 && y<352)return PN_BUI_SHIFT;
+                if(y>=360 && y<428)return PN_BUI_BACKSPACE;
+                if(y>=436 && y<504)return PN_BUI_CLEAR;
+                if(y>=512 && y<580)return PN_BUI_CANCEL;
+                if(y>=588 && y<656)return PN_BUI_SAVE;
+            }
+        }
+        return -1;
+    }
     if(u->mode==PN_BUI_LIST){
         if(x>=32 && x<652 && y>=ADD_Y && y<ADD_Y+88){
             if(u->tab==0)return x<468?PN_BUI_ADD:PN_BUI_TAB_HIGHLIGHTS;

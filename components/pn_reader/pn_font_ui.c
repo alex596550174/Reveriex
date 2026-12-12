@@ -7,6 +7,7 @@
  */
 #include "pn_brand.h"
 #include "pn_font_ui.h"
+#include "pn_orientation.h"
 #include "pn_widgets.h"
 #include <stdlib.h>
 #include <stdio.h>
@@ -51,22 +52,67 @@ static pn_status_t label(pn_font_t *font,pn_frame_t *frame,const char *text,int 
  if(status==PN_OK)status=pn_w_text_ex(font,frame,text,x,y,width,align,ink,false);
  pn_status_t restored=pn_font_size(font,original);return status==PN_OK?restored:status;
 }
-static pn_status_t font_card(pn_font_t *font,pn_frame_t *frame,const char *name,const char *note,int y,int height,bool active,bool focus,bool details){
- pn_w_round_fill(frame,32,y,620,height,18,active?PN_UI_ACTIVE:PN_UI_SURFACE);
- if(active || focus)pn_w_round_stroke(frame,32,y,620,height,18,focus?4:2,PN_UI_INK);
- pn_w_round_fill(frame,48,y+(height-46)/2,46,46,12,PN_UI_PAPER);
- pn_w_icon(frame,PN_ICON_FONT,57,y+(height-28)/2,28,PN_UI_MUTED);
+static pn_status_t font_card_box(pn_font_t *font,pn_frame_t *frame,const char *name,const char *note,int x,int y,int w,int height,bool active,bool focus,bool details){
+ pn_w_round_fill(frame,x,y,w,height,18,active?PN_UI_ACTIVE:PN_UI_SURFACE);
+ if(active || focus)pn_w_round_stroke(frame,x,y,w,height,18,focus?4:2,PN_UI_INK);
+ pn_w_round_fill(frame,x+16,y+(height-46)/2,46,46,12,PN_UI_PAPER);
+ pn_w_icon(frame,PN_ICON_FONT,x+25,y+(height-28)/2,28,PN_UI_MUTED);
  int top=y+(height-70)/2;
- pn_status_t status=label(font,frame,pn_brand_label(name),112,top+32,active?404:446,30,PN_UI_INK,PN_ALIGN_LEFT);
- if(status==PN_OK)status=label(font,frame,note,112,top+62,416,22,PN_UI_MUTED,PN_ALIGN_LEFT);
- if(active){pn_w_dot(frame,542,y+height/2,17,PN_UI_INK);pn_w_icon(frame,PN_ICON_CHECK,531,y+height/2-11,22,PN_UI_PAPER);}
- if(details){pn_frame_rect(frame,584,y+20,1,height-40,PN_UI_RULE);pn_w_icon(frame,PN_ICON_CHEVRON,610,y+(height-26)/2,26,PN_UI_MUTED);}
+ int text_w=w-80-(details?76:24)-(active?46:0);if(text_w<120)text_w=120;
+ pn_status_t status=label(font,frame,pn_brand_label(name),x+80,top+32,text_w,height<76?26:30,PN_UI_INK,PN_ALIGN_LEFT);
+ if(status==PN_OK)status=label(font,frame,note,x+80,top+62,text_w,21,PN_UI_MUTED,PN_ALIGN_LEFT);
+ if(active){int ax=x+w-(details?110:40);pn_w_dot(frame,(float)ax,(float)(y+height/2),16.0f,PN_UI_INK);pn_w_icon(frame,PN_ICON_CHECK,ax-11,y+height/2-11,22,PN_UI_PAPER);}
+ if(details){pn_frame_rect(frame,x+w-68,y+18,1,height-36,PN_UI_RULE);pn_w_icon(frame,PN_ICON_CHEVRON,x+w-42,y+(height-26)/2,26,PN_UI_MUTED);}
  return status;
 }
+static pn_status_t font_card(pn_font_t *font,pn_frame_t *frame,const char *name,const char *note,int y,int height,bool active,bool focus,bool details){
+ return font_card_box(font,frame,name,note,32,y,620,height,active,focus,details);
+}
 static pn_status_t paint(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_t *frame){
- pn_font_ui_t *u=ctx;ui_t *s=u->impl;if(!s || frame->width!=684 || frame->height!=1216)return PN_INVALID;pn_frame_clear(frame,15);
+ pn_font_ui_t *u=ctx;ui_t *s=u->impl;
+ bool land=(frame && frame->width==1216 && frame->height==684);
+ if(!s || (!land && (frame->width!=684 || frame->height!=1216)))return PN_INVALID;
+ pn_frame_clear(frame,15);
  pn_status_t status=pn_w_header(font,frame,u->mode==0?"< 返回":"< 返回列表",u->mode==0?"阅读字体":"阅读字体详情",s->notice && !s->success_notice?"重试":NULL);
  (void)metadata;
+ if(land){
+  int fw=frame->width,cw=fw-64;
+  if(status==PN_OK && u->mode==0){
+   bool system=s->current.primary.kind==PN_FONT_RESIDENT;
+   status=font_card_box(font,frame,s->inherited?"当前：跟随全局字体":"恢复全局字体",s->inherited?"已使用全局默认":"点此恢复跟随全局",32,126,564,74,s->inherited,!s->inherited,false);
+   if(status==PN_OK)status=font_card_box(font,frame,"系统字体",system && !s->inherited?"本书独立指定":"自动多层补字",620,126,564,74,system && !s->inherited,false,true);
+   char count[128];snprintf(count,sizeof count,"已安装 %zu 款",s->page.total);
+   if(status==PN_OK)status=label(font,frame,"外置字体",32,232,300,24,PN_UI_MUTED,PN_ALIGN_LEFT);
+   if(status==PN_OK)status=label(font,frame,count,fw-332,232,300,22,PN_UI_MUTED,PN_ALIGN_RIGHT);
+   for(size_t i=0;i<s->page.count && i<LIST_ROWS && status==PN_OK;i++){
+    int col=(int)(i%2u),row=(int)(i/2u);
+    char name[PN_CATALOG_NAME_MAX],note[128];strcpy(name,s->page.items[i].name);char *dot=strrchr(name,'.');if(dot && dot!=name)*dot=0;
+    bool active=s->current.primary.kind==PN_FONT_FILE && !strcmp(s->current.primary.path,s->page.items[i].path);
+    if(active)snprintf(note,sizeof note,"%s",s->inherited?"当前全局默认":"本书单独指定");else snprintf(note,sizeof note,"%llu KB · 点选应用",(unsigned long long)((s->page.items[i].size+1023)/1024));
+    status=font_card_box(font,frame,name,note,32+col*588,248+row*106,564,96,active,s->focus_visible && i==u->selected,true);
+   }
+   if(status==PN_OK && !s->page.count)status=label(font,frame,"暂无外置字体，可在「传书 → 在线下载 → 字体」安装",32,300,cw,24,PN_UI_MUTED,PN_ALIGN_LEFT);
+   snprintf(count,sizeof count,"%zu / %zu",s->page.total?s->page.index/PN_CATALOG_PAGE_DEFAULT+1:1,s->page.total?(s->page.total+PN_CATALOG_PAGE_DEFAULT-1)/PN_CATALOG_PAGE_DEFAULT:1);
+   if(status==PN_OK)status=label(font,frame,count,240,636,fw-480,26,PN_UI_INK,PN_ALIGN_CENTER);
+   bool previous=s->page.index>0,next=s->page.more;
+   pn_w_round_fill(frame,32,592,196,68,18,previous?PN_UI_SURFACE:PN_UI_PAPER);
+   pn_w_round_fill(frame,fw-228,592,196,68,18,next?PN_UI_SURFACE:PN_UI_PAPER);
+   pn_w_icon(frame,PN_ICON_BACK,114,610,32,previous?PN_UI_INK:PN_UI_RULE);
+   pn_w_icon(frame,PN_ICON_CHEVRON,fw-146,610,32,next?PN_UI_INK:PN_UI_RULE);
+  }else if(status==PN_OK){
+   int original=font->pixels;status=pn_font_size(font,34);
+   if(status==PN_OK)status=pn_w_text_lines(font,frame,*s->info.family?pn_brand_label(s->info.family):"系统字体",PN_UI_MARGIN,168,cw,2,42,NULL);
+   pn_status_t restored=pn_font_size(font,original);if(status==PN_OK)status=restored;
+   char value[128];
+   if(status==PN_OK){if(s->info.glyphs)snprintf(value,sizeof value,"字重 %u · 字形 %" PRIu32,s->info.weight,s->info.glyphs);else snprintf(value,sizeof value,"%s","默认阅读字库，缺字自动多层回退补齐");status=label(font,frame,value,32,262,cw,26,PN_UI_INK,PN_ALIGN_LEFT);}
+   if(status==PN_OK){if(s->checked)snprintf(value,sizeof value,"样例检查：缺字 %u / %u",s->missing,s->checked);else snprintf(value,sizeof value,"请预览原文检查缺字");status=label(font,frame,value,32,306,cw,26,PN_UI_INK,PN_ALIGN_LEFT);}
+   if(status==PN_OK)status=label(font,frame,s->inherited?"当前本书：跟随全局字体 · 仅用于电子书阅读":"当前本书：独立字体 · 仅用于电子书阅读",32,350,cw,26,PN_UI_MUTED,PN_ALIGN_LEFT);
+   const char *labels[]={"预览原文","应用本书","设为默认阅读字体","取消"};
+   for(int i=0;i<4 && status==PN_OK;i++)status=sized_button(font,frame,labels[i],32+(i%2)*588,396+(i/2)*112,564,92,i==1?PN_W_SELECTED:0u);
+  }
+  if(status==PN_OK && s->notice)status=label(font,frame,s->notice,32,576,cw,24,PN_UI_INK,PN_ALIGN_LEFT);
+  return status;
+ }
  if(status==PN_OK && u->mode==0){
   bool system=s->current.primary.kind==PN_FONT_RESIDENT;
   status=font_card(font,frame,s->inherited?"当前：跟随全局字体":"恢复全局字体（当前：本书独立）",s->inherited?"已使用全局默认 · 点选下方仅对本书生效":"点此清除本书独立设置，恢复跟随全局默认",INHERIT_Y,DEFAULT_H,s->inherited,!s->inherited,false);
@@ -165,12 +211,26 @@ pn_status_t pn_font_ui_event(pn_font_ui_t *u,int command,uint64_t now,pn_reader_
  pn_status_t drawn=pn_font_ui_present(u,present,ctx);return drawn!=PN_OK?drawn:status;
 }
 int pn_font_ui_hit(const pn_font_ui_t *u,int x,int y){
- if(!u || !u->impl || !u->active || x<0 || x>=684 || y<0 || y>=1216)return -1;
+ int uw=pn_ui_width(),uh=pn_ui_height();
+ if(!u || !u->impl || !u->active || x<0 || x>=uw || y<0 || y>=uh)return -1;
  if(u->preview)return PN_FUI_FORM;
  const ui_t *s=u->impl;
  int header=pn_w_header_hit(x,y,s->notice!=NULL && !s->success_notice);
  if(header==1)return u->mode==0?PN_FUI_CANCEL:PN_FUI_BACK;
  if(header==2)return PN_FUI_RETRY;
+ if(pn_ui_landscape()){
+  if(u->mode==0){
+   if(y>=126 && y<200){if(x>=32 && x<596)return PN_FUI_RESTORE_DEFAULT;if(x>=620 && x<1184)return PN_FUI_RESIDENT;return -1;}
+   if(y>=248 && y<248+3*106){
+    int col=x>=620?1:0,rx=32+col*588,row=(y-248)/106;
+    if(x>=rx && x<rx+564 && (y-248)%106<96){unsigned idx=(unsigned)(row*2+col);return idx<s->page.count?(x>=rx+564-84?PN_FUI_INFO:PN_FUI_ROW)+(int)idx:-1;}
+   }
+   if(y>=592 && y<660)return x>=32 && x<228 && s->page.index>0?PN_FUI_PREVIOUS:x>=uw-228 && x<uw-32 && s->page.more?PN_FUI_NEXT:-1;
+   return -1;
+  }
+  for(int i=0;i<4;i++){int bx=32+(i%2)*588,by=396+(i/2)*112;if(x>=bx && x<bx+564 && y>=by && y<by+92)return i==0?PN_FUI_PREVIEW:i==1?PN_FUI_APPLY:i==2?PN_FUI_DEFAULT:PN_FUI_CANCEL;}
+  return -1;
+ }
  if(x<32 || x>=652)return -1;
  if(u->mode==0){
   if(y>=INHERIT_Y && y<INHERIT_Y+DEFAULT_H)return PN_FUI_RESTORE_DEFAULT;

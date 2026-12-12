@@ -4,24 +4,29 @@
 #include "pn_widgets.h"
 #include "pn_reading_rails.h"
 #include "pn_chapter_art.h"
+#include "pn_viewport.h"
 
 /// 排版坐标沿列向下，次轴向左 / Inline coordinates advance down, block coordinates left.
-static inline int pn_flow_left(const pn_style_t *s){return pn_style_margin_left(s)+(s->vertical?pn_reading_rails(s,pn_status_bar_active()).left:0);}
-static inline int pn_flow_top(const pn_style_t *s){return pn_style_body_top(s);}
-static inline int pn_flow_physical_width(const pn_style_t *s){
-    int width=pn_style_body_width(s);
-    if(!s->vertical)return width;
-    pn_reading_rails_t rails=pn_reading_rails(s,pn_status_bar_active());
-    return width-rails.left-rails.right;
+static inline int pn_flow_left(const pn_style_t *s){pn_viewport_plan_t p;pn_viewport_plan_build(s,&p);return p.panes[0].x;}
+static inline int pn_flow_top(const pn_style_t *s){pn_viewport_plan_t p;pn_viewport_plan_build(s,&p);return p.panes[0].y;}
+static inline int pn_flow_physical_width(const pn_style_t *s){pn_viewport_plan_t p;pn_viewport_plan_build(s,&p);return p.panes[0].w;}
+static inline int pn_flow_physical_height(const pn_style_t *s){pn_viewport_plan_t p;pn_viewport_plan_build(s,&p);return p.panes[0].h;}
+static inline int pn_flow_inline(const pn_style_t *s){return s->vertical?pn_flow_physical_height(s):pn_flow_physical_width(s);}
+static inline int pn_flow_block(const pn_style_t *s){return s->vertical?pn_flow_physical_width(s):pn_flow_physical_height(s);}
+static inline pn_frame_t pn_flow_view_rect(pn_frame_t *f,pn_pane_rect_t r){
+    int x=r.x&~1;int w=r.w-(x-r.x);
+    return (pn_frame_t){f->pixels+(size_t)r.y*f->stride+(size_t)x/2u,w,r.h,f->stride};
 }
-static inline int pn_flow_physical_height(const pn_style_t *s){return pn_style_body_height(s);}
-static inline int pn_flow_inline(const pn_style_t *s){return s->vertical?pn_flow_physical_height(s):pn_style_body_width(s);}
-static inline int pn_flow_block(const pn_style_t *s){return s->vertical?pn_flow_physical_width(s):pn_style_body_height(s);}
 static inline pn_frame_t pn_flow_view(pn_frame_t *f,const pn_style_t *s){
-    return (pn_frame_t){f->pixels+pn_flow_top(s)*f->stride+pn_flow_left(s)/2,pn_flow_physical_width(s),pn_flow_physical_height(s),f->stride};
+    pn_viewport_plan_t p;pn_viewport_plan_build(s,&p);
+    return pn_flow_view_rect(f,p.panes[0]);
+}
+static inline void pn_flow_hit_rect(bool vertical,pn_pane_rect_t r,int x,int y,int *u,int *v){
+    x-=r.x;y-=r.y;*u=vertical?y:x;*v=vertical?r.w-1-x:y;
 }
 static inline void pn_flow_hit(const pn_style_t *s,int x,int y,int *u,int *v){
-    x-=pn_flow_left(s);y-=pn_flow_top(s);*u=s->vertical?y:x;*v=s->vertical?pn_flow_physical_width(s)-1-x:y;
+    pn_viewport_plan_t p;pn_viewport_plan_build(s,&p);
+    pn_flow_hit_rect(s->vertical!=0u,p.panes[0],x,y,u,v);
 }
 static inline void pn_flow_rect(pn_frame_t *f,bool vertical,int x,int y,int w,int h,uint8_t ink){
     if(vertical)pn_frame_rect(f,f->width-y-h,x,h,w,ink);else pn_frame_rect(f,x,y,w,h,ink);

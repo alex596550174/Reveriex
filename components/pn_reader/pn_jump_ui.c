@@ -6,6 +6,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include "pn_jump_ui.h"
+#include "pn_orientation.h"
 #include <stdio.h>
 #include <string.h>
 #include "pn_widgets.h"
@@ -34,29 +35,33 @@ static bool endpoint_at(const pn_jump_ui_t *u,unsigned draft){
 }
 static pn_status_t paint_band(pn_jump_ui_t *u,pn_font_t *font,pn_frame_t *frame,unsigned draft,bool endpoint){
     char text[96];
-    pn_frame_rect(frame,0,PN_JUI_PREVIEW_Y,frame->width,PN_JUI_PREVIEW_HEIGHT,PN_UI_PAPER);
+    bool land=(frame->width>684);
+    int fw=frame->width,cw=fw-64;
+    int band_y=land?186:PN_JUI_PREVIEW_Y,band_h=land?228:PN_JUI_PREVIEW_HEIGHT;
+    int pct_y=land?274:400,bar_y=land?328:BAR_Y;
+    pn_frame_rect(frame,0,band_y,fw,band_h,PN_UI_PAPER);
     value_text(u,draft,text,sizeof text);
-    pn_status_t s=pn_font_size(font,88);
-    if(s==PN_OK)s=pn_w_text(font,frame,text,PN_UI_MARGIN,400,620,PN_ALIGN_CENTER);
+    pn_status_t s=pn_font_size(font,land?72:88);
+    if(s==PN_OK)s=pn_w_text(font,frame,text,PN_UI_MARGIN,pct_y,cw,PN_ALIGN_CENTER);
     // 进度条：圆角粗轨＋目标圆钮＋刻度点，支持直接点按定位；竖线标出当前位置。
     // Progress bar: rounded track + draft thumb + quarter ticks supporting direct tap; vertical tick marks current position.
-    unsigned span=u->maximum?u->maximum:1;int fill=(int)(620u*draft/span),mark=(int)(620u*u->current/span);
-    pn_w_round_fill(frame,PN_UI_MARGIN,BAR_Y,620,16,8,13);
-    pn_w_round_stroke(frame,PN_UI_MARGIN,BAR_Y,620,16,8,1.0f,10);
-    if(fill>0)pn_w_round_fill(frame,PN_UI_MARGIN,BAR_Y,fill<12?12:fill,16,8,PN_UI_INK);
-    for(int q=1;q<=3;q++)pn_frame_rect(frame,PN_UI_MARGIN+620*q/4,BAR_Y+22,1,8,10);
-    pn_frame_rect(frame,PN_UI_MARGIN+(mark>=620?618:mark),BAR_Y-14,2,44,5);
-    pn_w_dot(frame,(float)(PN_UI_MARGIN+fill),(float)(BAR_Y+8),15.0f,PN_UI_INK);
-    pn_w_dot(frame,(float)(PN_UI_MARGIN+fill),(float)(BAR_Y+8),7.0f,PN_UI_PAPER);
-    if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,frame,"轻点进度条可快速定位，或用下方按键微调",PN_UI_MARGIN,BAR_Y-26,620,PN_ALIGN_CENTER,5,false);}
+    unsigned span=u->maximum?u->maximum:1;int fill=(int)((unsigned)cw*draft/span),mark=(int)((unsigned)cw*u->current/span);
+    pn_w_round_fill(frame,PN_UI_MARGIN,bar_y,cw,16,8,13);
+    pn_w_round_stroke(frame,PN_UI_MARGIN,bar_y,cw,16,8,1.0f,10);
+    if(fill>0)pn_w_round_fill(frame,PN_UI_MARGIN,bar_y,fill<12?12:fill,16,8,PN_UI_INK);
+    for(int q=1;q<=3;q++)pn_frame_rect(frame,PN_UI_MARGIN+cw*q/4,bar_y+22,1,8,10);
+    pn_frame_rect(frame,PN_UI_MARGIN+(mark>=cw?cw-2:mark),bar_y-14,2,44,5);
+    pn_w_dot(frame,(float)(PN_UI_MARGIN+fill),(float)(bar_y+8),15.0f,PN_UI_INK);
+    pn_w_dot(frame,(float)(PN_UI_MARGIN+fill),(float)(bar_y+8),7.0f,PN_UI_PAPER);
+    if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,frame,"轻点进度条可快速定位，或用下方按键微调",PN_UI_MARGIN,bar_y-26,cw,PN_ALIGN_CENTER,5,false);}
     // 预览行：说明跳转后的相对位置。/ Preview line describing the relative position after the jump.
-    if(s==PN_OK)s=pn_font_size(font,28);
+    if(s==PN_OK)s=pn_font_size(font,26);
     if((draft==u->current && !endpoint))snprintf(text,sizeof text,"与现在相同，不会移动");
     else if(u->epub && u->sections==1)snprintf(text,sizeof text,"按章内正文位置定位到所在页");
     else if(u->epub){size_t section=0;if(pn_epub_app_percent_section(u->epub,draft*100u,&section)!=PN_OK)section=0;snprintf(text,sizeof text,"约在第 %zu/%u 节开头（按章节定位）",section+1,u->sections);}
     else if(u->reader && draft==100)snprintf(text,sizeof text,"跳到最后一页正文");
     else snprintf(text,sizeof text,"%s %u%%，翻页前可返回原位置",draft>u->current?"向后":"向前",draft>u->current?draft-u->current:u->current-draft);
-    if(s==PN_OK)s=pn_w_text(font,frame,text,PN_UI_MARGIN,BAR_Y+80,620,PN_ALIGN_LEFT);
+    if(s==PN_OK)s=pn_w_text(font,frame,text,PN_UI_MARGIN,bar_y+(land?66:80),cw,PN_ALIGN_LEFT);
     return s;
 }
 static pn_status_t paint_preview(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_t *frame){
@@ -67,25 +72,32 @@ static pn_status_t paint_preview(void *ctx,pn_font_t *font,pn_font_t *metadata,p
 }
 static pn_status_t paint(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_t *frame){
     (void)metadata;pn_jump_ui_t *u=ctx;pn_frame_clear(frame,PN_UI_PAPER);
+    bool land=(frame->width>684);int fw=frame->width,cw=fw-64;
     int original=font->pixels;char text[96],now[48];
     pn_status_t s=pn_w_header(font,frame,"< 取消","跳到位置",NULL);
     // 当前位置与目标。/ Current position and target.
     value_text(u,u->current,now,sizeof now);
-    if(s==PN_OK)s=pn_font_size(font,30);
+    if(s==PN_OK)s=pn_font_size(font,28);
     snprintf(text,sizeof text,"现在在 %s",now);
-    if(s==PN_OK)s=pn_w_text(font,frame,text,PN_UI_MARGIN,200,620,PN_ALIGN_LEFT);
+    if(s==PN_OK)s=pn_w_text(font,frame,text,PN_UI_MARGIN,land?166:200,cw,PN_ALIGN_LEFT);
     if(s==PN_OK)s=paint_band(u,font,frame,u->draft,u->endpoint_selected);
     // 四个步进键。/ Four step keys.
     char big[4][8];snprintf(big[0],sizeof big[0],"-%u",u->large);strcpy(big[1],"-1");strcpy(big[2],"+1");snprintf(big[3],sizeof big[3],"+%u",u->large);
-    if(s==PN_OK)s=pn_font_size(font,36);
+    if(s==PN_OK)s=pn_font_size(font,land?32:36);
+    int step_w=land?276:STEP_W,step_gap=STEP_GAP,step_y=land?434:STEP_Y,btn_h=land?84:BUTTON_H;
     for(int i=0;i<4 && s==PN_OK;i++){
         bool blocked=(i<2 && u->draft==0) || (i>=2 && u->draft>=u->maximum);
-        s=pn_w_button(font,frame,big[i],PN_UI_MARGIN+i*(STEP_W+STEP_GAP),STEP_Y,STEP_W,BUTTON_H,blocked?PN_W_DISABLED:0u);
+        s=pn_w_button(font,frame,big[i],PN_UI_MARGIN+i*(step_w+step_gap),step_y,step_w,btn_h,blocked?PN_W_DISABLED:0u);
     }
-    if(s==PN_OK)s=pn_font_size(font,36);
-    if(s==PN_OK)s=pn_w_button(font,frame,"跳转",PN_UI_MARGIN,CONFIRM_Y,620,BUTTON_H,(u->draft==u->current && !u->endpoint_selected)?PN_W_DISABLED:PN_W_SELECTED);
-    if(s==PN_OK)s=pn_w_button(font,frame,"取消",PN_UI_MARGIN,CANCEL_Y,620,BUTTON_H,0u);
-    if(s==PN_OK && u->notice){s=pn_font_size(font,28);if(s==PN_OK)s=pn_w_text(font,frame,u->notice,PN_UI_MARGIN,1100,620,PN_ALIGN_CENTER);}
+    if(s==PN_OK)s=pn_font_size(font,land?32:36);
+    if(land){
+        if(s==PN_OK)s=pn_w_button(font,frame,"取消",PN_UI_MARGIN,548,564,84,0u);
+        if(s==PN_OK)s=pn_w_button(font,frame,"跳转",620,548,564,84,(u->draft==u->current && !u->endpoint_selected)?PN_W_DISABLED:PN_W_SELECTED);
+    }else{
+        if(s==PN_OK)s=pn_w_button(font,frame,"跳转",PN_UI_MARGIN,CONFIRM_Y,620,BUTTON_H,(u->draft==u->current && !u->endpoint_selected)?PN_W_DISABLED:PN_W_SELECTED);
+        if(s==PN_OK)s=pn_w_button(font,frame,"取消",PN_UI_MARGIN,CANCEL_Y,620,BUTTON_H,0u);
+    }
+    if(s==PN_OK && u->notice){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_text(font,frame,u->notice,PN_UI_MARGIN,land?662:1100,cw,PN_ALIGN_CENTER);}
     pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;
 }
 pn_status_t pn_jump_ui_present(pn_jump_ui_t *u,pn_reader_present_fn present,void *ctx){
@@ -158,16 +170,24 @@ pn_status_t pn_jump_ui_event(pn_jump_ui_t *u,int command,uint64_t now,pn_reader_
     return PN_INVALID;
 }
 int pn_jump_ui_target(int x,int y){
-    if(x<0 || x>=684 || y<0 || y>=1216)return -1;
+    int uw=pn_ui_width(),uh=pn_ui_height();
+    if(x<0 || x>=uw || y<0 || y>=uh)return -1;
     if(y<PN_W_HEADER_H)return pn_w_header_hit(x,y,false)==1?PN_JUI_CANCEL:-1;
-    if(y>=BAR_Y-36 && y<BAR_Y+52 && x>=PN_UI_MARGIN-16 && x<PN_UI_WIDTH-PN_UI_MARGIN+16){
-        int pos=x<PN_UI_MARGIN?0:x>652?620:x-PN_UI_MARGIN;
-        unsigned pct=(unsigned)((pos*100+310)/620);
+    bool land=pn_ui_landscape();
+    int cw=uw-64,bar_y=land?328:BAR_Y;
+    if(y>=bar_y-36 && y<bar_y+52 && x>=PN_UI_MARGIN-16 && x<uw-PN_UI_MARGIN+16){
+        int pos=x<PN_UI_MARGIN?0:x>PN_UI_MARGIN+cw?cw:x-PN_UI_MARGIN;
+        unsigned pct=(unsigned)((pos*100+cw/2)/cw);
         return PN_JUI_PERCENT+(int)pct;
     }
-    if(y>=STEP_Y && y<STEP_Y+BUTTON_H){
-        int slot=(x-PN_UI_MARGIN)/(STEP_W+STEP_GAP);
-        if(x>=PN_UI_MARGIN && slot<4 && (x-PN_UI_MARGIN)%(STEP_W+STEP_GAP)<STEP_W)return PN_JUI_STEP+slot;
+    int step_w=land?276:STEP_W,step_y=land?434:STEP_Y,btn_h=land?84:BUTTON_H;
+    if(y>=step_y && y<step_y+btn_h){
+        int slot=(x-PN_UI_MARGIN)/(step_w+STEP_GAP);
+        if(x>=PN_UI_MARGIN && slot<4 && (x-PN_UI_MARGIN)%(step_w+STEP_GAP)<step_w)return PN_JUI_STEP+slot;
+        return -1;
+    }
+    if(land){
+        if(y>=548 && y<632){if(x>=PN_UI_MARGIN && x<596)return PN_JUI_CANCEL;if(x>=620 && x<1184)return PN_JUI_CONFIRM;}
         return -1;
     }
     if(x<PN_UI_MARGIN || x>=652)return -1;

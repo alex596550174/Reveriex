@@ -75,8 +75,15 @@ static pn_status_t pn_page_index_key_impl(const pn_book_id_t *book,const pn_styl
     const uint16_t values[]={style->pixels,style->line_percent,style->gap_percent,style->indent_em,style->margin,(uint16_t)style->tracking_percent};
     for(unsigned j=0;j<6;j++)put(bytes+72+2*j,values[j],2);
     put(bytes+84,format,4);put(bytes+88,684,2);put(bytes+90,1216,2);put(bytes+92,chain->count,4);
-    // 竖排的栏宽和每列长度改变分页；保留旧横排键。/ Rail widths and column length affect pagination; keep the legacy horizontal key.
-    if(style->vertical){
+    // 6种布局严格隔离建键；竖屏横排与竖屏竖排保持历史键逐字节不变。
+    // Strict 6-layout key isolation; portrait horizontal and portrait vertical keys remain byte-exact with legacy caches.
+    if(pn_ui_landscape()){
+        bool dual=pn_landscape_dual_active();
+        uint32_t layout_flag=style->vertical?(dual?0xE0010000u:0xC0010000u):(dual?0x60000000u:0x40000000u);
+        put(bytes+84,format|layout_flag,4);
+        put(bytes+88,pn_flow_inline(style),2);
+        put(bytes+90,pn_flow_block(style),2);
+    }else if(style->vertical){
         put(bytes+84,format|0x80010000u,4);
         put(bytes+88,pn_flow_inline(style),2);
         put(bytes+90,pn_flow_block(style),2);

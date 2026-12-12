@@ -1,5 +1,6 @@
 /* 矩形控件释放、滑出、多点取消。/ Rectangle-control release, leave and multitouch cancellation. */
 #include "pn_tap.h"
+#include "pn_orientation.h"
 bool pn_tap_press_feed(pn_tap_press_t *p,unsigned count,int eligible,bool valid,int *selected){
     if(!p || !selected)return false;
     bool owned=p->claimed;
@@ -27,7 +28,7 @@ static bool tap_near(int x,int y,int origin_x,int origin_y,int radius){
 }
 bool pn_double_tap_feed(pn_double_tap_t *t,int count,int x,int y,bool ending,uint64_t now){
     if(!t)return false;
-    if(count<0 || count>1 || ((count || ending) && (x<0 || x>=684 || y<0 || y>=1216))){
+    if(count<0 || count>1 || ((count || ending) && (x<0 || x>=pn_ui_width() || y<0 || y>=pn_ui_height()))){
         *t=(pn_double_tap_t){.blocked=true};
         return false;
     }

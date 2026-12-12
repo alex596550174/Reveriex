@@ -183,11 +183,14 @@ pn_status_t pn_footnote_ui_open(pn_footnote_ui_t *ui,pn_pool_t *pool,const pn_ep
 }
 
 pn_status_t pn_footnote_ui_render(pn_footnote_ui_t *ui,pn_font_t *font,pn_frame_t *frame){
-    if(!ui || !ui->impl || !ui->active || !font || !frame || !frame->pixels || frame->width!=684 || frame->height!=1216)return PN_INVALID;
+    if(!ui || !ui->impl || !ui->active || !font || !frame || !frame->pixels || !((frame->width==684 && frame->height==1216) || (frame->width==1216 && frame->height==684)))return PN_INVALID;
     fn_ui_impl_t *d=ui->impl;
     pn_status_t s=ensure_pages(d,font);
     if(s!=PN_OK)return s;
-    const int cx=PN_FOOTNOTE_CARD_X,cy=d->sheet_y,cw=PN_FOOTNOTE_CARD_W,ch=PN_FOOTNOTE_SHEET_H;
+    const int cw=PN_FOOTNOTE_CARD_W,ch=PN_FOOTNOTE_SHEET_H;
+    const int cx=(frame->width-cw)/2;
+    const int cy=frame->height==684?(frame->height-ch)/2:d->sheet_y;
+    const int body_x=cx+CARD_PAD_X;
     // 与离线词典完全一致的居中圆角浮层卡片：柔和右下投影 + 纯白圆角底 + 细描边。
     // Floating rounded card matching the offline dictionary: soft drop shadow, crisp white card, thin dark stroke.
     pn_w_round_fill(frame,cx+5,cy+5,cw,ch,14,13);
@@ -212,7 +215,7 @@ pn_status_t pn_footnote_ui_render(pn_footnote_ui_t *ui,pn_font_t *font,pn_frame_
     // 脚注正文区。/ Footnote body area.
     int original=font->pixels;
     s=pn_font_size(font,BODY_FONT_PX);
-    if(s==PN_OK)s=layout_page(font,frame,d->text,d->text_len,d->page_starts[d->page_index],BODY_X,cy+104,BODY_W,BODY_MAX_LINES,BODY_LINE_PITCH,NULL);
+    if(s==PN_OK)s=layout_page(font,frame,d->text,d->text_len,d->page_starts[d->page_index],body_x,cy+104,BODY_W,BODY_MAX_LINES,BODY_LINE_PITCH,NULL);
     pn_status_t restored=pn_font_size(font,original);
     if(s==PN_OK)s=restored;
     if(s!=PN_OK)return s;
@@ -253,26 +256,30 @@ pn_status_t pn_footnote_ui_render(pn_footnote_ui_t *ui,pn_font_t *font,pn_frame_
 }
 
 pn_status_t pn_footnote_ui_present(pn_footnote_ui_t *ui,pn_pool_t *pool,pn_font_t *font,pn_frame_t *page_frame,pn_reader_present_fn present,void *ctx){
-    if(!ui || !ui->impl || !ui->active || !pool || !font || !page_frame || !page_frame->pixels || page_frame->width!=684 || page_frame->height!=1216 || page_frame->stride<342 || !present)return PN_INVALID;
+    if(!ui || !ui->impl || !ui->active || !pool || !font || !page_frame || !page_frame->pixels || !((page_frame->width==684 && page_frame->height==1216 && page_frame->stride>=342) || (page_frame->width==1216 && page_frame->height==684 && page_frame->stride>=608)) || !present)return PN_INVALID;
     fn_ui_impl_t *d=ui->impl;
-    unsigned top=(unsigned)(d->sheet_y>2?d->sheet_y-2:0);
-    unsigned bottom=(unsigned)(d->sheet_y+PN_FOOTNOTE_SHEET_H+8);
-    if(bottom>1216u)bottom=1216u;
+    int sy=page_frame->height==684?(page_frame->height-PN_FOOTNOTE_SHEET_H)/2:d->sheet_y;
+    unsigned top=(unsigned)(sy>2?sy-2:0);
+    unsigned bottom=(unsigned)(sy+PN_FOOTNOTE_SHEET_H+8);
+    if(bottom>(unsigned)page_frame->height)bottom=(unsigned)page_frame->height;
     unsigned rows=bottom-top;
-    uint8_t *saved=pn_alloc_tagged(pool,PN_MEM_FRAME,(size_t)rows*342u);
+    size_t row_bytes=(size_t)page_frame->width/2u;
+    uint8_t *saved=pn_alloc_tagged(pool,PN_MEM_FRAME,(size_t)rows*row_bytes);
     if(!saved)return PN_NO_MEMORY;
-    for(unsigned y=0;y<rows;y++)memcpy(saved+(size_t)y*342u,page_frame->pixels+(size_t)(top+y)*page_frame->stride,342u);
+    for(unsigned y=0;y<rows;y++)memcpy(saved+(size_t)y*row_bytes,page_frame->pixels+(size_t)(top+y)*page_frame->stride,row_bytes);
     pn_status_t status=pn_footnote_ui_render(ui,font,page_frame);
     if(status==PN_OK)status=present(ctx,page_frame,PN_REFRESH_GL16);
-    for(unsigned y=0;y<rows;y++)memcpy(page_frame->pixels+(size_t)(top+y)*page_frame->stride,saved+(size_t)y*342u,342u);
+    for(unsigned y=0;y<rows;y++)memcpy(page_frame->pixels+(size_t)(top+y)*page_frame->stride,saved+(size_t)y*row_bytes,row_bytes);
     pn_free(saved);
     return status;
 }
 
 int pn_footnote_ui_hit(const pn_footnote_ui_t *ui,int x,int y){
-    if(!ui || !ui->impl || !ui->active || x<0 || x>=684 || y<0 || y>=1216)return -1;
+    int lw=pn_ui_width(),lh=pn_ui_height();
+    if(!ui || !ui->impl || !ui->active || x<0 || x>=lw || y<0 || y>=lh)return -1;
     const fn_ui_impl_t *d=ui->impl;
-    const int cx=PN_FOOTNOTE_CARD_X,cy=d->sheet_y,cw=PN_FOOTNOTE_CARD_W,ch=PN_FOOTNOTE_SHEET_H;
+    const int cw=PN_FOOTNOTE_CARD_W,ch=PN_FOOTNOTE_SHEET_H;
+    const int cx=(lw-cw)/2,cy=lh==684?(lh-ch)/2:d->sheet_y;
     // 点击浮层卡片外任何正文区域直接关闭（与词典弹窗一致）。/ Tapping anywhere outside the floating card closes it (matches dictionary popup).
     if(x<cx || x>=cx+cw || y<cy || y>=cy+ch)return PN_FNUI_DISMISS;
     // 右上角 × 关闭按钮。/ Top-right close × button.

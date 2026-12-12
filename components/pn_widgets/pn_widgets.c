@@ -130,7 +130,7 @@ static pn_status_t decode(pn_font_t *font,const char *s,uint32_t *cp,int32_t *ad
         }
         else if(measured!=PN_OK)return measured;
         if(text_bold)advance+=BOLD_SHIFT;
-        if(advance<0 || advance>PN_UI_WIDTH*64)return PN_LIMIT;
+        if(advance<0 || advance>1216*64)return PN_LIMIT;
         cp[n]=c.codepoint;adv[n]=advance;n++;
     }
     *count=n;return status==PN_EMPTY || n==MAX_CHARS?PN_OK:status;
@@ -361,10 +361,11 @@ pn_status_t pn_w_loading_phase(pn_font_t *font,pn_frame_t *frame,const char *tit
 }
 pn_status_t pn_w_tabbar_icons(pn_font_t *font,pn_frame_t *frame,const char *const *labels,const pn_icon_t *icons,unsigned count,unsigned active,unsigned disabled,int y,int height){
     if(!font || !font->impl || !frame || !labels || !count || count>4 || height<=0)return PN_INVALID;
-    pn_frame_rect(frame,0,y,PN_UI_WIDTH,2,PN_UI_STROKE);
+    int fw=frame->width;
+    pn_frame_rect(frame,0,y,fw,2,PN_UI_STROKE);
     pn_status_t status=PN_OK;
     for(unsigned i=0;i<count && status==PN_OK;i++){
-        int x0=(int)(PN_UI_WIDTH*i/count),x1=(int)(PN_UI_WIDTH*(i+1)/count),cx=(x0+x1)/2;
+        int x0=(int)((unsigned)fw*i/count),x1=(int)((unsigned)fw*(i+1)/count),cx=(x0+x1)/2;
         if(icons){
             // 当前项加深边框；标签可超出胶囊，仍保持黑字。/ Outline the active item; its label may extend beyond the pill and stays dark.
             bool off=(disabled&(1u<<i))!=0,on=i==active && !off;
@@ -383,8 +384,9 @@ pn_status_t pn_w_tabbar(pn_font_t *font,pn_frame_t *frame,const char *const *lab
     return pn_w_tabbar_icons(font,frame,labels,NULL,count,active,disabled,y,height);
 }
 int pn_w_tabbar_hit(unsigned count,int y,int height,int x,int hit_y){
-    if(!count || count>4 || x<0 || x>=PN_UI_WIDTH || hit_y<y || hit_y>=y+height)return -1;
-    return (int)((unsigned)x*count/PN_UI_WIDTH);
+    int fw=pn_ui_width();
+    if(!count || count>4 || x<0 || x>=fw || hit_y<y || hit_y>=y+height)return -1;
+    return (int)((unsigned)x*count/(unsigned)fw);
 }
 /* 状态带共享的电量、时间与无线状态：由设备/模拟器写入，绘制只读取。/ Battery, clock and wireless state shared by every status band: written by the device or simulator, only read while drawing. */
 static int status_battery=-1;static char status_clock[8];static bool status_wifi,status_charging;
@@ -412,8 +414,9 @@ pn_status_t pn_w_status_named(pn_font_t *font,pn_frame_t *frame,const char *left
         status=pn_font_size(font,24);
     }
     int baseline=center+digit;
-    if(status==PN_OK)status=pn_w_text_ex(font,frame,brand,PN_UI_MARGIN,center+label,360,PN_ALIGN_LEFT,PN_UI_INK,true);
-    int right=PN_UI_WIDTH-PN_UI_MARGIN;
+    int fw=frame->width;
+    if(status==PN_OK)status=pn_w_text_ex(font,frame,brand,PN_UI_MARGIN,center+label,fw>800?560:360,PN_ALIGN_LEFT,PN_UI_INK,true);
+    int right=fw-PN_UI_MARGIN;
     if(status==PN_OK && status_battery>=0){
         char text[8];int n=status_battery;char *p=text;if(n>=100){*p++='1';*p++='0';*p++='0';}else{if(n>=10)*p++=(char)('0'+n/10);*p++=(char)('0'+n%10);}*p++='%';*p=0;
         pn_w_battery_status(frame,right-44,center-11,44,22,status_battery,status_charging,PN_UI_INK);right-=54;
@@ -427,7 +430,7 @@ pn_status_t pn_w_status_named(pn_font_t *font,pn_frame_t *frame,const char *left
 pn_status_t pn_w_status(pn_font_t *font,pn_frame_t *frame){return pn_w_status_named(font,frame,NULL);}
 pn_status_t pn_w_header(pn_font_t *font,pn_frame_t *frame,const char *back,const char *title,const char *action){
     if(!font || !font->impl || !frame || !back || !title)return PN_INVALID;
-    int original=font->pixels;
+    int original=font->pixels,fw=frame->width;
     // 顶部：状态带，其下导航行：25px清晰炭黑返回、32px居中加粗标题、右侧可选主按钮；左右留32px边距的1px细底线。
     // Top: status band, then navigation row with 25 px charcoal Back, 32 px centered bold title, optional right button, and an inset 1 px divider.
     pn_status_t status=pn_w_status(font,frame);
@@ -435,29 +438,29 @@ pn_status_t pn_w_header(pn_font_t *font,pn_frame_t *frame,const char *back,const
     if(status==PN_OK && back[0]=='<' && back[1]==' '){pn_w_icon(frame,PN_ICON_BACK,PN_UI_MARGIN-4,76,26,PN_UI_MUTED);status=pn_w_text_ex(font,frame,back+2,PN_UI_MARGIN+24,99,172,PN_ALIGN_LEFT,PN_UI_MUTED,false);}
     else if(status==PN_OK)status=pn_w_text_ex(font,frame,back,PN_UI_MARGIN,99,200,PN_ALIGN_LEFT,PN_UI_MUTED,false);
     if(status==PN_OK)status=pn_font_size(font,32);
-    if(status==PN_OK){int tx=action?176:156,tw=PN_UI_WIDTH-2*tx;status=pn_w_text_ex(font,frame,title,tx,100,tw,PN_ALIGN_CENTER,PN_UI_INK,true);}
+    if(status==PN_OK){int tx=action?176:156,tw=fw-2*tx;status=pn_w_text_ex(font,frame,title,tx,100,tw,PN_ALIGN_CENTER,PN_UI_INK,true);}
     if(status==PN_OK)status=pn_font_size(font,26);
-    if(status==PN_OK && action)status=pn_w_button(font,frame,action,524,64,128,52,PN_W_SELECTED);
-    pn_frame_rect(frame,PN_UI_MARGIN,PN_W_HEADER_H-2,PN_UI_WIDTH-2*PN_UI_MARGIN,1,12);
+    if(status==PN_OK && action)status=pn_w_button(font,frame,action,fw-PN_UI_MARGIN-128,64,128,52,PN_W_SELECTED);
+    pn_frame_rect(frame,PN_UI_MARGIN,PN_W_HEADER_H-2,fw-2*PN_UI_MARGIN,1,12);
     pn_status_t restored=pn_font_size(font,original);return status==PN_OK?restored:status;
 }
 int pn_w_header_hit(int x,int y,bool has_action){
-    if(y<0 || y>=PN_W_HEADER_H || x<0 || x>=PN_UI_WIDTH)return 0;
+    int fw=pn_ui_width();
+    if(y<0 || y>=PN_W_HEADER_H || x<0 || x>=fw)return 0;
     if(x<240)return 1;
-    return has_action && x>=500 && x<672 && y>=44?2:0;
+    return has_action && x>=fw-184 && x<fw-12 && y>=44?2:0;
 }
 /* 分段控件：与卡片/顶栏同宽的雾面圆角轨道（16px圆角+1.5px柔描边），选中态为纯墨实心胶囊配加粗白字，相邻未选格间绘细竖线；disabled为真时整组置灰弱化。
  * Segmented control: full-width fog rounded track (16 px radius + 1.5 px border), solid ink active capsule with bold white text and fine vertical dividers between inactive cells; dimmed when disabled. */
-pn_status_t pn_w_segments_ex(pn_font_t *font,pn_frame_t *frame,const char *const *labels,const char *const *notes,unsigned count,int selected,int y,int height,bool disabled){
-    if(!font || !font->impl || !frame || !labels || !count || count>6 || height<=0)return PN_INVALID;
+pn_status_t pn_w_segments_in(pn_font_t *font,pn_frame_t *frame,const char *const *labels,const char *const *notes,unsigned count,int selected,int track_x,int y,int track_w,int height,bool disabled){
+    if(!font || !font->impl || !frame || !labels || !count || count>6 || height<=0 || track_w<=16)return PN_INVALID;
     int original=font->pixels;pn_status_t status=PN_OK;
-    int track_x=PN_UI_MARGIN,track_w=PN_UI_WIDTH-2*PN_UI_MARGIN;
     int pad=4,inner_w=track_w-2*pad,inner_h=height-2*pad;
     if(inner_h<16)inner_h=height;
     pn_w_round_fill(frame,track_x,y,track_w,height,16,PN_UI_SURFACE);
     pn_w_round_stroke(frame,track_x,y,track_w,height,16,1.5f,disabled?PN_UI_SELECT:10);
-    int label_px=count>=5u?25:26;
-    int note_px=19;
+    int label_px=count>=5u?24:26;
+    int note_px=18;
     int div_h=height>40?height-32:12;
     int div_y=y+(height-div_h)/2;
     for(unsigned i=0;i<count && status==PN_OK;i++){
@@ -481,27 +484,35 @@ pn_status_t pn_w_segments_ex(pn_font_t *font,pn_frame_t *frame,const char *const
         if(status==PN_OK)status=pn_w_text_ex(font,frame,labels[i],x0+4,label_y,cw-8,PN_ALIGN_CENTER,label_ink,on && !disabled);
         if(status==PN_OK && two){
             status=pn_font_size(font,note_px);
-            if(status==PN_OK)status=pn_w_text_ex(font,frame,notes[i],x0+4,y+height/2+25,cw-8,PN_ALIGN_CENTER,note_ink,false);
+            if(status==PN_OK)status=pn_w_text_ex(font,frame,notes[i],x0+4,y+height/2+24,cw-8,PN_ALIGN_CENTER,note_ink,false);
         }
     }
     pn_status_t restored=pn_font_size(font,original);return status==PN_OK?restored:status;
 }
+pn_status_t pn_w_segments_ex(pn_font_t *font,pn_frame_t *frame,const char *const *labels,const char *const *notes,unsigned count,int selected,int y,int height,bool disabled){
+    if(!frame)return PN_INVALID;
+    return pn_w_segments_in(font,frame,labels,notes,count,selected,PN_UI_MARGIN,y,frame->width-2*PN_UI_MARGIN,height,disabled);
+}
 pn_status_t pn_w_segments(pn_font_t *font,pn_frame_t *frame,const char *const *labels,const char *const *notes,unsigned count,int selected,int y,int height){
     return pn_w_segments_ex(font,frame,labels,notes,count,selected,y,height,false);
 }
-int pn_w_segments_hit(unsigned count,int y,int height,int x,int hit_y){
-    if(!count || count>6 || height<=0 || hit_y<y || hit_y>=y+height || x<PN_UI_MARGIN || x>=PN_UI_WIDTH-PN_UI_MARGIN)return -1;
-    int slot=(int)((unsigned)(x-PN_UI_MARGIN)*count/(unsigned)(PN_UI_WIDTH-2*PN_UI_MARGIN));
+int pn_w_segments_hit_in(unsigned count,int track_x,int y,int track_w,int height,int x,int hit_y){
+    if(!count || count>6 || height<=0 || track_w<=0 || hit_y<y || hit_y>=y+height || x<track_x || x>=track_x+track_w)return -1;
+    int slot=(int)((unsigned)(x-track_x)*count/(unsigned)track_w);
     return slot<(int)count?slot:-1;
+}
+int pn_w_segments_hit(unsigned count,int y,int height,int x,int hit_y){
+    int fw=pn_ui_width();
+    return pn_w_segments_hit_in(count,PN_UI_MARGIN,y,fw-2*PN_UI_MARGIN,height,x,hit_y);
 }
 /* 共享顶部分页签：大尺寸易触控浅灰底槽（18px圆角+1.5px柔描边），选中态为纯墨实心胶囊配28/25px加粗白字，适配100%与112%系统字号。
  * Shared top tab bar: thumb-friendly rounded fog track (18 px radius + 1.5 px border), solid ink active capsule with 28/25 px bold white text for 100% and 112% UI text. */
 pn_status_t pn_w_tabs_ex(pn_font_t *font,pn_frame_t *frame,const char *const *labels,unsigned count,unsigned active,unsigned disabled_mask,int y,int height){
     if(!font || !font->impl || !frame || !labels || !count || count>4 || height<44)return PN_INVALID;
-    int original=font->pixels;
-    pn_w_round_fill(frame,PN_W_TABS_X,y,PN_W_TABS_W,height,18,PN_UI_SURFACE);
-    pn_w_round_stroke(frame,PN_W_TABS_X,y,PN_W_TABS_W,height,18,1.5f,10);
-    int pad=5,inner_w=PN_W_TABS_W-2*pad,inner_h=height-2*pad;
+    int original=font->pixels,tabs_w=frame->width-2*PN_UI_MARGIN;
+    pn_w_round_fill(frame,PN_W_TABS_X,y,tabs_w,height,18,PN_UI_SURFACE);
+    pn_w_round_stroke(frame,PN_W_TABS_X,y,tabs_w,height,18,1.5f,10);
+    int pad=5,inner_w=tabs_w-2*pad,inner_h=height-2*pad;
     int font_px=count<=2u?28:25;
     pn_status_t status=pn_font_size(font,font_px);
     int baseline=y+height/2+font_px*3/8;
@@ -524,12 +535,13 @@ pn_status_t pn_w_tabs(pn_font_t *font,pn_frame_t *frame,const char *const *label
     return pn_w_tabs_ex(font,frame,labels,count,active,0u,y,height);
 }
 int pn_w_tabs_hit_ex(unsigned count,unsigned disabled_mask,int y,int height,int x,int hit_y){
-    if(!count || count>4 || height<=0 || x<PN_W_TABS_X || x>=PN_W_TABS_X+PN_W_TABS_W)return -1;
+    int tabs_w=pn_ui_width()-2*PN_UI_MARGIN;
+    if(!count || count>4 || height<=0 || x<PN_W_TABS_X || x>=PN_W_TABS_X+tabs_w)return -1;
     int top=y-PN_W_TABS_HIT_PAD;
     if(y>=PN_W_HEADER_H && top<PN_W_HEADER_H)top=PN_W_HEADER_H;
     int bottom=y+height+PN_W_TABS_HIT_PAD;
     if(hit_y<top || hit_y>=bottom)return -1;
-    int slot=(int)((unsigned)(x-PN_W_TABS_X)*count/(unsigned)PN_W_TABS_W);
+    int slot=(int)((unsigned)(x-PN_W_TABS_X)*count/(unsigned)tabs_w);
     if(slot<0 || (unsigned)slot>=count || (disabled_mask&(1u<<(unsigned)slot)))return -1;
     return slot;
 }
@@ -541,7 +553,7 @@ int pn_w_tabs_hit(unsigned count,int y,int height,int x,int hit_y){
 pn_status_t pn_w_callout(pn_font_t *font,pn_frame_t *frame,const char *text,int y,int height,unsigned max_lines){
     if(!font || !font->impl || !frame || !frame->pixels || !text || height<48 || !max_lines)return PN_INVALID;
     int original=font->pixels;
-    int x=PN_UI_MARGIN,w=PN_UI_WIDTH-2*PN_UI_MARGIN;
+    int x=PN_UI_MARGIN,w=frame->width-2*PN_UI_MARGIN;
     pn_w_round_fill(frame,x,y,w,height,14,PN_UI_SURFACE);
     pn_w_round_stroke(frame,x,y,w,height,14,1.0f,12);
     pn_w_round_fill(frame,x+12,y+14,4,height-28,2,4);
@@ -561,9 +573,9 @@ pn_status_t pn_w_callout(pn_font_t *font,pn_frame_t *frame,const char *text,int 
 }
 pn_status_t pn_w_section(pn_font_t *font,pn_frame_t *frame,const char *title,int baseline){
     if(!font || !font->impl || !frame || !title)return PN_INVALID;
-    int original=font->pixels;pn_status_t status=pn_font_size(font,28);
-    if(status==PN_OK)status=pn_w_text(font,frame,title,PN_UI_MARGIN,baseline,PN_UI_WIDTH-2*PN_UI_MARGIN,PN_ALIGN_LEFT);
-    pn_frame_rect(frame,PN_UI_MARGIN,baseline+10,PN_UI_WIDTH-2*PN_UI_MARGIN,2,PN_UI_INK);
+    int original=font->pixels,fw=frame->width;pn_status_t status=pn_font_size(font,28);
+    if(status==PN_OK)status=pn_w_text(font,frame,title,PN_UI_MARGIN,baseline,fw-2*PN_UI_MARGIN,PN_ALIGN_LEFT);
+    pn_frame_rect(frame,PN_UI_MARGIN,baseline+10,fw-2*PN_UI_MARGIN,2,PN_UI_INK);
     pn_status_t restored=pn_font_size(font,original);return status==PN_OK?restored:status;
 }
 /* 开关：开为深色轨道白钮靠右；关为浅灰轨道带描边、白钮靠左（规范C09）。/ Toggle: on is a dark track with a white knob on the right; off a light outlined track with a white outlined knob on the left (spec C09). */
@@ -574,16 +586,16 @@ void pn_w_toggle(pn_frame_t *frame,int x,int y,bool on){
 }
 pn_status_t pn_w_row_icon(pn_font_t *font,pn_frame_t *frame,const char *label,const char *value,int icon,unsigned flags,int y){
     if(!font || !font->impl || !frame || !label)return PN_INVALID;
-    int original=font->pixels;pn_status_t status=pn_font_size(font,34);
+    int original=font->pixels,fw=frame->width;pn_status_t status=pn_font_size(font,34);
     int lead=icon>=0?52:0,tail=(flags&PN_ROW_CHEVRON)?36:(flags&(PN_ROW_ON|PN_ROW_OFF))?80:0,value_width=0;
     if(status==PN_OK && value && *value){status=pn_font_size(font,30);if(status==PN_OK)status=pn_w_text_width(font,value,&value_width);if(status==PN_OK)status=pn_font_size(font,34);}
-    int label_room=PN_UI_WIDTH-2*PN_UI_MARGIN-lead-tail-(value_width?value_width+24:0);
+    int label_room=fw-2*PN_UI_MARGIN-lead-tail-(value_width?value_width+24:0);
     if(icon>=0)pn_w_icon(frame,(pn_icon_t)icon,PN_UI_MARGIN,y+22,36,PN_UI_INK);
     if(status==PN_OK)status=pn_w_text(font,frame,label,PN_UI_MARGIN+lead,y+56,label_room,PN_ALIGN_LEFT);
-    if(status==PN_OK && value && *value){status=pn_font_size(font,30);if(status==PN_OK)status=pn_w_text(font,frame,value,PN_UI_WIDTH-PN_UI_MARGIN-tail-value_width,y+56,value_width,PN_ALIGN_RIGHT);}
-    if(status==PN_OK && (flags&PN_ROW_CHEVRON))pn_w_icon(frame,PN_ICON_CHEVRON,PN_UI_WIDTH-PN_UI_MARGIN-30,y+30,30,PN_UI_INK);
-    if(status==PN_OK && (flags&(PN_ROW_ON|PN_ROW_OFF)))pn_w_toggle(frame,PN_UI_WIDTH-PN_UI_MARGIN-64,y+26,(flags&PN_ROW_ON)!=0);
-    pn_frame_rect(frame,PN_UI_MARGIN,y+PN_W_ROW_H-2,PN_UI_WIDTH-2*PN_UI_MARGIN,1,PN_UI_SELECT);
+    if(status==PN_OK && value && *value){status=pn_font_size(font,30);if(status==PN_OK)status=pn_w_text(font,frame,value,fw-PN_UI_MARGIN-tail-value_width,y+56,value_width,PN_ALIGN_RIGHT);}
+    if(status==PN_OK && (flags&PN_ROW_CHEVRON))pn_w_icon(frame,PN_ICON_CHEVRON,fw-PN_UI_MARGIN-30,y+30,30,PN_UI_INK);
+    if(status==PN_OK && (flags&(PN_ROW_ON|PN_ROW_OFF)))pn_w_toggle(frame,fw-PN_UI_MARGIN-64,y+26,(flags&PN_ROW_ON)!=0);
+    pn_frame_rect(frame,PN_UI_MARGIN,y+PN_W_ROW_H-2,fw-2*PN_UI_MARGIN,1,PN_UI_SELECT);
     pn_status_t restored=pn_font_size(font,original);return status==PN_OK?restored:status;
 }
 pn_status_t pn_w_row(pn_font_t *font,pn_frame_t *frame,const char *label,const char *value,bool chevron,int y){
@@ -605,7 +617,7 @@ pn_status_t pn_w_group(pn_font_t *font,pn_frame_t *frame,const char *title,int b
     // L2 section header: 4x20 px rounded ink vertical accent bar + 10 px gap + 23 px charcoal bold title.
     pn_w_round_fill(frame,PN_UI_MARGIN,baseline-19,4,20,2,PN_UI_INK);
     int original=font->pixels;pn_status_t status=pn_font_size(font,23);
-    if(status==PN_OK)status=pn_w_text_ex(font,frame,title,PN_UI_MARGIN+14,baseline,PN_UI_WIDTH-2*PN_UI_MARGIN-14,PN_ALIGN_LEFT,PN_UI_MUTED,true);
+    if(status==PN_OK)status=pn_w_text_ex(font,frame,title,PN_UI_MARGIN+14,baseline,frame->width-2*PN_UI_MARGIN-14,PN_ALIGN_LEFT,PN_UI_MUTED,true);
     pn_status_t restored=pn_font_size(font,original);return status==PN_OK?restored:status;
 }
 void pn_w_glass(pn_frame_t *frame,int x,int y,int width,int height,int radius){
@@ -615,30 +627,39 @@ void pn_w_glass(pn_frame_t *frame,int x,int y,int width,int height,int radius){
     pn_w_round_fill(frame,x,y,width,height,radius,PN_UI_SURFACE);
     pn_w_round_stroke(frame,x,y,width,height,radius,2.0f,PN_UI_STROKE);
 }
+void pn_w_card_rect(pn_frame_t *frame,int x,int y,int w,int h){
+    if(!frame || w<=0 || h<=0)return;
+    pn_w_round_fill(frame,x+2,y+2,w-4,h,18,PN_UI_SELECT);
+    pn_w_round_fill(frame,x,y,w,h,18,PN_UI_PAPER);
+    pn_w_round_stroke(frame,x,y,w,h,18,1.5f,9);
+}
 void pn_w_card(pn_frame_t *frame,int y,int rows){
     if(!frame || rows<=0)return;
-    int w=PN_UI_WIDTH-2*PN_UI_MARGIN,h=rows*PN_W_CARD_ROW_H;
-    pn_w_round_fill(frame,PN_UI_MARGIN+2,y+2,w-4,h,18,PN_UI_SELECT);
-    pn_w_round_fill(frame,PN_UI_MARGIN,y,w,h,18,PN_UI_PAPER);
-    pn_w_round_stroke(frame,PN_UI_MARGIN,y,w,h,18,1.5f,9);
+    pn_w_card_rect(frame,PN_UI_MARGIN,y,frame->width-2*PN_UI_MARGIN,rows*PN_W_CARD_ROW_H);
 }
-pn_status_t pn_w_card_row(pn_font_t *font,pn_frame_t *frame,const char *label,const char *subtitle,const char *value,int icon,unsigned flags,int y,bool last){
-    if(!font || !font->impl || !frame || !label)return PN_INVALID;
-    int original=font->pixels,text_x=icon>=0?112:56;
+pn_status_t pn_w_card_row_rect(pn_font_t *font,pn_frame_t *frame,const char *label,const char *subtitle,const char *value,int icon,unsigned flags,int x,int y,int w,int row_h,bool last){
+    if(!font || !font->impl || !frame || !label || w<=0 || row_h<=0)return PN_INVALID;
+    int original=font->pixels,text_x=x+(icon>=0?80:24);
+    int icon_top=y+(row_h-48)/2;
     // 柔和浅雾圆角图标底块，去除双重黑框压迫感。/ Soft fog rounded icon badge without harsh double dark outlines.
-    if(icon>=0){pn_w_round_fill(frame,50,y+26,48,48,14,PN_UI_SURFACE);pn_w_icon(frame,(pn_icon_t)icon,60,y+36,28,PN_UI_INK);}
+    if(icon>=0){pn_w_round_fill(frame,x+18,icon_top,48,48,14,PN_UI_SURFACE);pn_w_icon(frame,(pn_icon_t)icon,x+28,icon_top+10,28,PN_UI_INK);}
     int tail=(flags&PN_ROW_CHEVRON)?44:(flags&(PN_ROW_ON|PN_ROW_OFF))?92:16,value_width=0;
     pn_status_t status=PN_OK;
     if(value && *value){status=pn_font_size(font,24);if(status==PN_OK)status=pn_w_text_width(font,value,&value_width);}
-    int room=PN_UI_WIDTH-PN_UI_MARGIN-tail-text_x-(value_width?value_width+16:0);
+    int room=x+w-tail-text_x-(value_width?value_width+16:0);
+    int mid_y=y+row_h/2;
     if(status==PN_OK)status=pn_font_size(font,PN_W_ROOT_LABEL_PX);
-    if(status==PN_OK)status=pn_w_text_ex(font,frame,label,text_x,y+(subtitle&&*subtitle?44:60),room,PN_ALIGN_LEFT,PN_UI_INK,true);
-    if(status==PN_OK && subtitle && *subtitle){status=pn_font_size(font,PN_W_ROOT_NOTE_PX);if(status==PN_OK)status=pn_w_text_ex(font,frame,subtitle,text_x,y+76,room,PN_ALIGN_LEFT,5,false);}
-    if(status==PN_OK && value && *value){status=pn_font_size(font,24);if(status==PN_OK)status=pn_w_text_ex(font,frame,value,PN_UI_WIDTH-PN_UI_MARGIN-tail-value_width,y+58,value_width,PN_ALIGN_RIGHT,4,false);}
-    if(flags&PN_ROW_CHEVRON)pn_w_icon(frame,PN_ICON_CHEVRON,PN_UI_WIDTH-PN_UI_MARGIN-18-24,y+38,24,6);
-    if(flags&(PN_ROW_ON|PN_ROW_OFF))pn_w_toggle(frame,PN_UI_WIDTH-PN_UI_MARGIN-16-64,y+32,(flags&PN_ROW_ON)!=0);
-    if(!last)pn_frame_rect(frame,text_x,y+PN_W_CARD_ROW_H-1,PN_UI_WIDTH-PN_UI_MARGIN-24-text_x,1,PN_UI_SELECT);
+    if(status==PN_OK)status=pn_w_text_ex(font,frame,label,text_x,(subtitle && *subtitle)?(mid_y-6):(mid_y+10),room,PN_ALIGN_LEFT,PN_UI_INK,true);
+    if(status==PN_OK && subtitle && *subtitle){status=pn_font_size(font,PN_W_ROOT_NOTE_PX);if(status==PN_OK)status=pn_w_text_ex(font,frame,subtitle,text_x,mid_y+26,room,PN_ALIGN_LEFT,5,false);}
+    if(status==PN_OK && value && *value){status=pn_font_size(font,24);if(status==PN_OK)status=pn_w_text_ex(font,frame,value,x+w-tail-value_width,mid_y+8,value_width,PN_ALIGN_RIGHT,4,false);}
+    if(flags&PN_ROW_CHEVRON)pn_w_icon(frame,PN_ICON_CHEVRON,x+w-18-24,mid_y-12,24,6);
+    if(flags&(PN_ROW_ON|PN_ROW_OFF))pn_w_toggle(frame,x+w-16-64,mid_y-18,(flags&PN_ROW_ON)!=0);
+    if(!last)pn_frame_rect(frame,text_x,y+row_h-1,x+w-24-text_x,1,PN_UI_SELECT);
     pn_status_t restored=pn_font_size(font,original);return status==PN_OK?restored:status;
+}
+pn_status_t pn_w_card_row(pn_font_t *font,pn_frame_t *frame,const char *label,const char *subtitle,const char *value,int icon,unsigned flags,int y,bool last){
+    if(!frame)return PN_INVALID;
+    return pn_w_card_row_rect(font,frame,label,subtitle,value,icon,flags,PN_UI_MARGIN,y,frame->width-2*PN_UI_MARGIN,PN_W_CARD_ROW_H,last);
 }
 
 /* 四栏绘制与命中共用像素契约。/ Four tabs share a drawing and hit-testing pixel contract. */
@@ -647,17 +668,21 @@ pn_status_t pn_w_navigation(pn_font_t *font,pn_frame_t *frame,pn_navigation_t ac
     if(!font || !font->impl || !frame || !frame->pixels || active<PN_NAV_HOME || active>PN_NAV_SETTINGS)return PN_INVALID;
     // 轻量柔和卡片风格底栏：细浅灰顶线，选中项为浅雾圆角胶囊配纯黑图标，未选中为柔和中灰图标；整栏命中保持不变。
     // Lightweight soft-card bottom bar: fine light-gray top rule, fog rounded pill with ink icon for active tab, medium-gray icons for inactive tabs; full-tab hit areas stay unchanged.
-    pn_frame_rect(frame,0,1104,PN_UI_WIDTH,112,PN_UI_PAPER);
-    pn_frame_rect(frame,0,1104,PN_UI_WIDTH,1,PN_UI_SELECT);
+    int fw=frame->width,ny=pn_w_nav_y(),nh=pn_w_nav_h();
+    pn_frame_rect(frame,0,ny,fw,nh,PN_UI_PAPER);
+    pn_frame_rect(frame,0,ny,fw,1,PN_UI_SELECT);
+    int pill_w=pn_ui_landscape()?148:116,pill_h=pn_ui_landscape()?60:72;
+    int icon_sz=pn_ui_landscape()?36:42;
+    int pill_y=ny+(nh-pill_h)/2,icon_y=ny+(nh-icon_sz)/2;
     for(unsigned i=0;i<4;i++){
-        int cx=(int)(PN_UI_WIDTH*(2*i+1)/8);
+        int cx=(int)((unsigned)fw*(2*i+1)/8);
         bool on=i==(unsigned)active;
         if(on){
-            pn_w_round_fill(frame,cx-58,1124,116,72,22,PN_UI_SURFACE);
-            pn_w_round_stroke(frame,cx-58,1124,116,72,22,1.5f,PN_UI_ACTIVE);
+            pn_w_round_fill(frame,cx-pill_w/2,pill_y,pill_w,pill_h,22,PN_UI_SURFACE);
+            pn_w_round_stroke(frame,cx-pill_w/2,pill_y,pill_w,pill_h,22,1.5f,PN_UI_ACTIVE);
         }
-        pn_w_icon(frame,icons[i],cx-21,1139,42,on?PN_UI_INK:7);
+        pn_w_icon(frame,icons[i],cx-icon_sz/2,icon_y,icon_sz,on?PN_UI_INK:7);
     }
     return PN_OK;
 }
-int pn_w_navigation_hit(int x,int y){return pn_w_tabbar_hit(4,1104,112,x,y);}
+int pn_w_navigation_hit(int x,int y){return pn_w_tabbar_hit(4,pn_w_nav_y(),pn_w_nav_h(),x,y);}

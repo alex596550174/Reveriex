@@ -106,7 +106,8 @@ static inline void risk_byte(risk_t *risk,uint8_t old,const uint8_t *target){
     if(risk->track_gray)risk->gray_changed+=(lo>0 && lo<14 && lo!=(now&15u))+(hi>0 && hi<14 && hi!=(now>>4));}
 }
 void pn_device_refresh_settle(pn_device_refresh_t *s,pn_device_box_t b){
-    if(!s || b.x!=0 || b.width!=684 || b.y<0 || b.height<1 || b.height>1216-b.y)return;
+    int lw=pn_ui_width(),lh=pn_ui_height();
+    if(!s || b.x!=0 || b.width!=lw || b.y<0 || b.height<1 || b.height>lh-b.y)return;
     int first=(b.y+63)/64,last=(b.y+b.height)/64;
     for(int i=first;i<last && i<PN_REFRESH_BANDS;i++)s->bands[i]=0;
 }
@@ -115,10 +116,15 @@ pn_device_refresh_plan_t pn_device_refresh_plan_ex(const pn_device_refresh_t *s,
     if(!s || !target || !shown || !dirty.width)return p;
     // 灰底/插图与密集黑块转白才提前清理；普通文字变化不能只凭外接框触发。
     // Clean early for gray artwork/dark blocks becoming white, never just a large text bounding box.
+    pn_orientation_t orient=pn_ui_orientation();
+    int lw=pn_ui_width(),lh=pn_ui_height();
+    int body_limit=lh-64;
+    int r0=orient==PN_ORIENT_LANDSCAPE_L?64:0,r1=orient==PN_ORIENT_LANDSCAPE_R?body_limit:684;
+    int byte_limit=orient==PN_ORIENT_PORTRAIT?576:608;
     bool static_bg=reading && static_background;
     risk_t risk={.track_gray=reading};
-    const unsigned body=684u*1152u;
-    int bottom=dirty.y+dirty.height;if(bottom>1152)bottom=1152;
+    const unsigned body=(unsigned)lw*(unsigned)body_limit;
+    int bottom=dirty.y+dirty.height;if(bottom>body_limit)bottom=body_limit;
     int height=bottom>dirty.y?bottom-dirty.y:0;
     bool aligned=(((uintptr_t)shown|(uintptr_t)target)&3u)==0;
     bool use_rows=rows && row_bytes>=PN_DEVICE_ROW_MASK_BYTES;
@@ -128,28 +134,28 @@ pn_device_refresh_plan_t pn_device_refresh_plan_ex(const pn_device_refresh_t *s,
         if(static_bg){
             // 启用阅读背景时仅统计实际变化的像素，彻底排除未变静态背景底纹对灰/深色门槛的误拉高。
             // With a reading background active, classify changed pixels only so untouched paper artwork never inflates gray/dark gates.
-            for(int row=0;row<684;row++){
+            for(int row=r0;row<r1;row++){
                 if(use_rows && !(rows[(unsigned)row>>3]&(1u<<(row&7))))continue;
-                if(aligned){for(int b=0;b<576;b+=4){size_t at=(size_t)row*608+b;risk_changed_word(&risk,aligned_word(shown+at),aligned_word(target+at));}}
-                else{for(int b=0;b<576;b++){size_t at=(size_t)row*608+b;risk_changed_byte(&risk,shown[at],target[at]);}}
+                if(aligned){for(int b=0;b<byte_limit;b+=4){size_t at=(size_t)row*608+b;risk_changed_word(&risk,aligned_word(shown+at),aligned_word(target+at));}}
+                else{for(int b=0;b<byte_limit;b++){size_t at=(size_t)row*608+b;risk_changed_byte(&risk,shown[at],target[at]);}}
                 if(risk.whiten>=body/10u && (risk.gray>=body/6u || risk.dark>=body/3u))break;
             }
         }else{
             // 第一趟只读旧帧：gray/dark都达不到门槛时content_clean必为false，无需读target。
             // First pass reads the old frame only: if neither gray nor dark can reach its threshold, content_clean is necessarily false and target reads are unnecessary.
             bool gate=false;
-            for(int row=0;row<684 && !gate;row++){
-                if(aligned){for(int b=0;b<576 && !gate;b+=4){size_t at=(size_t)row*608+b;risk_gate_word(&risk,aligned_word(shown+at));if(risk.gray>=body/6u || risk.dark>=body/3u)gate=true;}}
-                else{for(int b=0;b<576 && !gate;b++){size_t at=(size_t)row*608+b;risk_gate_byte(&risk,shown[at]);if(risk.gray>=body/6u || risk.dark>=body/3u)gate=true;}}
+            for(int row=r0;row<r1 && !gate;row++){
+                if(aligned){for(int b=0;b<byte_limit && !gate;b+=4){size_t at=(size_t)row*608+b;risk_gate_word(&risk,aligned_word(shown+at));if(risk.gray>=body/6u || risk.dark>=body/3u)gate=true;}}
+                else{for(int b=0;b<byte_limit && !gate;b++){size_t at=(size_t)row*608+b;risk_gate_byte(&risk,shown[at]);if(risk.gray>=body/6u || risk.dark>=body/3u)gate=true;}}
             }
             // 第二趟只在门槛可能成立时数whiten；未变行无需读target。
             // Second pass counts whitening only when the gate can hold; unchanged rows need no target read.
             if(gate){
-                for(int row=0;row<684;row++){
+                for(int row=r0;row<r1;row++){
                     const uint8_t *target_row=(!use_rows || (rows[(unsigned)row>>3]&(1u<<(row&7))))?target:NULL;
                     if(!target_row)continue;
-                    if(aligned){for(int b=0;b<576;b+=4){size_t at=(size_t)row*608+b;risk_whiten_word(&risk,aligned_word(shown+at),target_row+at);}}
-                    else{for(int b=0;b<576;b++){size_t at=(size_t)row*608+b;risk_whiten_byte(&risk,shown[at],target_row+at);}}
+                    if(aligned){for(int b=0;b<byte_limit;b+=4){size_t at=(size_t)row*608+b;risk_whiten_word(&risk,aligned_word(shown+at),target_row+at);}}
+                    else{for(int b=0;b<byte_limit;b++){size_t at=(size_t)row*608+b;risk_whiten_byte(&risk,shown[at],target_row+at);}}
                     if(risk.whiten>=body/10u)break;
                 }
             }
@@ -162,8 +168,8 @@ pn_device_refresh_plan_t pn_device_refresh_plan_ex(const pn_device_refresh_t *s,
         int first=dirty.y/64,last=(dirty.y+dirty.height-1)/64;
         if(last>=PN_REFRESH_BANDS)last=PN_REFRESH_BANDS-1;
         for(int i=first;i<=last;i++)if(s->bands[i]>=5u)p.regional=true;
-        if(p.regional)p.area=(pn_device_box_t){0,first*64,684,(last-first+1)*64};
-        if(p.area.y+p.area.height>1216)p.area.height=1216-p.area.y;
+        if(p.regional)p.area=(pn_device_box_t){0,first*64,lw,(last-first+1)*64};
+        if(p.area.y+p.area.height>lh)p.area.height=lh-p.area.y;
     }
     return p;
 }

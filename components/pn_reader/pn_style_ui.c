@@ -299,10 +299,17 @@ pn_status_t pn_style_ui_render(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_
     // 底部：左侧“恢复全局排版 / 已跟随全局”（清除本书特配）、右侧深色主按钮“应用到本书”（x=300仍命中应用以兼容既有测试）。
     // Bottom bar: left "Restore Global / Following Global" (clear book override), right primary "Apply to Book" (x=300 stays inside Apply).
     bool st_inh=style_is_inherited(u);
-    if(s==PN_OK)s=pn_font_size(font,28);
-    if(s==PN_OK)s=pn_w_button(font,frame,st_inh?"已跟随全局":"恢复全局排版",PN_UI_MARGIN,APPLY_Y,244,APPLY_H,st_inh?PN_W_DISABLED:0u);
-    if(s==PN_OK)s=pn_font_size(font,30);
-    if(s==PN_OK)s=pn_w_button(font,frame,"应用到本书",292,APPLY_Y,360,APPLY_H,PN_W_SELECTED);
+    if(pn_ui_landscape()){
+        if(s==PN_OK)s=pn_font_size(font,23);
+        if(s==PN_OK)s=pn_w_button(font,frame,st_inh?"已跟随全局":"恢复全局",PN_UI_MARGIN,592,212,72,st_inh?PN_W_DISABLED:0u);
+        if(s==PN_OK)s=pn_font_size(font,25);
+        if(s==PN_OK)s=pn_w_button(font,frame,"应用到本书",256,592,216,72,PN_W_SELECTED);
+    }else{
+        if(s==PN_OK)s=pn_font_size(font,28);
+        if(s==PN_OK)s=pn_w_button(font,frame,st_inh?"已跟随全局":"恢复全局排版",PN_UI_MARGIN,APPLY_Y,244,APPLY_H,st_inh?PN_W_DISABLED:0u);
+        if(s==PN_OK)s=pn_font_size(font,30);
+        if(s==PN_OK)s=pn_w_button(font,frame,"应用到本书",292,APPLY_Y,360,APPLY_H,PN_W_SELECTED);
+    }
     pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;
 }
 /* 半屏实时阅读线微调卡（参考图7）：上半屏实时渲染当前书页正文，下半屏 y=616..1216 叠画控制卡。
@@ -748,6 +755,16 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
         if(u->tab==next)return PN_OK;
         u->tab=next;return pn_style_ui_present(u,present,ctx);
     }
+    if(command==PN_SETUI_COLUMN_SINGLE || command==PN_SETUI_COLUMN_DUAL || (command>=PN_SETUI_DIVIDER && command<=PN_SETUI_DIVIDER+2)){
+        pn_landscape_prefs_t lp=pn_landscape_prefs_active();
+        if(command==PN_SETUI_COLUMN_SINGLE)lp.columns=PN_LAND_COL_SINGLE;
+        else if(command==PN_SETUI_COLUMN_DUAL)lp.columns=PN_LAND_COL_DUAL;
+        else lp.divider_style=(uint8_t)(command-PN_SETUI_DIVIDER);
+        pn_landscape_prefs_set_active(&lp);
+        if(u->font_picker.state && u->font_picker.root)(void)pn_landscape_prefs_save_dir(u->font_picker.state,u->font_picker.root,&lp);
+        u->status_bar_changed=true;
+        return pn_style_ui_present(u,present,ctx);
+    }
     if(command==PN_SUI_DIRECTION){u->draft.vertical=!u->draft.vertical;return pn_style_ui_present(u,present,ctx);}
     if(command==PN_SUI_DIRECTION_H || command==PN_SUI_DIRECTION_V){
         bool vertical=(command==PN_SUI_DIRECTION_V);
@@ -812,7 +829,8 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
     pn_status_t drawn=pn_style_ui_present(u,present,ctx);return drawn!=PN_OK?drawn:status;
 }
 int pn_style_ui_hit(const pn_style_ui_t *u,int x,int y){
-    if(!u || !u->active || x<0 || x>=684 || y<0 || y>=1216)return -1;
+    int lw=pn_ui_width(),lh=pn_ui_height();
+    if(!u || !u->active || x<0 || x>=lw || y<0 || y>=lh)return -1;
     if(u->profiles.active)return pn_layout_picker_hit(&u->profiles,x,y);
     if(u->preview)return PN_SUI_FORM;
     if(u->guide_sheet){
@@ -927,9 +945,12 @@ int pn_style_ui_hit(const pn_style_ui_t *u,int x,int y){
         if(slot<=PN_READING_BACKGROUND_COUNT)return PN_SUI_BACKGROUND_ITEM+(int)pn_reading_background_id(slot);
         return slot-3<pn_background_gallery_count(&u->gallery)?PN_SUI_BACKGROUND_EXTERNAL+(int)slot-3:-1;
     }
-    if(y<PN_W_HEADER_H){if(pn_w_header_hit(x,y,false)==1)return PN_SUI_CANCEL;return x>=480 && y>=44?PN_SUI_RESET:-1;}
-    if(y>=APPLY_Y && y<APPLY_Y+APPLY_H){if(x>=32 && x<280)return PN_SUI_USE_GLOBAL;if(x>=288 && x<652)return PN_SUI_APPLY;return -1;}
+    if(y<PN_W_HEADER_H){if(pn_w_header_hit(x,y,false)==1)return PN_SUI_CANCEL;return x>=lw-204 && y>=44?PN_SUI_RESET:-1;}
+    if(pn_ui_landscape()){
+        if(y>=592 && y<664){if(x>=32 && x<244)return PN_SUI_USE_GLOBAL;if(x>=256 && x<472)return PN_SUI_APPLY;}
+    }else if(y>=APPLY_Y && y<APPLY_Y+APPLY_H){if(x>=32 && x<280)return PN_SUI_USE_GLOBAL;if(x>=288 && x<652)return PN_SUI_APPLY;return -1;}
     int hit=pn_typeset_panel_hit(u->tab,x,y);
+    if(hit==PN_SETUI_COLUMN_SINGLE || hit==PN_SETUI_COLUMN_DUAL || (hit>=PN_SETUI_DIVIDER && hit<=PN_SETUI_DIVIDER+2))return hit;
     if(hit>=PN_SETUI_GSTYLE_ADJ && hit<PN_SETUI_GSTYLE_ADJ+16){
         unsigned step=(unsigned)(hit-PN_SETUI_GSTYLE_ADJ);
         return PN_SUI_FIELD+(int)panel_fields[step/2]*2+(int)(step%2);
