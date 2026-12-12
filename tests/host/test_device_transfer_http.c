@@ -24,7 +24,8 @@ static const uint8_t *body;
 static size_t body_at;
 static uint64_t receive_delay;
 static unsigned timeout_once;
-static bool incomplete,connection_close;
+static bool incomplete,connection_close,content_gzip;
+static size_t response_len;
 static _Atomic uint64_t now=1000;
 static size_t native_allocations;
 static _Atomic bool http_stop_fails;
@@ -53,8 +54,8 @@ esp_err_t httpd_req_get_hdr_value_str(httpd_req_t *r,const char *name,char *out,
 int httpd_req_recv(httpd_req_t *r,char *out,size_t cap){if(timeout_once){timeout_once--;now+=5000;return HTTPD_SOCK_ERR_TIMEOUT;}now+=receive_delay;if(incomplete && body_at)return -1;size_t n=r->content_len-body_at;if(n>cap)n=cap;if(n>13)n=13;if(incomplete)n=1;memcpy(out,body+body_at,n);body_at+=n;return (int)n;}
 esp_err_t httpd_resp_set_status(httpd_req_t *r,const char *value){(void)r;code=(unsigned)atoi(value);return ESP_OK;}
 esp_err_t httpd_resp_set_type(httpd_req_t *r,const char *value){(void)r;assert(value);return ESP_OK;}
-esp_err_t httpd_resp_set_hdr(httpd_req_t *r,const char *key,const char *value){(void)r;assert(key && value);if(!strcasecmp(key,"Connection") && !strcasecmp(value,"close"))connection_close=true;return ESP_OK;}
-esp_err_t httpd_resp_send(httpd_req_t *r,const char *data,int n){(void)r;if(n<0)n=(int)strlen(data);if(n<(int)sizeof response){memcpy(response,data,(size_t)n);response[n]=0;}return ESP_OK;}
+esp_err_t httpd_resp_set_hdr(httpd_req_t *r,const char *key,const char *value){(void)r;assert(key && value);if(!strcasecmp(key,"Connection") && !strcasecmp(value,"close"))connection_close=true;if(!strcasecmp(key,"Content-Encoding") && !strcasecmp(value,"gzip"))content_gzip=true;return ESP_OK;}
+esp_err_t httpd_resp_send(httpd_req_t *r,const char *data,int n){(void)r;if(n<0)n=(int)strlen(data);response_len=(size_t)n;if(n<(int)sizeof response){memcpy(response,data,(size_t)n);response[n]=0;}else if(n>=2){response[0]=data[0];response[1]=data[1];response[2]=0;}return ESP_OK;}
 static void add(const char *line){size_t at=0;for(unsigned i=0;i<headers;i++)at+=strlen(scratch+at)+1;strcpy(scratch+at,line);headers++;}
 static cJSON *request(int method,const char *uri,const void *bytes,size_t n,const char *token,const char *extra){
  memset(scratch,0,sizeof scratch);headers=0;add("Host: 192.168.4.1");add("Origin: http://192.168.4.1");
@@ -62,7 +63,7 @@ static cJSON *request(int method,const char *uri,const void *bytes,size_t n,cons
  if(method==HTTP_POST || method==HTTP_PUT){snprintf(line,sizeof line,"Content-Length: %zu",n);add(line);if(method==HTTP_POST)add("Content-Type: application/json");}
  if(method==HTTP_PUT)add("X-Offset: 0");
  if(extra)add(extra);
- body=bytes;body_at=0;code=0;connection_close=false;response[0]=0;
+ body=bytes;body_at=0;code=0;connection_close=false;content_gzip=false;response_len=0;response[0]=0;
  struct httpd_req_aux aux={.scratch=scratch,.scratch_size_limit=sizeof scratch-1,.scratch_cur_size=sizeof scratch-1,.req_hdrs_count=headers};
  httpd_req_t r={.handle=&route,.method=method,.uri=uri,.content_len=n,.user_ctx=route.user_ctx,.aux=&aux};route.handler(&r);return cJSON_Parse(response);
 }
@@ -78,7 +79,12 @@ int main(void){
  pn_upload_files_options_t options={.root=root};pn_transfer_worker_t worker={0};assert(pn_transfer_worker_open(&worker,&media,&options,6u*1024u*1024u,NULL,NULL,NULL)==PN_OK);
  pn_device_transfer_http_t server={0};assert(pn_device_transfer_http_open(&server,&worker,"192.168.4.1",80)==PN_OK && server.impl && starts==1);assert(pn_device_transfer_http_install(&server,&install_sink)==PN_OK);
  int sockets[2];assert(socketpair(AF_UNIX,SOCK_STREAM,0,sockets)==0);assert(open_socket(&route,sockets[0])==ESP_OK);assert(write(sockets[1],"a",1)==1);char received;assert(receive(&route,sockets[0],&received,1,0)==1 && received=='a');
- cJSON *json=request(HTTP_GET,"/api/v1/status",NULL,0,NULL,NULL);assert(code==200 && !connection_close && json && !strcmp(cJSON_GetObjectItemCaseSensitive(json,"name")->valuestring,"PicoNano"));cJSON_Delete(json);
+ cJSON *json=request(HTTP_GET,"/api/v1/status",NULL,0,NULL,NULL);assert(code==200 && !connection_close && !content_gzip && json && !strcmp(cJSON_GetObjectItemCaseSensitive(json,"name")->valuestring,"PicoNano"));cJSON_Delete(json);
+ /* 静态网页资源返回 gzip 压缩流并附带 Content-Encoding: gzip。/ Static web assets return gzip-compressed streams with Content-Encoding: gzip. */
+ {const char *static_paths[]={"/","/app.js","/style.css","/sha256.mjs","/hash-worker.mjs"};
+  for(unsigned i=0;i<sizeof static_paths/sizeof static_paths[0];i++){
+   json=request(HTTP_GET,static_paths[i],NULL,0,NULL,NULL);assert(!json && code==200 && !connection_close && content_gzip && response_len>20u && (uint8_t)response[0]==0x1fu && (uint8_t)response[1]==0x8bu);
+  }}
  pn_device_wifi_state_t radio={.phase=PN_WIFI_READY,.rssi_known=true,.rssi=-61,.disconnects=2,.reconnects=1,.last_disconnect_reason=201};strcpy(radio.ap_password,"private");
  assert(pn_device_transfer_http_diagnostics(&server,&radio)==PN_OK);json=request(HTTP_GET,"/api/v1/status",NULL,0,NULL,NULL);
  assert(code==200 && cJSON_GetObjectItemCaseSensitive(json,"rssi_dbm")->valueint==-61 && cJSON_GetObjectItemCaseSensitive(json,"disconnects")->valueint==2 && cJSON_GetObjectItemCaseSensitive(json,"last_disconnect_reason")->valueint==201 && !strstr(response,"private"));cJSON_Delete(json);

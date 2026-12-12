@@ -178,9 +178,10 @@ int main(void){
         assert(pn_shelf_hit_ex(p,128,408,&o)==PN_SHELF_SUDOKU && pn_shelf_hit_ex(p,342,408,&o)==PN_SHELF_SOKOBAN && pn_shelf_hit_ex(p,556,408,&o)==PN_SHELF_MINESWEEPER);
         assert(pn_shelf_hit_ex(p,128,648,&o)==PN_SHELF_NONOGRAM && pn_shelf_hit_ex(p,342,648,&o)==PN_SHELF_XIANGQI && pn_shelf_hit_ex(p,556,648,&o)==PN_SHELF_KLOTSKI && pn_shelf_hit_ex(p,128,888,&o)==PN_SHELF_TSUMEGO && pn_shelf_hit_ex(p,342,888,&o)==PN_SHELF_SCOUNDREL);
         assert(pn_shelf_hit_ex(p,500,400,&o)==PN_SHELF_MINESWEEPER);
-        // 九个入口共用绘制边界，行列间隔不可点击。/ The nine tiles share drawing bounds; row and column gaps are inert.
-        static const int games[]={PN_SHELF_SUDOKU,PN_SHELF_SOKOBAN,PN_SHELF_MINESWEEPER,PN_SHELF_NONOGRAM,PN_SHELF_XIANGQI,PN_SHELF_KLOTSKI,PN_SHELF_TSUMEGO,PN_SHELF_SCOUNDREL,PN_SHELF_WORKBENCH};
-        for(int i=0;i<9;i++){int x=36+(i%3)*214,y=304+(i/3)*240;assert(pn_shelf_hit_ex(p,x,y,&o)==games[i] && pn_shelf_hit_ex(p,x+183,y+207,&o)==games[i]);assert(pn_shelf_hit_ex(p,x-1,y+104,&o)==-1 && pn_shelf_hit_ex(p,x+184,y+104,&o)==-1);assert(pn_shelf_hit_ex(p,x+92,y-1,&o)==-1 && pn_shelf_hit_ex(p,x+92,y+208,&o)==-1);}
+        // 八个入口共用绘制边界，第九空位与行列间隔不可点击。/ Eight tiles share drawing bounds; the ninth empty slot and gaps are inert.
+        static const int games[]={PN_SHELF_SUDOKU,PN_SHELF_SOKOBAN,PN_SHELF_MINESWEEPER,PN_SHELF_NONOGRAM,PN_SHELF_XIANGQI,PN_SHELF_KLOTSKI,PN_SHELF_TSUMEGO,PN_SHELF_SCOUNDREL};
+        for(int i=0;i<8;i++){int x=36+(i%3)*214,y=304+(i/3)*240;assert(pn_shelf_hit_ex(p,x,y,&o)==games[i] && pn_shelf_hit_ex(p,x+183,y+207,&o)==games[i]);assert(pn_shelf_hit_ex(p,x-1,y+104,&o)==-1 && pn_shelf_hit_ex(p,x+184,y+104,&o)==-1);assert(pn_shelf_hit_ex(p,x+92,y-1,&o)==-1 && pn_shelf_hit_ex(p,x+92,y+208,&o)==-1);}
+        assert(pn_shelf_hit_ex(p,556,888,&o)==-1);
         assert(pn_shelf_hit_ex(p,342,528,&o)==-1 && pn_shelf_hit_ex(p,342,768,&o)==-1 && pn_shelf_hit_ex(p,342,1008,&o)==-1);
         assert(pn_shelf_hit_ex(p,648,400,&o)==-1 && pn_shelf_hit_ex(p,600,190,&o)==-1 && pn_shelf_hit_ex(p,100,100,&o)==-1);
         size_t base=pool.used;

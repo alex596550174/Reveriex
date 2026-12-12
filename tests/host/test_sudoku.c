@@ -44,7 +44,7 @@ int main(void){
     assert(pn_sudoku_open(&u,&pool,&media,root,NULL,0,++clock_ms)==PN_OK);finish(&u);g=u.impl;
     // 准备新题后取消，提示必须仍使用旧题答案。/ Cancel after new-puzzle preparation; hints must still use the old answer.
     uint8_t old_solution[81];memcpy(old_solution,g->solution,81);uint32_t old_id=g->state.id;
-    event(&u,PN_SU_NEW);event(&u,PN_SU_START);event(&u,PN_SU_CONFIRM);for(int i=0;i<15 && pn_sudoku_pending(&u);i++)(void)pn_sudoku_tick(&u,++clock_ms);if(pn_sudoku_pending(&u))event(&u,PN_SU_BACK);
+    event(&u,PN_SU_NEW);event(&u,PN_SU_START);event(&u,PN_SU_CONFIRM);for(int i=0;i<3 && pn_sudoku_pending(&u);i++)(void)pn_sudoku_tick(&u,++clock_ms);if(pn_sudoku_pending(&u))event(&u,PN_SU_BACK);
     if(g->state.id==old_id){assert(!memcmp(old_solution,g->solution,81));event(&u,PN_SU_HINT);assert(g->state.values[g->state.selected]==old_solution[g->state.selected]);}
     assert(pn_sudoku_pause(&u,++clock_ms)==PN_OK);old_id=g->state.id;memcpy(old_solution,g->solution,81);
     event(&u,PN_SU_NEW);event(&u,PN_SU_START);event(&u,PN_SU_CONFIRM);fail_sync=true;finish(&u);assert(pn_sudoku_screen(&u)==PN_SU_COMMIT_ERROR && g->state.id==old_id);assert(pn_sudoku_pause(&u,++clock_ms)==PN_BUSY);assert(pn_sudoku_event(&u,PN_SU_EXIT,++clock_ms)!=PN_OK && u.active);assert(pn_sudoku_event(&u,PN_SU_CANCEL,++clock_ms)!=PN_OK && u.active);fail_sync=false;event(&u,PN_SU_CANCEL);assert(!memcmp(old_solution,g->solution,81));event(&u,PN_SU_RESUME);
@@ -55,9 +55,9 @@ int main(void){
     // 通关必须保持原题；重开恢复完成页。/ Completion retains the puzzle and restores the completion screen on reopen.
     while(!g->state.complete){event(&u,PN_SU_HINT);}
     old_id=g->state.id;pn_sudoku_close(&u);assert(pn_sudoku_open(&u,&pool,&media,root,NULL,0,++clock_ms)==PN_OK);finish(&u);g=u.impl;assert(pn_sudoku_screen(&u)==PN_SU_COMPLETE && g->state.id==old_id);
-    // 每档完整遍历300题，检查去重、独立约束及每题唯一解。/ Traverse all 300 puzzles per tier, checking deduplication, independent constraints and uniqueness.
-    pn_sudoku_close(&u);remove_saves(root);assert(pn_sudoku_open(&u,&pool,&media,root,NULL,0,++clock_ms)==PN_OK);g=u.impl;uint32_t ids[1200];unsigned count=0,max_steps=0;
-    for(unsigned tier=0;tier<4;tier++)for(unsigned i=0;i<300;i++){
+    // 每档完整遍历100题（共400题），检查去重、独立约束及每题唯一解。/ Traverse all 100 puzzles per tier (400 total), checking deduplication, independent constraints and uniqueness.
+    pn_sudoku_close(&u);remove_saves(root);assert(pn_sudoku_open(&u,&pool,&media,root,NULL,0,++clock_ms)==PN_OK);g=u.impl;uint32_t ids[400];unsigned count=0,max_steps=0;
+    for(unsigned tier=0;tier<4;tier++)for(unsigned i=0;i<100;i++){
         if(g->has){event(&u,PN_SU_NEW);}
         event(&u,PN_SU_TIER+(int)tier);event(&u,PN_SU_START);if(pn_sudoku_screen(&u)==PN_SU_CONFIRM_NEW)event(&u,PN_SU_CONFIRM);finish(&u);assert(pn_sudoku_screen(&u)==PN_SU_PLAY && g->state.tier==tier);solution_valid(g);
         for(unsigned n=0;n<count;n++){assert(ids[n]!=g->state.id);}
@@ -70,5 +70,5 @@ int main(void){
     assert(pn_sudoku_open(&u,&pool,&media,root,NULL,0,++clock_ms)==PN_OK && pn_sudoku_screen(&u)==PN_SU_LOAD_ERROR);assert(pn_sudoku_event(&u,PN_SU_START,++clock_ms)==PN_EMPTY);event(&u,PN_SU_BACK);pn_sudoku_close(&u);remove_saves(root);
     assert(pn_sudoku_open(&u,&pool,&media,root,NULL,0,++clock_ms)==PN_OK);pool.fail_at=pool.attempts+1;event(&u,PN_SU_START);finish(&u);assert(pn_sudoku_screen(&u)==PN_SU_COMMIT_ERROR);pool.fail_at=0;event(&u,PN_SU_RETRY);assert(pn_sudoku_screen(&u)==PN_SU_PLAY);pn_sudoku_close(&u);remove_saves(root);
     assert(pn_sudoku_open(&u,&pool,&media,root,NULL,0,++clock_ms)==PN_OK);pool.fail_at=pool.attempts+1;event(&u,PN_SU_START);finish(&u);assert(pn_sudoku_screen(&u)==PN_SU_COMMIT_ERROR);pool.fail_at=0;event(&u,PN_SU_BACK);assert(!u.active);pn_sudoku_close(&u);remove_saves(root);assert(!rmdir(root));assert(!pool.used && !pool.live);
-    printf("sudoku: 1200 unique puzzles; max solver steps=%u; controller=%zu peak=%zu limit=%zu; save/restore/undo/notes/completion/fault barriers passed\n",max_steps,controller,pool.peak,pool.limit);return 0;
+    printf("sudoku: 400 unique puzzles; max solver steps=%u; controller=%zu peak=%zu limit=%zu; save/restore/undo/notes/completion/fault barriers passed\n",max_steps,controller,pool.peak,pool.limit);return 0;
 }

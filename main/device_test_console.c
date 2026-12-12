@@ -8,7 +8,6 @@
 #if PN_DEVICE_TEST_CONSOLE
 #include "pn_test_console.h"
 #include "device_ble.h"
-#include "device_workbench.h"
 #include "pn_crc32.h"
 #include "pn_brand.h"
 #include "driver/usb_serial_jtag.h"
@@ -216,11 +215,11 @@ static void poll_events(void){
         unsigned armed=GESTURE_ARMED;if(atomic_compare_exchange_strong(&console.gesture_state,&armed,GESTURE_IDLE)){vTaskDelay(pdMS_TO_TICKS(60));reply("PNT %lu err stalled started=%d",(unsigned long)console.gesture_seq,(int)console.gesture.started);}}
 }
 static void console_task(void *ctx){
-    (void)ctx;char input[PN_WB_LINE];size_t used=0;bool overflow=false;
+    (void)ctx;char input[384];size_t used=0;bool overflow=false;
     reply("PNT 0 ready product=%s",PN_PRODUCT_VERSION);
     for(;;){uint8_t bytes[64];int n=usb_serial_jtag_read_bytes(bytes,sizeof bytes,pdMS_TO_TICKS(10));
         for(int i=0;i<n;i++){char ch=(char)bytes[i];
-            if(ch=='\n' || ch=='\r'){if(used && !overflow){input[used]=0;if(!strncmp(input,"PNW1",4) || !strncmp(input,"PNW2 ",5))pn_device_workbench_diag_line(input);else execute(input);}else if(overflow)reply("PNT 0 err invalid");used=0;overflow=false;continue;}
+            if(ch=='\n' || ch=='\r'){if(used && !overflow){input[used]=0;execute(input);}else if(overflow)reply("PNT 0 err invalid");used=0;overflow=false;continue;}
             if(ch && used<sizeof input-1)input[used++]=ch;else overflow=true;}
         poll_events();
         portENTER_CRITICAL(&failure_lock);

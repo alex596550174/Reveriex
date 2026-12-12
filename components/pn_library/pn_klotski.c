@@ -2,11 +2,16 @@
  * 三国华容道规则引擎、内置BFS最优解提示、有界A/B事务存档与状态机。/ Three Kingdoms Klotski engine, BFS optimal hints, bounded A/B saves and controller. */
 #include "pn_klotski_internal.h"
 #include "pn_crc32.h"
+#include "pn_zbank.h"
 #include <stdio.h>
 #include <string.h>
 
-extern const uint8_t pn_klotski_bank_bytes[];
+extern const uint8_t pn_klotski_bank_zbytes[];
+extern const size_t pn_klotski_bank_zsize;
 extern const size_t pn_klotski_bank_size;
+static const uint8_t *klotski_bank(void) {
+    return pn_library_zbank_unpack(pn_klotski_bank_zbytes, pn_klotski_bank_zsize, pn_klotski_bank_size);
+}
 
 #define KL_BANK_HDR 16u
 #define KL_BANK_REC 40u
@@ -36,7 +41,8 @@ void pn_kl_piece_dims(uint8_t shape, unsigned *w, unsigned *h) {
 
 static bool bank_valid(uint32_t *out_crc, unsigned *out_count) {
     if (pn_klotski_bank_size < KL_BANK_HDR + KL_BANK_REC) return false;
-    const uint8_t *b = pn_klotski_bank_bytes;
+    const uint8_t *b = klotski_bank();
+    if (!b) return false;
     if (memcmp(b, "PNKL", 4) != 0) return false;
     uint16_t ver = rd16(b + 4), count = rd16(b + 6);
     uint32_t crc = rd32(b + 8), res = rd32(b + 12);
@@ -77,19 +83,22 @@ bool pn_klotski_occupancy(const pn_kl_level_t *lv, const uint8_t pos[PN_KL_MAX_P
 }
 
 static const uint8_t *bank_sol_pool(size_t *out_len) {
+    const uint8_t *b = klotski_bank();
     size_t off = KL_BANK_HDR + (size_t)PN_KL_LEVELS * KL_BANK_REC;
-    if (pn_klotski_bank_size <= off) {
+    if (!b || pn_klotski_bank_size <= off) {
         if (out_len) *out_len = 0;
         return NULL;
     }
     if (out_len) *out_len = pn_klotski_bank_size - off;
-    return pn_klotski_bank_bytes + off;
+    return b + off;
 }
 
 pn_status_t pn_klotski_level(unsigned id, pn_kl_level_t *out) {
     if (!out || id >= PN_KL_LEVELS) return PN_INVALID;
     if (!bank_valid(NULL, NULL)) return PN_CORRUPT;
-    const uint8_t *rec = pn_klotski_bank_bytes + KL_BANK_HDR + (size_t)id * KL_BANK_REC;
+    const uint8_t *b = klotski_bank();
+    if (!b) return PN_CORRUPT;
+    const uint8_t *rec = b + KL_BANK_HDR + (size_t)id * KL_BANK_REC;
     size_t pool_len = 0;
     const uint8_t *pool = bank_sol_pool(&pool_len);
     pn_kl_level_t lv;

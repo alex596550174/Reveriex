@@ -2,11 +2,16 @@
  * 中国象棋残局纯规则引擎、杀着证明/顽强应着搜索与A/B事务存档编解码。/ Pure Xiangqi endgame engine, mate/defense search and A/B save codec. */
 #include "pn_xiangqi_internal.h"
 #include "pn_crc32.h"
+#include "pn_zbank.h"
 #include <stdio.h>
 #include <string.h>
 
-extern const uint8_t pn_xiangqi_bank_bytes[];
+extern const uint8_t pn_xiangqi_bank_zbytes[];
+extern const size_t pn_xiangqi_bank_zsize;
 extern const size_t pn_xiangqi_bank_size;
+static const uint8_t *xiangqi_bank(void) {
+    return pn_library_zbank_unpack(pn_xiangqi_bank_zbytes, pn_xiangqi_bank_zsize, pn_xiangqi_bank_size);
+}
 
 enum {
     XQ_HEADER_BYTES = 32,
@@ -349,16 +354,17 @@ static pn_status_t check_bank(uint32_t *out_crc) {
         if (out_crc) *out_crc = cached_crc;
         return PN_OK;
     }
-    if (pn_xiangqi_bank_size != XQ_HEADER_BYTES + (size_t)PN_XQ_ENDGAMES * XQ_RECORD_BYTES)
+    const uint8_t *b = xiangqi_bank();
+    if (!b || pn_xiangqi_bank_size != XQ_HEADER_BYTES + (size_t)PN_XQ_ENDGAMES * XQ_RECORD_BYTES)
         return PN_CORRUPT;
-    if (memcmp(pn_xiangqi_bank_bytes, "PNXQ", 4) != 0) return PN_CORRUPT;
-    if (rd16(pn_xiangqi_bank_bytes + 4) != 1u || rd16(pn_xiangqi_bank_bytes + 6) != XQ_RECORD_BYTES) return PN_CORRUPT;
-    if (rd32(pn_xiangqi_bank_bytes + 8) != PN_XQ_ENDGAMES) return PN_CORRUPT;
+    if (memcmp(b, "PNXQ", 4) != 0) return PN_CORRUPT;
+    if (rd16(b + 4) != 1u || rd16(b + 6) != XQ_RECORD_BYTES) return PN_CORRUPT;
+    if (rd32(b + 8) != PN_XQ_ENDGAMES) return PN_CORRUPT;
     for (unsigned i = 16; i < XQ_HEADER_BYTES; i++) {
-        if (pn_xiangqi_bank_bytes[i] != 0) return PN_CORRUPT;
+        if (b[i] != 0) return PN_CORRUPT;
     }
-    uint32_t expect = rd32(pn_xiangqi_bank_bytes + 12);
-    uint32_t actual = pn_crc32_update(0u, pn_xiangqi_bank_bytes + XQ_HEADER_BYTES, (size_t)PN_XQ_ENDGAMES * XQ_RECORD_BYTES);
+    uint32_t expect = rd32(b + 12);
+    uint32_t actual = pn_crc32_update(0u, b + XQ_HEADER_BYTES, (size_t)PN_XQ_ENDGAMES * XQ_RECORD_BYTES);
     if (expect != actual) return PN_CORRUPT;
     bank_ok = true;
     cached_crc = actual;
@@ -386,8 +392,10 @@ pn_status_t pn_xiangqi_level(unsigned id, pn_xq_level_t *out) {
     if (!out || id >= PN_XQ_ENDGAMES) return PN_INVALID;
     pn_status_t st = check_bank(NULL);
     if (st != PN_OK) return st;
+    const uint8_t *b = xiangqi_bank();
+    if (!b) return PN_CORRUPT;
 
-    const uint8_t *rec = pn_xiangqi_bank_bytes + XQ_HEADER_BYTES + id * XQ_RECORD_BYTES;
+    const uint8_t *rec = b + XQ_HEADER_BYTES + id * XQ_RECORD_BYTES;
     pn_xq_level_t lv = {0};
     lv.id = rec[0];
     lv.tier = rec[1];

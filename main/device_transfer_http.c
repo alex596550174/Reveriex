@@ -71,10 +71,11 @@ static bool unique_headers(httpd_req_t *r,unsigned *presence){
  }
  *presence=seen;return true;
 }
-static esp_err_t send_data(httpd_req_t *r,unsigned status,const char *mime,const char *data,size_t n){
+static esp_err_t send_data_ex(httpd_req_t *r,unsigned status,const char *mime,const char *data,size_t n,bool gzipped){
  char value[40];snprintf(value,sizeof value,"%u %s",status,status<400?"OK":"Error");
  httpd_resp_set_status(r,value);httpd_resp_set_type(r,mime);
  httpd_resp_set_hdr(r,"Cache-Control","no-store");httpd_resp_set_hdr(r,"X-Content-Type-Options","nosniff");
+ if(gzipped){httpd_resp_set_hdr(r,"Content-Encoding","gzip");httpd_resp_set_hdr(r,"Vary","Accept-Encoding");}
  // 仅错误响应主动关闭连接；2xx响应复用HTTP/1.1长连接，避免每个64KiB分块重复TCP握手与TIME_WAIT堆积。
  // Close connections only on error responses; 2xx responses reuse HTTP/1.1 keep-alive to avoid per-chunk TCP handshakes and TIME_WAIT buildup.
  if(status>=400)httpd_resp_set_hdr(r,"Connection","close");
@@ -89,6 +90,7 @@ static esp_err_t send_data(httpd_req_t *r,unsigned status,const char *mime,const
  if(status>=400 && status!=408){char sink[256];size_t drained=0;while(drained<64u*1024u){int got=httpd_req_recv(r,sink,sizeof sink);if(got<=0)break;drained+=(size_t)got;}}
  return status>=400?ESP_FAIL:result;
 }
+static esp_err_t send_data(httpd_req_t *r,unsigned status,const char *mime,const char *data,size_t n){return send_data_ex(r,status,mime,data,n,false);}
 static esp_err_t error(httpd_req_t *r,unsigned status,const char *message){char bytes[384];int n=snprintf(bytes,sizeof bytes,"{\"message\":\"%s\"}",message);return send_data(r,status,"application/json; charset=utf-8",bytes,(size_t)n);}
 static esp_err_t json_send(httpd_req_t *r,unsigned status,cJSON *json,bool valid){
  // 4608足够八条最长字体名的列表。/ 4608 bytes fit a listing of eight maximum-length font names.
@@ -202,7 +204,7 @@ static esp_err_t dispatch_serial(httpd_req_t *r){
  const char *uri=r->uri;if(!uri || strlen(uri)>1024)return error(r,400,"请求地址过长");
  if((r->method==HTTP_GET || r->method==HTTP_DELETE) && r->content_len)return error(r,400,"该操作不接受请求正文");
  if(r->method==HTTP_GET){
-  const pn_transfer_asset_t *asset=pn_transfer_asset(uri);if(asset)return send_data(r,200,asset->mime,(const char *)asset->bytes,asset->size);
+  const pn_transfer_asset_t *asset=pn_transfer_asset(uri);if(asset)return send_data_ex(r,200,asset->mime,(const char *)asset->bytes,asset->size,asset->gzipped);
   if(!strcmp(uri,"/api/v1/status")){cJSON *json=cJSON_CreateObject();bool v=string(json,"name",PN_BRAND_NAME);v&=string(json,"version",PN_PRODUCT_VERSION);v&=number(json,"chunk_size",PN_UPLOAD_CHUNK);v&=boolean(json,"preview",false);
    lock(s);bool ready=s->diagnostics.ready,known=s->diagnostics.rssi_known;int rssi=s->diagnostics.rssi;unsigned drops=s->diagnostics.disconnects,recoveries=s->diagnostics.reconnects,reason=s->diagnostics.reason;unlock(s);
    v&=boolean(json,"wifi_ready",ready);v&=boolean(json,"rssi_known",known);if(known)v&=json && cJSON_AddNumberToObject(json,"rssi_dbm",(double)rssi)!=NULL;v&=number(json,"disconnects",drops);v&=number(json,"reconnects",recoveries);v&=number(json,"last_disconnect_reason",reason);return json_send(r,200,json,v);}

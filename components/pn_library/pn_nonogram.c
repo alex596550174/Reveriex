@@ -2,12 +2,17 @@
  * 数织纯规则、动态规划唯一解校验与A/B事务存档。/ Pure Nonogram rules, DP uniqueness verification and A/B transactional saves. */
 #include "pn_nonogram_internal.h"
 #include "pn_crc32.h"
+#include "pn_zbank.h"
 #include <stdio.h>
 #include <string.h>
 
 static const char save_failure[] = "保存失败，请重试";
-extern const uint8_t pn_nonogram_bank_bytes[];
+extern const uint8_t pn_nonogram_bank_zbytes[];
+extern const size_t pn_nonogram_bank_zsize;
 extern const size_t pn_nonogram_bank_size;
+static const uint8_t *nonogram_bank(void) {
+    return pn_library_zbank_unpack(pn_nonogram_bank_zbytes, pn_nonogram_bank_zsize, pn_nonogram_bank_size);
+}
 
 _Static_assert(sizeof(pn_no_puzzle_t) == 64, "portable nonogram puzzle");
 _Static_assert(sizeof(pn_no_undo_t) == 8, "bounded nonogram undo");
@@ -287,10 +292,10 @@ static void pack_puzzle(const pn_no_puzzle_t *p, uint8_t *r) {
 }
 
 pn_status_t pn_nonogram_puzzle(unsigned id, pn_no_puzzle_t *out) {
-    const uint8_t *b = pn_nonogram_bank_bytes;
+    const uint8_t *b = nonogram_bank();
     if (!out || id >= PN_NO_PUZZLES)
         return PN_INVALID;
-    if (pn_nonogram_bank_size != 32 + PN_NO_PUZZLES * 64 || memcmp(b, "PNNG", 4) || get_le(b + 4, 2) != 1 ||
+    if (!b || pn_nonogram_bank_size != 32 + PN_NO_PUZZLES * 64 || memcmp(b, "PNNG", 4) || get_le(b + 4, 2) != 1 ||
         get_le(b + 6, 2) != 64 || get_le(b + 8, 4) != PN_NO_PUZZLES ||
         pn_crc32_update(0, b + 32, PN_NO_PUZZLES * 64) != (uint32_t)get_le(b + 12, 4))
         return PN_CORRUPT;
@@ -746,7 +751,10 @@ static pn_status_t start_puzzle(pn_nonogram_t *u, uint64_t now, bool restart) {
         if (r != PN_OK)
             return r;
     }
-    g->candidate.bank_crc = restart ? g->state.bank_crc : (uint32_t)get_le(pn_nonogram_bank_bytes + 12, 4);
+    const uint8_t *nb = restart ? NULL : nonogram_bank();
+    if (!restart && !nb)
+        return PN_CORRUPT;
+    g->candidate.bank_crc = restart ? g->state.bank_crc : (uint32_t)get_le(nb + 12, 4);
     if (g->has && g->state.bank_crc == g->candidate.bank_crc)
         memcpy(g->candidate.completed, g->state.completed, 12);
 

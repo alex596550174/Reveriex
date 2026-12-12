@@ -2,8 +2,12 @@ set(pn_main_bt_requires "")
 if(PN_BLE_TURNER_BUILD OR "${SDKCONFIG_DEFAULTS}" MATCHES "ble-turner")
     set(pn_main_bt_requires bt)
 endif()
-idf_component_register(SRCS "app_main.c" "device_ble.c" "device_async.c" "device_identity.c" "device_frame.c" "device_follow.c" "device_wave.c" "device_ripple.c" "device_refresh.c" "device_usb.c" "device_usb_board.c" "device_font_stack.c" "device_text.c" "device_upload_storage.c" "device_transfer_http.c" "device_wifi.c" "device_usb_radio.c" "device_transfer.c" "device_sleep.c" "device_sleep_peripherals.c" "device_sd.c" "device_card_presence.c" "device_time.c" "device_time_pmu.c" "device_power.c" "device_touch_wake.c" "device_test_console.c" "device_workbench.c" INCLUDE_DIRS "."
-    REQUIRES ${pn_main_bt_requires} pn_ble_turner pn_update app_update spi_flash esp_http_client esp_tinyusb mbedtls esp_pm pn_transfer pn_core pn_ui pn_display pn_storage pn_text pn_font pn_reader pn_library pn_widgets pn_personalization pn_format pn_image read_pico read_pico_pmu e0470_epaper_waveform esp_timer esp_driver_gpio heap nvs_flash pn_littlefs fatfs pn_cjson esp_http_server http_parser esp_wifi esp_netif esp_event esp_hw_support bootloader_support esp_app_format esp_driver_usb_serial_jtag)
+set(pn_main_diag_requires "")
+if(PN_DIAG_IMAGE)
+    set(pn_main_diag_requires esp_driver_usb_serial_jtag)
+endif()
+idf_component_register(SRCS "app_main.c" "device_ble.c" "device_async.c" "device_identity.c" "device_frame.c" "device_follow.c" "device_wave.c" "device_ripple.c" "device_refresh.c" "device_usb.c" "device_usb_board.c" "device_font_stack.c" "device_text.c" "device_upload_storage.c" "device_transfer_http.c" "device_wifi.c" "device_usb_radio.c" "device_transfer.c" "device_sleep.c" "device_sleep_peripherals.c" "device_sd.c" "device_card_presence.c" "device_time.c" "device_time_pmu.c" "device_power.c" "device_touch_wake.c" "device_test_console.c" INCLUDE_DIRS "."
+    REQUIRES ${pn_main_bt_requires} ${pn_main_diag_requires} pn_ble_turner pn_update app_update spi_flash esp_http_client esp_tinyusb mbedtls esp_pm pn_transfer pn_core pn_ui pn_display pn_storage pn_text pn_font pn_reader pn_library pn_widgets pn_personalization pn_format pn_image read_pico read_pico_pmu e0470_epaper_waveform esp_timer esp_driver_gpio heap nvs_flash pn_littlefs fatfs pn_cjson esp_http_server http_parser esp_wifi esp_netif esp_event esp_hw_support bootloader_support esp_app_format)
 
 # 正式构建缩减蓝牙管理代码，保留阅读和显示热路径的 O2。/ Optimize BLE management for size in production, keeping reading and display hot paths at O2.
 if(NOT PN_DIAG_IMAGE)

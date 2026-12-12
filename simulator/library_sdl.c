@@ -28,7 +28,6 @@
 #include "pn_klotski.h"
 #include "pn_tsumego.h"
 #include "pn_scoundrel.h"
-#include "pn_workbench.h"
 #include "pn_reader_chrome.h"
 #include "pn_reader_toolbar.h"
 #include "pn_dict_ui.h"
@@ -99,14 +98,8 @@ typedef struct {
     pn_minesweeper_t minesweeper; ///< 按需扫雷会话 / On-demand Minesweeper session
     pn_sokoban_t sokoban; ///< 同源推箱子 / Shared Sokoban
     pn_sudoku_t sudoku; ///< 同源数独状态 / Shared Sudoku state
-    pn_workbench_t workbench;
-    pn_workbench_t bench_shown;
-    uint32_t bench_revision;
-    bool bench_valid;
     bool landscape;
-    int old_width,old_height,bench_press;
-    time_t bench_modified;
-    uint64_t bench_poll;
+    int old_width,old_height;
     uint8_t entertainment; ///< 0书籍、1娱乐；棋局由独立控制器拥有 / 0 books, 1 entertainment; a separate controller owns the game
     bool game_exit_clean_pending; ///< 一次游戏退出清屏意图，成功目标回执后消费；PC不仿真面板相位 / One game-exit clear intent, consumed by a successful destination receipt; PC does not simulate panel phases
     bool list_mode; ///< 列表模式（每页5本）/ List mode (five per page)
@@ -413,16 +406,8 @@ static pn_status_t present_raw_main(void *ctx,const pn_frame_t *frame){
         if(known && s->argb[(size_t)y*frame->width+x]!=rgba){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}
         s->argb[(size_t)y*frame->width+x]=rgba;
     }
-    bool wide=s->entertainment==PN_SHELF_WORKBENCH_VIEW && !s->locked;
-    if(wide!=s->landscape){
-        if(wide)SDL_GetWindowSize(s->window,&s->old_width,&s->old_height);
-        SDL_SetWindowSize(s->window,wide?s->old_height:s->old_width,wide?s->old_width:s->old_height);
-        if(SDL_RenderSetLogicalSize(s->renderer,wide?1216:684,wide?684:1216)!=0)return PN_IO;
-        s->landscape=wide;
-    }
-    SDL_Rect rotated={266,-266,684,1216};
     if(SDL_UpdateTexture(s->texture,NULL,s->argb,frame->width*(int)sizeof(uint32_t))!=0 || SDL_RenderClear(s->renderer)!=0)return PN_IO;
-    if(wide?SDL_RenderCopyEx(s->renderer,s->texture,NULL,&rotated,90,NULL,SDL_FLIP_NONE)!=0:SDL_RenderCopy(s->renderer,s->texture,NULL,NULL)!=0)return PN_IO;
+    if(SDL_RenderCopy(s->renderer,s->texture,NULL,NULL)!=0)return PN_IO;
     uint64_t t1=SDL_GetTicks64();SDL_RenderPresent(s->renderer);
     if(!known)s->content_area=(pn_feedback_box_t){0,0,684,1216};
     else if(x1<0)s->content_area=(pn_feedback_box_t){0};
@@ -555,54 +540,7 @@ static void home_banner_ensure(library_t *s){
     if(st==PN_OK){s->home_banner_pixels=px;s->home_banner_frame=f;strcpy(s->home_banner_loaded,s->home_prefs.banner);}
     else pn_free(px);
 }
-static pn_status_t bench_draw(library_t *s){
-    uint8_t *scratch=pn_alloc_tagged(s->pool,PN_MEM_UI,PN_WB_SCRATCH);
-    const pn_workbench_t *old=s->bench_valid && s->bench_revision==s->async.revision?&s->bench_shown:NULL;
-    pn_wb_damage_t damage={0};
-    pn_status_t result=scratch?pn_wb_render_update(&s->workbench,old,&s->font,&s->frame,scratch,&damage):PN_NO_MEMORY;
-    pn_free(scratch);
-    if(result==PN_OK && (damage.full || damage.count))result=present(s,&s->frame,PN_REFRESH_GL16);
-    s->bench_valid=result==PN_OK;
-    if(s->bench_valid){s->bench_shown=s->workbench;s->bench_revision=s->async.revision;}
-    s->workbench.dirty=result!=PN_OK;s->workbench.retry=SDL_GetTicks64()+(result==PN_OK?350:1500);
-    printf("workbench count=%u detail=%d demo=%d online=%d status=%d page=%u total=%u\n",s->workbench.count,s->workbench.detail,s->workbench.demo,s->workbench.online,(int)result,s->workbench.page+1,s->workbench.total);
-    return result;
-}
-static pn_status_t bench_open(library_t *s){
-    s->workbench=(pn_workbench_t){.dirty=true};s->bench_valid=false;s->bench_press=-1;s->bench_modified=0;s->bench_poll=0;
-    s->entertainment=PN_SHELF_WORKBENCH_VIEW;s->home=false;
-    return bench_draw(s);
-}
-static void bench_tick(library_t *s,uint64_t now){
-    const char *path=getenv("PN_SIM_WORKBENCH_FILE");
-    if(path && now>=s->bench_poll){
-        s->bench_poll=now+300;struct stat info;
-        if(stat(path,&info)==0 && S_ISREG(info.st_mode) &&
-           info.st_mtime!=s->bench_modified &&
-           info.st_size>0 && difftime(time(NULL),info.st_mtime)<5){
-            FILE *f=fopen(path,"rb");
-            if(f){
-                pn_wb_stream_t stream={0};
-                const char *focus=s->workbench.detail && !s->workbench.next_detail?s->workbench.slots[s->workbench.selected].id:NULL;
-                char line[PN_WB_LINE];size_t used=0;bool invalid=false;int ch;
-                while((ch=fgetc(f))!=EOF){
-                    if(ch=='\n'){
-                        line[used]=0;
-                        const char *chosen=invalid?NULL:pn_wb_collect(&stream,line,s->workbench.wanted_page,focus);
-                        if(chosen && pn_wb_receive(&s->workbench,chosen,now)){s->bench_modified=info.st_mtime;break;}
-                        used=0;invalid=false;
-                    }else if(ch==0 || used>=sizeof line-1)invalid=true;
-                    else line[used++]=(char)ch;
-                }
-                fclose(f);
-            }
-        }
-    }
-    pn_wb_tick(&s->workbench,now);
-    if(s->workbench.dirty && now>=s->workbench.retry)(void)bench_draw(s);
-}
 static pn_status_t draw_impl(library_t *s){
-    if(s->entertainment==PN_SHELF_WORKBENCH_VIEW && !s->home)return bench_draw(s);
     s->shelf_draw_valid=false;
     home_banner_ensure(s);
     system_font_ready(s);
@@ -619,7 +557,7 @@ static pn_status_t draw_impl(library_t *s){
     if(status==PN_OK && s->open_failed){pn_frame_rect(&s->frame,32,970,620,64,15);status=pn_font_size(&s->font,28);if(status==PN_OK)status=pn_w_text(&s->font,&s->frame,"打开失败，请重试",48,1012,580,PN_ALIGN_LEFT);}
     if(timing_on())fprintf(stderr,"timing shelf render=%llums\n",(unsigned long long)(SDL_GetTicks64()-t0));
     if(status==PN_OK)printf("navigation root=%s count=%zu\n",s->home?"home":"library",s->page->count);
-    s->painting_root=s->entertainment==PN_SHELF_WORKBENCH_VIEW?0:s->home?1:2;
+    s->painting_root=s->home?1:2;
     if(status==PN_OK)status=present(s,&s->frame,PN_REFRESH_GC16);
     s->painting_root=0;
     if(status==PN_OK){s->shelf_draw_valid=true;s->shelf_draw_revision=s->async.revision;s->shelf_draw_status=pn_w_status_snapshot();}
@@ -1477,7 +1415,7 @@ static int management_hit(void *ctx,int x,int y){
 }
 /// 只把一级页真实底栏交给按下路由，内容区、子页与模态保留原点击语义。/ Route only real root navigation on press; content, subpages and modals retain their click semantics.
 static int root_navigation_hit(library_t *s,int x,int y){
-    if(s->folder_picker || s->files_open || s->entertainment==PN_SHELF_WORKBENCH_VIEW)return -1;
+    if(s->folder_picker || s->files_open)return -1;
     if((s->foreground_open.impl || s->index_gate) || s->opening_book)return -1;
     if(s->scoundrel.active || s->tsumego.active || s->klotski.active || s->xiangqi.active || s->nonogram.active || s->minesweeper.active || s->sokoban.active || s->sudoku.active || s->locked || s->fonts.active || s->toc.active || s->jumpui.active || s->styles.active || s->bookmarks.mode!=PN_BUI_CLOSED || s->dict_ui.mode!=PN_DUI_CLOSED || s->footnote_ui.active || s->lp_menu.active || s->actions_mode || s->stats_open || s->excerpts_ui.mode!=PN_EXUI_CLOSED || s->font_manage.impl || s->wallpaper.impl || s->search_open || s->index || s->toolbar || pn_w_navigation_hit(x,y)<0)return -1;
     if(s->settings.impl)return pn_settings_ui_screen(&s->settings)==0?pn_settings_ui_hit(&s->settings,x,y):-1;
@@ -1840,7 +1778,7 @@ static int library_worker(void *ctx){
     while(running){
         if(s->feedback_release){feedback_restore(s);s->feedback_release=false;}
         {static time_t last;const char *fixed=getenv("PN_SIM_CLOCK");time_t t=time(NULL);if(fixed)pn_w_set_clock(fixed);else if(t!=last){last=t;struct tm local;char text[8];if(localtime_r(&t,&local) && strftime(text,sizeof text,"%H:%M",&local))pn_w_set_clock(text);}} // 本机时钟；固定值仅用于可复跑测试 / Host clock; a fixed value is only for reproducible tests
-        uint32_t view=s->locked?1:s->entertainment==PN_SHELF_WORKBENCH_VIEW?31:s->xiangqi.active?23:s->nonogram.active?22:s->minesweeper.active?21:s->sokoban.active?20:s->sudoku.active?19:(s->foreground_open.impl || s->index_gate)?18:s->fonts.active?2:s->toc.active?3:s->styles.active?4:s->jumpui.active?5:s->bookmarks.mode!=PN_BUI_CLOSED?6:s->dict_ui.mode!=PN_DUI_CLOSED?27:s->footnote_ui.active?28:s->actions_mode?7:s->stats_open?26:s->excerpts_ui.mode!=PN_EXUI_CLOSED?29:s->settings.impl?8:s->wallpaper.impl?9:s->font_manage.impl?10:s->hub?11:s->index?12:s->search_open?13:s->toolbar?14:reading(s)?15:s->home?16:17;
+        uint32_t view=s->locked?1:s->xiangqi.active?23:s->nonogram.active?22:s->minesweeper.active?21:s->sokoban.active?20:s->sudoku.active?19:(s->foreground_open.impl || s->index_gate)?18:s->fonts.active?2:s->toc.active?3:s->styles.active?4:s->jumpui.active?5:s->bookmarks.mode!=PN_BUI_CLOSED?6:s->dict_ui.mode!=PN_DUI_CLOSED?27:s->footnote_ui.active?28:s->actions_mode?7:s->stats_open?26:s->excerpts_ui.mode!=PN_EXUI_CLOSED?29:s->settings.impl?8:s->wallpaper.impl?9:s->font_manage.impl?10:s->hub?11:s->index?12:s->search_open?13:s->toolbar?14:reading(s)?15:s->home?16:17;
         stats_poll(s,view==15);
         pn_sim_ble_set_reading_body(&s->ble,view==15,SDL_GetTicks64());
         pn_sim_ble_set_settings_visible(&s->ble,!s->locked && s->settings.impl && pn_settings_ui_showing_ble(&s->settings),SDL_GetTicks64());
@@ -1854,26 +1792,6 @@ static int library_worker(void *ctx){
         bool on_root=root_navigation_hit(s,80,1150)>=0;
         bool eager_nav=!pn_root_swipe_delays_nav(&s->gestures);
         SDL_Event event;bool got=pn_sdl_async_wait(&s->async,&event,moving.active || moving.coasting || cache_work?1u:((view==15 && s->pointer_down) || view==PN_JUI_VIEW)?20u:100u,view,on_root && eager_nav);uint64_t now=SDL_GetTicks64();prefetch_work=false;background_samples=false;
-        if(s->entertainment==PN_SHELF_WORKBENCH_VIEW && !s->locked){
-            int action=-1;
-            if(got && event.type==SDL_QUIT){running=false;continue;}
-            if(got && event.type==SDL_KEYDOWN && !event.key.repeat){
-                SDL_Keycode k=event.key.keysym.sym;
-                if(k==SDLK_l || k==SDLK_k){s->entertainment=1;status=lock_preview(s,now);continue;}
-                if(k==SDLK_ESCAPE || k==SDLK_2 || k==SDLK_RETURN)action=PN_WB_EXIT;
-                if(k==SDLK_1 || k==SDLK_LEFT)action=PN_WB_OVERVIEW;
-                if(k==SDLK_3 || k==SDLK_RIGHT)action=PN_WB_NEXT;
-            }else if(got && event.type==SDL_MOUSEBUTTONDOWN && event.button.button==SDL_BUTTON_LEFT)
-                s->bench_press=pn_wb_hit(&s->workbench,event.button.x,event.button.y);
-            else if(got && event.type==SDL_MOUSEBUTTONUP && event.button.button==SDL_BUTTON_LEFT){
-                int end=pn_wb_hit(&s->workbench,event.button.x,event.button.y);
-                if(end==s->bench_press)action=end;
-                s->bench_press=-1;
-            }else if(got && event.type==SDL_WINDOWEVENT)s->bench_press=-1;
-            if(action==PN_WB_EXIT){s->entertainment=1;status=game_return_to_entertainment(s);continue;}
-            if(action>=0)pn_wb_command(&s->workbench,action,now);
-            bench_tick(s,now);continue;
-        }
         if(got && event.type==SDL_KEYDOWN && !event.key.repeat && event.key.keysym.sym==SDLK_F12){
             pn_sim_ble_set_reading_body(&s->ble,view==15,now);
             pn_sim_ble_set_settings_visible(&s->ble,!s->locked && s->settings.impl && pn_settings_ui_showing_ble(&s->settings),now);
@@ -2904,13 +2822,13 @@ static int library_worker(void *ctx){
                     if(key==SDLK_F10){s->entertainment=s->entertainment==2?1:0;s->shelf_focus_visible=false;s->selected=-1;status=page(s,false,true);continue;}
                     if(s->entertainment==2){if(key==SDLK_2 || key==SDLK_RETURN){s->entertainment=1;s->shelf_focus_visible=false;s->selected=-1;status=page(s,false,true);}continue;}
                     if(key==SDLK_1 || key==SDLK_3){
-                        s->selected=!s->shelf_focus_visible?(key==SDLK_3?0:8):(s->selected+(key==SDLK_3?1:8))%9;
+                        s->selected=!s->shelf_focus_visible?(key==SDLK_3?0:7):(s->selected+(key==SDLK_3?1:7))%8;
                         s->shelf_focus_visible=true;status=draw(s);continue;
                     }
                     if(key==SDLK_2){
                         if(!s->shelf_focus_visible){s->selected=0;s->shelf_focus_visible=true;status=draw(s);continue;}
-                        int pick=s->selected>=0 && s->selected<9?s->selected:0;s->shelf_focus_visible=false;s->selected=-1;
-                        status=pick==0?sudoku_open(s):pick==1?sokoban_open(s):pick==2?minesweeper_open(s):pick==3?nonogram_open(s):pick==4?xiangqi_open(s):pick==5?klotski_open(s):pick==6?tsumego_open(s):pick==7?scoundrel_open(s):bench_open(s);
+                        int pick=s->selected>=0 && s->selected<8?s->selected:0;s->shelf_focus_visible=false;s->selected=-1;
+                        status=pick==0?sudoku_open(s):pick==1?sokoban_open(s):pick==2?minesweeper_open(s):pick==3?nonogram_open(s):pick==4?xiangqi_open(s):pick==5?klotski_open(s):pick==6?tsumego_open(s):scoundrel_open(s);
                         continue;
                     }
                     if(key==SDLK_RETURN){status=sudoku_open(s);}
@@ -3018,8 +2936,7 @@ static int library_worker(void *ctx){
             else if(reading(s) && hit==13 && s->epub.impl){status=open_toc(s);toc_report(&s->toc,0,status);turn=false;}
             else if(reading(s) && hit==8){status=return_to_shelf(s,now);turn=false;}
             else if(!reading(s)){
-                if(hit==PN_SHELF_WORKBENCH)status=bench_open(s);
-                else if(hit==PN_SHELF_TAB_ENTERTAINMENT || hit==PN_SHELF_ENTERTAINMENT_BACK || hit==PN_SHELF_SUDOKU || hit==PN_SHELF_SOKOBAN || hit==PN_SHELF_MINESWEEPER || hit==PN_SHELF_NONOGRAM || hit==PN_SHELF_XIANGQI || hit==PN_SHELF_KLOTSKI || hit==PN_SHELF_TSUMEGO || hit==PN_SHELF_SCOUNDREL){s->home=false;s->entertainment=1;status=hit==PN_SHELF_SUDOKU?sudoku_open(s):hit==PN_SHELF_SOKOBAN?sokoban_open(s):hit==PN_SHELF_MINESWEEPER?minesweeper_open(s):hit==PN_SHELF_NONOGRAM?nonogram_open(s):hit==PN_SHELF_XIANGQI?xiangqi_open(s):hit==PN_SHELF_KLOTSKI?klotski_open(s):hit==PN_SHELF_TSUMEGO?tsumego_open(s):hit==PN_SHELF_SCOUNDREL?scoundrel_open(s):page(s,false,true);}
+                if(hit==PN_SHELF_TAB_ENTERTAINMENT || hit==PN_SHELF_ENTERTAINMENT_BACK || hit==PN_SHELF_SUDOKU || hit==PN_SHELF_SOKOBAN || hit==PN_SHELF_MINESWEEPER || hit==PN_SHELF_NONOGRAM || hit==PN_SHELF_XIANGQI || hit==PN_SHELF_KLOTSKI || hit==PN_SHELF_TSUMEGO || hit==PN_SHELF_SCOUNDREL){s->home=false;s->entertainment=1;status=hit==PN_SHELF_SUDOKU?sudoku_open(s):hit==PN_SHELF_SOKOBAN?sokoban_open(s):hit==PN_SHELF_MINESWEEPER?minesweeper_open(s):hit==PN_SHELF_NONOGRAM?nonogram_open(s):hit==PN_SHELF_XIANGQI?xiangqi_open(s):hit==PN_SHELF_KLOTSKI?klotski_open(s):hit==PN_SHELF_TSUMEGO?tsumego_open(s):hit==PN_SHELF_SCOUNDREL?scoundrel_open(s):page(s,false,true);}
                 else if(hit==PN_SHELF_READING_HOME){s->home=true;status=page(s,false,true);}
                 else if(hit==PN_SHELF_READING_STATS){status=open_stats(s);}
                 else if(hit==PN_SHELF_EXCERPTS){status=open_excerpts(s);}

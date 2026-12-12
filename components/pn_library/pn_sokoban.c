@@ -3,13 +3,17 @@
  */
 #include "pn_crc32.h"
 #include "pn_sokoban_internal.h"
+#include "pn_zbank.h"
 #include <stdio.h>
 #include <string.h>
 #define SAVE_BYTES 1280u
 static const char save_failure[] = "保存失败，请重试";
-extern const uint8_t pn_sokoban_bank_bytes[];
-
+extern const uint8_t pn_sokoban_bank_zbytes[];
+extern const size_t pn_sokoban_bank_zsize;
 extern const size_t pn_sokoban_bank_size;
+static const uint8_t *sokoban_bank(void) {
+    return pn_library_zbank_unpack(pn_sokoban_bank_zbytes, pn_sokoban_bank_zsize, pn_sokoban_bank_size);
+}
 
 _Static_assert(sizeof(pn_so_level_t) == 160, "portable level shape");
 
@@ -137,12 +141,12 @@ static bool level_valid(const pn_so_level_t *l) {
     return !memcmp(boxes, l->goals, 16);
 }
 pn_status_t pn_sokoban_level(unsigned id, pn_so_level_t *out) {
-    const uint8_t *b = pn_sokoban_bank_bytes;
+    const uint8_t *b = sokoban_bank();
 
     if (!out || id >= 90)
         return PN_INVALID;
 
-    if (pn_sokoban_bank_size != 32 + 90 * 160 || memcmp(b, "PNSK", 4) || get(b + 4, 2) != 1 || get(b + 6, 2) != 160 ||
+    if (!b || pn_sokoban_bank_size != 32 + 90 * 160 || memcmp(b, "PNSK", 4) || get(b + 4, 2) != 1 || get(b + 6, 2) != 160 ||
         get(b + 8, 4) != 90 || pn_crc32_update(0, b + 32, 90 * 160) != get(b + 12, 4))
         return PN_CORRUPT;
 
@@ -470,7 +474,10 @@ static pn_status_t start(pn_sokoban_t *u, uint64_t now, bool restart) {
         if (r != PN_OK)
             return r;
     }
-    g->candidate.bank_crc = restart ? g->state.bank_crc : get(pn_sokoban_bank_bytes + 12, 4);
+    const uint8_t *sb = restart ? NULL : sokoban_bank();
+    if (!restart && !sb)
+        return PN_CORRUPT;
+    g->candidate.bank_crc = restart ? g->state.bank_crc : get(sb + 12, 4);
     if (g->has && g->state.bank_crc == g->candidate.bank_crc)
         memcpy(g->candidate.completed, g->state.completed, 12);
 

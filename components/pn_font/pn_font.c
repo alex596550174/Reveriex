@@ -27,7 +27,6 @@
 extern const pn_font_blob_t pn_ui_font_blob;
 extern const size_t pn_ui_font_size;
 extern const size_t pn_reading_font_size;
-extern const uint8_t pn_harmony_font_bytes[];
 extern const size_t pn_harmony_font_size;
 extern const uint8_t pn_harmony_font_sha256[32],pn_reading_font_sha256[32],pn_ui_font_sha256[32];
 static pn_font_asset_t system_asset; ///< 产品owner唯一持有的外置系统字体 / External system face owned by the product owner
@@ -482,9 +481,7 @@ static pn_status_t builtin_read(void *ctx,uint64_t offset,uint8_t *out,size_t ca
     (void)ctx;return pn_font_blob_read(&pn_ui_font_blob,offset,out,cap,n);
 }
 static pn_status_t harmony_read(void *ctx,uint64_t offset,uint8_t *out,size_t cap,size_t *n){
-    (void)ctx;if(!out || !n || offset>pn_harmony_font_size)return PN_INVALID;
-    size_t count=pn_harmony_font_size-(size_t)offset;if(count>cap)count=cap;
-    memcpy(out,pn_harmony_font_bytes+offset,count);*n=count;return PN_OK;
+    (void)ctx;return pn_harmony_font_read(offset,out,cap,n);
 }
 static pn_status_t harmony_ui_read(void *ctx,uint64_t off,uint8_t *out,size_t cap,size_t *n){return harmony_read(ctx,off,out,cap,n);}
 pn_text_source_t pn_font_resident_ui_source(void){return (pn_text_source_t){NULL,pn_harmony_font_size,harmony_ui_read,NULL};}

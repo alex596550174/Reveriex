@@ -9,15 +9,15 @@
  */
 #include "pn_shelf_view.h"
 #include "pn_home_prefs.h"
-#include "pn_workbench.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include "pn_widgets.h"
 #include "pn_builtin_art.h"
 #include "pn_profile.h"
+#include "pn_zbank.h"
 #include "pn_game_entry_icons.inc"
-_Static_assert(sizeof pn_game_entry_icon_data<=8u*1024u,"Game entry icons exceed 8 KiB");
+_Static_assert(sizeof pn_game_entry_icon_zbytes<4u*1024u,"Compressed game entry icons exceed 4 KiB");
 /* 首页共享几何常量（684×1216，方案 A 定稿）：供绘制、焦点补绘、命中与书脊手势共用。
  * Shared Home geometry constants (684x1216, finalized Plan A): used by painting, focus patches, hit testing and spine gestures. */
 #define HOME_CARD_Y 190
@@ -613,17 +613,20 @@ static void dashed_frame(pn_frame_t *frame,int x,int y,int w,int h,int radius){
 static grid_box_t game_entry_box(unsigned i){
     return (grid_box_t){36+(int)(i%3)*214,304+(int)(i/3)*240,184,208};
 }
-static const int game_entry_commands[]={PN_SHELF_SUDOKU,PN_SHELF_SOKOBAN,PN_SHELF_MINESWEEPER,PN_SHELF_NONOGRAM,PN_SHELF_XIANGQI,PN_SHELF_KLOTSKI,PN_SHELF_TSUMEGO,PN_SHELF_SCOUNDREL,PN_SHELF_WORKBENCH};
+static const int game_entry_commands[]={PN_SHELF_SUDOKU,PN_SHELF_SOKOBAN,PN_SHELF_MINESWEEPER,PN_SHELF_NONOGRAM,PN_SHELF_XIANGQI,PN_SHELF_KLOTSKI,PN_SHELF_TSUMEGO,PN_SHELF_SCOUNDREL};
 /// 阶梯切角由矩形构成，不需要额外画布。/ Rectangle bands form stepped corners without another canvas.
 static void game_entry_step_fill(pn_frame_t *p,int x,int y,int w,int h,int cut,uint8_t color){
     pn_frame_rect(p,x+cut,y,w-cut*2,h,color);
     pn_frame_rect(p,x+cut/2,y+cut/2,w-cut,h-cut,color);
     pn_frame_rect(p,x,y+cut,w,h-cut*2,color);
 }
-/// 四灰阶2bpp源逐行合并同色段，以整数两倍绘入原画布。/ Merge equal-color runs from four-gray 2bpp sources and paint at integer 2x into the original canvas.
+/// 四灰阶2bpp源按需解压并逐行合并同色段，以整数两倍绘入原画布。/ Unpack 4-gray 2bpp icons on demand, merge equal-color runs, and paint at integer 2x.
 static void game_entry_icon(pn_frame_t *p,unsigned icon,int x,int y){
     static const uint8_t palette[]={0,5,10,15};
-    const uint8_t *data=pn_game_entry_icon_data[icon];
+    if(icon>=PN_GAME_ENTRY_ICON_COUNT)return;
+    const uint8_t *all=pn_library_zbank_unpack(pn_game_entry_icon_zbytes,sizeof pn_game_entry_icon_zbytes,PN_GAME_ENTRY_ICON_RAW_SIZE);
+    if(!all)return;
+    const uint8_t *data=all+(size_t)icon*PN_GAME_ENTRY_ICON_STRIDE;
     for(unsigned row=0;row<64;row++){
         unsigned begin=0;
         while(begin<64){
@@ -650,14 +653,13 @@ static void game_entry_card(pn_frame_t *p,grid_box_t b){
 static pn_status_t entertainment_body(pn_font_t *font,pn_frame_t *frame,bool detail,int selected){
     pn_status_t s=pn_font_size(font,24);
     if(!detail){
-        static const char *const titles[]={"数独","推箱子","扫雷","数织","象棋残局","华容道","围棋死活","地牢纸牌",PN_WB_TITLE};
+        static const char *const titles[]={"数独","推箱子","扫雷","数织","象棋残局","华容道","围棋死活","地牢纸牌"};
         if(s==PN_OK)s=pn_w_text_ex(font,frame,"阅读之外，换一种思考。",32,266,620,PN_ALIGN_LEFT,PN_UI_MUTED,false);
         for(unsigned i=0;i<sizeof titles/sizeof titles[0];i++){
             grid_box_t b=game_entry_box(i);
             game_entry_card(frame,b);
             if((int)i==selected)pn_w_round_stroke(frame,b.x-4,b.y-4,b.w+8,b.h+8,12,4.0f,PN_UI_INK);
-            if(game_entry_commands[i]==PN_SHELF_WORKBENCH)pn_wb_icon(frame,b.x+28,b.y+16);
-            else game_entry_icon(frame,i,b.x+28,b.y+16);
+            game_entry_icon(frame,i,b.x+28,b.y+16);
             if(s==PN_OK)s=pn_font_size(font,28);
             if(s==PN_OK)s=pn_w_text_ex(font,frame,titles[i],b.x+8,b.y+184,b.w-16,PN_ALIGN_CENTER,PN_UI_INK,true);
         }
