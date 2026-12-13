@@ -6,6 +6,7 @@
 enum {PN_LPICK_OPEN=3000,PN_LPICK_BACK,PN_LPICK_SAVE,PN_LPICK_LOAD,PN_LPICK_RENAME,PN_LPICK_CLEAR,PN_LPICK_CONFIRM,PN_LPICK_SLOT=3020,PN_LPICK_KEY=3200};
 typedef struct {
     char names[PN_LAYOUT_SLOTS][PN_LAYOUT_NAME]; ///< 已保存的名称 / Stored names
+    uint8_t tags[PN_LAYOUT_SLOTS]; ///< 槽位方向标记（PN_LAYOUT_TAG_*）/ Per-slot orientation tag
     char edit[PN_LAYOUT_NAME]; ///< 名称草稿 / Draft name
     pn_keyboard_t kb; ///< 拼音键盘 / Pinyin keyboard
     const char *notice; ///< 操作反馈 / Feedback

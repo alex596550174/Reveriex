@@ -73,6 +73,9 @@ pn_status_t pn_reader_footer_render(pn_font_t *ui,pn_font_t *fallback,pn_frame_t
 pn_status_t pn_reader_footer_progress(pn_font_t *ui,pn_font_t *fallback,pn_frame_t *frame,const char *left,const char *right,int basis,unsigned background);
 /// 同上，并支持指定页脚字号（<=0沿用默认26px）。/ Same as above with an optional footer font size (<=0 defaults to 26 px).
 pn_status_t pn_reader_footer_progress_ex(pn_font_t *ui,pn_font_t *fallback,pn_frame_t *frame,const char *left,const char *right,int basis,unsigned background,int font_pixels);
+/// 绘制概念图2精修横排双栏全宽通栏章头（轻量淡墨纹饰或可选自定义章头横幅、居中章号与标题、通栏细横线），纯绘制无文件副作用。
+/// Paint Concept 2 refined horizontal dual-column full-width chapter opener (lightweight ink-wash motif or optional custom banner, centered chapter number + title, full-width thin rule); paint-only.
+pn_status_t pn_reader_draw_dual_opener(pn_font_t *ui,pn_frame_t *frame,int bx,int by,int bw,int opener_h,const char *title,int heading_px,const pn_frame_t *banner);
 /// 恢复顶部32px原生背景后画时间/电量，不改变正文或分页。/ Restore native paper then draw time/battery in the top 32 px without changing prose or pagination.
 pn_status_t pn_reader_status_render(pn_font_t *ui,pn_frame_t *frame,unsigned background);
 /// 在frame底部画工具栏（白底覆盖原页面）；unavailable按位标记不可用入口（bit0对应PN_TOOL_TOC，依此类推）。

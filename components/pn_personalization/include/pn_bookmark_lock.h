@@ -16,6 +16,7 @@ typedef struct {
     uint32_t utc; ///< 已确认UTC秒，显示固定UTC+8 / Confirmed UTC seconds, displayed at UTC+8
     int battery; ///< 0..100，负数未知 / 0..100, negative when unknown
     pn_reading_summary_t reading; ///< 控制层结算的正文停留和确认翻页 / Controller-settled body dwell and confirmed turns
+    char quote[160]; ///< 可选锁屏金句/寄语（空串使用内置经典阅读金句）/ Optional lockscreen quote (empty uses built-in reading quote)
 } pn_bookmark_lock_t;
 /// 重启后用最近阅读恢复书名和全书进度。/ Restore title and book progress from recents after reboot.
 void pn_bookmark_lock_from_recent(pn_bookmark_lock_t *lock,const pn_catalog_item_t *last);

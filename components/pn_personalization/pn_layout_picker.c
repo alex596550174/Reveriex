@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "pn_layout_picker.h"
+#include "pn_landscape_prefs.h"
+#include "pn_orientation.h"
 #include "pn_widgets.h"
 #include "pn_style_fonts.h"
 #include "pn_paper.h"
@@ -18,12 +20,32 @@ enum {
     NOTICE_Y = 1028,
     FOOT = 1076,
     KB = 716,
-    EDIT_BUTTON = 578
+    EDIT_BUTTON = 578,
+    /* 横屏 4×4 共享 16 槽布局 / Landscape 4x4 shared 16-slot grid */
+    L_LIST_Y = 172,
+    L_SLOT_COLS = 4,
+    L_SLOT_ROWS = 4,
+    L_SLOT_W = 276,
+    L_SLOT_H = 78,
+    L_SLOT_COL_PITCH = 292,
+    L_SLOT_ROW_PITCH = 88,
+    L_NOTICE_Y = 552,
+    L_FOOT = 578
 };
+static const char *tag_prefix(uint8_t tag){
+    return tag==PN_LAYOUT_TAG_LAND_DUAL?"[横双] ":tag==PN_LAYOUT_TAG_LAND_SINGLE?"[横单] ":"[竖] ";
+}
 /// 槽位格同源几何坐标（绘制与命中复用）。/ Shared slot-cell rectangle for drawing and hit testing.
-static void slot_rect(unsigned index,int *x,int *y){
+static void slot_rect(unsigned index,int *x,int *y,int *w,int *h){
+    if(pn_ui_landscape()){
+        *x=LIST_X+(int)(index%L_SLOT_COLS)*L_SLOT_COL_PITCH;
+        *y=L_LIST_Y+(int)(index/L_SLOT_COLS)*L_SLOT_ROW_PITCH;
+        *w=L_SLOT_W;*h=L_SLOT_H;
+        return;
+    }
     *x=LIST_X+(int)(index%SLOT_COLS)*SLOT_COL_PITCH;
     *y=LIST_Y+(int)(index/SLOT_COLS)*SLOT_ROW_PITCH;
+    *w=SLOT_W;*h=SLOT_H;
 }
 static pn_status_t verify_assets(const pn_layout_profile_t *v,pn_pool_t *pool,pn_media_t *assets,pn_media_t *state,const char *root){
     const pn_style_t *s=&v->style;
@@ -52,8 +74,10 @@ pn_status_t pn_layout_picker_event(pn_layout_picker_t *p,int cmd,pn_pool_t *pool
     if(cmd==PN_LPICK_OPEN){
         *p=(pn_layout_picker_t){.active=true};
         for(unsigned i=0;i<PN_LAYOUT_SLOTS;i++){
-            pn_status_t s=pn_layout_name(state,root,i,p->names[i]);
+            uint8_t tag=PN_LAYOUT_TAG_PORTRAIT;
+            pn_status_t s=pn_layout_slot_info(state,root,i,p->names[i],&tag);
             if(s!=PN_OK && s!=PN_EMPTY){p->notice="无法读取方案，请返回后重试";return s;}
+            if(s==PN_OK)p->tags[i]=tag;
         }
         p->ready=true;return PN_OK;
     }
@@ -89,14 +113,28 @@ pn_status_t pn_layout_picker_event(pn_layout_picker_t *p,int cmd,pn_pool_t *pool
         *v=(pn_layout_profile_t){0};
         if(p->editing){
             s=capture(ctx,v);
-            if(s==PN_OK)s=pn_layout_save(state,root,pool,p->slot,p->edit,v);
+            if(s==PN_OK){
+                v->orient_tag=(uint8_t)pn_layout_current_tag();
+                s=pn_layout_save(state,root,pool,p->slot,p->edit,v);
+                if(s==PN_OK)p->tags[p->slot]=v->orient_tag;
+            }
         }else{
             s=pn_layout_load(state,root,pool,p->slot,v);
             if(s==PN_OK){
                 s=verify_assets(v,pool,assets,state,root);
                 if(s!=PN_OK)p->notice="请检查方案使用的字体或背景文件";
             }
-            if(s==PN_OK)s=pn_layout_install(state,root,pool,book,v);
+            if(s==PN_OK){
+                // 跨向载入保留字体与样式，并对上下边距做当前方向安全钳位 / Clamp vertical margins for current orientation while preserving fonts & typography
+                pn_layout_clamp_for_orientation(v,pn_ui_orientation());
+                s=pn_layout_install(state,root,pool,book,v);
+                if(s==PN_OK && pn_ui_landscape() && v->orient_tag!=PN_LAYOUT_TAG_PORTRAIT){
+                    pn_landscape_prefs_t lp=pn_landscape_prefs_active();
+                    lp.columns=(v->orient_tag==PN_LAYOUT_TAG_LAND_DUAL)?PN_LAND_COL_DUAL:PN_LAND_COL_SINGLE;
+                    pn_landscape_prefs_set_active(&lp);
+                    (void)pn_landscape_prefs_save_dir(state,root,&lp);
+                }
+            }
         }
         pn_free(v);
     }
@@ -108,18 +146,29 @@ pn_status_t pn_layout_picker_event(pn_layout_picker_t *p,int cmd,pn_pool_t *pool
 int pn_layout_picker_hit(const pn_layout_picker_t *p,int x,int y){
     if(pn_w_header_hit(x,y,false)==1)return PN_LPICK_BACK;
     if(!p->ready)return -1;
+    bool land=pn_ui_landscape();
+    int lw=pn_ui_width(),lh=pn_ui_height();
     if(p->editing){
-        int k=pn_keyboard_hit(&p->kb,KB,x,y);if(k!=PN_KB_NONE)return PN_LPICK_KEY+k;
-        if(y>=EDIT_BUTTON && y<EDIT_BUTTON+88 && x>=32 && x<652)return x<240?PN_LPICK_CLEAR:x>=256?PN_LPICK_CONFIRM:-1;
-    }else if(x>=LIST_X && x<LIST_X+620){
-        if(y>=LIST_Y && y<LIST_Y+SLOT_ROWS*SLOT_ROW_PITCH){
-            unsigned col=(unsigned)(x-LIST_X)/SLOT_COL_PITCH;
-            unsigned row=(unsigned)(y-LIST_Y)/SLOT_ROW_PITCH;
-            int dx=(x-LIST_X)%SLOT_COL_PITCH,dy=(y-LIST_Y)%SLOT_ROW_PITCH;
-            unsigned idx=row*SLOT_COLS+col;
-            if(col<SLOT_COLS && idx<PN_LAYOUT_SLOTS && dx<SLOT_W && dy<SLOT_H)return PN_LPICK_SLOT+(int)idx;
+        int kby=land?(lh-pn_keyboard_height()-12):KB;
+        int k=pn_keyboard_hit(&p->kb,kby,x,y);if(k!=PN_KB_NONE)return PN_LPICK_KEY+k;
+        int eby=land?(kby-80):EDIT_BUTTON,ebh=land?68:88;
+        if(y>=eby && y<eby+ebh && x>=32 && x<lw-32){
+            int split=land?400:240;
+            return x<split?PN_LPICK_CLEAR:x>=split+16?PN_LPICK_CONFIRM:-1;
         }
-        if(y>=FOOT && y<FOOT+88){
+        return -1;
+    }
+    for(unsigned i=0;i<PN_LAYOUT_SLOTS;i++){
+        int sx=0,sy=0,sw=0,sh=0;slot_rect(i,&sx,&sy,&sw,&sh);
+        if(x>=sx && x<sx+sw && y>=sy && y<sy+sh)return PN_LPICK_SLOT+(int)i;
+    }
+    int fy=land?L_FOOT:FOOT,fh=land?76:88;
+    if(y>=fy && y<fy+fh && x>=32 && x<lw-32){
+        if(land){
+            if(x<396)return p->names[p->slot][0]?PN_LPICK_RENAME:-1;
+            if(x>=416 && x<796)return PN_LPICK_SAVE;
+            if(x>=816 && p->names[p->slot][0])return PN_LPICK_LOAD;
+        }else{
             if(x<220)return p->names[p->slot][0]?PN_LPICK_RENAME:-1;
             if(x>=232 && x<430)return PN_LPICK_SAVE;
             if(x>=442 && p->names[p->slot][0])return PN_LPICK_LOAD;
@@ -128,31 +177,48 @@ int pn_layout_picker_hit(const pn_layout_picker_t *p,int x,int y){
     return -1;
 }
 pn_status_t pn_layout_picker_draw(const pn_layout_picker_t *p,pn_font_t *font,pn_frame_t *f,bool book){
+    bool land=(f->width==1216 && f->height==684);
     int old=font->pixels;pn_status_t s=pn_w_header(font,f,"< 返回",p->editing?"方案名称":"我的排版方案",NULL);
     if(s==PN_OK)s=pn_font_size(font,26);
     if(p->editing){
-        pn_w_round_stroke(f,32,190,620,90,14,2,PN_UI_STROKE);
-        if(s==PN_OK)s=pn_w_input_text(font,f,p->edit,52,248,580);
-        if(s==PN_OK)s=pn_w_text(font,f,p->notice?p->notice:"可以输入中文或英文名称",40,332,600,PN_ALIGN_LEFT);
-        if(s==PN_OK)s=pn_w_button(font,f,"清空",32,EDIT_BUTTON,208,88,0);
+        int kby=land?(f->height-pn_keyboard_height()-12):KB;
+        int eby=land?(kby-80):EDIT_BUTTON,ebh=land?68:88;
+        int in_y=land?134:190,in_h=land?72:90;
+        pn_w_round_stroke(f,32,in_y,f->width-64,in_h,14,2,PN_UI_STROKE);
+        if(s==PN_OK)s=pn_w_input_text(font,f,p->edit,52,in_y+(land?48:58),f->width-104);
+        if(s==PN_OK)s=pn_w_text(font,f,p->notice?p->notice:"可以输入中文或英文名称",40,land?(in_y+in_h+34):332,f->width-80,PN_ALIGN_LEFT);
+        if(s==PN_OK)s=pn_w_button(font,f,"清空",32,eby,land?368:208,ebh,0);
         const char *label=p->renaming?"保存名称":p->names[p->slot][0]?"覆盖此方案":"保存方案";
-        if(s==PN_OK)s=pn_w_button(font,f,label,256,EDIT_BUTTON,396,88,PN_W_SELECTED);
-        if(s==PN_OK)s=pn_keyboard_render(&p->kb,font,f,KB);
+        if(s==PN_OK)s=pn_w_button(font,f,label,land?416:256,eby,land?(f->width-448):396,ebh,PN_W_SELECTED);
+        if(s==PN_OK)s=pn_keyboard_render(&p->kb,font,f,kby);
     }else{
-        if(s==PN_OK)s=pn_w_group(font,f,book?"载入到本书":"载入为全局默认",172);
-        if(s==PN_OK)s=pn_font_size(font,24);
+        char heading[96];
+        pn_layout_orient_tag_t cur_tag=pn_layout_current_tag();
+        snprintf(heading,sizeof heading,"%s · 当前方向：%s",book?"载入到本书":"载入为全局默认",
+            cur_tag==PN_LAYOUT_TAG_LAND_DUAL?"横屏双栏":cur_tag==PN_LAYOUT_TAG_LAND_SINGLE?"横屏单栏":"竖屏");
+        if(s==PN_OK)s=pn_w_group(font,f,heading,land?154:172);
+        if(s==PN_OK)s=pn_font_size(font,land?22:24);
         for(unsigned i=0;i<PN_LAYOUT_SLOTS && s==PN_OK;i++){
-            int sx=0,sy=0;slot_rect(i,&sx,&sy);
-            char empty[48];snprintf(empty,sizeof empty,"排版%u · 空",i+1);
-            s=pn_w_button(font,f,*p->names[i]?p->names[i]:empty,sx,sy,SLOT_W,SLOT_H,p->slot==i?PN_W_SELECTED:0);
+            int sx=0,sy=0,sw=0,sh=0;slot_rect(i,&sx,&sy,&sw,&sh);
+            char label[PN_LAYOUT_NAME+16];
+            if(*p->names[i])snprintf(label,sizeof label,"%s%s",tag_prefix(p->tags[i]),p->names[i]);
+            else snprintf(label,sizeof label,"排版%u · 空",i+1);
+            s=pn_w_button(font,f,label,sx,sy,sw,sh,p->slot==i?PN_W_SELECTED:0);
         }
-        if(s==PN_OK)s=pn_font_size(font,24);
-        if(s==PN_OK && p->notice)s=pn_w_text(font,f,p->notice,32,NOTICE_Y,620,PN_ALIGN_CENTER);
+        if(s==PN_OK)s=pn_font_size(font,land?22:24);
+        if(s==PN_OK && p->notice)s=pn_w_text(font,f,p->notice,32,land?L_NOTICE_Y:NOTICE_Y,f->width-64,PN_ALIGN_CENTER);
         bool used=*p->names[p->slot]!=0;
         if(s==PN_OK)s=pn_font_size(font,26);
-        if(s==PN_OK)s=pn_w_button(font,f,"改名",32,FOOT,188,88,used?0:PN_W_DISABLED);
-        if(s==PN_OK)s=pn_w_button(font,f,"保存当前",232,FOOT,198,88,p->ready?0:PN_W_DISABLED);
-        if(s==PN_OK)s=pn_w_button(font,f,"载入",442,FOOT,210,88,used?PN_W_SELECTED:PN_W_DISABLED);
+        int fy=land?L_FOOT:FOOT,fh=land?76:88;
+        if(land){
+            if(s==PN_OK)s=pn_w_button(font,f,"改名",32,fy,364,fh,used?0:PN_W_DISABLED);
+            if(s==PN_OK)s=pn_w_button(font,f,"保存当前",416,fy,380,fh,p->ready?0:PN_W_DISABLED);
+            if(s==PN_OK)s=pn_w_button(font,f,"载入",816,fy,368,fh,used?PN_W_SELECTED:PN_W_DISABLED);
+        }else{
+            if(s==PN_OK)s=pn_w_button(font,f,"改名",32,fy,188,fh,used?0:PN_W_DISABLED);
+            if(s==PN_OK)s=pn_w_button(font,f,"保存当前",232,fy,198,fh,p->ready?0:PN_W_DISABLED);
+            if(s==PN_OK)s=pn_w_button(font,f,"载入",442,fy,210,fh,used?PN_W_SELECTED:PN_W_DISABLED);
+        }
     }
     pn_status_t restore=pn_font_size(font,old);return s==PN_OK?restore:s;
 }

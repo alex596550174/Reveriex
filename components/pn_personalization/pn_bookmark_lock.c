@@ -56,68 +56,161 @@ static void cover_paint(pn_frame_t *frame,const pn_frame_t *cover){
         pn_frame_pixel(frame,x,y,(uint8_t)(top*(1-fy)+bottom*fy+0.5f));
     }
 }
+/// 盒子缩放绘制横屏明信片书封。/ Box-scale a book cover cleanly into the landscape postcard frame.
+static void postcard_cover_blit(pn_frame_t *frame,const pn_frame_t *cover,int x,int y,int w,int h){
+    if(!frame || !cover || !cover->pixels || cover->width<1 || cover->height<1 || w<4 || h<4)return;
+    pn_w_round_fill(frame,x+4,y+6,w-2,h-2,6,13);
+    for(int dy=0;dy<h;dy++){
+        int y0=dy*cover->height/h,y1=(dy+1)*cover->height/h;if(y1<=y0)y1=y0+1;
+        for(int dx=0;dx<w;dx++){
+            int x0=dx*cover->width/w,x1=(dx+1)*cover->width/w;if(x1<=x0)x1=x0+1;
+            unsigned sum=0,n=0;
+            for(int sy=y0;sy<y1;sy++)for(int sx=x0;sx<x1;sx++){sum+=pn_frame_get(cover,sx,sy);n++;}
+            pn_frame_pixel(frame,x+dx,y+dy,(uint8_t)((sum+n/2)/n));
+        }
+    }
+    pn_w_mask_corners(frame,x,y,w,h,6,15);
+    pn_w_round_stroke(frame,x,y,w,h,6,1.5f,4);
+}
+static const char *postcard_quote(const pn_bookmark_lock_t *s,unsigned year,unsigned month,unsigned day){
+    static const char *const quotes[]={
+        "静以修身，俭以养德。非淡泊无以明志，非宁静无以致远。",
+        "开卷有益。读书破万卷，下笔如有神。",
+        "腹有诗书气自华，最是书香能致远。",
+        "山高月小，水落石出；清风徐来，水波不兴。",
+        "旧书不厌百回读，熟读深思子自知。",
+        "行万里路，读万卷书，方见天地宽广。"
+    };
+    if(s->quote[0])return s->quote;
+    unsigned seed=year*37u+month*13u+day;
+    for(const unsigned char *p=(const unsigned char *)s->book.title;*p;p++)seed=seed*31u+*p;
+    return quotes[seed%(sizeof quotes/sizeof *quotes)];
+}
+/// 横屏本地书签锁屏：明信片版式（左半月历 + 右半当前书封面/进度/金句）。
+/// Landscape local bookmark lockscreen: postcard layout (left monthly calendar + right book cover/progress/quote).
 static pn_status_t render_landscape_bookmark(const pn_bookmark_lock_t *s,const pn_frame_t *cover,pn_font_t *font,pn_frame_t *frame){
     int original=font->pixels;pn_status_t status=PN_OK;char line[160];unsigned year=0,month=0,day=0,weekday=0;
     pn_frame_clear(frame,15);
-    pn_w_round_stroke(frame,28,24,1160,636,16,1.0f,10);
-    pn_frame_rect(frame,608,44,1,596,12);
+    // 明信片双线外框与居中虚线分隔 / Postcard double border and center dashed divider
+    pn_w_round_stroke(frame,24,24,1168,636,14,2.0f,2);
+    pn_w_round_stroke(frame,32,32,1152,620,10,1.0f,11);
+    for(int y=54;y<630;y+=12)pn_frame_rect(frame,608,y,1,6,10);
     pn_frame_t default_cover;if(!cover && *s->book.title && pn_builtin_cover_frame(s->book.title,&default_cover)==PN_OK)cover=&default_cover;
     bool dated=s->date_known && pn_bookmark_lock_date(s->utc,&year,&month,&day,&weekday);
+    static const char *const wdays[7]={"一","二","三","四","五","六","日"};
 #define LTEXT(value,size,x,y,width,align,bold) do {if(status==PN_OK)status=text(font,frame,value,size,x,y,width,align,bold);}while(0)
-    // 左栏：品牌标头 + 当前书名/作者 + 进度条 + 阅读统计。/ Left column: brand, title/author, progress bar, and reading summary.
-    LTEXT(PN_BRAND_NAME,22,56,66,240,PN_ALIGN_LEFT,true);
+    // ================= 左半区：月历 + 黄历 + 本周阅读统计 / Left half: Monthly Calendar + Almanac =================
+    LTEXT(PN_BRAND_NAME " · 阅读月历",20,54,70,320,PN_ALIGN_LEFT,true);
     if(s->battery>=0)snprintf(line,sizeof line,"电量 %d%%",s->battery);else snprintf(line,sizeof line,"电量 —");
-    LTEXT(line,20,420,66,156,PN_ALIGN_RIGHT,false);
-    const char *title=*s->book.title?s->book.title:"暂无阅读信息";int tw=0,tsize=52;
-    if(status==PN_OK){status=pn_font_size(font,tsize);if(status==PN_OK)status=pn_w_text_width_ex(font,title,true,&tw);}
-    if(tw>510)tsize=38;
-    if(status==PN_OK){status=pn_font_size(font,tsize);if(status==PN_OK)status=pn_w_text_lines_ex(font,frame,title,56,148,520,2,54,0,true);}
-    LTEXT("作者",22,56,248,60,PN_ALIGN_LEFT,true);LTEXT(*s->book.author?s->book.author:"—",22,124,248,452,PN_ALIGN_LEFT,false);
-    pn_w_book_percent(line,sizeof line,s->progress_known?s->basis:PN_RECENT_UNKNOWN_PROGRESS);
-    LTEXT(line,56,56,348,260,PN_ALIGN_LEFT,true);
-    if(s->count)snprintf(line,sizeof line,"第 %zu / %zu 章",s->section+1,s->count);else snprintf(line,sizeof line,"—");
-    LTEXT(line,22,320,342,256,PN_ALIGN_RIGHT,false);
-    pn_w_round_fill(frame,56,368,520,14,6,12);
-    if(s->progress_known && s->basis)pn_w_round_fill(frame,56,368,(int)(520u*s->basis/10000u),14,6,1);
-    pn_w_round_stroke(frame,56,416,250,180,12,1.0f,11);pn_w_round_stroke(frame,326,416,250,180,12,1.0f,11);
-    LTEXT("今日阅读",20,76,454,210,PN_ALIGN_LEFT,true);
-    if(s->reading.known && s->reading.dated)snprintf(line,sizeof line,"%" PRIu64 " 次",s->reading.today_turns);else snprintf(line,sizeof line,"— 次");
-    LTEXT(line,28,76,506,210,PN_ALIGN_LEFT,true);
-    if(s->reading.known && !s->reading.dated)snprintf(line,sizeof line,"待校时");else format_hm(line,sizeof line,s->reading.known?s->reading.today_ms:0);
-    LTEXT(line,22,76,558,210,PN_ALIGN_LEFT,false);
-    LTEXT("累计阅读",20,346,454,210,PN_ALIGN_LEFT,true);
-    if(s->reading.known)snprintf(line,sizeof line,"%" PRIu64 " 次",s->reading.total_turns);else snprintf(line,sizeof line,"— 次");
-    LTEXT(line,28,346,506,210,PN_ALIGN_LEFT,true);
-    format_hm(line,sizeof line,s->reading.known?s->reading.total_ms:0);
-    LTEXT(line,22,346,558,210,PN_ALIGN_LEFT,false);
-    // 右栏：日期/黄历 + 周阅读柱状图。/ Right column: date/calendar and weekly chart.
-    if(dated)snprintf(line,sizeof line,"%04u.%02u.%02u  星期%s",year,month,day,((const char *const[]){"一","二","三","四","五","六","日"})[weekday]);
-    else snprintf(line,sizeof line,"日期待校时");
-    LTEXT(line,24,644,72,516,PN_ALIGN_LEFT,true);
+    LTEXT(line,19,430,70,152,PN_ALIGN_RIGHT,false);
+    pn_frame_rect(frame,54,84,528,1,12);
     if(dated){
+        snprintf(line,sizeof line,"%02u",day);
+        LTEXT(line,64,54,168,108,PN_ALIGN_LEFT,true);
+        snprintf(line,sizeof line,"%04u 年 %u 月 · 星期%s",year,month,wdays[weekday]);
+        LTEXT(line,23,168,132,306,PN_ALIGN_LEFT,true);
         pn_chinese_calendar_t cal;
         if(pn_chinese_calendar_lookup(year,month,day,&cal)==PN_OK){
-            LTEXT(cal.lunar,44,644,142,260,PN_ALIGN_LEFT,true);
-            LTEXT(cal.ganzhi,18,644,182,260,PN_ALIGN_LEFT,false);
-            LTEXT(*cal.festival?cal.festival:cal.term,20,916,120,244,PN_ALIGN_LEFT,true);
-            if(status==PN_OK){status=pn_font_size(font,18);if(status==PN_OK)status=pn_w_text_lines(font,frame,cal.yi,916,154,244,2,24,NULL);}
-            if(status==PN_OK){status=pn_font_size(font,18);if(status==PN_OK)status=pn_w_text_lines(font,frame,cal.ji,916,204,244,2,24,NULL);}
+            snprintf(line,sizeof line,"%.48s · %.64s",cal.lunar,*cal.festival?cal.festival:(*cal.term?cal.term:cal.ganzhi));
+            LTEXT(line,20,168,168,306,PN_ALIGN_LEFT,false);
+            // 邮戳风格农历印章框（仅取节气名避免截断省略号）/ Postmark-style almanac stamp box (short term name only to avoid ellipsis)
+            pn_w_round_stroke(frame,482,98,100,88,10,1.5f,4);
+            pn_w_round_stroke(frame,486,102,92,80,8,1.0f,10);
+            LTEXT(cal.lunar,18,488,136,88,PN_ALIGN_CENTER,true);
+            char short_term[24]="宜读书";
+            if(*cal.term){
+                size_t k=0;
+                while(cal.term[k] && cal.term[k]!=' ' && k+1<sizeof short_term){short_term[k]=cal.term[k];k++;}
+                short_term[k]=0;
+            }
+            LTEXT(short_term,17,488,166,88,PN_ALIGN_CENTER,false);
+        }else{
+            LTEXT("本地书签月历",20,168,168,306,PN_ALIGN_LEFT,false);
         }
+        pn_frame_rect(frame,54,200,528,1,12);
+        // 7 列整月月历网格 / 7-column full monthly calendar grid
+        enum {CAL_X=56,CAL_W=75,CAL_CW=64,CAL_CH=38,CAL_Y0=248,CAL_RP=46};
+        for(unsigned i=0;i<7u;i++)LTEXT(wdays[i],19,CAL_X+(int)i*CAL_W,232,CAL_CW,PN_ALIGN_CENTER,false);
+        unsigned mdays=pn_bookmark_lock_month_days(year,month);
+        unsigned first_wd=(weekday+7u-((day-1u)%7u))%7u;
+        for(unsigned d=1u;d<=mdays && status==PN_OK;d++){
+            unsigned slot=first_wd+(d-1u);
+            unsigned row=slot/7u,col=slot%7u;
+            if(row>=6u)break;
+            int cx=CAL_X+(int)col*CAL_W,cy=CAL_Y0+(int)row*CAL_RP;
+            bool is_today=(d==day);
+            // 判断本周内是否有阅读记录用于柔和底色 / Highlight current week's reading days softly
+            bool week_active=false;
+            if(s->reading.dated && d<=day && (day-d)<=weekday){
+                unsigned wd=weekday-(day-d);
+                if(wd<7u && s->reading.week_ms[wd]>0)week_active=true;
+            }
+            if(is_today){
+                pn_w_round_fill(frame,cx,cy,CAL_CW,CAL_CH,8,1);
+            }else if(week_active){
+                pn_w_round_fill(frame,cx,cy,CAL_CW,CAL_CH,8,12);
+            }
+            snprintf(line,sizeof line,"%u",d);
+            status=pn_font_size(font,20);
+            if(status==PN_OK)status=pn_w_text_ex(font,frame,line,cx,cy+27,CAL_CW,PN_ALIGN_CENTER,is_today?15:(d>day?8:0),is_today || week_active);
+        }
+    }else{
+        LTEXT("日期待校时",36,54,164,528,PN_ALIGN_CENTER,true);
+        LTEXT("联网校时后将自动展示完整当月阅读日历与黄历",21,54,224,528,PN_ALIGN_CENTER,false);
     }
-    pn_frame_rect(frame,644,256,516,1,12);
-    uint64_t total=0,peak=0;
-    for(unsigned i=0;i<7;i++){uint64_t ms=s->reading.dated?s->reading.week_ms[i]:0;if(UINT64_MAX-total<ms)total=UINT64_MAX;else total+=ms;if(ms>peak)peak=ms;}
-    LTEXT("本周阅读趋势",22,644,296,220,PN_ALIGN_LEFT,true);
-    if(s->reading.dated)snprintf(line,sizeof line,"共 %" PRIu64 " 分",total/60000u);else snprintf(line,sizeof line,"暂无统计");
-    LTEXT(line,20,880,296,280,PN_ALIGN_RIGHT,false);
-    if(peak){
-        uint64_t axis=peak/60000u+(peak%60000u!=0);
-        for(unsigned i=0;i<7;i++)if(s->reading.week_ms[i]){
-            int bh=(int)(s->reading.week_ms[i]/(long double)axis/60000u*190);if(bh<2)bh=2;
-            pn_frame_rect(frame,668+(int)i*70,546-bh,34,bh,2);
-        }
-    }else LTEXT("校时后记录每日阅读统计",22,644,446,516,PN_ALIGN_CENTER,false);
-    for(unsigned i=0;i<7;i++)LTEXT(((const char *const[]){"一","二","三","四","五","六","日"})[i],20,664+(int)i*70,584,42,PN_ALIGN_CENTER,false);
+    // 左下阅读节奏摘要带 / Bottom-left reading summary strip
+    pn_frame_rect(frame,54,548,528,1,12);
+    uint64_t week_ms=0;
+    for(unsigned i=0;i<7u;i++)if(s->reading.dated)week_ms+=s->reading.week_ms[i];
+    pn_w_round_fill(frame,54,564,254,64,12,14);pn_w_round_stroke(frame,54,564,254,64,12,1.0f,11);
+    pn_w_round_fill(frame,328,564,254,64,12,14);pn_w_round_stroke(frame,328,564,254,64,12,1.0f,11);
+    if(s->reading.known && s->reading.dated)snprintf(line,sizeof line,"今日 %llu 分 · %llu 翻页",(unsigned long long)(s->reading.today_ms/60000u),(unsigned long long)s->reading.today_turns);
+    else snprintf(line,sizeof line,"今日阅读 —");
+    LTEXT(line,19,64,604,234,PN_ALIGN_CENTER,true);
+    if(s->reading.dated)snprintf(line,sizeof line,"本周累计 %llu 分钟",(unsigned long long)(week_ms/60000u));
+    else snprintf(line,sizeof line,"本周累计 —");
+    LTEXT(line,19,338,604,234,PN_ALIGN_CENTER,true);
+
+    // ================= 右半区：当前书封面 + 进度 + 明信片金句 / Right half: Cover + Progress + Quote =================
+    const char *title=*s->book.title?s->book.title:"暂无阅读信息";
+    if(cover)postcard_cover_blit(frame,cover,640,62,166,238);
+    else{
+        pn_w_round_fill(frame,640,62,166,238,8,14);pn_w_round_stroke(frame,640,62,166,238,8,1.5f,8);
+        pn_w_icon(frame,PN_ICON_SHELF,691,149,64,6);
+    }
+    // 右上角明信片邮戳圆纹 / Postcard circular postmark emblem top-right
+    pn_w_ring(frame,1128.0f,84.0f,24.0f,1.5f,8);
+    pn_w_ring(frame,1128.0f,84.0f,18.0f,1.0f,11);
+    for(int w=0;w<3;w++)pn_frame_rect(frame,1054,74+w*9,44,1,10);
+    LTEXT("READING POSTCARD",16,826,78,220,PN_ALIGN_LEFT,false);
+    int tw=0,tsize=34;
+    if(status==PN_OK){status=pn_font_size(font,tsize);if(status==PN_OK)status=pn_w_text_width_ex(font,title,true,&tw);}
+    if(tw>332)tsize=28;
+    bool two_line=tw>332;
+    if(status==PN_OK){status=pn_font_size(font,tsize);if(status==PN_OK)status=pn_w_text_lines_ex(font,frame,title,826,126,332,2u,38,0,true);}
+    snprintf(line,sizeof line,"作者 · %.120s",*s->book.author?s->book.author:"—");
+    LTEXT(line,20,826,two_line?202:176,332,PN_ALIGN_LEFT,false);
+    pn_w_book_percent(line,sizeof line,s->progress_known?s->basis:PN_RECENT_UNKNOWN_PROGRESS);
+    LTEXT(line,38,826,246,164,PN_ALIGN_LEFT,true);
+    if(s->count)snprintf(line,sizeof line,"第 %zu / %zu 章",s->section+1,s->count);else snprintf(line,sizeof line,"当前在读");
+    LTEXT(line,19,990,242,168,PN_ALIGN_RIGHT,false);
+    pn_w_round_fill(frame,826,264,332,10,5,12);
+    if(s->progress_known && s->basis)pn_w_round_fill(frame,826,264,(int)(332u*s->basis/10000u),10,5,1);
+    char bhm[24];format_hm(bhm,sizeof bhm,s->reading.known?s->reading.total_ms:0u);
+    if(s->reading.known)snprintf(line,sizeof line,"本书累计 %s · 翻页 %" PRIu64 " 次",bhm,s->reading.total_turns);
+    else snprintf(line,sizeof line,"翻开书页，继续上次阅读");
+    LTEXT(line,18,826,300,332,PN_ALIGN_LEFT,false);
+
+    // 明信片横线金句区 / Postcard ruled golden-quote section
+    pn_frame_rect(frame,640,334,518,1,11);
+    LTEXT("书摘 · 金句",19,640,368,200,PN_ALIGN_LEFT,true);
+    for(int r=0;r<4;r++)pn_frame_rect(frame,640,432+r*42,518,1,13);
+    const char *q=postcard_quote(s,year,month,day);
+    if(status==PN_OK){
+        status=pn_font_size(font,25);
+        if(status==PN_OK)status=pn_w_text_lines_ex(font,frame,q,648,422,502,4u,42,1,false);
+    }
+    LTEXT("— " PN_BRAND_NAME " · 拾起上次的阅读",18,640,614,518,PN_ALIGN_RIGHT,false);
 #undef LTEXT
     pn_status_t restored=pn_font_size(font,original);
     return status==PN_OK?restored:status;

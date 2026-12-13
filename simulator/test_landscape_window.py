@@ -1,5 +1,5 @@
-"""横屏模式 Phase 1 SDL 端到端窗口测试与原生 1216×684 截图采集。
-Landscape Mode Phase 1 SDL end-to-end window tests and native 1216x684 screenshot capture."""
+"""横屏模式 Phase 1 & Phase 2 SDL 端到端窗口测试与原生 1216×684 截图采集。
+Landscape Mode Phase 1 & Phase 2 SDL end-to-end window tests and native 1216x684 screenshot capture."""
 import os
 import pathlib
 import struct
@@ -39,9 +39,14 @@ def pgm_to_png(pgm_path: pathlib.Path, png_path: pathlib.Path) -> tuple[int, int
 
 def make_sample_txt(path: pathlib.Path) -> None:
     parts = []
-    for ch in range(1, 4):
-        parts.append(f"第{ch}章 山海游记与墨水屏横屏双栏排版\n\n")
-        for p in range(1, 22):
+    titles = [
+        "第106章 山海游记与横屏双栏风雅",
+        "第107章 墨水屏古籍版心与留白之美",
+        "第108章 清风徐来水波不兴",
+    ]
+    for ch, title in enumerate(titles, start=1):
+        parts.append(f"{title}\n\n")
+        for p in range(1, 24):
             parts.append(
                 f"天地玄黄，宇宙洪荒。日月盈昃，辰宿列张。寒来暑往，秋收冬藏。"
                 f"第{ch}章第{p}段正文用于检验横屏单栏、横屏双栏通栏章头、竖排单栏以及竖排古籍左右摊开双栏（形态A）的真实排版与翻页效果。\n"
@@ -122,46 +127,67 @@ def main() -> None:
         epub_book = books / "02_guji.epub"
         make_sample_txt(txt_book)
         make_sample_epub(epub_book)
-        # Add extra books so the 5-column landscape shelf grid looks rich
-        for i in range(3, 8):
-            (books / f"0{i}_sample_{i}.txt").write_text(f"第1章 示例书籍 {i}\n" + "开卷有益。\n" * 40, encoding="utf-8")
+        # Add extra books so 5-column (10/page) and 6-column (12/page) landscape shelf grids look rich
+        sample_names = [
+            "03_三体全集", "04_红楼梦", "05_围城", "06_百年孤独", "07_活着",
+            "08_长安的荔枝", "09_明朝那些事儿", "10_人类简史", "11_平凡的世界",
+            "12_白鹿原", "13_瓦尔登湖", "14_小王子",
+        ]
+        for idx, stem in enumerate(sample_names, start=3):
+            (books / f"{stem}.txt").write_text(f"第1章 {stem} 选读\n" + "开卷有益，静以修身。\n" * 40, encoding="utf-8")
         state = root / "state"
         state.mkdir()
 
-        # 1. Landscape Shelf + Home + Settings Root + Orientation Modal + Persisted PNDO save
-        _, f_shelf = run_sim(
+        # 1. Open a book briefly so Home has active "正在阅读", then capture 2×2 Home + 5-col / 6-col / 2-col-list Bookshelf
+        _, f_home_shelf = run_sim(
             sim,
             ["--orientation", "landscape-r", "--library", str(books), "--state-dir", str(state)],
-            {"PN_SIM_LIBRARY_SCRIPT": "library,quit"},
-            root / "f_shelf",
+            {"PN_SIM_LIBRARY_SCRIPT": "library,enter,next,home,library,tap:1076:84,tap:1158:84,window-close"},
+            root / "f_home_shelf",
         )
-        save_shot(f_shelf[0], "02b_landscape_home.png")
-        save_shot(f_shelf[-1], "02_landscape_shelf.png")
+        assert len(f_home_shelf) >= 7, len(f_home_shelf)
+        save_shot(f_home_shelf[4], "01_landscape_home_2x2.png")
+        px_5col = save_shot(f_home_shelf[5], "04a_shelf_5col.png")
+        px_6col = save_shot(f_home_shelf[6], "04b_shelf_6col.png")
+        assert px_6col != px_5col, "tapping 5列/6列 pill must switch landscape shelf column density"
+        if len(f_home_shelf) >= 8:
+            px_list = save_shot(f_home_shelf[7], "04d_shelf_2col_list.png")
+            assert px_list != px_6col
 
-        # Open Settings via script command, tap Portrait option (x=760, y=476) to open confirm modal,
-        # then cancel (x=468, y=422), then exit cleanly.
+        # 1b. Settings 3-way orientation selector (竖屏 | 横屏·右手 | 横屏·左手) + Left-Hand 180° confirm modal
         _, f_set = run_sim(
             sim,
             ["--orientation", "landscape-r", "--library", str(books), "--state-dir", str(state)],
-            {"PN_SIM_LIBRARY_SCRIPT": "library,settings,tap:760:476,tap:468:422,back,window-close"},
+            {"PN_SIM_LIBRARY_SCRIPT": "library,settings,tap:1076:476,tap:468:422,back,window-close"},
             root / "f_set",
         )
         assert len(f_set) >= 4, len(f_set)
-        save_shot(f_set[2], "01_landscape_settings.png")
-        save_shot(f_set[3], "01b_landscape_orient_modal.png")
+        save_shot(f_set[2], "06a_settings_3way_orient.png")
+        save_shot(f_set[3], "06b_orient_land_l_modal.png")
 
-        # Confirm switching orientation persists display_orient.{a,b} (PNDO) cleanly
+        # Confirm switching to Left-Hand 180° persists display_orient.{a,b} (PNDO) cleanly
         state_orient = root / "state_orient"
         state_orient.mkdir()
         run_sim(
             sim,
             ["--orientation", "landscape-r", "--library", str(books), "--state-dir", str(state_orient)],
-            {"PN_SIM_LIBRARY_SCRIPT": "library,settings,tap:760:476,tap:748:422,window-close"},
+            {"PN_SIM_LIBRARY_SCRIPT": "library,settings,tap:1076:476,tap:748:422,window-close"},
             root / "f_orient_confirm",
         )
         orient_files = list(state_orient.glob("display_orient.*"))
         assert orient_files, list(state_orient.iterdir())
         assert any(b"PNDO" in p.read_bytes() for p in orient_files)
+
+        # Launch simulator directly in Left-Hand 180° mode (--orientation landscape-l) and verify Settings & Lockscreen
+        _, f_land_l = run_sim(
+            sim,
+            ["--orientation", "landscape-l", "--library", str(books), "--state-dir", str(state)],
+            {"PN_SIM_LIBRARY_SCRIPT": "library,settings,back,lock,window-close"},
+            root / "f_land_l",
+        )
+        assert len(f_land_l) >= 5, len(f_land_l)
+        save_shot(f_land_l[2], "06c_landscape_left_180.png")
+        save_shot(f_land_l[4], "05b_sdl_landscape_lock.png")
 
         # Dedicated single-book dirs so `library,enter` opens TXT / EPUB deterministically
         txt_dir = root / "txt_only"
@@ -181,9 +207,9 @@ def main() -> None:
         )
         # Frames: 0=home, 1=library, 2=opener(hdual), 3=toolbar, 4=typeset, 5=opener, 6=return_shelf
         assert len(f_hdual) >= 6, len(f_hdual)
-        px_hdual = save_shot(f_hdual[2], "06_horiz_dual_opener.png")
-        save_shot(f_hdual[3], "03_landscape_toolbar.png")
-        px_typeset = save_shot(f_hdual[4], "04_landscape_typeset.png")
+        px_hdual = save_shot(f_hdual[2], "02a_concept2_horiz_dual_opener.png")
+        save_shot(f_hdual[3], "02c_landscape_toolbar.png")
+        px_typeset = save_shot(f_hdual[4], "02d_landscape_typeset.png")
         assert px_typeset != px_hdual
 
         # Also capture Horizontal Dual-Column page 2 (body spread after turning) + verify previous restores p1
@@ -194,7 +220,7 @@ def main() -> None:
             root / "f_hdual_p2",
         )
         assert len(f_hdual_p2) >= 6, len(f_hdual_p2)
-        px_hdual_p2 = save_shot(f_hdual_p2[-2], "06b_horiz_dual_body.png")
+        px_hdual_p2 = save_shot(f_hdual_p2[-2], "02b_concept2_horiz_dual_body.png")
         assert px_hdual_p2 != px_hdual
         assert verify_landscape_pgm(f_hdual_p2[-3]) == verify_landscape_pgm(f_hdual_p2[2])
 
@@ -230,8 +256,8 @@ def main() -> None:
             root / "f_vdual",
         )
         assert len(f_vdual) >= 8, len(f_vdual)
-        px_vdual_opener = save_shot(f_vdual[-3], "08_vert_dual_form_a.png")
-        px_vdual_body = save_shot(f_vdual[-2], "08b_vert_dual_form_a_p2.png")
+        px_vdual_opener = save_shot(f_vdual[-3], "03a_vert_dual_form_a_opener.png")
+        px_vdual_body = save_shot(f_vdual[-2], "03b_vert_dual_form_a_body.png")
         assert px_vdual_opener != px_vsingle
         assert px_vdual_body != px_vdual_opener
 
@@ -251,7 +277,7 @@ def main() -> None:
         assert px_epub_p2 != px_epub_p1
         assert verify_landscape_pgm(f_epub[5]) == px_epub_p1
 
-    print("landscape_window: 1216x684 shelf/settings/modal/toolbar/typeset + 4-combo TXT + EPUB dual-column ALL PASSED")
+    print("landscape_window: Phase 2 1216x684 2x2-home/5-6col-shelf/3-way-orient/left-180/Concept2-dual/FormA/EPUB ALL PASSED")
 
 
 if __name__ == "__main__":

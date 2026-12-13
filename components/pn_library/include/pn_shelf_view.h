@@ -57,6 +57,11 @@ pn_status_t pn_shelf_render_mode(const pn_catalog_page_t *page,pn_font_t *font,p
 #define PN_SHELF_MORE 96 ///< 加书籍序号打开操作菜单 / Add the book index for long-press actions
 #define PN_SHELF_IMPORT 72 ///< 点“导入图书”（进入传书）/ Tap "import books" (opens transfer)
 #define PN_SHELF_LAYOUT 71 ///< 点网格/列表切换 / Tap the grid/list toggle
+#define PN_SHELF_QUICK_FONT 75 ///< 横屏首页快捷设置：字号（直达全局排版）/ Landscape Home quick setting: Font size (Global Typeset)
+#define PN_SHELF_QUICK_BLE 76 ///< 横屏首页快捷设置：蓝牙（替换亮度，展示开关状态并一键进出/切换）/ Landscape Home quick setting: Bluetooth (replaces brightness)
+#define PN_SHELF_QUICK_THEME 77 ///< 横屏首页快捷设置：主题（直达界面与书架外观）/ Landscape Home quick setting: Theme (Appearance & Shelf)
+#define PN_SHELF_QUICK_TOC 78 ///< 横屏首页快捷设置：目录（直达当前书目录或书架）/ Landscape Home quick setting: TOC (current book TOC or library)
+#define PN_SHELF_COL_TOGGLE 79 ///< 横屏书架网格列数切换（5列/6列）/ Landscape bookshelf grid column toggle (5 or 6 cols)
 /// 内容手势只输出命令，不绘制或访问存储；跨页保持至释放。/ Content gestures emit commands only, without drawing/storage; retain across page changes until release.
 typedef struct {
     int x,y,last_x,last_y,hit; ///< 起点、终点和初始书籍 / Origin, endpoint and original book
@@ -103,6 +108,8 @@ typedef struct {
     bool layout_toggle; ///< 显示网格/列表切换 / Show the grid/list toggle
     bool search; ///< 兼容保留，书架不提供搜索入口 / Retained for compatibility; no shelf search entry
     bool query; ///< 当前为搜索结果，标题改为“搜索结果”、入口改为“清除” / Showing search results: heading says results and the entry says Clear
+    bool ble_enabled; ///< 蓝牙翻页器开关已启用（横屏首页快捷设置蓝牙键状态展示）/ BLE page-turner master switch enabled (shown on Landscape Home quick setting)
+    bool ble_connected; ///< 蓝牙翻页器已连接（横屏首页快捷设置蓝牙键连接态展示）/ BLE page-turner connected (shown on Landscape Home quick setting)
 } pn_shelf_options_t;
 /// 计算当前书架页与首页模式的稳定快照身份（不受异步封面或时钟重绘影响）。/ Compute a stable snapshot identity for the active shelf page and Home mode (invariant across async covers or clock repaints).
 uint32_t pn_shelf_gesture_identity(const pn_catalog_page_t *page,const pn_shelf_options_t *options);

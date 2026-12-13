@@ -62,10 +62,14 @@ void pn_shelf_prepare_spines(pn_catalog_page_t *page,const pn_recent_snapshot_t 
     page->face_count=0;
     if(page->per_page!=PN_CATALOG_PAGE_MAX || page->count>PN_CATALOG_PAGE_MAX)return;
     // 每次进入页面只选一次；最近记录从新到旧，按路径、格式和大小对应原书。/ Choose once per page; newest-first records match the exact path, format and source size.
+    unsigned rows=pn_ui_landscape()?2u:BINDING_ROWS;
+    unsigned per_row=pn_ui_landscape()?12u:PN_SPINES_PER_ROW;
     unsigned used=0;
-    for(unsigned row=0;row<BINDING_ROWS;row++){
-        unsigned first=binding_first(page->count,row),end=binding_first(page->count,row+1);
-        if(first==end)break;
+    for(unsigned row=0;row<rows;row++){
+        unsigned first=row*per_row;
+        if(first>=(unsigned)page->count)break;
+        unsigned end=first+per_row;
+        if(end>(unsigned)page->count)end=(unsigned)page->count;
         seed=seed*1664525u+1013904223u;
         unsigned pick=first+(unsigned)(((uint64_t)seed*(end-first))>>32);
         bool found=false;
@@ -80,7 +84,7 @@ void pn_shelf_prepare_spines(pn_catalog_page_t *page,const pn_recent_snapshot_t 
             }
         }
         if(!found){
-            unsigned choices[PN_SPINES_PER_ROW],n=0;
+            unsigned choices[12],n=0;
             for(unsigned i=first;i<end;i++)if(!(used&(1u<<(i-first))))choices[n++]=i;
             if(n)pick=choices[((uint64_t)seed*n)>>32];
         }
@@ -399,4 +403,223 @@ static pn_status_t binding_item(const pn_catalog_item_t *item,const pn_shelf_cov
     }
     if(selected && st==PN_OK)binding_focus(frame,b);
     return st;
+}
+
+/* 横屏木搁板书脊共享渲染（直接复用 bindings.pn4，零额外 Flash 字节）：
+ * 1) 2×2 首页右下角「最近阅读」单层木搁板（1 展开封面 + 7 竖立书脊，每页 8 本）；
+ * 2) 横屏书库 2 层 × 12 本木书脊搁板（每层 1 展开封面 + 11 竖立书脊，满页 24 本）。
+ * Shared landscape wooden spine shelf rendering reusing bindings.pn4 with zero extra Flash bytes:
+ * 1) 2x2 Home bottom-right single-tier shelf (1 face-out cover + 7 upright spines, 8/page);
+ * 2) Landscape Library 2-tier x 12-book spine shelf (1 face-out + 11 spines per tier, 24/page). */
+enum {
+    LAND_HOME_SHELF_X = 644,
+    LAND_HOME_SHELF_Y = 380,
+    LAND_HOME_SHELF_W = 516,
+    LAND_HOME_SHELF_BOOK_H = 148,
+    LAND_HOME_SHELF_LEDGE_H = 22,
+    LAND_SPINES_ROWS = 2,
+    LAND_SPINES_PER_ROW = 12,
+    LAND_SPINE_X = 32,
+    LAND_SPINE_W = 1152,
+    LAND_SPINE_Y0 = 126,
+    LAND_SPINE_PITCH = 212,
+    LAND_SPINE_BOOK_H = 176,
+    LAND_SPINE_LEDGE_H = 26
+};
+
+/// 横屏竖向书脊/展开封面的单册缩放绘制与题字。/ Draw one scaled spine or face-out cover in landscape using bindings.pn4 slices.
+static pn_status_t land_binding_draw_one(const pn_catalog_item_t *item,const pn_shelf_covers_t *covers,size_t slot,
+    unsigned tier_row,int source_idx,bool front,grid_box_t dest,pn_font_t *font,pn_frame_t *frame,
+    bool selected,bool favorite,const pn_shelf_options_t *o){
+    const tier_t *t=&tiers[tier_row<BINDING_ROWS?tier_row:0u];
+    int sx=native_x(t->cuts[source_idx]),sw=native_x(t->cuts[source_idx+1])-sx;
+    int sy=native_y(t->top[source_idx]),foot=native_y(t->foot),sh=foot-sy;
+    if(sw<4 || sh<8 || dest.w<8 || dest.h<16)return PN_OK;
+    binding_blit(frame,(grid_box_t){sx,sy,sw,sh},dest);
+    // 书底微影增强站立质感 / Subtle bottom shadow on the wooden shelf
+    pn_frame_rect(frame,dest.x,dest.y+dest.h,dest.w,2,6);
+    char title[PN_CATALOG_NAME_MAX];title_of(item,front?covers:NULL,slot,title,sizeof title);
+    pn_status_t st=PN_OK;
+    if(front){
+        // 按原型封面区比例定位封面贴图 / Position cover print proportionally to the prototype front board
+        int px=dest.x+(native_x(t->print.x)-sx)*dest.w/sw;
+        int py=dest.y+(native_y(t->print.y)-sy)*dest.h/sh;
+        int pw=(native_x(t->print.x+t->print.w)-native_x(t->print.x))*dest.w/sw;
+        int ph=(native_y(t->print.y+t->print.h)-native_y(t->print.y))*dest.h/sh;
+        if(pw<16)pw=dest.w-8;
+        if(ph<16)ph=dest.h-8;
+        pn_frame_rect(frame,px,py,pw,ph,14);
+        pn_frame_t cover;grid_box_t src={0};
+        bool fallback=!pn_shelf_cover_frame(covers,slot,&cover);
+        if(fallback)st=binding_fallback(item->path,&cover,&src);
+        if(st==PN_OK){
+            int cw=pw,ch=cw*cover.height/cover.width;
+            if(ch>ph){ch=ph;cw=ch*cover.width/cover.height;}
+            grid_box_t cd={px+(pw-cw)/2,py+(ph-ch)/2,cw,ch};
+            if(src.w)binding_blit(frame,src,cd);
+            else blit_scaled(frame,&cover,cd.x,cd.y,cw,ch);
+            if(fallback){
+                int strip=20;pn_frame_rect(frame,px,py+ph-strip,pw,strip,14);
+                st=pn_font_size(font,15);
+                size_t pfx=strspn(title,"0123456789");
+                const char *nm=pfx && (title[pfx]=='-' || title[pfx]=='_') && title[pfx+1]?title+pfx+1:title;
+                if(st==PN_OK)st=pn_w_text_ex(font,frame,nm,px+2,py+ph-4,pw-4,PN_ALIGN_CENTER,PN_UI_INK,false);
+            }
+        }
+    }else{
+        binding_t tb={0};
+        tb.front=false;
+        tb.light_ink=(t->dark&(1u<<source_idx))!=0;
+        tb.face=dest;
+        tb.label=(grid_box_t){dest.x+3,dest.y+12,dest.w-6,dest.h-24};
+        for(unsigned k=0;k<sizeof paper_labels/sizeof paper_labels[0];k++){
+            if(paper_labels[k].row==tier_row && paper_labels[k].source==(unsigned)source_idx){
+                int lx=native_x(paper_labels[k].area.x)-sx;
+                int lw=native_x(paper_labels[k].area.x+paper_labels[k].area.w)-native_x(paper_labels[k].area.x);
+                int ly=native_y(paper_labels[k].area.y)-sy;
+                int lh=native_y(paper_labels[k].area.y+paper_labels[k].area.h)-native_y(paper_labels[k].area.y);
+                tb.label=(grid_box_t){dest.x+lx*dest.w/sw,dest.y+ly*dest.h/sh,lw*dest.w/sw,lh*dest.h/sh};
+                break;
+            }
+        }
+        if(tb.label.w>=12 && tb.label.h>=24)st=binding_title(font,frame,&tb,title);
+    }
+    int cx=dest.x+dest.w/2,mark=front?52:20;
+    if(favorite)favorite_badge(frame,dest.x+3,dest.y+4,15);
+    if(o && pn_read_marks_is_read(o->read_marks,item->path,item->identified || item->has_progress,item->progress))
+        pn_w_icon(frame,PN_ICON_CHECK,cx+mark/2-12,dest.y+dest.h-20,12,PN_UI_INK);
+    if((item->identified || item->has_progress) && item->progress<=10000){
+        pn_frame_rect(frame,cx-mark/2,dest.y+dest.h-6,mark,2,12);
+        pn_frame_rect(frame,cx-mark/2,dest.y+dest.h-6,mark*item->progress/10000,2,2);
+    }
+    if(selected){
+        int fw=front?56:22;
+        pn_frame_rect(frame,cx-fw/2,dest.y+dest.h+5,fw,3,PN_UI_INK);
+    }
+    return st;
+}
+
+/// 计算 2×2 首页单层木搁板上每本书的精确矩形（1 展开封面 + 7 书脊，绘制与命中共用）。
+/// Compute exact rectangles for the 2x2 Home single-tier shelf (1 face-out cover + 7 spines; shared by paint and hit test).
+static size_t land_home_spine_boxes(const pn_catalog_page_t *page,grid_box_t boxes[PN_SPINES_PER_ROW],int sources[PN_SPINES_PER_ROW]){
+    size_t count=page->count<PN_SPINES_PER_ROW?page->count:PN_SPINES_PER_ROW;
+    if(!count)return 0;
+    const tier_t *t=&tiers[0];
+    int ref_h=native_y(t->foot)-native_y(t->top[0]);
+    if(ref_h<1)ref_h=200;
+    int total_w=0;
+    for(size_t i=0;i<count;i++){
+        bool front=(i==0);
+        int src=front?t->display:spine_sources[0][i-1];
+        sources[i]=src;
+        int w=front?104:46+(int)((i*7u)%9u);
+        int orig_h=native_y(t->foot)-native_y(t->top[src]);
+        int h=LAND_HOME_SHELF_BOOK_H*orig_h/ref_h;
+        if(h>LAND_HOME_SHELF_BOOK_H)h=LAND_HOME_SHELF_BOOK_H;
+        if(h<124)h=124;
+        boxes[i]=(grid_box_t){total_w,LAND_HOME_SHELF_Y+(LAND_HOME_SHELF_BOOK_H-h),w,h};
+        total_w+=w+(front?12:5);
+    }
+    total_w-=count==1?12:5;
+    int x0=LAND_HOME_SHELF_X+(LAND_HOME_SHELF_W-total_w)/2;
+    if(x0<LAND_HOME_SHELF_X+6)x0=LAND_HOME_SHELF_X+6;
+    for(size_t i=0;i<count;i++)boxes[i].x+=x0;
+    return count;
+}
+
+static pn_status_t land_home_spine_render(const pn_catalog_page_t *page,pn_font_t *font,pn_frame_t *frame,
+    const pn_shelf_covers_t *covers,const pn_shelf_options_t *o,int selected){
+    // 绘出 bindings.pn4 的柔影木搁板 / Blit the soft-shadow wooden shelf plate from bindings.pn4
+    binding_blit(frame,(grid_box_t){0,ART_H+PLATE_HEAD-4,ART_W,PLATE_H-PLATE_HEAD+4},
+        (grid_box_t){LAND_HOME_SHELF_X,LAND_HOME_SHELF_Y+LAND_HOME_SHELF_BOOK_H-2,LAND_HOME_SHELF_W,LAND_HOME_SHELF_LEDGE_H});
+    grid_box_t boxes[PN_SPINES_PER_ROW];int sources[PN_SPINES_PER_ROW];
+    size_t count=land_home_spine_boxes(page,boxes,sources);
+    pn_status_t s=PN_OK;
+    for(size_t i=0;i<count && s==PN_OK;i++){
+        const pn_catalog_item_t *item=&page->items[i];
+        s=land_binding_draw_one(item,covers,pn_shelf_item_cover_slot(page,i),0u,sources[i],i==0,boxes[i],font,frame,
+            (int)i==selected,pn_favorites_contains(o->favorite_items,item->path),o);
+    }
+    return s;
+}
+
+static int land_home_spine_hit(const pn_catalog_page_t *page,int x,int y){
+    grid_box_t boxes[PN_SPINES_PER_ROW];int sources[PN_SPINES_PER_ROW];
+    size_t count=land_home_spine_boxes(page,boxes,sources);
+    for(size_t i=0;i<count;i++){
+        grid_box_t b=boxes[i];
+        if(x>=b.x-2 && x<b.x+b.w+2 && y>=b.y && y<b.y+b.h+6)return (int)i;
+    }
+    return -1;
+}
+
+/// 计算横屏书库 2 层 × 12 本木书脊搁板的精确矩形（每层 1 展开封面 + 11 书脊，绘制与命中共用）。
+/// Compute exact rectangles for landscape Library 2-tier x 12-book wood spine shelves (shared by paint and hit test).
+static size_t land_shelf_spine_boxes(const pn_catalog_page_t *page,grid_box_t boxes[PN_CATALOG_PAGE_MAX],int sources[PN_CATALOG_PAGE_MAX],bool fronts[PN_CATALOG_PAGE_MAX]){
+    static const uint8_t row_spines[2][11]={
+        {0,1,2,4,5,6,7,8,9,1,5},
+        {0,1,2,3,4,5,7,8,9,2,4}
+    };
+    size_t count=page->count<PN_CATALOG_PAGE_MAX?page->count:PN_CATALOG_PAGE_MAX;
+    for(unsigned row=0;row<LAND_SPINES_ROWS;row++){
+        unsigned first=row*LAND_SPINES_PER_ROW;
+        if(first>=count)break;
+        unsigned end=first+LAND_SPINES_PER_ROW;
+        if(end>count)end=(unsigned)count;
+        unsigned front=(row<page->face_count && page->face_indices[row]>=first && page->face_indices[row]<end)
+            ?page->face_indices[row]:first+(row?7u:3u);
+        if(front>=end)front=end-1u;
+        const tier_t *t=&tiers[row];
+        int ref_h=native_y(t->foot)-native_y(t->top[0]);
+        if(ref_h<1)ref_h=200;
+        int tier_y=LAND_SPINE_Y0+(int)row*LAND_SPINE_PITCH;
+        int cur_x=0;unsigned sp=0;
+        for(unsigned i=first;i<end;i++){
+            bool is_front=(i==front);
+            fronts[i]=is_front;
+            int src=is_front?t->display:row_spines[row][sp++%11u];
+            sources[i]=src;
+            int w=is_front?134:72+(int)(((i+row)*5u)%10u);
+            int orig_h=native_y(t->foot)-native_y(t->top[src]);
+            int h=LAND_SPINE_BOOK_H*orig_h/ref_h;
+            if(h>LAND_SPINE_BOOK_H)h=LAND_SPINE_BOOK_H;
+            if(h<150)h=150;
+            boxes[i]=(grid_box_t){cur_x,tier_y+(LAND_SPINE_BOOK_H-h),w,h};
+            cur_x+=w+(is_front?14:8);
+        }
+        cur_x-=(end-1u==front)?14:8;
+        int x0=LAND_SPINE_X+(LAND_SPINE_W-cur_x)/2;
+        if(x0<LAND_SPINE_X+8)x0=LAND_SPINE_X+8;
+        for(unsigned i=first;i<end;i++)boxes[i].x+=x0;
+    }
+    return count;
+}
+
+static pn_status_t land_shelf_spines_render(const pn_catalog_page_t *page,pn_font_t *font,pn_frame_t *frame,
+    const pn_shelf_covers_t *covers,const pn_shelf_options_t *o,int selected){
+    grid_box_t boxes[PN_CATALOG_PAGE_MAX];int sources[PN_CATALOG_PAGE_MAX];bool fronts[PN_CATALOG_PAGE_MAX];
+    size_t count=land_shelf_spine_boxes(page,boxes,sources,fronts);
+    for(unsigned row=0;row<LAND_SPINES_ROWS;row++){
+        if(row*LAND_SPINES_PER_ROW>=count)break;
+        int ty=LAND_SPINE_Y0+(int)row*LAND_SPINE_PITCH;
+        binding_blit(frame,(grid_box_t){0,ART_H+(int)row*PLATE_H+PLATE_HEAD-4,ART_W,PLATE_H-PLATE_HEAD+4},
+            (grid_box_t){LAND_SPINE_X,ty+LAND_SPINE_BOOK_H-2,LAND_SPINE_W,LAND_SPINE_LEDGE_H});
+    }
+    pn_status_t s=PN_OK;
+    for(size_t i=0;i<count && s==PN_OK;i++){
+        const pn_catalog_item_t *item=&page->items[i];
+        s=land_binding_draw_one(item,covers,pn_shelf_item_cover_slot(page,i),(unsigned)(i/LAND_SPINES_PER_ROW),sources[i],fronts[i],
+            boxes[i],font,frame,(int)i==selected,pn_favorites_contains(o->favorite_items,item->path),o);
+    }
+    return s;
+}
+
+static int land_shelf_spines_hit(const pn_catalog_page_t *page,int x,int y){
+    grid_box_t boxes[PN_CATALOG_PAGE_MAX];int sources[PN_CATALOG_PAGE_MAX];bool fronts[PN_CATALOG_PAGE_MAX];
+    size_t count=land_shelf_spine_boxes(page,boxes,sources,fronts);
+    for(size_t i=0;i<count;i++){
+        grid_box_t b=boxes[i];
+        if(x>=b.x-3 && x<b.x+b.w+3 && y>=b.y && y<b.y+b.h+8)return (int)i;
+    }
+    return -1;
 }

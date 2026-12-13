@@ -604,21 +604,13 @@ static pn_status_t paint_image_node(app_t *a,const pn_epub_page_t *page,const pn
     return status;
 }
 static size_t encode_utf8_cp(uint32_t cp,char out[4]);
-/// 绘制横排双栏 EPUB 通栏章头（居中标题 + 通栏横线）。
-/// Paint full-width horizontal dual-column EPUB chapter opener (centered heading + full-width rule).
+/// 绘制横排双栏 EPUB 通栏章头（复用共享概念图2精修通栏章头）。
+/// Paint full-width horizontal dual-column EPUB chapter opener via the shared Concept 2 opener renderer.
 static pn_status_t paint_epub_full_opener(app_t *a,pn_frame_t *frame,const pn_viewport_plan_t *plan){
     if(!a->spread_full_opener || !a->spread_opener_title[0])return PN_OK;
     pn_status_t s=ui_font_ready(a);if(s!=PN_OK)return s;
     int hpx=(a->style.pixels*pn_style_chapter_scale(&a->style)+50)/100;
-    if(hpx>44)hpx=44;
-    if(hpx<26)hpx=26;
-    int orig=a->ui.pixels;s=pn_font_size(&a->ui,hpx);
-    int bx=plan->body.x,by=plan->body.y,bw=plan->body.w,oh=a->spread_opener_h;
-    int base_y=by+(oh-18+hpx)/2-4;
-    if(s==PN_OK)s=pn_w_text_ex(&a->ui,frame,a->spread_opener_title,bx+12,base_y,bw-24,PN_ALIGN_CENTER,PN_UI_INK,true);
-    pn_frame_rect(frame,bx,by+oh-14,bw,1,8);
-    pn_frame_rect(frame,bx+bw/2-28,by+oh-15,56,3,PN_UI_INK);
-    pn_status_t r=pn_font_size(&a->ui,orig);return s==PN_OK?r:s;
+    return pn_reader_draw_dual_opener(&a->ui,frame,plan->body.x,plan->body.y,plan->body.w,a->spread_opener_h,a->spread_opener_title,hpx,NULL);
 }
 /// 准备横屏双栏 EPUB 摊开页（通栏章头 / 宽图跨栏独占 Spread-Solo / 同章第二栏）。
 /// Prepare landscape dual-column EPUB spread (full-width opener / Spread-Solo wide image / same-chapter pane 2).
@@ -657,7 +649,7 @@ static pn_status_t epub_prepare_spread(app_t *a,const pn_viewport_plan_t *plan,c
         if(tlen>0 && has_body){
             pn_xhtml_position_t body_pos=(hend<a->page.count)?a->page.nodes[hend].position:a->page.next;
             int hpx=(a->style.pixels*pn_style_chapter_scale(&a->style)+50)/100;
-            int oh=hpx+54;if(oh<86)oh=86;if(oh>132)oh=132;oh=(oh+1)&~1;
+            int oh=hpx+92;if(oh<124)oh=124;if(oh>146)oh=146;oh=(oh+1)&~1;
             if(plan->body.h-oh>=lay.line_height*3){
                 pn_layout_t sub=lay;sub.height=plan->body.h-oh;
                 pn_status_t rs=pn_epub_page_prepare(a->pool,&a->epub,receipt->anchor.begin.path,a->salt,&body_pos,&sub,&measure,&a->page);

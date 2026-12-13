@@ -58,28 +58,127 @@ pn_status_t pn_reader_footer_progress_ex(pn_font_t *ui,pn_font_t *fallback,pn_fr
     int original=ui->pixels;pn_status_t top=background?pn_reader_status_text(ui,frame):pn_reader_status_render(ui,frame,0);if(top!=PN_OK)return top;
     pn_status_bar_prefs_t cfg=pn_status_bar_active();
     int fw=frame->width,fh=frame->height;
-    int band_y=fh==684?fh-56:PN_READER_FOOTER_BAND_Y;
+    int band_y=fh==684?fh-46:PN_READER_FOOTER_BAND_Y;
     int footer_y=fh==684?fh-44:PN_READER_FOOTER_Y;
     int lx=PN_UI_MARGIN+cfg.bottom_left_px,rx=fw-PN_UI_MARGIN-cfg.bottom_right_px;
     int track=rx-lx;
-    // 进度轨：细灰轨、黑色已读段与小圆点；没有进度时退回一条细线。/ Progress track: a thin gray rail, a black read part and a small knob; a plain hairline without progress.
-    if(basis>=0 && basis<=10000){
+    if(fh==684){
+        // 横屏概念图2简洁底栏：1px 通栏细顶线 + 纤细进度线，左侧章名、右侧时间与进度。
+        // Landscape Concept 2 clean footer: crisp 1 px top rule + subtle progress line, chapter left, time/progress right.
+        pn_frame_rect(frame,lx,band_y,track,1,11);
+        if(basis>=0 && basis<=10000){
+            int fill=track*basis/10000;
+            if(fill>0)pn_frame_rect(frame,lx,band_y,fill,2,4);
+        }
+    }else if(basis>=0 && basis<=10000){
+        // 进度轨：细灰轨、黑色已读段与小圆点；没有进度时退回一条细线。/ Progress track: a thin gray rail, a black read part and a small knob; a plain hairline without progress.
         int fill=track*basis/10000;
         pn_w_round_fill(frame,lx,band_y+6,track,4,2,10);
         if(fill>0)pn_w_round_fill(frame,lx,band_y+6,fill,4,2,PN_UI_INK);
         pn_w_dot(frame,(float)(lx+fill),(float)(band_y+8),7.0f,PN_UI_INK);
     }else pn_frame_rect(frame,lx,footer_y,track,2,PN_UI_RULE);
     pn_w_set_fallback(fallback);
-    int fpx=(font_pixels>=20 && font_pixels<=30)?font_pixels:(fh==684?22:26);
+    int fpx=(font_pixels>=20 && font_pixels<=30)?font_pixels:(fh==684?20:26);
+    if(fh==684 && fpx>24)fpx=24;
     pn_status_t status=pn_font_size(ui,fpx);
     int right_width=0;
     if(status==PN_OK)status=pn_w_text_width(ui,right,&right_width);
     int left_room=track-(right_width?right_width+24:0);
-    int baseline=fh==684?(fh-12):(footer_y+52+(fpx-26)/3);
-    if(status==PN_OK && *left && left_room>0)status=pn_w_text(ui,frame,left,lx,baseline,left_room,PN_ALIGN_LEFT);
-    if(status==PN_OK && *right)status=pn_w_text(ui,frame,right,rx-right_width,baseline,right_width,PN_ALIGN_RIGHT);
+    int baseline=fh==684?(fh-14):(footer_y+52+(fpx-26)/3);
+    if(status==PN_OK && *left && left_room>0)status=pn_w_text_ex(ui,frame,left,lx,baseline,left_room,PN_ALIGN_LEFT,fh==684?5:PN_UI_INK,false);
+    if(status==PN_OK && *right)status=pn_w_text_ex(ui,frame,right,rx-right_width,baseline,right_width,PN_ALIGN_RIGHT,fh==684?5:PN_UI_INK,false);
     pn_w_set_fallback(NULL);
     pn_status_t restored=pn_font_size(ui,original);return status==PN_OK?restored:status;
+}
+/// 识别“第106章 你们根本就不配”式章号与章名，拆分为居中双行（无法拆分时保留单行大标题）。
+/// Split headings like "第106章 你们根本就不配" into chapter number + subtitle (keeps single line otherwise).
+static bool split_chapter_heading(const char *title,char *num_out,size_t num_cap,char *sub_out,size_t sub_cap){
+    if(!title || !*title)return false;
+    // 匹配 UTF-8 "第" (0xE7 0xAC 0xAC) 开头的常见章节前缀 / Match common CJK chapter prefix starting with "第"
+    if((unsigned char)title[0]==0xE7 && (unsigned char)title[1]==0xAC && (unsigned char)title[2]==0xAC){
+        const char *p=title+3;
+        while(*p && (size_t)(p-title)<36u){
+            static const char *const units[]={"章","回","节","卷","篇","部","集"};
+            for(size_t u=0;u<sizeof units/sizeof *units;u++){
+                if(!memcmp(p,units[u],3)){
+                    const char *after=p+3;
+                    size_t nlen=(size_t)(after-title);
+                    // 跳过常见分隔符（空格/全角空格/冒号/顿号）/ Skip common separators
+                    while(*after==' ' || *after=='\t' || *after==':' || *after=='-')after++;
+                    if((unsigned char)after[0]==0xE3 && (unsigned char)after[1]==0x80 && (unsigned char)after[2]==0x80)after+=3;
+                    if((unsigned char)after[0]==0xEF && (unsigned char)after[1]==0xBC && (unsigned char)after[2]==0x9A)after+=3;
+                    while(*after==' ' || *after=='\t')after++;
+                    if(*after && nlen<num_cap && strlen(after)<sub_cap){
+                        memcpy(num_out,title,nlen);num_out[nlen]=0;
+                        strcpy(sub_out,after);
+                        return true;
+                    }
+                    return false;
+                }
+            }
+            p++;
+        }
+    }
+    return false;
+}
+pn_status_t pn_reader_draw_dual_opener(pn_font_t *ui,pn_frame_t *frame,int bx,int by,int bw,int opener_h,const char *title,int heading_px,const pn_frame_t *banner){
+    if(!ui || !ui->impl || !frame || !frame->pixels || !title || !*title || bw<120 || opener_h<64)return PN_OK;
+    int orig=ui->pixels;
+    // 1. 左侧淡墨山水纹饰（或外部 /piconano/banners/ 自定义章头横幅柔和淡入）/ Subtle ink-wash motif on top-left (or optional custom banner)
+    if(banner && banner->pixels && banner->width>=32 && banner->height>=16){
+        int bh=opener_h-20;if(bh<32)bh=32;
+        int draw_w=banner->width*bh/banner->height;
+        if(draw_w>bw)draw_w=bw;
+        for(int dy=0;dy<bh;dy++){
+            int sy=dy*banner->height/bh;
+            for(int dx=0;dx<draw_w;dx++){
+                int sx=dx*banner->width/draw_w;
+                uint8_t g=pn_frame_get(banner,sx,sy);
+                g=(uint8_t)(10u+(g*5u+7u)/15u); // 柔和混白，绝不干扰标题对比度 / Soft wash to keep title contrast crisp
+                pn_frame_pixel(frame,bx+dx,by+dy,g);
+            }
+        }
+    }else{
+        // 纯整数淡墨远山与水墨枝影，零位图占用 / Pure integer pale ink hills + pine accent, zero Flash bitmap bytes
+        static const int ridge[][2]={{0,62},{58,34},{112,48},{172,24},{236,52},{304,38},{356,64}};
+        int max_y=opener_h-24;if(max_y>68)max_y=68;
+        for(size_t i=1;i<sizeof ridge/sizeof *ridge;i++){
+            int x0=ridge[i-1][0],y0=ridge[i-1][1],x1=ridge[i][0],y1=ridge[i][1];
+            if(x0>=bw/3)break;
+            for(int x=x0;x<x1 && x<bw/3;x++){
+                int y=y0+(y1-y0)*(x-x0)/(x1-x0);
+                if(y<max_y)pn_frame_rect(frame,bx+x,by+y,1,max_y-y,14);
+            }
+        }
+        pn_w_line(frame,(float)(bx+8),(float)(by+22),(float)(bx+92),(float)(by+16),2.0f,12);
+        pn_w_line(frame,(float)(bx+46),(float)(by+18),(float)(bx+46),(float)(by+58),2.0f,12);
+        pn_frame_rect(frame,bx+4,by+56,108,1,13);
+    }
+    // 2. 顶部居中双层倒三角饰纹 ▼（对应概念图2章头中心徽章）/ Centered double inverted-chevron ornament ▼ (Concept 2 header emblem)
+    int cx=bx+bw/2,oy=by+12;
+    for(int r=0;r<7;r++){
+        int half=6-r;
+        pn_frame_rect(frame,cx-half,oy+r,half*2+1,1,3);
+    }
+    pn_frame_rect(frame,cx-10,oy+9,21,1,8);
+    // 3. 章号与章名居中双行排版 / Centered chapter number + large bold chapter title
+    char num[48]="",sub[160]="";
+    pn_status_t s=PN_OK;
+    if(heading_px>42)heading_px=42;
+    if(heading_px<28)heading_px=28;
+    if(split_chapter_heading(title,num,sizeof num,sub,sizeof sub)){
+        s=pn_font_size(ui,20);
+        if(s==PN_OK)s=pn_w_text_ex(ui,frame,num,bx+16,by+48,bw-32,PN_ALIGN_CENTER,5,false);
+        if(s==PN_OK)s=pn_font_size(ui,heading_px);
+        if(s==PN_OK)s=pn_w_text_ex(ui,frame,sub,bx+16,by+opener_h-30,bw-32,PN_ALIGN_CENTER,PN_UI_INK,true);
+    }else{
+        s=pn_font_size(ui,heading_px);
+        int base_y=by+(opener_h-20+heading_px)/2+4;
+        if(s==PN_OK)s=pn_w_text_ex(ui,frame,title,bx+16,base_y,bw-32,PN_ALIGN_CENTER,PN_UI_INK,true);
+    }
+    // 4. 全宽通栏细横线（概念图2清晰分隔线）/ Crisp full-width horizontal rule (Concept 2 divider)
+    pn_frame_rect(frame,bx,by+opener_h-14,bw,1,10);
+    pn_status_t restored=pn_font_size(ui,orig);return s==PN_OK?restored:s;
 }
 pn_status_t pn_reader_footer_progress(pn_font_t *ui,pn_font_t *fallback,pn_frame_t *frame,const char *left,const char *right,int basis,unsigned background){
     return pn_reader_footer_progress_ex(ui,fallback,frame,left,right,basis,background,26);

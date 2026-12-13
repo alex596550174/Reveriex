@@ -218,10 +218,12 @@ static pn_shelf_options_t shelf_options(const library_t *s){
     pn_shelf_options_t o={.home=s->home,.home_header=s->home_prefs.header,.home_banner=(s->home && s->home_banner_pixels)?&s->home_banner_frame:NULL,.home_banner_depth=s->home_prefs.banner_depth,.home_banner_hide_text=s->home_prefs.banner_hide_text,.entertainment_tab=true,.entertainment=s->home?0:s->entertainment,.battery_percent=-1,.tools_hidden=s->shelf_prefs.tools_hidden,.columns=s->shelf_prefs.columns,.style=s->shelf_prefs.style,.sort=(uint8_t)s->shelf_sort,.folder_label=folder_lbl,.folder_choices=s->folder_picker?s->shelf_folders:NULL,.folder_count=s->shelf_folder_count,.folder_selected=s->shelf_folder_index,.folder_focus=s->folder_focus,.folder_page=s->folder_page,.actions=s->actions_mode?&s->actions:NULL,.search=true,.layout_toggle=true,.favorites_tab=true,.favorites=s->fav_mode,.list_mode=s->list_mode || query,.query=query};
     if(o.home){uint64_t utc=0;bool dated=stats_clock(&utc);o.reading=pn_reading_stats_summary(&s->reading_stats,dated,utc);
         o.home_recent_style=s->home_prefs.recent_style;o.home_rhythm=s->home_prefs.rhythm;
+        char bt_msg[48]="";pn_bt_toolbar_label(&s->ble.sm,bt_msg,sizeof bt_msg);
+        o.ble_enabled=bt_msg[0]!=0;o.ble_connected=strncmp(bt_msg,"已连接",9)==0;
         o.reading.known=o.reading.known && s->covers && s->covers->has_last && s->covers->last.identified && !memcmp(s->covers->last.expected.sha256,s->reading_stats.book.id.sha256,32);
         unsigned year,month,day,weekday;if(dated && pn_bookmark_lock_date((uint32_t)(utc/1000u),&year,&month,&day,&weekday)){
             o.reading.dated=true;o.reading.weekday=weekday;snprintf(o.home_date,sizeof o.home_date,"%u月%u日 · 周%s",month,day,((const char *const[]){"一","二","三","四","五","六","日"})[weekday]);
-            if(o.home_rhythm==PN_HOME_RHYTHM_MONTH)o.reading_month=pn_reading_stats_month(&s->reading_stats,utc,month,day,pn_bookmark_lock_month_days(year,month));
+            if(pn_ui_landscape() || o.home_rhythm==PN_HOME_RHYTHM_MONTH)o.reading_month=pn_reading_stats_month(&s->reading_stats,utc,month,day,pn_bookmark_lock_month_days(year,month));
         }
     }
     return o;
@@ -711,7 +713,7 @@ static void covers_reset(library_t *s){
     s->shelf_focus_visible=false;
     covers_ensure(s);
     bool changed;pn_catalog_item_t last;bool has_last=covers_last(s,&last);
-    if(s->home && s->home_prefs.recent_style==PN_HOME_RECENT_SPINES)pn_shelf_prepare_home_spines(s->page);
+    if(s->home && (pn_ui_landscape() || s->home_prefs.recent_style==PN_HOME_RECENT_SPINES))pn_shelf_prepare_home_spines(s->page);
     else pn_shelf_prepare_spines(s->page,has_last?s->recent:NULL,s->spine_seed);
     if(!s->covers)return;
     s->covers_shown_at=0;s->covers_dirty=false;s->covers_cache_done=true;
@@ -1688,6 +1690,20 @@ static pn_status_t lock_preview(library_t *s,uint64_t now){
             pn_status_t mask_loaded=pn_wallpaper_mask_store_init(&s->wallpaper_store,&mask_store)==PN_OK?pn_wallpaper_load(&mask_store,&lease,&mask_sel,NULL):PN_EMPTY;
             (void)pn_wallpaper_rotation_load(&s->wallpaper_store,&lease,&rotation);
             (void)pn_media_release(&s->wallpaper_media,&lease);
+            // 方向切换导致缓存锁屏几何不匹配（PN_STALE_JOB）时，按当前方向从原图重生成或安全回退默认锁屏，不双份缓存。
+            // On orientation geometry mismatch (PN_STALE_JOB), regenerate from source for current (W,H) or fall back to default; no dual caching.
+            if(loaded==PN_STALE_JOB && selection.mode==PN_LOCK_CUSTOM && *selection.source && s->media.available){
+                pn_media_lease_t sl={0};
+                if(pn_media_acquire(&s->media,PN_MEDIA_READ,&sl)==PN_OK){
+                    pn_status_t regen=pn_wallpaper_prepare(s->pool,&s->media,&sl,selection.source,selection.transform,4u*1024u*1024u,&s->frame);
+                    (void)pn_media_release(&s->media,&sl);
+                    if(regen==PN_OK){
+                        loaded=PN_OK;
+                        pn_media_lease_t wl={0};
+                        if(pn_media_acquire(&s->wallpaper_media,PN_MEDIA_WRITE,&wl)==PN_OK){(void)pn_wallpaper_save(&s->wallpaper_store,&wl,&selection,&s->frame);(void)pn_media_release(&s->wallpaper_media,&wl);}
+                    }
+                }
+            }
             if(loaded!=PN_OK)selection=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT,.hint=false};
             if(mask_loaded!=PN_OK){mask_sel=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT,.hint=false};
                 if(mask_loaded==PN_EMPTY && selection.mode==PN_LOCK_MASK){mask_sel=selection;selection=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT,.hint=false};}}
@@ -1717,6 +1733,7 @@ static pn_status_t lock_preview(library_t *s,uint64_t now){
     if(status==PN_OK && selection.mode==PN_LOCK_BOOKMARK){
         pn_bookmark_lock_t snapshot=s->bookmark_lock;snapshot.battery=-1;time_t utc=time(NULL);
         stats_snapshot(s,&snapshot);
+        if(*s->home_prefs.header)snprintf(snapshot.quote,sizeof snapshot.quote,"%s",s->home_prefs.header);
         snapshot.date_known=utc>=0 && (uint64_t)utc<=UINT32_MAX;snapshot.utc=snapshot.date_known?(uint32_t)utc:0;
         uint8_t *cover_px=pn_alloc_tagged(s->pool,PN_MEM_UI,PN_COVER_BYTES);pn_frame_t cover;pn_book_display_t display;bool ready=false;
         if(cover_px && *s->bookmark_lock_item.path && pn_frame_bind(&cover,cover_px,PN_COVER_BYTES,PN_COVER_WIDTH,PN_COVER_HEIGHT))
@@ -1887,7 +1904,7 @@ static int library_worker(void *ctx){
         if(navigation_consumed)shelf_gesture=(pn_shelf_gesture_t){0};
         if(navigation_consumed && !navigation_selected){feedback_restore(s);s->feedback_tap=(pn_tap_t){0};s->pointer_down=false;tap=(pn_tap_t){0};pn_reader_input_cancel(&input);continue;}
         {bool active=!s->folder_picker && !s->entertainment && !reading(s) && !s->locked && !s->hub && !s->files_open && !s->index && !s->search_open && !s->actions_mode && !s->stats_open && s->excerpts_ui.mode==PN_EXUI_CLOSED && !s->settings.impl && !s->wallpaper.impl && !s->font_manage.impl;
-         bool home_spines=active && s->home && s->home_prefs.recent_style==PN_HOME_RECENT_SPINES && s->page && s->page->count>0;
+         bool home_spines=active && s->home && (pn_ui_landscape() || s->home_prefs.recent_style==PN_HOME_RECENT_SPINES) && s->page && s->page->count>0;
          bool swipe=active && (!s->home || (home_spines && (s->page->more || s->page->index>0)));
          pn_shelf_options_t opt={.home=s->home,.home_recent_style=s->home_prefs.recent_style,.home_rhythm=s->home_prefs.rhythm};
          uint32_t identity=active?pn_shelf_gesture_identity(s->page,&opt):0;
@@ -2958,6 +2975,21 @@ static int library_worker(void *ctx){
                     printf("library tools_hidden=%u status=%d\n",s->shelf_prefs.tools_hidden,(int)status);
                 }
                 else if(hit==PN_SHELF_LAYOUT){s->list_mode=!s->list_mode;status=page(s,false,true);}
+                else if(hit==PN_SHELF_COL_TOGGLE && pn_ui_landscape() && !s->home && !s->entertainment && !s->list_mode){
+                    pn_landscape_prefs_t lp=pn_landscape_prefs_active();
+                    lp.shelf_columns=(lp.shelf_columns==6u)?5u:6u;
+                    pn_landscape_prefs_set_active(&lp);
+                    if(s->state_dir)(void)pn_landscape_prefs_save_dir(&s->state_media,s->state_dir,&lp);
+                    status=page(s,false,true);
+                }
+                else if(hit==PN_SHELF_QUICK_FONT){status=open_settings_at(s,PN_SETUI_GLOBAL_STYLE,0);}
+                else if(hit==PN_SHELF_QUICK_BLE){status=open_settings_at(s,PN_SETUI_WIFI,1);}
+                else if(hit==PN_SHELF_QUICK_THEME){status=open_settings_at(s,PN_SETUI_APPEARANCE,0);}
+                else if(hit==PN_SHELF_QUICK_TOC){
+                    if(s->covers && s->covers->has_last && s->covers->last.format==PN_BOOK_EPUB){
+                        status=continue_book(s,now);if(status==PN_OK && s->epub.impl)status=open_toc(s);
+                    }else{s->home=false;s->entertainment=0;status=page(s,false,true);}
+                }
                 else if(hit==PN_SHELF_SORT && !s->home && !s->entertainment && !s->recent_mode && !s->fav_mode && !*s->query){
                     s->shelf_sort=(pn_shelf_sort_t)((s->shelf_sort+1)%PN_SHELF_SORT_COUNT);
                     if(s->state_dir){pn_media_lease_t lease={0};if(pn_media_acquire(&s->state_media,PN_MEDIA_WRITE,&lease)==PN_OK){pn_journal_files_t files;pn_journal_io_t io;if(pn_shelf_sort_files(&files,&s->state_media,&lease,s->state_dir,&io)==PN_OK)(void)pn_shelf_sort_save(&io,s->shelf_sort);(void)pn_media_release(&s->state_media,&lease);}}

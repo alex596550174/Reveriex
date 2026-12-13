@@ -519,7 +519,7 @@ static pn_status_t txt_prepare_spread(app_t *a,const pn_viewport_plan_t *plan,co
         char title[sizeof a->spread_opener_title]="";
         if(txt_peek_chapter_heading(a,receipt->anchor.begin,receipt->anchor.paragraph,title,sizeof title,&body_start) && body_start<a->reader.decoder.source.size){
             int hpx=txt_heading_pixels(&a->style);
-            int oh=hpx+54;if(oh<86)oh=86;if(oh>132)oh=132;oh=(oh+1)&~1;
+            int oh=hpx+92;if(oh<124)oh=124;if(oh>146)oh=146;oh=(oh+1)&~1;
             if(plan->body.h-oh>=lay.line_height*3){
                 pn_layout_t sub=lay;sub.height=plan->body.h-oh;
                 pn_text_reader_t work=a->reader.decoder;work.cursor=body_start;
@@ -562,21 +562,11 @@ static pn_status_t txt_prepare_spread(app_t *a,const pn_viewport_plan_t *plan,co
     }
     return s2==PN_EMPTY?PN_OK:s2;
 }
-/// 绘制横排双栏通栏章头（居中章名 + 底部通栏细线）。
-/// Paint full-width horizontal dual-column chapter opener (centered heading + full-width rule).
+/// 绘制横排双栏通栏章头（复用共享概念图2精修通栏章头）。
+/// Paint full-width horizontal dual-column chapter opener via the shared Concept 2 opener renderer.
 static pn_status_t paint_full_opener(app_t *a,pn_frame_t *frame,const pn_viewport_plan_t *plan){
     if(!a->spread_full_opener || !a->spread_opener_title[0])return PN_OK;
-    int hpx=txt_heading_pixels(&a->style);
-    if(hpx>44)hpx=44;
-    if(hpx<26)hpx=26;
-    int orig=a->ui.pixels;
-    pn_status_t s=pn_font_size(&a->ui,hpx);
-    int bx=plan->body.x,by=plan->body.y,bw=plan->body.w,oh=a->spread_opener_h;
-    int base_y=by+(oh-18+hpx)/2-4;
-    if(s==PN_OK)s=pn_w_text_ex(&a->ui,frame,a->spread_opener_title,bx+12,base_y,bw-24,PN_ALIGN_CENTER,PN_UI_INK,true);
-    pn_frame_rect(frame,bx,by+oh-14,bw,1,8);
-    pn_frame_rect(frame,bx+bw/2-28,by+oh-15,56,3,PN_UI_INK);
-    pn_status_t r=pn_font_size(&a->ui,orig);return s==PN_OK?r:s;
+    return pn_reader_draw_dual_opener(&a->ui,frame,plan->body.x,plan->body.y,plan->body.w,a->spread_opener_h,a->spread_opener_title,txt_heading_pixels(&a->style),NULL);
 }
 /// 双栏冷回翻：连续逆推至多2个单栏虚拟页（遇到卷首或章首提前停）。
 /// Dual-column cold back-turn: step back up to 2 single-column virtual pages (stopping early at start of book or chapter).

@@ -258,8 +258,8 @@ static pn_status_t draw_orient_modal(su_t *u){
     if(s==PN_OK)s=pn_w_text_ex(font,f,"切换屏幕方向",mx+28,my+54,mw-56,PN_ALIGN_CENTER,PN_UI_INK,true);
     pn_frame_rect(f,mx+28,my+72,mw-56,1,PN_UI_SELECT);
     char body[160];
-    snprintf(body,sizeof body,"将切换到「%s」。切换屏幕方向将自动重启设备以应用新布局。",
-        u->orient_pending==PN_ORIENT_LANDSCAPE_R?"横屏·右手":"竖屏");
+    const char *orient_label=u->orient_pending==PN_ORIENT_LANDSCAPE_R?"横屏·右手":u->orient_pending==PN_ORIENT_LANDSCAPE_L?"横屏·左手":"竖屏";
+    snprintf(body,sizeof body,"将切换到「%s」。切换屏幕方向将自动重启设备以应用新布局。",orient_label);
     if(s==PN_OK){s=pn_font_size(font,23);if(s==PN_OK)s=pn_w_text_lines_centered_ex(font,f,body,mx+28,my+116,mw-56,2u,34,PN_UI_MUTED,false,NULL);}
     int bw=(mw-72)/2,by=my+mh-84;
     if(s==PN_OK){s=pn_font_size(font,26);if(s==PN_OK)s=pn_w_button(font,f,"取消",mx+28,by,bw,60,0u);}
@@ -333,13 +333,13 @@ static pn_status_t draw_main_landscape(pn_settings_ui_t *ui,su_t *u){
     snprintf(ref_sub,sizeof ref_sub,"%s(每 %u 页全刷) · %s",level_names[level_of(ui->flags)],pn_settings_refresh_pages(ui->flags),turn_short[ts<4u?ts:0u]);
     if(s==PN_OK)s=draw_main_landscape_row(font,f,"屏幕刷新",ref_sub,PN_ICON_REFRESH,LM_RIGHT_X,LM_TOP_CARD_Y+2*LM_ROW_H,LM_COL_W,LM_ROW_H,true);
 
-    // 右下直达卡：屏幕方向（竖屏 / 横屏·右手）。/ Bottom-right quick card: Screen Orientation (Portrait / Landscape Right).
+    // 右下直达卡：屏幕方向（竖屏 / 横屏·右手 / 横屏·左手）。/ Bottom-right quick card: Screen Orientation (Portrait / Landscape Right / Landscape Left).
     pn_w_round_fill(f,LM_RIGHT_X,LM_BOT_GROUP_Y-18,4,18,2,PN_UI_INK);
     if(s==PN_OK){int orig=font->pixels;s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,f,"屏幕方向",LM_RIGHT_X+12,LM_BOT_GROUP_Y,240,PN_ALIGN_LEFT,PN_UI_MUTED,true);pn_status_t r=pn_font_size(font,orig);if(s==PN_OK)s=r;}
     pn_w_card_rect(f,LM_RIGHT_X,LM_BOT_CARD_Y,LM_COL_W,2*LM_BOT_ROW_H);
-    static const char *const orient_opts[2]={"竖屏","横屏·右手"};
-    int cur_orient=pn_ui_orientation()==PN_ORIENT_PORTRAIT?0:1;
-    if(s==PN_OK)s=draw_inline_seg(font,f,orient_opts,2u,cur_orient,LM_RIGHT_X+20,LM_BOT_CARD_Y+22,LM_COL_W-40,64);
+    static const char *const orient_opts[3]={"竖屏","横屏·右手","横屏·左手"};
+    int cur_orient=(int)pn_ui_orientation();
+    if(s==PN_OK)s=draw_inline_seg(font,f,orient_opts,3u,cur_orient,LM_RIGHT_X+20,LM_BOT_CARD_Y+22,LM_COL_W-40,64);
     if(s==PN_OK){int orig=font->pixels;s=pn_font_size(font,20);
         if(s==PN_OK)s=pn_w_text_ex(font,f,*u->message?u->message:"切换方向将自动重启设备以应用新布局",LM_RIGHT_X+20,LM_BOT_CARD_Y+124,LM_COL_W-40,PN_ALIGN_CENTER,5,false);
         pn_status_t r=pn_font_size(font,orig);if(s==PN_OK)s=r;}
@@ -504,8 +504,8 @@ static pn_status_t draw_root_effect(pn_settings_ui_t *ui,su_t *u){
 }
 static pn_status_t draw_refresh(pn_settings_ui_t *ui,su_t *u){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
-    static const char *const orient_opts[2]={"竖屏","横屏·右手"};
-    int cur_orient=pn_ui_orientation()==PN_ORIENT_PORTRAIT?0:1;
+    static const char *const orient_opts[3]={"竖屏","横屏·右手","横屏·左手"};
+    int cur_orient=(int)pn_ui_orientation();
     if(pn_ui_landscape()){
         pn_status_t s=pn_w_header(font,f,"< 设置","屏幕刷新",NULL);
         pn_w_round_fill(f,LR_LEFT_X,LR_FULL_Y+12,4,18,2,PN_UI_INK);
@@ -528,7 +528,7 @@ static pn_status_t draw_refresh(pn_settings_ui_t *ui,su_t *u){
         if(s==PN_OK)s=draw_inline_seg(font,f,eff,2u,ui->gestures.root_ripple,LR_RIGHT_X,LR_EFFECT_Y,LR_COL_W,LR_EFFECT_H);
         pn_w_round_fill(f,LR_RIGHT_X,LR_ORIENT_Y-32,4,18,2,PN_UI_INK);
         if(s==PN_OK){int orig=font->pixels;s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,f,"屏幕方向",LR_RIGHT_X+12,LR_ORIENT_Y-14,320,PN_ALIGN_LEFT,PN_UI_MUTED,true);pn_status_t r=pn_font_size(font,orig);if(s==PN_OK)s=r;}
-        if(s==PN_OK)s=draw_inline_seg(font,f,orient_opts,2u,cur_orient,LR_RIGHT_X,LR_ORIENT_Y,LR_COL_W,LR_ORIENT_H);
+        if(s==PN_OK)s=draw_inline_seg(font,f,orient_opts,3u,cur_orient,LR_RIGHT_X,LR_ORIENT_Y,LR_COL_W,LR_ORIENT_H);
         if(s==PN_OK){
             pn_w_round_fill(f,LR_RIGHT_X,LR_TIP_Y,LR_COL_W,LR_TIP_H,14,PN_UI_SURFACE);
             pn_w_round_stroke(f,LR_RIGHT_X,LR_TIP_Y,LR_COL_W,LR_TIP_H,14,1.0f,12);
@@ -552,7 +552,7 @@ static pn_status_t draw_refresh(pn_settings_ui_t *ui,su_t *u){
     if(s==PN_OK)s=draw_root_effect(ui,u);
     if(s==PN_OK)s=draw_refresh_callout(ui,u);
     if(s==PN_OK)s=pn_w_group(font,f,"屏幕方向（切换将自动重启）",ORIENT_GROUP_Y);
-    if(s==PN_OK)s=pn_w_segments(font,f,orient_opts,NULL,2u,cur_orient,ORIENT_SEG_Y,ORIENT_SEG_H);
+    if(s==PN_OK)s=pn_w_segments(font,f,orient_opts,NULL,3u,cur_orient,ORIENT_SEG_Y,ORIENT_SEG_H);
     if(s==PN_OK && *u->message)s=note(u,u->message,ORIENT_SEG_Y+ORIENT_SEG_H+42);
     if(s==PN_OK && u->orient_modal)s=draw_orient_modal(u);
     return s;
@@ -759,8 +759,12 @@ static pn_status_t draw_columns(pn_settings_ui_t *ui,su_t *u){
         pn_w_round_fill(f,206,AP_DENSITY_Y,446,AP_CONTROL_H,14,PN_UI_SURFACE);
         pn_w_round_stroke(f,206,AP_DENSITY_Y,446,AP_CONTROL_H,14,1.0f,12);
         if(s==PN_OK)s=pn_font_size(font,22);
-        if(s==PN_OK)s=pn_w_text_ex(font,f,"书脊模式固定 8 本",214,AP_DENSITY_Y+34,430,PN_ALIGN_CENTER,5,false);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,pn_ui_landscape()?"横屏书脊固定 12 本/层":"书脊模式固定 8 本",214,AP_DENSITY_Y+34,430,PN_ALIGN_CENTER,5,false);
         return s;
+    }
+    if(pn_ui_landscape()){
+        static const char *const lcols[2]={"5 本","6 本"};
+        return s==PN_OK?draw_inline_seg(font,f,lcols,2u,ui->landscape.shelf_columns==6u?1:0,206,AP_DENSITY_Y,446,AP_CONTROL_H):s;
     }
     static const char *const cols[2]={"3 本","4 本"};
     return s==PN_OK?draw_inline_seg(font,f,cols,2u,ui->shelf.columns==4?1:0,206,AP_DENSITY_Y,446,AP_CONTROL_H):s;
@@ -2187,10 +2191,16 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         }
         return PN_EMPTY;
     }
-    if(command==PN_SETUI_ORIENT_PORTRAIT || command==PN_SETUI_ORIENT_LAND_R){
-        pn_orientation_t target=command==PN_SETUI_ORIENT_LAND_R?PN_ORIENT_LANDSCAPE_R:PN_ORIENT_PORTRAIT;
+    if(command==PN_SETUI_ORIENT_PORTRAIT || command==PN_SETUI_ORIENT_LAND_R || command==PN_SETUI_ORIENT_LAND_L){
+        pn_orientation_t target=command==PN_SETUI_ORIENT_LAND_R?PN_ORIENT_LANDSCAPE_R:command==PN_SETUI_ORIENT_LAND_L?PN_ORIENT_LANDSCAPE_L:PN_ORIENT_PORTRAIT;
         if(target==pn_ui_orientation())return PN_OK;
         u->orient_pending=target;u->orient_modal=true;return show(ui,present,ctx);
+    }
+    if(command==PN_SETUI_LAND_COLUMNS || command==PN_SETUI_LAND_COLUMNS+1){
+        pn_landscape_prefs_t next=ui->landscape;
+        next.shelf_columns=(command==PN_SETUI_LAND_COLUMNS+1)?6u:5u;
+        if(next.shelf_columns==ui->landscape.shelf_columns)return PN_OK;
+        status=commit_landscape(ui,u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
     }
     if(command==PN_SETUI_VERT_FLIP_TURN){
         pn_landscape_prefs_t next=ui->landscape;next.vertical_flip_turn=next.vertical_flip_turn?0u:1u;
@@ -2732,8 +2742,10 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
                 if(y>=LM_TOP_CARD_Y && y<LM_TOP_CARD_Y+LM_ROW_H)return PN_SETUI_FONTS;
                 if(y>=LM_TOP_CARD_Y+LM_ROW_H && y<LM_TOP_CARD_Y+2*LM_ROW_H)return PN_SETUI_WALLPAPER;
                 if(y>=LM_TOP_CARD_Y+2*LM_ROW_H && y<LM_TOP_CARD_Y+3*LM_ROW_H)return PN_SETUI_REFRESH;
-                if(y>=LM_BOT_CARD_Y+18 && y<LM_BOT_CARD_Y+90 && x>=LM_RIGHT_X+20 && x<LM_RIGHT_X+LM_COL_W-20)
-                    return x<LM_RIGHT_X+LM_COL_W/2?PN_SETUI_ORIENT_PORTRAIT:PN_SETUI_ORIENT_LAND_R;
+                if(y>=LM_BOT_CARD_Y+18 && y<LM_BOT_CARD_Y+90 && x>=LM_RIGHT_X+20 && x<LM_RIGHT_X+LM_COL_W-20){
+                    int idx=(int)((unsigned)(x-(LM_RIGHT_X+20))*3u/(unsigned)(LM_COL_W-40));
+                    return idx==0?PN_SETUI_ORIENT_PORTRAIT:idx==1?PN_SETUI_ORIENT_LAND_R:PN_SETUI_ORIENT_LAND_L;
+                }
             }
             return -1;
         }
@@ -2934,7 +2946,7 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
         if(tab==0)return PN_SETUI_FONTS;
         if(tab==1)return PN_SETUI_FONTS_TAB;
         if(ui->shelf.style!=PN_SHELF_SPINES && y>=AP_DENSITY_Y && y<AP_DENSITY_Y+AP_CONTROL_H && x>=206 && x<652){
-            return PN_SETUI_COLUMNS+(x<429?0:1);
+            return (pn_ui_landscape()?PN_SETUI_LAND_COLUMNS:PN_SETUI_COLUMNS)+(x<429?0:1);
         }
         if(x>=206 && x<652){
             int idx=(int)((unsigned)(x-206)*3u/446u);if(idx>2)idx=2;
@@ -2973,7 +2985,10 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
                 if(y>=LR_TURN_Y && y<LR_TURN_Y+LR_TURN_H)return turn_cmds[(unsigned)(x-LR_LEFT_X)*4u/(unsigned)LR_COL_W];
             }else if(x>=LR_RIGHT_X && x<LR_RIGHT_X+LR_COL_W){
                 if(y>=LR_EFFECT_Y && y<LR_EFFECT_Y+LR_EFFECT_H)return PN_SETUI_ROOT_EFFECT+(x<LR_RIGHT_X+LR_COL_W/2?0:1);
-                if(y>=LR_ORIENT_Y && y<LR_ORIENT_Y+LR_ORIENT_H)return x<LR_RIGHT_X+LR_COL_W/2?PN_SETUI_ORIENT_PORTRAIT:PN_SETUI_ORIENT_LAND_R;
+                if(y>=LR_ORIENT_Y && y<LR_ORIENT_Y+LR_ORIENT_H){
+                    int idx=(int)((unsigned)(x-LR_RIGHT_X)*3u/(unsigned)LR_COL_W);
+                    return idx==0?PN_SETUI_ORIENT_PORTRAIT:idx==1?PN_SETUI_ORIENT_LAND_R:PN_SETUI_ORIENT_LAND_L;
+                }
             }
             return -1;
         }
@@ -2981,7 +2996,7 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
         if(x>=FULL_X && x<FULL_X+FULL_W && y>=FULL_Y && y<FULL_Y+FULL_H)return PN_SETUI_FULL_REFRESH;
         cell=pn_w_segments_hit(4,TURN_Y,TURN_H,x,y);if(cell>=0)return turn_cmds[cell];
         cell=pn_w_segments_hit(2,EFFECT_Y,EFFECT_H,x,y);if(cell>=0)return PN_SETUI_ROOT_EFFECT+cell;
-        cell=pn_w_segments_hit(2,ORIENT_SEG_Y,ORIENT_SEG_H,x,y);if(cell>=0)return cell==0?PN_SETUI_ORIENT_PORTRAIT:PN_SETUI_ORIENT_LAND_R;
+        cell=pn_w_segments_hit(3,ORIENT_SEG_Y,ORIENT_SEG_H,x,y);if(cell>=0)return cell==0?PN_SETUI_ORIENT_PORTRAIT:cell==1?PN_SETUI_ORIENT_LAND_R:PN_SETUI_ORIENT_LAND_L;
         return -1;
     }
     return -1;

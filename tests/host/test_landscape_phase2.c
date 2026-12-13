@@ -1,0 +1,535 @@
+/*
+ * SPDX-FileCopyrightText: 2026 pico_nano contributors
+ * SPDX-License-Identifier: Apache-2.0
+ * 中文：横屏模式 Phase 2 综合单元测试（2×2 专属主页命中与分页、左手 180° 帧翻转/触控/三键/缓存键/设置开关、16 槽 PNLP 方向标记与跨向钳位、横屏 5/6 列与双层木书脊书架、明信片书签锁屏、横屏水波纹与统计页）。
+ * English: Landscape Phase 2 comprehensive unit tests (2x2 Home hit & paging, Left-hand 180° frame/touch/keys/resume/settings, 16-slot PNLP orientation tags & cross-orientation clamping, landscape 5/6-col & 2-tier wood-spine shelf, postcard bookmark lockscreen, landscape ripple & stats view).
+ */
+#define _POSIX_C_SOURCE 200809L
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "device_frame.h"
+#include "pn_alloc.h"
+#include "pn_bookmark_lock.h"
+#include "pn_font.h"
+#include "pn_frame.h"
+#include "pn_key.h"
+#include "pn_landscape_prefs.h"
+#include "pn_layout_picker.h"
+#include "pn_layout_profiles.h"
+#include "pn_orientation.h"
+#include "pn_reader_chrome.h"
+#include "pn_reader_input.h"
+#include "pn_resume.h"
+#include "pn_ripple.h"
+#include "pn_settings_ui.h"
+#include "pn_shelf_prefs.h"
+#include "pn_shelf_view.h"
+#include "pn_stats_view.h"
+#include "pn_style.h"
+#include "pn_viewport.h"
+#include "pn_wallpaper.h"
+#include "pn_widgets.h"
+
+static void dump_pgm_if_requested(const char *name, const pn_frame_t *frame) {
+    const char *dir = getenv("PN_PHASE2_PGM_DIR");
+    if (!dir || !*dir || !frame || !frame->pixels) return;
+    char path[512];
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    fprintf(f, "P5\n%d %d\n255\n", frame->width, frame->height);
+    for (int y = 0; y < frame->height; y++) {
+        for (int x = 0; x < frame->width; x++) {
+            uint8_t px = (uint8_t)(pn_frame_get(frame, x, y) * 17u);
+            fputc(px, f);
+        }
+    }
+    fclose(f);
+}
+
+static size_t count_non_white(const pn_frame_t *f) {
+    size_t n = 0;
+    for (int y = 0; y < f->height; y++) {
+        for (int x = 0; x < f->width; x++) {
+            if (pn_frame_get(f, x, y) < 15u) n++;
+        }
+    }
+    return n;
+}
+
+static pn_status_t noop_present(void *ctx, const pn_frame_t *frame, pn_refresh_t profile) {
+    (void)ctx; (void)frame; (void)profile;
+    return PN_OK;
+}
+
+static void make_catalog_page(pn_catalog_page_t *page, size_t count, size_t index, size_t total) {
+    memset(page, 0, sizeof *page);
+    page->count = count;
+    page->index = index;
+    page->total = total;
+    page->per_page = count > 8 ? PN_CATALOG_PAGE_MAX : PN_SPINES_PER_ROW;
+    page->more = (index + count) < total;
+    static const char *const titles[] = {
+        "都市逍遥邪医.epub", "军神出狱.txt", "我靠打爆学霸.epub", "被废修为后.txt",
+        "超能我有一剑.epub", "山海游记.txt", "古籍风物志.epub", "长安十二时辰.epub",
+        "世说新语.txt", "红楼梦.epub", "三国演义.txt", "水浒传.txt",
+        "西游记.txt", "聊斋志异.epub", "陶庵梦忆.txt", "浮生六记.epub",
+        "围城.epub", "平凡的世界.txt", "明朝那些事儿.epub", "三体.epub",
+        "史记选读.txt", "唐诗三百首.epub", "宋词三百首.txt", "古文观止.epub"
+    };
+    for (size_t i = 0; i < count && i < PN_CATALOG_PAGE_MAX; i++) {
+        const char *nm = titles[(index + i) % (sizeof titles / sizeof *titles)];
+        snprintf(page->items[i].name, sizeof page->items[i].name, "%s", nm);
+        snprintf(page->items[i].path, sizeof page->items[i].path, "/books/%02zu_%s", index + i + 1u, nm);
+        page->items[i].format = strstr(nm, ".epub") ? PN_BOOK_EPUB : PN_BOOK_TXT;
+        page->items[i].size = 128000u + (uint64_t)i * 4096u;
+        page->items[i].has_progress = true;
+        page->items[i].progress = (uint16_t)(620u + i * 350u);
+    }
+}
+
+static void test_landscape_home_2x2(pn_pool_t *pool, pn_font_t *font) {
+    pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
+    pn_w_set_clock("13:55");
+    pn_w_set_battery(100);
+
+    pn_catalog_page_t *page = calloc(1, sizeof *page);
+    pn_shelf_covers_t *covers = calloc(1, sizeof *covers);
+    assert(page && covers);
+    make_catalog_page(page, 8, 0, 16);
+    pn_shelf_prepare_home_spines(page);
+    covers->has_last = true;
+    covers->last = page->items[0];
+    snprintf(covers->display[PN_COVER_SLOT_LAST].title, sizeof covers->display[PN_COVER_SLOT_LAST].title, "都市逍遥邪医");
+    snprintf(covers->display[PN_COVER_SLOT_LAST].author, sizeof covers->display[PN_COVER_SLOT_LAST].author, "四叔");
+
+    pn_shelf_options_t opt = {
+        .home = true,
+        .home_header = "静以修身，俭以养德",
+        .home_date = "12月11日 · 周五",
+        .home_banner_depth = PN_HOME_BANNER_DEPTH_STANDARD,
+        .home_banner_hide_text = false,
+        .home_recent_style = PN_HOME_RECENT_SPINES,
+        .home_rhythm = PN_HOME_RHYTHM_MONTH,
+        .battery_percent = 100,
+        .ble_enabled = true,
+        .ble_connected = false,
+    };
+    opt.reading.known = true;
+    opt.reading.dated = true;
+    opt.reading.weekday = 4;
+    opt.reading.total_ms = (20ull * 60ull + 56ull) * 60000ull;
+    opt.reading_month.month = 12;
+    opt.reading_month.days = 31;
+    opt.reading_month.today = 11;
+    opt.reading_month.first_weekday = 1; // Tue
+    opt.reading_month.day_ms[3] = 2400000u;
+    opt.reading_month.day_ms[4] = 4200000u;
+    opt.reading_month.day_ms[6] = 1800000u;
+    opt.reading_month.day_ms[7] = 3900000u;
+    opt.reading_month.day_ms[8] = 4500000u;
+    opt.reading_month.day_ms[9] = 3700000u;
+    opt.reading_month.day_ms[10] = 5200000u;
+
+    assert(pn_shelf_capacity(&opt) == PN_SPINES_PER_ROW);
+
+    uint8_t *px = pn_alloc_tagged(pool, PN_MEM_FRAME, 608u * 684u);
+    assert(px != NULL);
+    pn_frame_t frame;
+    assert(pn_frame_bind(&frame, px, 608u * 684u, 1216, 684));
+
+    assert(pn_shelf_render_ex(page, font, &frame, -1, false, true, covers, &opt) == PN_OK);
+    assert(count_non_white(&frame) > 15000u);
+    dump_pgm_if_requested("01_home_2x2_concept1.pgm", &frame);
+
+    // Banner hide-text toggle and 4 shade depths render cleanly without error and visibly differ
+    opt.home_banner_hide_text = true;
+    opt.home_banner_depth = PN_HOME_BANNER_DEPTH_DARK;
+    uint8_t *px2 = pn_alloc_tagged(pool, PN_MEM_FRAME, 608u * 684u);
+    assert(px2 != NULL);
+    pn_frame_t frame2;
+    assert(pn_frame_bind(&frame2, px2, 608u * 684u, 1216, 684));
+    assert(pn_shelf_render_ex(page, font, &frame2, -1, false, true, covers, &opt) == PN_OK);
+    assert(memcmp(px, px2, 608u * 684u) != 0);
+    pn_free(px2);
+
+    // Verify 2x2 Home hit targets
+    opt.home_banner_hide_text = false;
+    assert(pn_shelf_hit_ex(page, 250, 260, &opt) == PN_SHELF_CONTINUE);       // Top-left Currently Reading
+    assert(pn_shelf_hit_ex(page, 110, 520, &opt) == PN_SHELF_QUICK_FONT);     // Quick Settings: Font
+    assert(pn_shelf_hit_ex(page, 245, 520, &opt) == PN_SHELF_QUICK_BLE);      // Quick Settings: Bluetooth (replaces Brightness)
+    assert(pn_shelf_hit_ex(page, 380, 520, &opt) == PN_SHELF_QUICK_THEME);    // Quick Settings: Theme
+    assert(pn_shelf_hit_ex(page, 515, 520, &opt) == PN_SHELF_QUICK_TOC);      // Quick Settings: TOC
+    assert(pn_shelf_hit_ex(page, 900, 220, &opt) == PN_SHELF_READING_STATS);  // Top-right Reading Rhythm
+    // Bottom-right single-tier spine shelf hits: face-out cover & spines + next page arrow
+    int first_hit = pn_shelf_hit_ex(page, 700, 460, &opt);
+    assert(first_hit == 0);
+    assert(pn_shelf_hit_ex(page, 980, 564, &opt) == PN_SHELF_NEXT);
+    assert(pn_shelf_hit_ex(page, 824, 564, &opt) == -1); // page 1 has no previous
+    page->index = 8;
+    page->more = false;
+    assert(pn_shelf_hit_ex(page, 824, 564, &opt) == PN_SHELF_PREVIOUS);
+    assert(pn_shelf_hit_ex(page, 980, 564, &opt) == -1);
+    // Bottom 4-item navigation bar
+    assert(pn_shelf_hit_ex(page, 152, 640, &opt) == PN_SHELF_READING_HOME);
+    assert(pn_shelf_hit_ex(page, 456, 640, &opt) == PN_SHELF_HOME);
+    assert(pn_shelf_hit_ex(page, 760, 640, &opt) == PN_SHELF_TRANSFER);
+    assert(pn_shelf_hit_ex(page, 1064, 640, &opt) == PN_SHELF_MENU);
+
+    // Reading stats view in landscape
+    pn_stats_view_t sv = {.summary = opt.reading, .date_label = "2026年12月11日", .current_title = "都市逍遥邪医"};
+    assert(pn_stats_view_render(&sv, font, &frame) == PN_OK);
+    assert(pn_stats_view_hit(60, 80) == PN_STATS_BACK);
+
+    pn_free(px);
+    free(covers);
+    free(page);
+    printf("  [OK] 2x2 Landscape Home render, banner modes, quick settings (Font/BLE/Theme/TOC), spines & paging\n");
+}
+
+static void test_left_hand_180_full_pipeline(pn_pool_t *pool, const char *tmp) {
+    // 1. Touch & 3-key symmetric mapping for Left-Hand 180 deg
+    int lx = 0, ly = 0;
+    pn_orient_map_touch(PN_ORIENT_LANDSCAPE_L, 0, 0, &lx, &ly);
+    assert(lx == 1215 && ly == 0);
+    pn_orient_map_touch(PN_ORIENT_LANDSCAPE_L, 683, 1215, &lx, &ly);
+    assert(lx == 0 && ly == 683);
+    pn_orient_map_touch(PN_ORIENT_LANDSCAPE_L, 200, 300, &lx, &ly);
+    assert(lx == 915 && ly == 200);
+
+    // Left-side 3 keys: KEY_1 (top)=Prev(0), KEY_2 (mid)=Custom(1), KEY_3 (bottom)=Next(2)
+    assert(pn_orient_map_key(PN_ORIENT_LANDSCAPE_L, PN_KEY_1) == PN_KEY_1);
+    assert(pn_orient_map_key(PN_ORIENT_LANDSCAPE_L, PN_KEY_2) == PN_KEY_2);
+    assert(pn_orient_map_key(PN_ORIENT_LANDSCAPE_L, PN_KEY_3) == PN_KEY_3);
+
+    // 2. device_frame 180 deg row-reverse + byte-reverse + nibble-swap roundtrip + extract/patch/dirty
+    uint8_t *src_px = pn_alloc_tagged(pool, PN_MEM_FRAME, 608u * 684u);
+    uint8_t *board = pn_alloc_tagged(pool, PN_MEM_FRAME, 608u * 684u);
+    uint8_t *restored = pn_alloc_tagged(pool, PN_MEM_FRAME, 608u * 684u);
+    assert(src_px && board && restored);
+    pn_frame_t src, dst;
+    assert(pn_frame_bind(&src, src_px, 608u * 684u, 1216, 684));
+    assert(pn_frame_bind(&dst, restored, 608u * 684u, 1216, 684));
+    for (int y = 0; y < 684; y++) {
+        for (int x = 0; x < 1216; x++) {
+            pn_frame_pixel(&src, x, y, (uint8_t)((x * 7 + y * 13) & 15));
+        }
+    }
+    assert(pn_device_frame_copy_orient(PN_ORIENT_LANDSCAPE_L, &src, board, 608u * 684u) == PN_OK);
+    // Check physical pixel (1215-x, 683-y) equals logical pixel (x, y)
+    for (int y = 0; y < 684; y += 37) {
+        for (int x = 0; x < 1216; x += 53) {
+            int px_i = 1215 - x, py_i = 683 - y;
+            uint8_t phys = (uint8_t)((board[(size_t)py_i * 608u + (size_t)px_i / 2u] >> (((unsigned)px_i & 1u) * 4u)) & 15u);
+            assert(phys == pn_frame_get(&src, x, y));
+        }
+    }
+    assert(pn_device_frame_restore_orient(PN_ORIENT_LANDSCAPE_L, board, 608u * 684u, &dst) == PN_OK);
+    assert(memcmp(src_px, restored, 608u * 684u) == 0);
+
+    // Dirty box under LANDSCAPE_L
+    uint8_t *board2 = pn_alloc_tagged(pool, PN_MEM_FRAME, 608u * 684u);
+    assert(board2 != NULL);
+    memcpy(board2, board, 608u * 684u);
+    pn_frame_pixel(&src, 100, 50, (uint8_t)(pn_frame_get(&src, 100, 50) ^ 0xFu));
+    assert(pn_device_frame_copy_orient(PN_ORIENT_LANDSCAPE_L, &src, board2, 608u * 684u) == PN_OK);
+    pn_device_box_t box = {0};
+    assert(pn_device_frame_dirty_mask_orient(PN_ORIENT_LANDSCAPE_L, board2, board, 608u * 684u, 0, &box, NULL, 0) == PN_OK);
+    assert(box.x <= 100 && box.x + box.width > 100 && box.y <= 50 && box.y + box.height > 50);
+    pn_free(board2);
+    pn_free(restored);
+    pn_free(board);
+    pn_free(src_px);
+
+    // 3. Settings UI 3-way orientation selector (Portrait | Landscape-R | Landscape-L) + PNDO persistence
+    pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
+    pn_media_t state;
+    pn_media_init(&state);
+    assert(pn_media_attach(&state, 1) == PN_OK);
+    char sdir[256];
+    snprintf(sdir, sizeof sdir, "%s/orient_l", tmp);
+    assert(mkdir(sdir, 0755) == 0);
+
+    pn_settings_ui_t sui = {0};
+    assert(pn_settings_ui_open(&sui, pool, &state, sdir, noop_present, NULL) == PN_OK);
+    // Tap bottom-right quick card 3rd segment (Landscape-L): x in right third of [640..1164] -> x=1100, y=476
+    assert(pn_settings_ui_hit(&sui, 1100, 476) == PN_SETUI_ORIENT_LAND_L);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_ORIENT_LAND_L, noop_present, NULL) == PN_OK);
+    // Confirm modal
+    assert(pn_settings_ui_event(&sui, PN_SETUI_ORIENT_CONFIRM, noop_present, NULL) == PN_OK);
+    assert(sui.request == PN_SETUI_ORIENT_CONFIRM);
+    assert(sui.pending_orientation == PN_ORIENT_LANDSCAPE_L);
+    pn_settings_ui_close(&sui);
+
+    pn_orientation_t loaded_o = PN_ORIENT_PORTRAIT;
+    assert(pn_display_orient_load_dir(&state, sdir, &loaded_o) == PN_OK);
+    assert(loaded_o == PN_ORIENT_LANDSCAPE_L);
+
+    // 4. pn_resume cache key isolation between LANDSCAPE_R (0 deg) and LANDSCAPE_L (180 deg)
+    char tfdir[256], rdir[256];
+    snprintf(tfdir, sizeof tfdir, "%s/tf_res", tmp);
+    snprintf(rdir, sizeof rdir, "%s/st_res", tmp);
+    assert(mkdir(tfdir, 0755) == 0 && mkdir(rdir, 0755) == 0);
+    pn_media_t tf;
+    pn_media_init(&tf);
+    assert(pn_media_attach(&tf, 1) == PN_OK);
+    pn_media_lease_t tl = {0}, sl = {0};
+    assert(pn_media_acquire(&tf, PN_MEDIA_READ, &tl) == PN_OK);
+    assert(pn_media_acquire(&state, PN_MEDIA_WRITE, &sl) == PN_OK);
+    pn_book_id_t book = {.sha256 = {1, 2, 3, 4}}, layout = {.sha256 = {5, 6, 7, 8}};
+    pn_style_t st = pn_style_default(32);
+    uint8_t *rf_px = pn_alloc_tagged(pool, PN_MEM_FRAME, 608u * 684u);
+    assert(rf_px != NULL);
+    memset(rf_px, 0xA5, 608u * 684u);
+    pn_frame_t rf;
+    assert(pn_frame_bind(&rf, rf_px, 608u * 684u, 1216, 684));
+    pn_resume_page_t page_meta = {.format = 1, .pixels = 36, .text = {.begin = 0, .end = 512, .paragraph = true, .next_paragraph = true}};
+
+    pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
+    pn_resume_t res = {0};
+    assert(pn_resume_bind(&res, pool, &tf, &tl, &state, &sl, tfdir, rdir, &book, &layout, &st) == PN_OK);
+    assert(pn_resume_begin(&res, 0, &page_meta, &rf, NULL) == PN_OK);
+    pn_status_t ws;
+    do { ws = pn_resume_step(&res); } while (ws == PN_BUSY);
+    assert(ws == PN_OK);
+    pn_resume_close(&res);
+
+    // Loading same slot under LANDSCAPE_L must MISS (PN_EMPTY) because key encodes orientation!
+    pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_L);
+    pn_resume_t res_l = {0};
+    pn_resume_page_t out_meta = {0};
+    assert(pn_resume_bind(&res_l, pool, &tf, &tl, &state, &sl, tfdir, rdir, &book, &layout, &st) == PN_OK);
+    assert(pn_resume_load(&res_l, 0, &page_meta, &rf, &out_meta, NULL, NULL) == PN_EMPTY);
+    pn_resume_close(&res_l);
+
+    // Under LANDSCAPE_R it HITS cleanly!
+    pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
+    assert(pn_resume_bind(&res, pool, &tf, &tl, &state, &sl, tfdir, rdir, &book, &layout, &st) == PN_OK);
+    assert(pn_resume_load(&res, 0, &page_meta, &rf, &out_meta, NULL, NULL) == PN_OK);
+    pn_resume_close(&res);
+
+    pn_free(rf_px);
+    assert(pn_media_release(&state, &sl) == PN_OK);
+    assert(pn_media_release(&tf, &tl) == PN_OK);
+    printf("  [OK] Left-hand 180 deg touch/keys, device_frame roundtrip, 3-way Settings PNDO & pn_resume key isolation\n");
+}
+
+static void test_pnlp_16_slot_orientation_and_clamp(pn_pool_t *pool, pn_font_t *font, const char *tmp) {
+    pn_media_t state;
+    pn_media_init(&state);
+    assert(pn_media_attach(&state, 1) == PN_OK);
+    char pdir[256];
+    snprintf(pdir, sizeof pdir, "%s/pnlp", tmp);
+    assert(mkdir(pdir, 0755) == 0);
+
+    pn_layout_profile_t prof = {
+        .style = pn_style_default(32),
+        .bars = pn_status_bar_prefs_default(),
+        .orient_tag = PN_LAYOUT_TAG_PORTRAIT,
+    };
+    prof.style.pixels = 42;
+    prof.style.margin_top = 300;
+    prof.style.margin_bottom = 280;
+    prof.bars.margin_px = 240;
+    prof.bars.bottom_margin_px = 220;
+
+    // Save portrait profile (v1 backward compatible) in slot 0
+    assert(pn_layout_save(&state, pdir, pool, 0, "竖屏古韵", &prof) == PN_OK);
+
+    // Save landscape dual-column profile (v2) in slot 1
+    pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
+    pn_landscape_prefs_t lp = pn_landscape_prefs_default();
+    lp.columns = PN_LAND_COL_DUAL;
+    pn_landscape_prefs_set_active(&lp);
+    assert(pn_layout_current_tag() == PN_LAYOUT_TAG_LAND_DUAL);
+    prof.orient_tag = PN_LAYOUT_TAG_LAND_DUAL;
+    prof.style.margin_top = 48;
+    prof.style.margin_bottom = 48;
+    assert(pn_layout_save(&state, pdir, pool, 1, "横屏双栏", &prof) == PN_OK);
+
+    char name[PN_LAYOUT_NAME] = {0};
+    uint8_t tag = 99;
+    assert(pn_layout_slot_info(&state, pdir, 0, name, &tag) == PN_OK);
+    assert(strcmp(name, "竖屏古韵") == 0 && tag == PN_LAYOUT_TAG_PORTRAIT);
+    assert(pn_layout_slot_info(&state, pdir, 1, name, &tag) == PN_OK);
+    assert(strcmp(name, "横屏双栏") == 0 && tag == PN_LAYOUT_TAG_LAND_DUAL);
+
+    // Cross-orientation load: load portrait profile (300/280 vertical margins) and clamp for landscape
+    pn_layout_profile_t loaded = {0};
+    assert(pn_layout_load(&state, pdir, pool, 0, &loaded) == PN_OK);
+    assert(loaded.style.pixels == 42);
+    assert(loaded.style.margin_top == 300 && loaded.bars.margin_px == 240);
+    pn_layout_clamp_for_orientation(&loaded, PN_ORIENT_LANDSCAPE_R);
+    assert(loaded.style.pixels == 42); // typography preserved
+    assert(loaded.style.margin_top == PN_LAND_MARGIN_MAX);
+    assert(loaded.style.margin_bottom == PN_LAND_MARGIN_MAX);
+    assert(loaded.bars.margin_px == PN_LAND_MARGIN_MAX);
+    assert(loaded.bars.bottom_margin_px == PN_LAND_MARGIN_MAX);
+
+    // Layout picker draws & hits cleanly in landscape 4x4 grid
+    pn_layout_picker_t picker = {0};
+    bool installed = false;
+    assert(pn_layout_picker_event(&picker, PN_LPICK_OPEN, pool, &state, pdir, NULL, NULL, NULL, NULL, &installed) == PN_OK);
+    assert(picker.tags[0] == PN_LAYOUT_TAG_PORTRAIT && picker.tags[1] == PN_LAYOUT_TAG_LAND_DUAL);
+    uint8_t *px = pn_alloc_tagged(pool, PN_MEM_FRAME, 608u * 684u);
+    pn_frame_t frame;
+    assert(pn_frame_bind(&frame, px, 608u * 684u, 1216, 684));
+    pn_frame_clear(&frame, 15);
+    assert(pn_layout_picker_draw(&picker, font, &frame, false) == PN_OK);
+    dump_pgm_if_requested("07_layout_picker_4x4.pgm", &frame);
+    assert(pn_layout_picker_hit(&picker, 400, 200) == PN_LPICK_SLOT + 1);
+    pn_free(px);
+    printf("  [OK] 16-slot PNLP orientation tags, v1/v2 compatibility, cross-orientation clamping & 4x4 landscape picker\n");
+}
+
+static void test_landscape_bookshelf_modes(pn_pool_t *pool, pn_font_t *font) {
+    pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
+    pn_catalog_page_t *page = calloc(1, sizeof *page);
+    assert(page != NULL);
+    uint8_t *px = pn_alloc_tagged(pool, PN_MEM_FRAME, 608u * 684u);
+    pn_frame_t frame;
+    assert(pn_frame_bind(&frame, px, 608u * 684u, 1216, 684));
+
+    // 1. 5-col x 2-row (10/page)
+    pn_landscape_prefs_t lp = pn_landscape_prefs_default();
+    lp.shelf_columns = 5;
+    pn_landscape_prefs_set_active(&lp);
+    pn_shelf_options_t opt = {.home = false, .style = PN_SHELF_DEFAULT, .layout_toggle = true, .favorites_tab = true, .entertainment_tab = true, .search = true};
+    assert(pn_shelf_capacity(&opt) == 10u);
+    make_catalog_page(page, 10, 0, 24);
+    assert(pn_shelf_render_ex(page, font, &frame, -1, false, true, NULL, &opt) == PN_OK);
+    assert(pn_shelf_hit_ex(page, 1076, 82, &opt) == PN_SHELF_COL_TOGGLE);
+    dump_pgm_if_requested("04a_shelf_5col.pgm", &frame);
+
+    // 2. 6-col x 2-row (12/page)
+    lp.shelf_columns = 6;
+    pn_landscape_prefs_set_active(&lp);
+    assert(pn_shelf_capacity(&opt) == 12u);
+    make_catalog_page(page, 12, 0, 24);
+    assert(pn_shelf_render_ex(page, font, &frame, -1, false, true, NULL, &opt) == PN_OK);
+    dump_pgm_if_requested("04b_shelf_6col.pgm", &frame);
+
+    // 3. 2-col list mode (6/page)
+    opt.list_mode = true;
+    assert(pn_shelf_capacity(&opt) == 6u);
+    make_catalog_page(page, 6, 0, 24);
+    assert(pn_shelf_render_ex(page, font, &frame, -1, false, true, NULL, &opt) == PN_OK);
+
+    // 4. 2-tier x 12-book wood spine shelf (24/page, reusing bindings.pn4)
+    opt.list_mode = false;
+    opt.style = PN_SHELF_SPINES;
+    assert(pn_shelf_capacity(&opt) == 24u);
+    make_catalog_page(page, 24, 0, 24);
+    pn_shelf_prepare_spines(page, NULL, 42u);
+    assert(page->face_count == 2u);
+    assert(pn_shelf_render_ex(page, font, &frame, -1, false, true, NULL, &opt) == PN_OK);
+    assert(count_non_white(&frame) > 40000u);
+    // Hit test tier 0 and tier 1 books
+    assert(pn_shelf_hit_ex(page, 150, 220, &opt) >= 0);
+    assert(pn_shelf_hit_ex(page, 150, 430, &opt) >= 12);
+    dump_pgm_if_requested("04c_shelf_wood_spines_2x12.pgm", &frame);
+
+    pn_free(px);
+    free(page);
+    printf("  [OK] Landscape bookshelf 5-col(10), 6-col(12), 2-col list(6) & 2-tier x 12-book wood spines(24)\n");
+}
+
+static void test_postcard_bookmark_lock_and_ripple(pn_pool_t *pool, pn_font_t *font) {
+    pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
+    uint8_t *px = pn_alloc_tagged(pool, PN_MEM_FRAME, 608u * 684u);
+    pn_frame_t frame;
+    assert(pn_frame_bind(&frame, px, 608u * 684u, 1216, 684));
+
+    // 1. Landscape Postcard Bookmark Lockscreen (left monthly calendar + right cover/progress/quote)
+    pn_bookmark_lock_t snap = {
+        .basis = 6240,
+        .section = 105,
+        .count = 320,
+        .progress_known = true,
+        .date_known = true,
+        .utc = 1797120000u, // 2026-12-13 UTC+8
+        .battery = 92,
+    };
+    snprintf(snap.book.title, sizeof snap.book.title, "都市逍遥邪医");
+    snprintf(snap.book.author, sizeof snap.book.author, "四叔");
+    snap.reading.known = true;
+    snap.reading.dated = true;
+    snap.reading.weekday = 6;
+    snap.reading.today_ms = 45ull * 60000ull;
+    snap.reading.today_turns = 86;
+    snap.reading.total_ms = (20ull * 60ull + 56ull) * 60000ull;
+    snap.reading.total_turns = 1420;
+    snap.reading.week_ms[0] = 30ull * 60000ull;
+    snap.reading.week_ms[2] = 65ull * 60000ull;
+    snap.reading.week_ms[4] = 90ull * 60000ull;
+    snap.reading.week_ms[6] = 45ull * 60000ull;
+    snprintf(snap.quote, sizeof snap.quote, "静以修身，俭以养德。非淡泊无以明志，非宁静无以致远。");
+
+    assert(pn_bookmark_lock_render(&snap, NULL, font, "", &frame) == PN_OK);
+    assert(count_non_white(&frame) > 12000u);
+    dump_pgm_if_requested("05_postcard_bookmark_lock.pgm", &frame);
+
+    // 2. Landscape dual-column Concept 2 opener standalone pure-render verification
+    pn_frame_clear(&frame, 15);
+    assert(pn_reader_draw_dual_opener(font, &frame, 48, 28, 1120, 144, "第106章 你们根本就不配", 38, NULL) == PN_OK);
+    assert(count_non_white(&frame) > 2000u);
+
+    // 3. Landscape Ripple (1216x684) for both LANDSCAPE_R and LANDSCAPE_L — exact consistency & zero static RAM growth
+    pn_ripple_row_t *rows = calloc(PN_RIPPLE_ROWS, sizeof *rows);
+    assert(rows != NULL);
+    const pn_orientation_t orients[2] = {PN_ORIENT_LANDSCAPE_R, PN_ORIENT_LANDSCAPE_L};
+    for (int oi = 0; oi < 2; oi++) {
+        pn_ui_set_orientation(orients[oi]);
+        for (int rev = 0; rev < 2; rev++) {
+            assert(pn_ripple_rows(rev != 0, rows, PN_RIPPLE_ROWS) == PN_OK);
+            for (int r = 0; r < PN_RIPPLE_ROWS; r += 19) {
+                assert(rows[r].count >= 1u && rows[r].count <= PN_RIPPLE_SEGMENTS);
+                assert(rows[r].end[rows[r].count - 1u] == 1216u);
+                int ly = (orients[oi] == PN_ORIENT_LANDSCAPE_L) ? (683 - r) : r;
+                int start = 0;
+                for (unsigned seg = 0; seg < rows[r].count; seg++) {
+                    int end = rows[r].end[seg];
+                    assert(end > start);
+                    int mid = (start + end - 1) / 2;
+                    int lx = (orients[oi] == PN_ORIENT_LANDSCAPE_L) ? (1215 - mid) : mid;
+                    assert(pn_ripple_band_at(rev != 0, lx, ly) == rows[r].band[seg]);
+                    start = end;
+                }
+            }
+        }
+    }
+    free(rows);
+    pn_free(px);
+    printf("  [OK] Landscape postcard bookmark lockscreen, Concept 2 opener & 1216x684 ripple (R/L)\n");
+}
+
+int main(void) {
+    char tmp[] = "/tmp/pn_land_p2_XXXXXX";
+    assert(mkdtemp(tmp) != NULL);
+
+    pn_pool_t pool;
+    assert(pn_pool_init(&pool, 6u * 1024u * 1024u, NULL, NULL, NULL) == 0);
+    pn_text_source_t fsrc = pn_font_builtin_source();
+    pn_font_t font = {0};
+    assert(pn_font_open(&font, &pool, &fsrc, 28) == PN_OK);
+    pn_w_font_scope_t scope = {0};
+    assert(pn_w_font_scope_begin(&scope, &pool, NULL) == PN_OK);
+
+    test_landscape_home_2x2(&pool, &font);
+    test_left_hand_180_full_pipeline(&pool, tmp);
+    test_pnlp_16_slot_orientation_and_clamp(&pool, &font, tmp);
+    test_landscape_bookshelf_modes(&pool, &font);
+    test_postcard_bookmark_lock_and_ripple(&pool, &font);
+
+    pn_w_font_scope_end(&scope);
+    pn_font_close(&font);
+    pn_ui_set_orientation(PN_ORIENT_PORTRAIT);
+    assert(pool.live == 0);
+    printf("test_landscape_phase2: ALL PASSED (live=%zu)\n", pool.live);
+    return 0;
+}

@@ -101,31 +101,49 @@ static inline void pn_viewport_draw_divider(pn_frame_t *frame, const pn_viewport
     if (h < 24) return;
     int cx = plan->gutter_x + plan->gutter_w / 2;
     if (plan->divider_style == PN_LAND_DIVIDER_THIN) {
-        pn_frame_rect(frame, cx, y0 + 8, 1, h - 16, 10);
+        // 概念图2柔和细中缝线（1px 浅灰 12）/ Concept 2 subtle hairline center divider (1 px gray 12)
+        pn_frame_rect(frame, cx, y0 + 10, 1, h - 18, 12);
         return;
     }
     if (plan->divider_style == PN_LAND_DIVIDER_CLASSIC) {
-        // 古籍双细线版心 + 上下鱼尾装饰 / Classic double-hairline centerfold + upper/lower fishtail notches
-        int lx = cx - 6, rx = cx + 6;
-        pn_frame_rect(frame, lx, y0 + 4, 1, h - 8, 7);
-        pn_frame_rect(frame, rx, y0 + 4, 1, h - 8, 7);
-        pn_frame_rect(frame, lx, y0 + 4, rx - lx + 1, 1, 7);
-        pn_frame_rect(frame, lx, y1 - 5, rx - lx + 1, 1, 7);
+        // 古籍双细线版心（形态A）+ 天头地脚外框细线 + 上下黑鱼尾 / Classic woodblock double-hairline centerfold (Form A) + book frame + fishtails
+        int lx = cx - 7, rx = cx + 7;
+        int span_inner = rx - lx - 1;
+        if (plan->vertical) {
+            // 竖排古籍双页摊开外框细线（天头/地脚与外栏边）/ Woodblock spread top/bottom/outer border hairlines
+            int fx0 = plan->body.x > 6 ? plan->body.x - 6 : 0;
+            int fx1 = plan->body.x + plan->body.w + 6;
+            if (fx1 > frame->width) fx1 = frame->width;
+            int fy0 = y0 > 4 ? y0 - 4 : y0;
+            int fy1 = y1 + 4 < frame->height ? y1 + 4 : frame->height - 1;
+            pn_frame_rect(frame, fx0, fy0, fx1 - fx0, 1, 6);
+            pn_frame_rect(frame, fx0, fy0 + 3, fx1 - fx0, 1, 10);
+            pn_frame_rect(frame, fx0, fy1, fx1 - fx0, 1, 6);
+            pn_frame_rect(frame, fx0, fy1 - 3, fx1 - fx0, 1, 10);
+            pn_frame_rect(frame, fx0, fy0, 1, fy1 - fy0 + 1, 6);
+            pn_frame_rect(frame, fx1 - 1, fy0, 1, fy1 - fy0 + 1, 6);
+        }
+        pn_frame_rect(frame, lx, y0 + 2, 1, h - 4, 5);
+        pn_frame_rect(frame, rx, y0 + 2, 1, h - 4, 5);
+        pn_frame_rect(frame, lx, y0 + 2, rx - lx + 1, 1, 5);
+        pn_frame_rect(frame, lx, y1 - 3, rx - lx + 1, 1, 5);
         if (h >= 160) {
             int fy1 = y0 + h / 5;
             int fy2 = y1 - h / 5;
-            // 上鱼尾（黑鱼尾向下收尖）/ Upper black fishtail pointing down
-            for (int r = 0; r < 8; r++) {
-                int span = (r < 4) ? (rx - lx - 1) : ((rx - lx - 1) - (r - 3) * 2);
-                if (span > 0) pn_frame_rect(frame, lx + 1 + ((rx - lx - 1) - span) / 2, fy1 + r, span, 1, 5);
+            // 上象鼻细线 + 上黑鱼尾（向下收尖）/ Upper stem + upper black fishtail pointing down
+            pn_frame_rect(frame, cx, y0 + 3, 1, fy1 - (y0 + 3), 9);
+            for (int r = 0; r < 9; r++) {
+                int sp = (r < 4) ? span_inner : (span_inner - (r - 3) * 2);
+                if (sp > 0) pn_frame_rect(frame, lx + 1 + (span_inner - sp) / 2, fy1 + r, sp, 1, 3);
             }
-            pn_frame_rect(frame, lx + 1, fy1 + 11, rx - lx - 1, 1, 7);
-            // 下鱼尾（向上收尖）/ Lower fishtail pointing up
-            pn_frame_rect(frame, lx + 1, fy2 - 11, rx - lx - 1, 1, 7);
-            for (int r = 0; r < 8; r++) {
-                int span = (r >= 4) ? (rx - lx - 1) : ((rx - lx - 1) - (4 - r) * 2);
-                if (span > 0) pn_frame_rect(frame, lx + 1 + ((rx - lx - 1) - span) / 2, fy2 - 8 + r, span, 1, 5);
+            pn_frame_rect(frame, lx + 1, fy1 + 12, span_inner, 1, 6);
+            // 下黑鱼尾（向上收尖）+ 下象鼻细线 / Lower black fishtail pointing up + lower stem
+            pn_frame_rect(frame, lx + 1, fy2 - 12, span_inner, 1, 6);
+            for (int r = 0; r < 9; r++) {
+                int sp = (r >= 5) ? span_inner : (span_inner - (5 - r) * 2);
+                if (sp > 0) pn_frame_rect(frame, lx + 1 + (span_inner - sp) / 2, fy2 - 9 + r, sp, 1, 3);
             }
+            pn_frame_rect(frame, cx, fy2 + 1, 1, (y1 - 3) - (fy2 + 1), 9);
         }
     }
 }
