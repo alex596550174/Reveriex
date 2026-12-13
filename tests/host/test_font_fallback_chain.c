@@ -344,7 +344,7 @@ int main(int argc, char **argv) {
         pn_font_choice_t cf = {0}, ce = {0};
         assert(pn_font_chain_choose(&chain, 'f', &cf) == PN_OK);
         assert(pn_font_chain_choose(&chain, 0x00e9, &ce) == PN_OK);
-        int adv_f = (cf.advance_64 + 32) / 64, adv_e = (ce.advance_64 + 32) / 64;
+        int adv_f = pn_vertical_full_cell('f') ? vpx : (cf.advance_64 + 32) / 64, adv_e = (ce.advance_64 + 32) / 64;
         assert(pn_vertical_glyph(&pool, &empty_sf, 2u, &chain, PN_FONT_FACE_BODY, &vframe, 'f', 'a', 0x00e9, 20, vbase, adv_f, vpx, false, false, 0, 0) == PN_OK);
         int f_bot = -1;
         for (int y = 0; y < vframe.height; y++) for (int x = 0; x < vframe.width; x++) if (pn_frame_get(&vframe, x, y) < 15u && y > f_bot) f_bot = y;

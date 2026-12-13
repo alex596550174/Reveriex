@@ -3,7 +3,7 @@ if(PN_BLE_TURNER_BUILD OR "${SDKCONFIG_DEFAULTS}" MATCHES "ble-turner")
     set(pn_main_bt_requires bt)
 endif()
 set(pn_main_diag_requires "")
-if(PN_DIAG_IMAGE)
+if(PN_DIAG_IMAGE OR CONFIG_PN_TEST_CONSOLE OR "${SDKCONFIG_DEFAULTS}" MATCHES "sdkconfig[.]diag")
     set(pn_main_diag_requires esp_driver_usb_serial_jtag)
 endif()
 idf_component_register(SRCS "app_main.c" "device_ble.c" "device_async.c" "device_identity.c" "device_frame.c" "device_follow.c" "device_wave.c" "device_ripple.c" "device_refresh.c" "device_usb.c" "device_usb_board.c" "device_font_stack.c" "device_text.c" "device_upload_storage.c" "device_transfer_http.c" "device_wifi.c" "device_usb_radio.c" "device_transfer.c" "device_sleep.c" "device_sleep_peripherals.c" "device_sd.c" "device_card_presence.c" "device_time.c" "device_time_pmu.c" "device_power.c" "device_touch_wake.c" "device_test_console.c" INCLUDE_DIRS "."

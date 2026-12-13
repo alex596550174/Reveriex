@@ -1051,8 +1051,9 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
     int bpx=(int)st->pixels;if(bpx<28)bpx=28;if(bpx>PN_STYLE_BODY_MAX_PIXELS)bpx=PN_STYLE_BODY_MAX_PIXELS;
     int cpx=(bpx*pn_style_chapter_scale(st)+50)/100;if(cpx<24)cpx=24;if(cpx>84)cpx=84;
     if(st->vertical){
-        pn_reading_rails_t rails=pn_reading_rails(st,ui->status_bar);
-        if(full_preview && s==PN_OK){
+        bool use_rails=pn_style_uses_side_rails(st);
+        pn_reading_rails_t rails=use_rails?pn_reading_rails(st,ui->status_bar):(pn_reading_rails_t){0};
+        if(full_preview && s==PN_OK && use_rails){
             pn_reader_bar_info_t sample={.chapter="第三章 山中来信",.book="全局排版示例",.section="3/12",.book_basis=4200,.chapter_basis=2500,.chapter_page=2,.chapter_pages=8};
             pn_w_status_snapshot_t status={.clock="12:00",.battery=76};
             s=pn_reading_rails_draw(u->pool,font,body,f,st,ui->status_bar,&sample,&status,&u->sample_paper,false);
@@ -2368,6 +2369,16 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
             if(next.columns==ui->landscape.columns)return PN_OK;
             status=commit_landscape(ui,u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
         }
+        if(command==PN_SETUI_GUTTER_DEC || command==PN_SETUI_GUTTER_INC){
+            pn_landscape_prefs_t next=ui->landscape;
+            int g=(int)next.gutter_px+(command==PN_SETUI_GUTTER_INC?(int)PN_LAND_GUTTER_STEP:-(int)PN_LAND_GUTTER_STEP);
+            if(g<(int)PN_LAND_GUTTER_MIN)g=(int)PN_LAND_GUTTER_MIN;
+            if(g>(int)PN_LAND_GUTTER_MAX)g=(int)PN_LAND_GUTTER_MAX;
+            g&=~1;
+            if((uint16_t)g==ui->landscape.gutter_px)return PN_OK;
+            next.gutter_px=(uint16_t)g;
+            status=commit_landscape(ui,u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
+        }
         if(command>=PN_SETUI_DIVIDER && command<=PN_SETUI_DIVIDER+2){
             pn_landscape_prefs_t next=ui->landscape;
             next.divider_style=(uint8_t)(command-PN_SETUI_DIVIDER);
@@ -2420,6 +2431,16 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
             if(next.columns==ui->landscape.columns)return PN_OK;
             status=commit_landscape(ui,u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
         }
+        if(command==PN_SETUI_GUTTER_DEC || command==PN_SETUI_GUTTER_INC){
+            pn_landscape_prefs_t next=ui->landscape;
+            int g=(int)next.gutter_px+(command==PN_SETUI_GUTTER_INC?(int)PN_LAND_GUTTER_STEP:-(int)PN_LAND_GUTTER_STEP);
+            if(g<(int)PN_LAND_GUTTER_MIN)g=(int)PN_LAND_GUTTER_MIN;
+            if(g>(int)PN_LAND_GUTTER_MAX)g=(int)PN_LAND_GUTTER_MAX;
+            g&=~1;
+            if((uint16_t)g==ui->landscape.gutter_px)return PN_OK;
+            next.gutter_px=(uint16_t)g;
+            status=commit_landscape(ui,u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
+        }
         if(command>=PN_SETUI_DIVIDER && command<=PN_SETUI_DIVIDER+2){
             pn_landscape_prefs_t next=ui->landscape;
             next.divider_style=(uint8_t)(command-PN_SETUI_DIVIDER);
@@ -2468,6 +2489,16 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
             if(next.columns==ui->landscape.columns)return PN_OK;
             status=commit_landscape(ui,u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
         }
+        if(command==PN_SETUI_GUTTER_DEC || command==PN_SETUI_GUTTER_INC){
+            pn_landscape_prefs_t next=ui->landscape;
+            int g=(int)next.gutter_px+(command==PN_SETUI_GUTTER_INC?(int)PN_LAND_GUTTER_STEP:-(int)PN_LAND_GUTTER_STEP);
+            if(g<(int)PN_LAND_GUTTER_MIN)g=(int)PN_LAND_GUTTER_MIN;
+            if(g>(int)PN_LAND_GUTTER_MAX)g=(int)PN_LAND_GUTTER_MAX;
+            g&=~1;
+            if((uint16_t)g==ui->landscape.gutter_px)return PN_OK;
+            next.gutter_px=(uint16_t)g;
+            status=commit_landscape(ui,u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
+        }
         if(command>=PN_SETUI_DIVIDER && command<=PN_SETUI_DIVIDER+2){
             pn_landscape_prefs_t next=ui->landscape;
             next.divider_style=(uint8_t)(command-PN_SETUI_DIVIDER);
@@ -2507,6 +2538,16 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
             pn_landscape_prefs_t next=ui->landscape;
             next.columns=command==PN_SETUI_COLUMN_DUAL?PN_LAND_COL_DUAL:PN_LAND_COL_SINGLE;
             if(next.columns==ui->landscape.columns)return PN_OK;
+            status=commit_landscape(ui,u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
+        }
+        if(command==PN_SETUI_GUTTER_DEC || command==PN_SETUI_GUTTER_INC){
+            pn_landscape_prefs_t next=ui->landscape;
+            int g=(int)next.gutter_px+(command==PN_SETUI_GUTTER_INC?(int)PN_LAND_GUTTER_STEP:-(int)PN_LAND_GUTTER_STEP);
+            if(g<(int)PN_LAND_GUTTER_MIN)g=(int)PN_LAND_GUTTER_MIN;
+            if(g>(int)PN_LAND_GUTTER_MAX)g=(int)PN_LAND_GUTTER_MAX;
+            g&=~1;
+            if((uint16_t)g==ui->landscape.gutter_px)return PN_OK;
+            next.gutter_px=(uint16_t)g;
             status=commit_landscape(ui,u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
         }
         if(command>=PN_SETUI_DIVIDER && command<=PN_SETUI_DIVIDER+2){

@@ -755,11 +755,16 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
         if(u->tab==next)return PN_OK;
         u->tab=next;return pn_style_ui_present(u,present,ctx);
     }
-    if(command==PN_SETUI_COLUMN_SINGLE || command==PN_SETUI_COLUMN_DUAL || (command>=PN_SETUI_DIVIDER && command<=PN_SETUI_DIVIDER+2)){
+    if(command==PN_SETUI_COLUMN_SINGLE || command==PN_SETUI_COLUMN_DUAL || command==PN_SETUI_GUTTER_DEC || command==PN_SETUI_GUTTER_INC || (command>=PN_SETUI_DIVIDER && command<=PN_SETUI_DIVIDER+2)){
         pn_landscape_prefs_t lp=pn_landscape_prefs_active();
         if(command==PN_SETUI_COLUMN_SINGLE)lp.columns=PN_LAND_COL_SINGLE;
         else if(command==PN_SETUI_COLUMN_DUAL)lp.columns=PN_LAND_COL_DUAL;
-        else lp.divider_style=(uint8_t)(command-PN_SETUI_DIVIDER);
+        else if(command==PN_SETUI_GUTTER_DEC || command==PN_SETUI_GUTTER_INC){
+            int g=(int)lp.gutter_px+(command==PN_SETUI_GUTTER_INC?(int)PN_LAND_GUTTER_STEP:-(int)PN_LAND_GUTTER_STEP);
+            if(g<(int)PN_LAND_GUTTER_MIN)g=(int)PN_LAND_GUTTER_MIN;
+            if(g>(int)PN_LAND_GUTTER_MAX)g=(int)PN_LAND_GUTTER_MAX;
+            lp.gutter_px=(uint16_t)(g&~1);
+        }else lp.divider_style=(uint8_t)(command-PN_SETUI_DIVIDER);
         pn_landscape_prefs_set_active(&lp);
         if(u->font_picker.state && u->font_picker.root)(void)pn_landscape_prefs_save_dir(u->font_picker.state,u->font_picker.root,&lp);
         u->status_bar_changed=true;
@@ -950,7 +955,7 @@ int pn_style_ui_hit(const pn_style_ui_t *u,int x,int y){
         if(y>=592 && y<664){if(x>=32 && x<244)return PN_SUI_USE_GLOBAL;if(x>=256 && x<472)return PN_SUI_APPLY;}
     }else if(y>=APPLY_Y && y<APPLY_Y+APPLY_H){if(x>=32 && x<280)return PN_SUI_USE_GLOBAL;if(x>=288 && x<652)return PN_SUI_APPLY;return -1;}
     int hit=pn_typeset_panel_hit(u->tab,x,y);
-    if(hit==PN_SETUI_COLUMN_SINGLE || hit==PN_SETUI_COLUMN_DUAL || (hit>=PN_SETUI_DIVIDER && hit<=PN_SETUI_DIVIDER+2))return hit;
+    if(hit==PN_SETUI_COLUMN_SINGLE || hit==PN_SETUI_COLUMN_DUAL || hit==PN_SETUI_GUTTER_DEC || hit==PN_SETUI_GUTTER_INC || (hit>=PN_SETUI_DIVIDER && hit<=PN_SETUI_DIVIDER+2))return hit;
     if(hit>=PN_SETUI_GSTYLE_ADJ && hit<PN_SETUI_GSTYLE_ADJ+16){
         unsigned step=(unsigned)(hit-PN_SETUI_GSTYLE_ADJ);
         return PN_SUI_FIELD+(int)panel_fields[step/2]*2+(int)(step%2);

@@ -197,13 +197,18 @@ static void test_hybrid_config_and_wallpaper_mismatch(const char *tmp) {
 
     // 2. landscape_prefs.{a,b} (PNLS)
     pn_landscape_prefs_t lp = pn_landscape_prefs_default();
+    assert(lp.divider_style == PN_LAND_DIVIDER_NONE && lp.gutter_px == PN_LAND_GUTTER_DEFAULT);
     assert(pn_landscape_prefs_load_dir(&media, tmp, &lp) == PN_EMPTY);
     lp.columns = PN_LAND_COL_SINGLE;
-    lp.divider_style = PN_LAND_DIVIDER_CLASSIC;
+    lp.divider_style = PN_LAND_DIVIDER_NONE;
     lp.vertical_flip_turn = 0u;
     lp.shelf_columns = 6u;
     lp.margin_top = 40u;
     lp.margin_bottom = 32u;
+    lp.gutter_px = 16u;
+    assert(pn_landscape_prefs_validate(&lp) == PN_OK);
+    lp.gutter_px = 120u;
+    assert(pn_landscape_prefs_validate(&lp) == PN_OK);
     lp.gutter_px = 56u;
     assert(pn_landscape_prefs_save_dir(&media, tmp, &lp) == PN_OK);
     pn_landscape_prefs_t loaded = pn_landscape_prefs_default();
@@ -213,6 +218,11 @@ static void test_hybrid_config_and_wallpaper_mismatch(const char *tmp) {
     // Invalid landscape prefs must be rejected
     pn_landscape_prefs_t bad = lp;
     bad.margin_top = 200u; // > PN_LAND_MARGIN_MAX (160)
+    assert(pn_landscape_prefs_validate(&bad) == PN_INVALID);
+    bad = lp;
+    bad.gutter_px = 14u; // < PN_LAND_GUTTER_MIN (16)
+    assert(pn_landscape_prefs_validate(&bad) == PN_INVALID);
+    bad.gutter_px = 122u; // > PN_LAND_GUTTER_MAX (120)
     assert(pn_landscape_prefs_validate(&bad) == PN_INVALID);
 
     // 3. /wallpaper mismatch returns PN_STALE_JOB when switching portrait <-> landscape
@@ -303,19 +313,38 @@ static void test_four_combo_reading_and_cache_isolation(const char *tmp) {
         }
     }
 
-    // Verify pn_viewport_plan_build geometry across all 4 landscape combos
-    pn_viewport_plan_t plan;
+    // Gutter width changes must produce distinct page_index keys (zero cross-gutter page bleed)
+    pn_book_id_t key_g24, key_g88;
+    lp.columns = PN_LAND_COL_DUAL;
+    lp.gutter_px = 24u;
+    pn_landscape_prefs_set_active(&lp);
+    assert(pn_page_index_key(&bid, &sv, &fsrc, &chain, PN_TEXT_UTF8, &key_g24) == PN_OK);
+    lp.gutter_px = 88u;
+    pn_landscape_prefs_set_active(&lp);
+    assert(pn_page_index_key(&bid, &sv, &fsrc, &chain, PN_TEXT_UTF8, &key_g88) == PN_OK);
+    assert(memcmp(key_g24.sha256, key_g88.sha256, 32) != 0);
+    assert(memcmp(key_g24.sha256, keys[5].sha256, 32) != 0);
+    lp.gutter_px = PN_LAND_GUTTER_DEFAULT;
+    pn_landscape_prefs_set_active(&lp);
+
+    // Verify pn_viewport_plan_build geometry across all 4 landscape combos & unified horizontal/vertical frame
+    pn_viewport_plan_t plan, plan_v;
     pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
     lp.columns = PN_LAND_COL_DUAL;
     pn_landscape_prefs_set_active(&lp);
     pn_viewport_plan_build(&sh, &plan);
-    assert(plan.dual && plan.pane_count == 2u && !plan.vertical);
+    assert(plan.dual && plan.pane_count == 2u && !plan.vertical && plan.divider_style == PN_LAND_DIVIDER_NONE);
     assert(plan.panes[0].x < plan.panes[1].x); // Horizontal: left = pane 0, right = pane 1
     assert(plan.panes[0].w == plan.panes[1].w && plan.panes[0].w > 400);
 
-    pn_viewport_plan_build(&sv, &plan);
-    assert(plan.dual && plan.pane_count == 2u && plan.vertical);
-    assert(plan.panes[0].x > plan.panes[1].x); // Vertical Form A: right = pane 0, left = pane 1!
+    pn_viewport_plan_build(&sv, &plan_v);
+    assert(plan_v.dual && plan_v.pane_count == 2u && plan_v.vertical && plan_v.divider_style == PN_LAND_DIVIDER_NONE);
+    assert(plan_v.panes[0].x > plan_v.panes[1].x); // Vertical Form A: right = pane 0, left = pane 1!
+    // Core principle: vertical in landscape only changes text direction; outer body frame, margins & top/bottom status bar match horizontal exactly!
+    assert(!pn_style_uses_side_rails(&sv));
+    assert(plan_v.body.x == plan.body.x && plan_v.body.y == plan.body.y &&
+           plan_v.body.w == plan.body.w && plan_v.body.h == plan.body.h);
+    assert(plan_v.gutter_w == plan.gutter_w && plan_v.panes[0].w == plan.panes[0].w);
 
     // 2. Test TXT 4-combo rendering, dual-column 2-pane NEXT, PREV, cold back-turn, and pane-local hit testing!
     pn_reader_app_t app = {0};

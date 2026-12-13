@@ -246,20 +246,32 @@ def main() -> None:
         px_vsingle = save_shot(f_vsingle[-2], "07_vert_single.png")
         assert px_vsingle != px_hsingle
 
-        # 5. Switch to Vertical Dual-Column Form A + Classic Woodblock Double-Line Divider (古籍双线)
-        # (tap 竖排 x=746,y=206 + 双栏 x=1100,y=206 + Style tab x=360,y=546 + 古籍双线 x=900,y=626 -> style-apply -> next)
+        # 5. Switch to Vertical Dual-Column (frameless, no divider, unified top/bottom status bar, upright Latin A, adjustable gutter)
+        # (tap 竖排 x=746,y=206 + 双栏 x=1100,y=206 -> style-apply -> next)
         st_vd = root / "st_vd"
         _, f_vdual = run_sim(
             sim,
             ["--orientation", "landscape-r", "--library", str(txt_dir), "--state-dir", str(st_vd)],
-            {"PN_SIM_LIBRARY_SCRIPT": "library,enter,styles,tap:746:206,tap:1100:206,tap:360:546,tap:900:626,style-apply,next,window-close"},
+            {"PN_SIM_LIBRARY_SCRIPT": "library,enter,styles,tap:746:206,tap:1100:206,tap:360:546,style-apply,next,window-close"},
             root / "f_vdual",
         )
         assert len(f_vdual) >= 8, len(f_vdual)
+        save_shot(f_vdual[-5], "02e_landscape_typeset_style_gutter.png")
         px_vdual_opener = save_shot(f_vdual[-3], "03a_vert_dual_form_a_opener.png")
         px_vdual_body = save_shot(f_vdual[-2], "03b_vert_dual_form_a_body.png")
         assert px_vdual_opener != px_vsingle
         assert px_vdual_body != px_vdual_opener
+
+        # 5b. Adjust dual-column gutter (+8 px x 4 -> 80 px) via Style tab stepper (tap:1140:626) and verify visibly wider blank gap
+        st_vd_wide = root / "st_vd_wide"
+        _, f_vdual_wide = run_sim(
+            sim,
+            ["--orientation", "landscape-r", "--library", str(txt_dir), "--state-dir", str(st_vd_wide)],
+            {"PN_SIM_LIBRARY_SCRIPT": "library,enter,styles,tap:746:206,tap:1100:206,tap:360:546,tap:1140:626,tap:1140:626,tap:1140:626,tap:1140:626,style-apply,window-close"},
+            root / "f_vdual_wide",
+        )
+        px_vdual_wide = save_shot(f_vdual_wide[-2], "03c_vert_dual_wide_gutter.png")
+        assert px_vdual_wide != px_vdual_opener
 
         # 6. EPUB Horizontal Dual-Column reading + page turn + back-turn
         # EPUB shows an opening splash frame before page 1:

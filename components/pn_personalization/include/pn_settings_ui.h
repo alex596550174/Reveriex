@@ -198,6 +198,8 @@
 #define PN_SETUI_ORIENT_LAND_L 1069 ///< 请求切换屏幕方向为横屏·左手（180°）/ Request left-hand landscape orientation (180 deg)
 #define PN_SETUI_VERT_FLIP_TURN 1070 ///< 切换竖排顺向翻页开关 / Toggle vertical natural-order page turns
 #define PN_SETUI_LAND_COLUMNS 1071 ///< 1071..1072 横屏书架每行本数（5列/6列）/ Landscape shelf columns (5 or 6)
+#define PN_SETUI_GUTTER_DEC 1073 ///< 减小双栏间距（步进 8px，最小 16px）/ Decrease dual-column gutter (-8 px, min 16 px)
+#define PN_SETUI_GUTTER_INC 1074 ///< 增大双栏间距（步进 8px，最大 120px）/ Increase dual-column gutter (+8 px, max 120 px)
 
 /// 蓝牙设置页向控制层提交的目标参数（只读副本，无内部指针）。/ Target parameters emitted by BLE settings to the controller.
 typedef struct {

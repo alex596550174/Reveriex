@@ -36,10 +36,11 @@ typedef struct {
 /// 基于当前方向、横屏偏好与阅读样式生成视口规划。/ Build viewport plan from current orientation, landscape preferences, and reading style.
 static inline void pn_viewport_plan_build(const pn_style_t *s, pn_viewport_plan_t *out) {
     if (!s || !out) return;
-    pn_reading_rails_t rails = s->vertical ? pn_reading_rails(s, pn_status_bar_active()) : (pn_reading_rails_t){0};
-    int left = pn_style_margin_left(s) + (s->vertical ? rails.left : 0);
+    bool use_rails = pn_style_uses_side_rails(s);
+    pn_reading_rails_t rails = use_rails ? pn_reading_rails(s, pn_status_bar_active()) : (pn_reading_rails_t){0};
+    int left = pn_style_margin_left(s) + (use_rails ? rails.left : 0);
     int top = pn_style_body_top(s);
-    int width = pn_style_body_width(s) - (s->vertical ? (rails.left + rails.right) : 0);
+    int width = pn_style_body_width(s) - (use_rails ? (rails.left + rails.right) : 0);
     int height = pn_style_body_height(s);
     if (width < 64) width = 64;
     if (height < 64) height = 64;
@@ -77,7 +78,7 @@ static inline void pn_viewport_plan_build(const pn_style_t *s, pn_viewport_plan_
     out->dual = true;
     out->gutter_x = gx;
     out->gutter_w = rx - gx;
-    out->divider_style = lp.divider_style;
+    out->divider_style = PN_LAND_DIVIDER_NONE;
     if (s->vertical) {
         // 竖排双栏形态 A（古籍摊开）：右栏为先读页 N，左栏为后读页 N+1。
         // Vertical dual-column Form A (open woodblock spread): right pane = page N, left pane = page N+1.
@@ -91,61 +92,12 @@ static inline void pn_viewport_plan_build(const pn_style_t *s, pn_viewport_plan_
     }
 }
 
-/// 在双栏中缝绘制分隔线（支持细线、古籍双细线版心与隐藏）。
-/// Paint the dual-column center divider (thin hairline, classic woodblock double hairline, or hidden).
+/// 双栏中缝仅保留可调留白间隔，不绘制任何分隔栏、竖线、鱼尾或阅读区外框。
+/// Dual-column center gutter uses clean adjustable blank spacing only, drawing no divider lines, fishtails, or outer frames.
 static inline void pn_viewport_draw_divider(pn_frame_t *frame, const pn_viewport_plan_t *plan, int top_y) {
-    if (!frame || !frame->pixels || !plan || !plan->dual || plan->divider_style == PN_LAND_DIVIDER_NONE) return;
-    int y0 = top_y > plan->body.y ? top_y : plan->body.y;
-    int y1 = plan->body.y + plan->body.h;
-    int h = y1 - y0;
-    if (h < 24) return;
-    int cx = plan->gutter_x + plan->gutter_w / 2;
-    if (plan->divider_style == PN_LAND_DIVIDER_THIN) {
-        // 概念图2柔和细中缝线（1px 浅灰 12）/ Concept 2 subtle hairline center divider (1 px gray 12)
-        pn_frame_rect(frame, cx, y0 + 10, 1, h - 18, 12);
-        return;
-    }
-    if (plan->divider_style == PN_LAND_DIVIDER_CLASSIC) {
-        // 古籍双细线版心（形态A）+ 天头地脚外框细线 + 上下黑鱼尾 / Classic woodblock double-hairline centerfold (Form A) + book frame + fishtails
-        int lx = cx - 7, rx = cx + 7;
-        int span_inner = rx - lx - 1;
-        if (plan->vertical) {
-            // 竖排古籍双页摊开外框细线（天头/地脚与外栏边）/ Woodblock spread top/bottom/outer border hairlines
-            int fx0 = plan->body.x > 6 ? plan->body.x - 6 : 0;
-            int fx1 = plan->body.x + plan->body.w + 6;
-            if (fx1 > frame->width) fx1 = frame->width;
-            int fy0 = y0 > 4 ? y0 - 4 : y0;
-            int fy1 = y1 + 4 < frame->height ? y1 + 4 : frame->height - 1;
-            pn_frame_rect(frame, fx0, fy0, fx1 - fx0, 1, 6);
-            pn_frame_rect(frame, fx0, fy0 + 3, fx1 - fx0, 1, 10);
-            pn_frame_rect(frame, fx0, fy1, fx1 - fx0, 1, 6);
-            pn_frame_rect(frame, fx0, fy1 - 3, fx1 - fx0, 1, 10);
-            pn_frame_rect(frame, fx0, fy0, 1, fy1 - fy0 + 1, 6);
-            pn_frame_rect(frame, fx1 - 1, fy0, 1, fy1 - fy0 + 1, 6);
-        }
-        pn_frame_rect(frame, lx, y0 + 2, 1, h - 4, 5);
-        pn_frame_rect(frame, rx, y0 + 2, 1, h - 4, 5);
-        pn_frame_rect(frame, lx, y0 + 2, rx - lx + 1, 1, 5);
-        pn_frame_rect(frame, lx, y1 - 3, rx - lx + 1, 1, 5);
-        if (h >= 160) {
-            int fy1 = y0 + h / 5;
-            int fy2 = y1 - h / 5;
-            // 上象鼻细线 + 上黑鱼尾（向下收尖）/ Upper stem + upper black fishtail pointing down
-            pn_frame_rect(frame, cx, y0 + 3, 1, fy1 - (y0 + 3), 9);
-            for (int r = 0; r < 9; r++) {
-                int sp = (r < 4) ? span_inner : (span_inner - (r - 3) * 2);
-                if (sp > 0) pn_frame_rect(frame, lx + 1 + (span_inner - sp) / 2, fy1 + r, sp, 1, 3);
-            }
-            pn_frame_rect(frame, lx + 1, fy1 + 12, span_inner, 1, 6);
-            // 下黑鱼尾（向上收尖）+ 下象鼻细线 / Lower black fishtail pointing up + lower stem
-            pn_frame_rect(frame, lx + 1, fy2 - 12, span_inner, 1, 6);
-            for (int r = 0; r < 9; r++) {
-                int sp = (r >= 5) ? span_inner : (span_inner - (5 - r) * 2);
-                if (sp > 0) pn_frame_rect(frame, lx + 1 + (span_inner - sp) / 2, fy2 - 9 + r, sp, 1, 3);
-            }
-            pn_frame_rect(frame, cx, fy2 + 1, 1, (y1 - 3) - (fy2 + 1), 9);
-        }
-    }
+    (void)frame;
+    (void)plan;
+    (void)top_y;
 }
 
 /// 将屏幕逻辑坐标命中到分栏索引（0 或 1；未命中返回 -1），并输出栏内局部坐标。

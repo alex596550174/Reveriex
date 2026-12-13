@@ -605,7 +605,8 @@ static pn_status_t paint_footer(app_t *a,pn_frame_t *frame,const pn_reader_recei
     if(a->chapter_basis<0)update_txt_chapter_label(a);
 
     unsigned long long basis=offset_basis(receipt->anchor.end,a->reader.decoder.source.size);
-    if(a->style.vertical || pn_status_bar_active().enabled){
+    bool use_rails=pn_style_uses_side_rails(&a->style);
+    if(use_rails || pn_status_bar_active().enabled){
         char book[PN_RECENT_PATH_MAX]="";
         const char *slash=strrchr(a->book_path,'/');snprintf(book,sizeof book,"%s",slash?slash+1:a->book_path);char *dot=strrchr(book,'.');if(dot && dot!=book)*dot=0;
         pn_reader_bar_info_t info={
@@ -615,7 +616,7 @@ static pn_status_t paint_footer(app_t *a,pn_frame_t *frame,const pn_reader_recei
             .show_return=show_return,
             .draft_hint=a->draft_render?(a->font_render?"字体预览，设置尚未保存":"排版预览，设置尚未保存"):NULL
         };
-        if(a->style.vertical){
+        if(use_rails){
             pn_w_status_snapshot_t live=pn_w_status_snapshot();
             pn_status_t rv=pn_reading_rails_draw(a->pool,&a->ui,body(a),frame,&a->style,pn_status_bar_active(),&info,&live,&a->paper,restore_sidebar);
             if(rv==PN_OK && (info.show_return || info.draft_hint))rv=pn_reader_return_bar_paper(&a->ui,body(a),frame,&info,&a->paper,&a->style);
@@ -652,7 +653,7 @@ static pn_status_t bitmap_copy(app_t *a,pn_frame_t *frame,const pn_reader_receip
 static pn_status_t render_impl(app_t *a,pn_frame_t *frame,const pn_reader_receipt_t *receipt,bool show_return){
     unsigned missing=0;pn_status_t s;
     pn_viewport_plan_t plan;pn_viewport_plan_build(&a->style,&plan);
-    bool restore_sidebar=a->resume_pixels_ready && a->style.vertical;
+    bool restore_sidebar=a->resume_pixels_ready && pn_style_uses_side_rails(&a->style);
     if(a->resume_pixels_ready){
         a->resume_pixels_ready=false;missing=a->resume_missing;s=ensure_body(a,a->style.pixels);
         if(s==PN_OK)s=pn_reader_bar_restore_paper(&a->paper,&a->style,frame);
@@ -1274,9 +1275,10 @@ pn_status_t pn_reader_app_status_refresh(pn_reader_app_t *app,pn_reader_present_
     if(!a->numbering.refresh && current.battery==a->status.battery && current.charging==a->status.charging && !strcmp(current.clock,a->status.clock))return PN_EMPTY;
     // 可选续读包可能借用正文帧，重绘前先撤回；不写进度。/ Revoke a disposable resume writer's frame borrow before repainting; no progress writes.
     resume_abort_retry(a);
-    if(a->style.vertical || pn_status_bar_active().enabled){
-        if(!a->style.vertical && pn_status_bar_active().position==PN_SBAR_POS_OFF){a->status=current;return PN_EMPTY;}
-        if(!a->style.vertical && (a->style.background==PN_READING_BACKGROUND_EXTERNAL || pn_style_has_bg_margins(&a->style)))
+    bool use_rails=pn_style_uses_side_rails(&a->style);
+    if(use_rails || pn_status_bar_active().enabled){
+        if(!use_rails && pn_status_bar_active().position==PN_SBAR_POS_OFF){a->status=current;return PN_EMPTY;}
+        if(!use_rails && (a->style.background==PN_READING_BACKGROUND_EXTERNAL || pn_style_has_bg_margins(&a->style)))
             status=pn_reader_bar_restore_paper(&a->paper,&a->style,&a->frame);
         pn_reader_receipt_t fake={.anchor=a->reader.visible};
         if(status==PN_OK)status=paint_footer(a,&a->frame,&fake,a->has_bookmark_origin,0,true);
@@ -1305,9 +1307,10 @@ pn_status_t pn_reader_app_resume(pn_reader_app_t *app,uint64_t now,pn_reader_pre
     }
     pn_w_status_snapshot_t current=pn_w_status_snapshot();
     if(!a->style.hide_bars && a->ui.impl && (current.battery!=a->status.battery || current.charging!=a->status.charging || strcmp(current.clock,a->status.clock))){
-        if(a->style.vertical || pn_status_bar_active().enabled){
+        bool use_rails=pn_style_uses_side_rails(&a->style);
+        if(use_rails || pn_status_bar_active().enabled){
             pn_status_t restored=PN_OK;
-            if(!a->style.vertical && (a->style.background==PN_READING_BACKGROUND_EXTERNAL || pn_style_has_bg_margins(&a->style)))
+            if(!use_rails && (a->style.background==PN_READING_BACKGROUND_EXTERNAL || pn_style_has_bg_margins(&a->style)))
                 restored=pn_reader_bar_restore_paper(&a->paper,&a->style,&a->frame);
             pn_reader_receipt_t fake={.anchor=a->reader.visible};
             if(restored==PN_OK && paint_footer(a,&a->frame,&fake,a->has_bookmark_origin,0,true)==PN_OK)a->status=current;

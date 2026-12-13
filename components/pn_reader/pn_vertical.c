@@ -89,9 +89,9 @@ pn_status_t pn_vertical_glyph(pn_pool_t *pool,pn_style_fonts_t *styles,unsigned 
     int center=view->width-baseline+px*3/8;
     if(cp==32 || cp==0x00a0 || cp==0x3000 || (cp>=0x2000 && cp<=0x200a) || cp==0x202f || cp==0x205f || pn_font_codepoint_ignored(cp))return PN_OK;
     int direction=bracket_direction(cp);
-    // 竖排正文/引文中的非全格拉丁及扩展欧洲字符（含 é / ± 等，0x21..0x1FFF 非数字）统一顺时针侧转，与 ASCII 同基线排布避免重叠。
-    // Rotate non-full-cell Latin/European glyphs (0x21..0x1FFF, excl. digits) sideways in body/quote text so accented letters like é share the ASCII baseline without overlap.
-    if(direction || (role!=0 && cp>=33 && cp<0x2000 && !(cp>='0' && cp<='9'))){
+    // 竖排正文/引文中的非全格符号及扩展欧洲字符（非数字、非英文字母 A-Z/a-z）顺时针侧转；英文字母与数字同汉字直立正向居中显示。
+    // Rotate non-full-cell symbols and extended Latin sideways in body/quote text; ASCII digits and Latin letters (A-Z/a-z) stay upright and centered like CJK.
+    if(direction || (role!=0 && cp>=33 && cp<0x2000 && !pn_vertical_upright_ascii(cp))){
         uint32_t reference=0;
         if(direction){
             reference=direction>0?next:previous;
@@ -102,9 +102,9 @@ pn_status_t pn_vertical_glyph(pn_pool_t *pool,pn_style_fonts_t *styles,unsigned 
         return draw_sideways(pool,styles,role,chain,face,view,cp,center,u,advance,px,reference,italic,prepared,ink,reverse);
     }
     uint32_t mapped=punctuation(cp);int x=center-px/2,y=u+px*7/8;
-    if((cp>='0' && cp<='9') || (role==0 && cp<0x2000)){
-        pn_font_choice_t digit;
-        if(pn_style_fonts_choose(styles,role,chain,face,cp,&digit)==PN_OK)x+=(px-(digit.advance_64+32)/64)/2;
+    if(pn_vertical_upright_ascii(cp) || (role==0 && cp<0x2000)){
+        pn_font_choice_t upright;
+        if(pn_style_fonts_choose(styles,role,chain,face,cp,&upright)==PN_OK)x+=(px-(upright.advance_64+32)/64)/2;
     }
     pn_status_t s=pn_style_fonts_draw(styles,role,chain,face,view,mapped,x*64,y,italic,prepared,ink,0);
     if(s==PN_EMPTY && mapped!=cp){mapped=cp;s=pn_style_fonts_draw(styles,role,chain,face,view,cp,x*64,y,italic,prepared,ink,0);}

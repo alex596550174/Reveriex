@@ -14,9 +14,10 @@
 #define PN_LAND_COL_DUAL   1u        ///< 横屏双栏模式（默认）/ Landscape dual-column mode (default)
 #define PN_LAND_MARGIN_MAX 160u      ///< 横屏上下正文/状态栏边距上限（防压爆 684px 高度）/ Landscape top/bottom margin cap (protects 684 px height)
 #define PN_LAND_MARGIN_INHERIT 0xFFFFu ///< 沿用夹紧后的全局/单书边距 / Inherit clamped portrait margin
-#define PN_LAND_GUTTER_MIN 24u       ///< 双栏中缝最小宽度（偶数）/ Minimum dual-column gutter width
-#define PN_LAND_GUTTER_MAX 96u       ///< 双栏中缝最大宽度（偶数）/ Maximum dual-column gutter width
-#define PN_LAND_GUTTER_DEFAULT 48u   ///< 双栏中缝默认宽度 / Default dual-column gutter width
+#define PN_LAND_GUTTER_MIN 16u       ///< 双栏间距最小宽度（偶数）/ Minimum dual-column gutter width
+#define PN_LAND_GUTTER_MAX 120u      ///< 双栏间距最大宽度（偶数）/ Maximum dual-column gutter width
+#define PN_LAND_GUTTER_DEFAULT 48u   ///< 双栏间距默认宽度 / Default dual-column gutter width
+#define PN_LAND_GUTTER_STEP 8u       ///< 双栏间距步进（像素）/ Dual-column gutter step (px)
 
 /// 双栏中缝线样式 / Dual-column center divider style
 typedef enum {
@@ -30,14 +31,14 @@ typedef enum {
 /// Landscape-specific preferences (separate A/B journal landscape_prefs.{a,b}, magic PNLS, 24 B payload).
 typedef struct {
     uint8_t columns;            ///< 分栏布局：0=单栏, 1=双栏（横屏默认 1）/ Column layout: 0=single, 1=dual (default 1)
-    uint8_t divider_style;      ///< 双栏中缝样式（pn_landscape_divider_t，默认 0=细线）/ Divider style (default 0=thin)
+    uint8_t divider_style;      ///< 兼容字段（保留枚举值，横屏双栏统一无分隔栏，仅保留可调留白间隔）/ Legacy field (kept for disk compat; landscape dual-column uses clean blank gutter)
     uint8_t vertical_flip_turn; ///< 竖排顺向翻页（1=开启左点/右滑下一页，默认 1；0=关闭）/ Vertical natural flip turn (default 1)
     uint8_t shelf_columns;      ///< 横屏书架列数：5（默认）或 6 / Landscape shelf columns: 5 (default) or 6
     uint16_t margin_top;        ///< 横屏正文上边距覆写 0..160 偶数，或 PN_LAND_MARGIN_INHERIT / Landscape body top margin override
     uint16_t margin_bottom;     ///< 横屏正文下边距覆写 0..160 偶数，或 PN_LAND_MARGIN_INHERIT / Landscape body bottom margin override
     uint16_t sbar_margin_top;   ///< 横屏状态栏上屏边距覆写 0..160 偶数，或 PN_LAND_MARGIN_INHERIT / Landscape status-bar top margin override
     uint16_t sbar_margin_bot;   ///< 横屏状态栏下屏边距覆写 0..160 偶数，或 PN_LAND_MARGIN_INHERIT / Landscape status-bar bottom margin override
-    uint16_t gutter_px;         ///< 双栏中缝宽度 24..96 偶数（默认 48）/ Dual-column gutter width (default 48)
+    uint16_t gutter_px;         ///< 双栏间距 16..120 偶数（默认 48，步进 8）/ Dual-column gutter width 16..120 even (default 48, step 8)
 } pn_landscape_prefs_t;
 
 /// 绑定 root 下 display_orient.{a,b}。/ Bind display_orient.{a,b} under root.
@@ -52,7 +53,7 @@ pn_status_t pn_display_orient_save_dir(pn_media_t *media, const char *root, pn_o
 #define pn_orientation_load_dir pn_display_orient_load_dir
 #define pn_orientation_save_dir pn_display_orient_save_dir
 
-/// 默认横屏偏好（双栏、细线中缝、竖排顺向翻页开、书架 5 列、中缝 48 px）。/ Default landscape preferences.
+/// 默认横屏偏好（双栏、无分隔栏、竖排顺向翻页开、书架 5 列、间距 48 px）。/ Default landscape preferences.
 pn_landscape_prefs_t pn_landscape_prefs_default(void);
 /// 校验横屏偏好字段合法性。/ Validate landscape preferences.
 pn_status_t pn_landscape_prefs_validate(const pn_landscape_prefs_t *prefs);

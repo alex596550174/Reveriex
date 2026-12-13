@@ -241,7 +241,9 @@ pn_status_t pn_resume_bind(pn_resume_t *h, pn_pool_t *pool, pn_media_t *media, c
         pn_landscape_prefs_t lp = pn_landscape_prefs_active();
         key[320] = (uint8_t)pn_ui_orientation();
         key[321] = lp.columns;
-        key[322] = lp.divider_style;
+        // 横屏双栏无分隔栏/外框、竖排统一上下状态栏且英文字母直立：固定版次标记避免命中旧续读帧。
+        // Frameless dividerless dual-column, unified top/bottom landscape bars, and upright vertical Latin: bump tag to bypass older resume frames.
+        key[322] = 0x80u;
         key[323] = (uint8_t)lp.gutter_px;
         key_len = 324u;
     }

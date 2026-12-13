@@ -31,6 +31,8 @@
 #include "pn_shelf_view.h"
 #include "pn_stats_view.h"
 #include "pn_style.h"
+#include "pn_typeset_panel.h"
+#include "../../components/pn_reader/pn_vertical.h"
 #include "pn_viewport.h"
 #include "pn_wallpaper.h"
 #include "pn_widgets.h"
@@ -313,6 +315,16 @@ static void test_left_hand_180_full_pipeline(pn_pool_t *pool, const char *tmp) {
     assert(pn_resume_load(&res, 0, &page_meta, &rf, &out_meta, NULL, NULL) == PN_OK);
     pn_resume_close(&res);
 
+    // Changing gutter_px under LANDSCAPE_R must MISS (PN_EMPTY) because key encodes gutter_px!
+    pn_landscape_prefs_t lp_g = pn_landscape_prefs_active();
+    lp_g.gutter_px = 80u;
+    pn_landscape_prefs_set_active(&lp_g);
+    assert(pn_resume_bind(&res, pool, &tf, &tl, &state, &sl, tfdir, rdir, &book, &layout, &st) == PN_OK);
+    assert(pn_resume_load(&res, 0, &page_meta, &rf, &out_meta, NULL, NULL) == PN_EMPTY);
+    pn_resume_close(&res);
+    lp_g.gutter_px = PN_LAND_GUTTER_DEFAULT;
+    pn_landscape_prefs_set_active(&lp_g);
+
     pn_free(rf_px);
     assert(pn_media_release(&state, &sl) == PN_OK);
     assert(pn_media_release(&tf, &tl) == PN_OK);
@@ -503,9 +515,60 @@ static void test_postcard_bookmark_lock_and_ripple(pn_pool_t *pool, pn_font_t *f
             }
         }
     }
+    // 4. Verify frameless/dividerless dual-column, adjustable gutter UI, and upright Latin in vertical text!
+    {
+        pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
+        pn_landscape_prefs_t lp = pn_landscape_prefs_default();
+        lp.columns = PN_LAND_COL_DUAL;
+        lp.gutter_px = 64u;
+        pn_landscape_prefs_set_active(&lp);
+
+        pn_style_t sv = pn_style_default(32);
+        sv.vertical = 1u;
+        pn_viewport_plan_t plan;
+        pn_viewport_plan_build(&sv, &plan);
+        assert(plan.dual && plan.gutter_w == 64 && plan.divider_style == PN_LAND_DIVIDER_NONE);
+        pn_frame_clear(&frame, 15);
+        pn_viewport_draw_divider(&frame, &plan, plan.body.y);
+        assert(count_non_white(&frame) == 0u);
+
+        assert(pn_typeset_panel_hit(PN_TYPESET_TAB_STYLE, 660, 626) == PN_SETUI_GUTTER_DEC);
+        assert(pn_typeset_panel_hit(PN_TYPESET_TAB_STYLE, 1140, 626) == PN_SETUI_GUTTER_INC);
+
+        assert(pn_vertical_upright_ascii('A') && pn_vertical_upright_ascii('z') && pn_vertical_upright_ascii('5'));
+        assert(pn_vertical_full_cell('A') && pn_vertical_full_cell('z'));
+        assert(!pn_vertical_upright_ascii('(') && !pn_vertical_upright_ascii(0xff08));
+
+        uint8_t tile_v_buf[96 * 96 / 2], tile_h_buf[96 * 96 / 2];
+        pn_frame_t tile_v, tile_h;
+        assert(pn_frame_bind(&tile_v, tile_v_buf, sizeof tile_v_buf, 96, 96));
+        assert(pn_frame_bind(&tile_h, tile_h_buf, sizeof tile_h_buf, 96, 96));
+        pn_frame_clear(&tile_v, 15);
+        pn_frame_clear(&tile_h, 15);
+        pn_font_t rf = {0};
+        pn_text_source_t rsrc = pn_font_reading_source();
+        assert(pn_font_open(&rf, pool, &rsrc, 36) == PN_OK);
+        pn_font_chain_t chain = {0};
+        assert(pn_font_chain_init(&chain, pool, &rf, NULL) == PN_OK);
+        pn_style_fonts_t sf = {0};
+        assert(pn_vertical_glyph(pool, &sf, 2u, &chain, PN_FONT_FACE_BODY, &tile_v, 'A', 0, 0, 20, 48, 36, 36, false, false, 0, 0) == PN_OK);
+        assert(pn_style_fonts_draw(&sf, 2u, &chain, PN_FONT_FACE_BODY, &tile_h, 'A', 20 * 64, 52, false, false, 0, 0) == PN_OK);
+        int vw0 = 96, vw1 = -1, vh0 = 96, vh1 = -1, hw0 = 96, hw1 = -1, hh0 = 96, hh1 = -1;
+        for (int y = 0; y < 96; y++) for (int x = 0; x < 96; x++) {
+            if (pn_frame_get(&tile_v, x, y) < 15u) { if (x < vw0) vw0 = x; if (x > vw1) vw1 = x; if (y < vh0) vh0 = y; if (y > vh1) vh1 = y; }
+            if (pn_frame_get(&tile_h, x, y) < 15u) { if (x < hw0) hw0 = x; if (x > hw1) hw1 = x; if (y < hh0) hh0 = y; if (y > hh1) hh1 = y; }
+        }
+        assert(vw1 >= vw0 && vh1 >= vh0 && hw1 >= hw0 && hh1 >= hh0);
+        assert((vw1 - vw0) == (hw1 - hw0) && (vh1 - vh0) == (hh1 - hh0));
+        pn_font_chain_clear(&chain);
+        pn_font_close(&rf);
+        lp.gutter_px = PN_LAND_GUTTER_DEFAULT;
+        pn_landscape_prefs_set_active(&lp);
+    }
+
     free(rows);
     pn_free(px);
-    printf("  [OK] Landscape postcard bookmark lockscreen, Concept 2 opener & 1216x684 ripple (R/L)\n");
+    printf("  [OK] Landscape postcard bookmark lockscreen, Concept 2 opener, frameless/gutter/upright-A & 1216x684 ripple (R/L)\n");
 }
 
 int main(void) {

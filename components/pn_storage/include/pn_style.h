@@ -100,13 +100,17 @@ static inline int pn_style_footer_pixels(const pn_style_t *s){return (s && s->fo
 static inline bool pn_style_has_chapter_body(const pn_style_t *s){return s && (s->chapter_scale_percent || s->chapter_align || s->chapter_bold || s->chapter_gap || s->chapter_style || s->chapter_italic || s->chapter_face || pn_style_font_selected(&s->chapter_font));}
 static inline bool pn_style_has_extended_v2(const pn_style_t *s){return s && (s->tracking_percent<0 || s->reading_line_thickness_extra || s->reading_line_follow || s->chapter_scale_percent || s->chapter_align || s->chapter_bold || s->chapter_gap || s->footer_title_mode || s->footer_font_pixels);}
 static inline bool pn_style_has_extended_v3(const pn_style_t *s){return s && (s->reading_line==3u || s->reading_line_dash || s->reading_line_gap);}
+/// 当前样式是否使用竖排左右侧轨状态栏（仅竖屏竖排使用；横屏下横/竖排统一使用上下状态栏）。
+/// Whether this style uses vertical side-rail status bars (portrait vertical only; landscape always uses unified top/bottom status bars).
+static inline bool pn_style_uses_side_rails(const pn_style_t *s){return s && s->vertical && !pn_ui_landscape();}
 /// 有效四周边距与正文区域几何辅助。/ Helpers for effective four-side margins and body viewport geometry.
 static inline int pn_style_margin_left(const pn_style_t *s){return s?(int)s->margin:32;}
 static inline int pn_style_margin_right(const pn_style_t *s){return s?(int)s->margin+(int)s->margin_right_delta:32;}
 static inline int pn_style_margin_top(const pn_style_t *s){
     if(pn_ui_landscape()){
+        // 横屏下横排与竖排使用完全一致的上下边距与页面框架，仅文字方向变化。/ Landscape uses identical top/bottom margins and chrome for horizontal and vertical text.
         pn_landscape_prefs_t lp=pn_landscape_prefs_active();
-        int m=lp.margin_top!=PN_LAND_MARGIN_INHERIT?(int)lp.margin_top:(s && s->vertical && !s->margin_top?36:s?(int)s->margin_top:0);
+        int m=lp.margin_top!=PN_LAND_MARGIN_INHERIT?(int)lp.margin_top:(s?(int)s->margin_top:0);
         return m>(int)PN_LAND_MARGIN_MAX?(int)PN_LAND_MARGIN_MAX:m;
     }
     return s && s->vertical && !s->margin_top?64:s?(int)s->margin_top:0;
@@ -115,9 +119,7 @@ static inline int pn_style_margin_bottom(const pn_style_t *s){
     if(pn_ui_landscape()){
         pn_landscape_prefs_t lp=pn_landscape_prefs_active();
         if(lp.margin_bottom!=PN_LAND_MARGIN_INHERIT)return lp.margin_bottom>PN_LAND_MARGIN_MAX?(int)PN_LAND_MARGIN_MAX:(int)lp.margin_bottom;
-        if(!s)return 0;
-        if(s->vertical && !s->margin_bottom)return 36;
-        int m=s->vertical && s->margin_bottom<24?24:(int)s->margin_bottom;
+        int m=s?(int)s->margin_bottom:0;
         return m>(int)PN_LAND_MARGIN_MAX?(int)PN_LAND_MARGIN_MAX:m;
     }
     if(!s)return 0;
@@ -129,7 +131,7 @@ static inline void pn_style_set_margin_right(pn_style_t *s,int right){if(!s)retu
 static inline void pn_style_set_margins_lr(pn_style_t *s,int lr){if(!s)return;s->margin=(uint16_t)lr;s->margin_right_delta=0;}
 /// 返回结合生效状态栏后的正文起点与高度。/ Resolve the body origin and height with the effective status bar.
 static inline void pn_style_body_vertical(const pn_style_t *s,int *top,int *height){
-    int header,footer;pn_status_bar_insets(s && (s->hide_bars || s->vertical),&header,&footer);
+    int header,footer;pn_status_bar_insets(s && (s->hide_bars || pn_style_uses_side_rails(s)),&header,&footer);
     int first=pn_style_margin_top(s),last=pn_style_margin_bottom(s);
     int sum=first+last;
     int available=pn_ui_height()-header-footer,limit=available-PN_STYLE_MIN_BODY_HEIGHT;

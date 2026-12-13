@@ -16,9 +16,10 @@
 static void body_bounds(const pn_reader_input_config_t *cfg,int *x0,int *x1,int *y0,int *y1){
     int lw=pn_ui_width(),lh=pn_ui_height();
     int top_in=0,bot_in=0;
-    pn_status_bar_insets(cfg->full_screen || cfg->vertical_layout,&top_in,&bot_in);
-    *x0=cfg->vertical_layout?(int)cfg->left_bar:0;
-    *x1=cfg->vertical_layout?(lw-(int)cfg->right_bar):lw;
+    bool side_rails=cfg->vertical_layout && !pn_ui_landscape();
+    pn_status_bar_insets(cfg->full_screen || side_rails,&top_in,&bot_in);
+    *x0=side_rails?(int)cfg->left_bar:0;
+    *x1=side_rails?(lw-(int)cfg->right_bar):lw;
     *y0=top_in;
     *y1=lh-bot_in;
 }

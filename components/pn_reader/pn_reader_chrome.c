@@ -226,7 +226,7 @@ pn_status_t pn_reader_return_bar_paper(pn_font_t *ui,pn_font_t *fallback,pn_fram
 }
 pn_status_t pn_reader_bar_restore_paper(const pn_paper_t *paper,const pn_style_t *style,pn_frame_t *frame){
     int top=0,bottom=0;
-    pn_status_bar_insets(style->hide_bars || style->vertical,&top,&bottom);
+    pn_status_bar_insets(style->hide_bars || pn_style_uses_side_rails(style),&top,&bottom);
     pn_status_t s=top>0?pn_paper_region_style(paper,style,frame,0,top):PN_OK;
     return s==PN_OK && bottom>0?pn_paper_region_style(paper,style,frame,frame->height-bottom,bottom):s;
 }
@@ -272,7 +272,7 @@ pn_status_t pn_reader_custom_bar_refresh(pn_font_t *ui,pn_font_t *fallback,pn_fr
 }
 void pn_reader_bar_rail_insets(const pn_style_t *style,int *left_px,int *right_px){
     int l=0,r=0,lw=pn_ui_width();
-    if(style && style->vertical && !style->hide_bars){
+    if(style && pn_style_uses_side_rails(style) && !style->hide_bars){
         pn_reading_rails_t rails=pn_reading_rails(style,pn_status_bar_active());
         if(rails.left_w>0){
             l=rails.left_x+rails.left_w+8;
@@ -307,7 +307,7 @@ int pn_reader_bar_hit(int x,int y,bool hide_bars,bool can_return){
 int pn_reader_bar_hit_style(int x,int y,const pn_style_t *style,bool can_return){
     int lw=pn_ui_width(),lh=pn_ui_height();
     if(x<0 || x>=lw || y<0 || y>=lh)return -1;
-    if(!style || !style->vertical)return pn_reader_bar_hit(x,y,style && style->hide_bars,can_return);
+    if(!style || !pn_style_uses_side_rails(style))return pn_reader_bar_hit(x,y,style && style->hide_bars,can_return);
     // 竖排下返回条仍在底部；状态栏移至左右侧栏（双栏时左右均响应点击跳转）。
     // In vertical mode the return strip stays at the bottom, while status rails sit on the sides (both rails jump in dual mode).
     if(can_return && y>=lh-PN_RETURN_BAR_HEIGHT-8)return x<440?11:-1;

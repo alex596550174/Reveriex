@@ -137,7 +137,7 @@ pn_status_t pn_sbar_horizontal(pn_font_t *font,pn_frame_t *frame,const pn_status
 
 pn_reading_rails_t pn_reading_rails(const pn_style_t *s,pn_status_bar_prefs_t cfg){
     pn_reading_rails_t r={0};
-    if(!s->vertical || s->hide_bars)return r;
+    if(!pn_style_uses_side_rails(s) || s->hide_bars)return r;
     if(!cfg.enabled)cfg=pn_status_bar_prefs_default();
     if(cfg.position==PN_SBAR_POS_OFF)return r;
     bool left=cfg.position!=PN_SBAR_POS_TOP,right=cfg.position!=PN_SBAR_POS_BOTTOM;

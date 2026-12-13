@@ -362,11 +362,12 @@ static void draw_checkbox(pn_frame_t *frame, int x, int y, bool checked) {
 /// 复制底层阅读帧并绘制带柔和投影的居中浮层卡片外壳。
 /// Copy backing reading frame and draw the centered floating card shell with soft drop shadow.
 static void draw_card_shell(const dict_ui_impl_t *d, pn_frame_t *frame) {
-    if (d->has_page_frame && d->page_frame.pixels) {
+    if (d->has_page_frame && d->page_frame.pixels && d->page_frame.width == frame->width && d->page_frame.height == frame->height) {
         if (frame->pixels != d->page_frame.pixels) {
-            for (int y = 0; y < PN_UI_HEIGHT; y++) {
+            size_t row_bytes = (size_t)frame->width / 2u;
+            for (int y = 0; y < frame->height; y++) {
                 memcpy(frame->pixels + (size_t)y * frame->stride,
-                       d->page_frame.pixels + (size_t)y * d->page_frame.stride, 342u);
+                       d->page_frame.pixels + (size_t)y * d->page_frame.stride, row_bytes);
             }
         }
     } else {
@@ -861,8 +862,8 @@ pn_status_t pn_dict_ui_open_ex(pn_dict_ui_t *ui, pn_pool_t *pool, pn_reader_app_
             }
         }
         if (options->page_frame && options->page_frame->pixels &&
-            options->page_frame->width == PN_UI_WIDTH && options->page_frame->height == PN_UI_HEIGHT &&
-            options->page_frame->stride >= 342u) {
+            options->page_frame->width == pn_ui_width() && options->page_frame->height == pn_ui_height() &&
+            options->page_frame->stride >= (size_t)pn_ui_stride()) {
             d->page_frame = *options->page_frame;
             d->has_page_frame = true;
         }

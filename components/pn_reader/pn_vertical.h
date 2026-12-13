@@ -31,7 +31,9 @@ static inline void pn_flow_hit(const pn_style_t *s,int x,int y,int *u,int *v){
 static inline void pn_flow_rect(pn_frame_t *f,bool vertical,int x,int y,int w,int h,uint8_t ink){
     if(vertical)pn_frame_rect(f,f->width-y-h,x,h,w,ink);else pn_frame_rect(f,x,y,w,h,ink);
 }
-static inline bool pn_vertical_full_cell(uint32_t cp){return !pn_font_codepoint_ignored(cp) && (cp>=0x2000 || (cp>='0' && cp<='9'));}
+/// 竖排直立正向占满一格的 ASCII 字母与数字（0-9、A-Z、a-z）。/ ASCII digits and Latin letters that render upright and centered in a full vertical cell.
+static inline bool pn_vertical_upright_ascii(uint32_t cp){return (cp>='0' && cp<='9') || (cp>='A' && cp<='Z') || (cp>='a' && cp<='z');}
+static inline bool pn_vertical_full_cell(uint32_t cp){return !pn_font_codepoint_ignored(cp) && (cp>=0x2000 || pn_vertical_upright_ascii(cp));}
 /// 绘制横排或竖排真缺字的空心方框，确保 TXT、EPUB 与测试视觉一致。
 /// Draw the hollow missing-glyph box in horizontal or vertical flow so TXT, EPUB and tests match exactly.
 static inline void pn_flow_missing_box(pn_frame_t *viewport,bool vertical,int inline_px,int baseline,int px,uint8_t ink){

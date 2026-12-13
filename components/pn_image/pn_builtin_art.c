@@ -116,7 +116,21 @@ pn_status_t pn_reading_background_region_margins(unsigned index,pn_frame_t *fram
 pn_status_t pn_reading_background_clip(unsigned index,pn_frame_t *frame,int x,int y,int w,int h,int top,int bottom,int left,int right){
     if(!valid_bg_frame(frame))return PN_INVALID;
     int fw=frame->width,fh=frame->height;
-    if(x<0 || y<0 || w<1 || h<1 || w>fw-x || h>fh-y || top < -fh || bottom < -fh || left < -fw || right < -fw ||
+    if(x<0 || y<0 || w<1 || h<1 || w>fw-x || h>fh-y)return PN_INVALID;
+    // 横屏下将竖屏保存的大上下背景边距按高度等比/夹紧适配，避免旧书单书配置在 684px 高度下触发 PN_INVALID。
+    // Scale/clamp portrait-saved vertical background margins on 684 px landscape frames so legacy per-book styles never fail with PN_INVALID.
+    if(fh==684 && (top<-fh || bottom<-fh || top>fh || bottom>fh || top+bottom>=fh)){
+        top=top*fh/1216;
+        bottom=bottom*fh/1216;
+        if(top<-fh/2)top=-fh/2;
+        if(bottom<-fh/2)bottom=-fh/2;
+        if(top+bottom>=fh-32){
+            int excess=top+bottom-(fh-32);
+            top-=excess/2;
+            bottom-=excess-excess/2;
+        }
+    }
+    if(top < -fh || bottom < -fh || left < -fw || right < -fw ||
         top > fh || bottom > fh || left > fw || right > fw || top+bottom>=fh || left+right>=fw)return PN_INVALID;
     if(!top && !bottom && !left && !right)return reading_rect(index,frame,0,0,fw,fh,y,h,x,x+w);
     pn_frame_rect(frame,x,y,w,h,15);

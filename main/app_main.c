@@ -858,7 +858,7 @@ static pn_status_t feedback_panel(void *ctx,const pn_feedback_patch_t *patch){
     (void)ctx;if(!patch || atomic_load(&reading_presentation) || atomic_load(&deep_clean_pending))return PN_EMPTY;
     if(patch->settle){
         pn_feedback_box_t b=patch->box;
-        if(patch->pressed || patch->frame.pixels || b.x!=0 || b.width!=684 || b.y<0 || b.y%64 || b.height<64 || b.height%64 || b.height>1216-b.y)return PN_INVALID;
+        if(patch->pressed || patch->frame.pixels || b.x!=0 || b.width!=pn_ui_width() || b.y<0 || b.y%64 || b.height<64 || b.height%64 || b.height>pn_ui_height()-b.y)return PN_INVALID;
         if(press_feedback.active)return PN_BUSY;
         if(!panel_known && !settle_recoverable)return PN_EMPTY;
         // 定稿只重新驱动当前确认图，不能展示转换中或失败的内容目标。
@@ -971,8 +971,17 @@ static pn_status_t jump_preview_present(void *ctx,const pn_frame_t *frame,pn_ref
 typedef struct {pn_list_stage_t stage;const pn_frame_t *frame;pn_follow_box_t area;const EpdWaveform *wave;const pn_follow_job_t *job;uint8_t *difference;bool *lines;uint8_t *columns;bool started,full;} list_scan_t; ///< 回执前只读借用，显示owner不分配或修改模型 / Read-only borrow until receipt; display owner never allocates or mutates models
 /// 全帧源仅覆盖指定逻辑区域，保持框外及奇偶半字节。/ Patch only the requested region from a full frame, preserving exterior and odd-boundary nibbles.
 static pn_status_t list_region(const pn_frame_t *f,pn_follow_box_t b,uint8_t *board){
-    if(!f || !f->pixels || f->width!=684 || f->height!=1216 || f->stride<342 || f->stride>SIZE_MAX/1216u || !board || b.x<0 || b.y<0 || b.width<1 || b.height<1 || b.width>684-b.x || b.height>1216-b.y)return PN_INVALID;
-    for(int y=b.y;y<b.y+b.height;y++)for(int x=b.x;x<b.x+b.width;x++){unsigned shift=((unsigned)y&1u)*4u;uint8_t *p=board+(size_t)(683-x)*608+(size_t)y/2u;*p=(uint8_t)((*p&~(15u<<shift))|((unsigned)pn_frame_get(f,x,y)<<shift));}
+    int uw=pn_ui_width(),uh=pn_ui_height();size_t us=pn_ui_stride();
+    if(!f || !f->pixels || f->width!=uw || f->height!=uh || f->stride<us || f->stride>SIZE_MAX/(size_t)uh || !board || b.x<0 || b.y<0 || b.width<1 || b.height<1 || b.width>uw-b.x || b.height>uh-b.y)return PN_INVALID;
+    pn_frame_t sub={f->pixels+(size_t)b.y*f->stride,uw,b.height,f->stride};
+    if(b.x==0 && b.width==uw)return pn_device_frame_patch(&sub,(pn_feedback_box_t){b.x,b.y,b.width,b.height},board,684u*1216u/2u);
+    pn_orientation_t orient=pn_ui_orientation();
+    for(int y=b.y;y<b.y+b.height;y++)for(int x=b.x;x<b.x+b.width;x++){
+        int px=orient==PN_ORIENT_PORTRAIT?y:(orient==PN_ORIENT_LANDSCAPE_R?x:1215-x);
+        int py=orient==PN_ORIENT_PORTRAIT?683-x:(orient==PN_ORIENT_LANDSCAPE_R?y:683-y);
+        unsigned shift=((unsigned)px&1u)*4u;uint8_t *p=board+(size_t)py*608u+(size_t)px/2u;
+        *p=(uint8_t)((*p&~(15u<<shift))|((unsigned)pn_frame_get(f,x,y)<<shift));
+    }
     return PN_OK;
 }
 /// 一次扫描结束归还时序并处理欠载，失败不能确认back。/ Restore scan timing and handle underruns after one scan; failures never confirm back.
@@ -998,7 +1007,7 @@ static pn_status_t list_scan_native(void *ctx){
         pn_status_t s=list_region(p->frame,p->area,hardware.hl.back_fb);if(s!=PN_OK)return s;
         memcpy(hardware.framebuffer,hardware.hl.back_fb,684u*1216u/2u);atomic_store(&list_unknown,false);panel_known=true;return PN_OK;
     }
-    if(!p->frame || !p->frame->pixels || p->frame->width!=684 || p->frame->height!=1216)return PN_INVALID;
+    if(!p->frame || !p->frame->pixels || p->frame->width!=pn_ui_width() || p->frame->height!=pn_ui_height())return PN_INVALID;
     settle_recoverable=false;
     bool unknown=atomic_load(&list_unknown) || !panel_known || atomic_load(&deep_clean_pending) || p->stage==PN_LIST_RECOVER;
     enum EpdDrawError result;
@@ -1013,7 +1022,7 @@ static pn_status_t list_scan_native(void *ctx){
         else result=epd_hl_update_screen_full(&hardware.hl,MODE_GL16,25);
     }
     pn_status_t s=list_scan_result(result);panel_known=s==PN_OK;atomic_store(&list_unknown,s!=PN_OK);
-    if(s==PN_OK){if(unknown){pn_device_refresh_commit(&maintenance,false,true,true,(pn_device_refresh_plan_t){0});atomic_store(&full_clean_completed,true);atomic_store(&deep_clean_pending,false);}else if(p->stage==PN_LIST_SETTLE)pn_device_refresh_settle(&maintenance,(pn_device_box_t){0,0,684,1216});}
+    if(s==PN_OK){if(unknown){pn_device_refresh_commit(&maintenance,false,true,true,(pn_device_refresh_plan_t){0});atomic_store(&full_clean_completed,true);atomic_store(&deep_clean_pending,false);}else if(p->stage==PN_LIST_SETTLE)pn_device_refresh_settle(&maintenance,(pn_device_box_t){0,0,pn_ui_width(),pn_ui_height()});}
     return s;
 }
 static pn_status_t list_phase_draw(void *ctx,const EpdWaveform *wave,const pn_follow_job_t *job,uint8_t *difference,bool *lines,uint8_t *columns,bool *started){
@@ -4661,9 +4670,11 @@ static void apply_selection_inner(int selection){
         else if(settings_ui.request>=PN_SETUI_UPDATE_CHECK && settings_ui.request<=PN_SETUI_UPDATE_CANCEL){int request=settings_ui.request;settings_ui.request=0;update_command(request);}
         else if(settings_ui.request==PN_SETUI_TIME_SYNC || settings_ui.request==PN_SETUI_TIME_CANCEL){int request=settings_ui.request;settings_ui.request=0;if(request==PN_SETUI_TIME_SYNC)begin_time_sync();else{(void)pn_device_time_request_stop(&time_sync);snprintf(time_notice,sizeof time_notice,"正在结束对时…");update_time_ui(true);}}
         else if(settings_ui.request==PN_SETUI_ORIENT_CONFIRM){
+            pn_orientation_t target_orient=settings_ui.pending_orientation;
+            (void)target_orient;
             settings_ui.request=0;sync_settings_prefs();pn_settings_ui_close(&settings_ui);
             reading_stats_flush();(void)stop_reader_impl(false);
-            ESP_LOGI(TAG,"Orientation switched to %u; restarting",(unsigned)settings_ui.pending_orientation);
+            ESP_LOGI(TAG,"Orientation switched to %u; restarting",(unsigned)target_orient);
 #ifdef ESP_PLATFORM
             esp_restart();
 #endif

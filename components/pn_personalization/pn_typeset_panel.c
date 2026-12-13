@@ -307,18 +307,11 @@ static pn_status_t draw_land_seg(pn_font_t *font,pn_frame_t *f,const char *const
     pn_status_t r=pn_font_size(font,orig);return s==PN_OK?r:s;
 }
 
-static void draw_preview_divider(pn_frame_t *f,int cx,int y0,int y1,uint8_t div_style){
-    int h=y1-y0;if(h<=8)return;
-    if(div_style==PN_LAND_DIVIDER_NONE)return;
-    if(div_style==PN_LAND_DIVIDER_CLASSIC){
-        pn_frame_rect(f,cx-3,y0,1,h,5);
-        pn_frame_rect(f,cx+3,y0,1,h,5);
-        int n1=y0+h/4,n2=y0+h*3/4;
-        pn_frame_rect(f,cx-3,n1,7,4,2);
-        pn_frame_rect(f,cx-3,n2,7,4,2);
-    }else{
-        pn_frame_rect(f,cx,y0,1,h,9);
-    }
+static int preview_gutter_px(uint16_t gutter_px){
+    int g=(int)gutter_px/2;
+    if(g<8)g=8;
+    if(g>56)g=56;
+    return g&~1;
 }
 
 static pn_status_t draw_landscape_preview(pn_font_t *font,pn_frame_t *f,const pn_style_t *st,const pn_typeset_panel_t *panel){
@@ -354,10 +347,9 @@ static pn_status_t draw_landscape_preview(pn_font_t *font,pn_frame_t *f,const pn
     const char *txt_b="山高月小，水落石出。开卷有益，静以修身，淡泊明志。";
     if(s==PN_OK && st->vertical){
         if(dual){
-            int g=24,pw=(bw-g)/2;
+            int g=preview_gutter_px(lp.gutter_px),pw=(bw-g)/2;
             s=pn_typeset_preview_columns(sample,f,txt_a,bx+pw+g,by,bx+bw,by+bh,pitch,px,0,st);
             if(s==PN_OK)s=pn_typeset_preview_columns(sample,f,txt_b,bx,by,bx+pw,by+bh,pitch,px,0,st);
-            draw_preview_divider(f,bx+pw+g/2,by+4,by+bh-4,lp.divider_style);
         }else{
             s=pn_typeset_preview_columns(sample,f,txt_a,bx,by,bx+bw,by+bh,pitch,px,0,st);
         }
@@ -368,10 +360,9 @@ static pn_status_t draw_landscape_preview(pn_font_t *font,pn_frame_t *f,const pn
         unsigned room=avail>=0?1u+(unsigned)(avail/pitch):1u;
         if(room>6u)room=6u;
         if(dual){
-            int g=24,pw=(bw-g)/2;
+            int g=preview_gutter_px(lp.gutter_px),pw=(bw-g)/2;
             s=pn_w_text_flow(sample,f,txt_a,bx,first_base,pw,room,pitch,px*(int)st->indent_em/2,px*64*(int)st->tracking_percent/100,NULL);
             if(s==PN_OK)s=pn_w_text_flow(sample,f,txt_b,bx+pw+g,first_base,pw,room,pitch,px*(int)st->indent_em/2,px*64*(int)st->tracking_percent/100,NULL);
-            draw_preview_divider(f,bx+pw+g/2,by+4,by+bh-4,lp.divider_style);
         }else{
             unsigned used=0;
             s=pn_w_text_flow(sample,f,txt_a,bx,first_base,bw,room,pitch,px*(int)st->indent_em,px*64*(int)st->tracking_percent/100,&used);
@@ -451,7 +442,6 @@ static pn_status_t draw_landscape_panel(pn_font_t *font,pn_frame_t *f,const pn_s
     static const char *const tab_titles[2]={"基础排版","样式与显示"};
     static const char *const dir_opts[2]={"横排","竖排"};
     static const char *const col_opts[2]={"单栏","双栏"};
-    static const char *const div_opts[3]={"细线","古籍双线","隐藏"};
     static const char *const clarities[4]={"标准","清晰","锐利","黑白"};
     static const char *const gstyles[4]={"关闭","虚线","点线","实线"};
     unsigned tab=panel && panel->tab<PN_TYPESET_TAB_COUNT?panel->tab:PN_TYPESET_TAB_BASIC;
@@ -466,7 +456,7 @@ static pn_status_t draw_landscape_panel(pn_font_t *font,pn_frame_t *f,const pn_s
     if(s==PN_OK)s=draw_land_seg(font,f,tab_titles,2u,(int)tab,LP_PREV_X,LP_TAB_Y,LP_PREV_W,LP_TAB_H,false);
     if(s==PN_OK && !panel->book_scope){
         char summary[64];
-        if(dual)snprintf(summary,sizeof summary,"当前：%s · 双栏 · %s",st->vertical?"竖排":"横排",div_opts[lp.divider_style<3u?lp.divider_style:0u]);
+        if(dual)snprintf(summary,sizeof summary,"当前：%s · 双栏 · 间距 %u px",st->vertical?"竖排":"横排",(unsigned)lp.gutter_px);
         else snprintf(summary,sizeof summary,"当前：%s · 单栏",st->vertical?"竖排":"横排");
         pn_w_round_fill(f,LP_PREV_X,LP_FOOT_Y,LP_PREV_W,LP_FOOT_H,14,PN_UI_SURFACE);
         pn_w_round_stroke(f,LP_PREV_X,LP_FOOT_Y,LP_PREV_W,LP_FOOT_H,14,1.0f,12);
@@ -530,16 +520,28 @@ static pn_status_t draw_landscape_panel(pn_font_t *font,pn_frame_t *f,const pn_s
             case PN_SETUI_GSTYLE_QUOTE:value=st->quote_flags&PN_STYLE_QUOTE_ENABLED?"开启":"关闭";break;
             case PN_SETUI_GSTYLE_GUIDE:value=gstyles[st->reading_line<4?st->reading_line:0];break;
             case PN_SETUI_STATUS_BAR:value=st->hide_bars?"已隐藏":panel->bar_summary;break;
-            case PN_SETUI_GSTYLE_BARS:subtitle=st->vertical?"竖排左右侧栏":"状态栏与页脚";on=!st->hide_bars;break;
+            case PN_SETUI_GSTYLE_BARS:subtitle="状态栏与页脚";on=!st->hide_bars;break;
             case PN_SETUI_GSTYLE_IMAGES:subtitle="关闭后保留占位";on=!st->hide_images;break;
             default:break;
         }
         s=draw_land_style_cell(font,f,i,value,subtitle,on,gx,gy,style_cells[i].command==panel->selected_command);
     }
     if(s==PN_OK && dual){
+        // 双栏间距步进调节卡（16..120 px，步进 8 px，仅留白无分隔栏）/ Dual-column gutter stepper (16..120 px, step 8 px, clean blank gap)
+        pn_w_round_fill(f,LP_RIGHT_X+2,LP_DIV_Y+2,LP_RIGHT_W-4,LP_DIV_H,14,PN_UI_SELECT);
+        pn_w_round_fill(f,LP_RIGHT_X,LP_DIV_Y,LP_RIGHT_W,LP_DIV_H,14,PN_UI_PAPER);
+        pn_w_round_stroke(f,LP_RIGHT_X,LP_DIV_Y,LP_RIGHT_W,LP_DIV_H,14,1.5f,9);
         s=pn_font_size(font,23);
-        if(s==PN_OK)s=pn_w_text_ex(font,f,"中缝线",LP_RIGHT_X+4,LP_DIV_Y+42,112,PN_ALIGN_LEFT,PN_UI_INK,true);
-        if(s==PN_OK)s=draw_land_seg(font,f,div_opts,3u,(int)(lp.divider_style<3u?lp.divider_style:0u),LP_DIV_SEG_X,LP_DIV_Y,LP_DIV_SEG_W,LP_DIV_H,false);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,"双栏间距",LP_RIGHT_X+18,LP_DIV_Y+42,160,PN_ALIGN_LEFT,PN_UI_INK,true);
+        int bw=84,bh=50,by=LP_DIV_Y+7,lx=LP_DIV_SEG_X,rx=LP_DIV_SEG_X+LP_DIV_SEG_W-bw;
+        bool can_dec=lp.gutter_px>PN_LAND_GUTTER_MIN,can_inc=lp.gutter_px<PN_LAND_GUTTER_MAX;
+        pn_w_round_fill(f,lx,by,bw,bh,10,PN_UI_SURFACE);pn_w_round_stroke(f,lx,by,bw,bh,10,1.5f,can_dec?8:12);
+        pn_w_round_fill(f,rx,by,bw,bh,10,PN_UI_SURFACE);pn_w_round_stroke(f,rx,by,bw,bh,10,1.5f,can_inc?8:12);
+        pn_w_icon(f,PN_ICON_MINUS,lx+(bw-22)/2,by+(bh-22)/2,22,can_dec?PN_UI_INK:PN_UI_DISABLED);
+        pn_w_icon(f,PN_ICON_PLUS,rx+(bw-22)/2,by+(bh-22)/2,22,can_inc?PN_UI_INK:PN_UI_DISABLED);
+        char gval[24];snprintf(gval,sizeof gval,"%u px",(unsigned)lp.gutter_px);
+        if(s==PN_OK)s=pn_font_size(font,24);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,gval,lx+bw+8,LP_DIV_Y+42,rx-(lx+bw+16),PN_ALIGN_CENTER,PN_UI_INK,true);
     }
     return s;
 }
@@ -714,9 +716,10 @@ static int landscape_panel_hit(unsigned tab,int x,int y){
             for(unsigned row=0;row<4u;row++)if(y>=lrows[row] && y<lrows[row]+LP_ST_CELL_H)return style_cells[row*2u+col].command;
         }
         if(pn_landscape_dual_active() && y>=LP_DIV_Y && y<LP_DIV_Y+LP_DIV_H && x>=LP_DIV_SEG_X && x<LP_DIV_SEG_X+LP_DIV_SEG_W){
-            int slot=(int)((unsigned)(x-LP_DIV_SEG_X)*3u/(unsigned)LP_DIV_SEG_W);
-            if(slot>2)slot=2;
-            return PN_SETUI_DIVIDER+slot;
+            int bw=96;
+            if(x<LP_DIV_SEG_X+bw)return PN_SETUI_GUTTER_DEC;
+            if(x>=LP_DIV_SEG_X+LP_DIV_SEG_W-bw)return PN_SETUI_GUTTER_INC;
+            return -1;
         }
     }
     return -1;

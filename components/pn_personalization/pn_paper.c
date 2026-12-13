@@ -102,7 +102,12 @@ pn_status_t pn_paper_clip_style(const pn_paper_t *p,const pn_style_t *s,pn_frame
     pn_frame_rect(f,x,y,w,h,15);
     if(!p || !p->frame.pixels || p->frame.width!=f->width || p->frame.height!=f->height)return PN_OK;
     int fw=f->width,fh=f->height;
-    int bx=s->bg_margin_left,by=s->bg_margin_top,bw=fw-bx-s->bg_margin_right,bh=fh-by-s->bg_margin_bottom;
+    int bx=s->bg_margin_left,by=s->bg_margin_top,br=s->bg_margin_right,bb=s->bg_margin_bottom;
+    if(fh==684 && (by+bb>=fh || by<-fh || bb<-fh || by>fh || bb>fh)){
+        by=by*fh/1216;bb=bb*fh/1216;
+        if(by+bb>=fh-32){int excess=by+bb-(fh-32);by-=excess/2;bb-=excess-excess/2;}
+    }
+    int bw=fw-bx-br,bh=fh-by-bb;
     if(bw<1 || bh<1)return PN_INVALID;
     int x0=x>bx?x:bx,x1=x+w<bx+bw?x+w:bx+bw;
     int y0=y>by?y:by,y1=y+h<by+bh?y+h:by+bh;
