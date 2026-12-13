@@ -21,7 +21,7 @@ const char *pn_paper_cache_directory(void){
 #endif
     return PN_SD_MOUNT "/" PN_SD_BACKGROUND_CACHE;
 }
-bool pn_paper_matches(const pn_paper_t *p,const pn_style_t *s){return p && s && (s->background==PN_READING_BACKGROUND_EXTERNAL?(!strcmp(p->name,s->background_name) && !memcmp(p->identity.sha256,s->background_identity.sha256,32)):!p->name[0]);}
+bool pn_paper_matches(const pn_paper_t *p,const pn_style_t *s){return p && s && (s->background==PN_READING_BACKGROUND_EXTERNAL?(!strcmp(p->name,s->background_name) && !memcmp(p->identity.sha256,s->background_identity.sha256,32) && (!p->frame.pixels || (p->frame.width==pn_ui_width() && p->frame.height==pn_ui_height()))):!p->name[0]);}
 void pn_paper_fallback(pn_paper_t *p,const pn_style_t *s){if(p && !p->frame.pixels && s && s->background==PN_READING_BACKGROUND_EXTERNAL){memcpy(p->name,s->background_name,sizeof p->name);p->identity=s->background_identity;}}
 void pn_paper_close(pn_paper_t *p){if(p){pn_free(p->frame.pixels);memset(p,0,sizeof *p);}}
 

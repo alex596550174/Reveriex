@@ -15,6 +15,7 @@
 #include "device_frame.h"
 #include "pn_alloc.h"
 #include "pn_bookmark_lock.h"
+#include "pn_builtin_art.h"
 #include "pn_font.h"
 #include "pn_frame.h"
 #include "pn_key.h"
@@ -22,6 +23,7 @@
 #include "pn_layout_picker.h"
 #include "pn_layout_profiles.h"
 #include "pn_orientation.h"
+#include "pn_paper.h"
 #include "pn_reader_chrome.h"
 #include "pn_reader_input.h"
 #include "pn_resume.h"
@@ -31,6 +33,7 @@
 #include "pn_shelf_view.h"
 #include "pn_stats_view.h"
 #include "pn_style.h"
+#include "pn_transfer_hub.h"
 #include "pn_typeset_panel.h"
 #include "../../components/pn_reader/pn_vertical.h"
 #include "pn_viewport.h"
@@ -484,12 +487,19 @@ static void test_postcard_bookmark_lock_and_ripple(pn_pool_t *pool, pn_font_t *f
 
     assert(pn_bookmark_lock_render(&snap, NULL, font, "", &frame) == PN_OK);
     assert(count_non_white(&frame) > 12000u);
+    // Verify bottom-right quadrant (x=640..1158, y=532..628) is richly populated (no empty void)
+    size_t br_ink = 0;
+    for (int y = 532; y < 628; y++) for (int x = 640; x < 1158; x++) if (pn_frame_get(&frame, x, y) < 15u) br_ink++;
+    assert(br_ink > 3000u);
     dump_pgm_if_requested("05_postcard_bookmark_lock.pgm", &frame);
 
-    // 2. Landscape dual-column Concept 2 opener standalone pure-render verification
+    // 2. Landscape dual-column opener: pure clean typography, ZERO extraneous mountain/banner strip on top-left
     pn_frame_clear(&frame, 15);
-    assert(pn_reader_draw_dual_opener(font, &frame, 48, 28, 1120, 144, "第106章 你们根本就不配", 38, NULL) == PN_OK);
-    assert(count_non_white(&frame) > 2000u);
+    assert(pn_reader_draw_dual_opener(font, &frame, 48, 28, 1120, 112, "第106章 你们根本就不配", 38, NULL) == PN_OK);
+    assert(count_non_white(&frame) > 1200u);
+    size_t opener_tl_ink = 0;
+    for (int y = 28; y < 90; y++) for (int x = 48; x < 320; x++) if (pn_frame_get(&frame, x, y) < 15u) opener_tl_ink++;
+    assert(opener_tl_ink == 0u);
 
     // 3. Landscape Ripple (1216x684) for both LANDSCAPE_R and LANDSCAPE_L — exact consistency & zero static RAM growth
     pn_ripple_row_t *rows = calloc(PN_RIPPLE_ROWS, sizeof *rows);
@@ -568,7 +578,137 @@ static void test_postcard_bookmark_lock_and_ripple(pn_pool_t *pool, pn_font_t *f
 
     free(rows);
     pn_free(px);
-    printf("  [OK] Landscape postcard bookmark lockscreen, Concept 2 opener, frameless/gutter/upright-A & 1216x684 ripple (R/L)\n");
+    printf("  [OK] Landscape postcard bookmark lockscreen, clean opener, frameless/gutter/upright-A & 1216x684 ripple (R/L)\n");
+}
+
+static void test_landscape_phase2_polish_and_bg(pn_pool_t *pool, pn_font_t *font) {
+    pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
+    uint8_t *px = pn_alloc_tagged(pool, PN_MEM_FRAME, 608u * 684u);
+    uint8_t *px2 = pn_alloc_tagged(pool, PN_MEM_FRAME, 608u * 684u);
+    assert(px && px2);
+    pn_frame_t frame, frame2;
+    assert(pn_frame_bind(&frame, px, 608u * 684u, 1216, 684));
+    assert(pn_frame_bind(&frame2, px2, 608u * 684u, 1216, 684));
+
+    // 1. Icon-only minimalist landscape bottom navigation bar & landscape Transfer Hub
+    assert(pn_w_nav_y() == 608 && pn_w_nav_h() == 76);
+    assert(pn_w_navigation_hit(152, 607) == -1);
+    assert(pn_w_navigation_hit(152, 608) == PN_NAV_HOME);
+    assert(pn_w_navigation_hit(456, 646) == PN_NAV_LIBRARY);
+    assert(pn_w_navigation_hit(760, 646) == PN_NAV_TRANSFER);
+    assert(pn_w_navigation_hit(1064, 683) == PN_NAV_SETTINGS);
+    pn_transfer_hub_info_t tinfo = {.hotspot = true, .lan = true, .online = true, .usb = true, .storage_manage = true, .lan_name = "HomeWiFi", .storage = "32 GB 可用"};
+    assert(pn_transfer_hub_render(font, &frame, &tinfo) == PN_OK);
+    assert(count_non_white(&frame) > 10000u);
+    assert(pn_transfer_hub_hit(&tinfo, 200, 200) == PN_HUB_HOTSPOT);
+    assert(pn_transfer_hub_hit(&tinfo, 200, 300) == PN_HUB_LAN);
+    assert(pn_transfer_hub_hit(&tinfo, 200, 400) == PN_HUB_ONLINE);
+    assert(pn_transfer_hub_hit(&tinfo, 200, 480) == PN_HUB_USB);
+    assert(pn_transfer_hub_hit(&tinfo, 800, 210) == PN_HUB_STORAGE);
+    assert(pn_transfer_hub_hit(&tinfo, 152, 646) == PN_HUB_HOME);
+    assert(pn_transfer_hub_hit(&tinfo, 456, 646) == PN_HUB_SHELF);
+    assert(pn_transfer_hub_hit(&tinfo, 1064, 646) == PN_HUB_SETTINGS);
+    dump_pgm_if_requested("08_landscape_transfer_hub.pgm", &frame);
+
+    // 2. Landscape vertical safe-zone & zero-clipping across 36/44/64 px and status bar modes (single & dual column)
+    pn_status_bar_prefs_t saved_sb = pn_status_bar_active();
+    const int sizes[] = {36, 44, 64};
+    for (int col_mode = 0; col_mode <= 1; col_mode++) {
+        pn_landscape_prefs_t lp = pn_landscape_prefs_default();
+        lp.columns = (uint8_t)col_mode;
+        pn_landscape_prefs_set_active(&lp);
+        for (int sb_mode = 0; sb_mode < 3; sb_mode++) {
+            pn_status_bar_prefs_t sb = pn_status_bar_prefs_default();
+            if (sb_mode == 0) { sb.enabled = 0; } // Classic dual
+            else if (sb_mode == 1) { sb.enabled = 1; sb.position = PN_SBAR_POS_DUAL; sb.font_px = 22; sb.margin_px = 8; sb.bottom_margin_px = 8; }
+            else { sb.enabled = 1; sb.position = PN_SBAR_POS_DUAL; sb.font_px = 30; sb.margin_px = 24; sb.bottom_margin_px = 24; }
+            pn_status_bar_set_active(&sb);
+            int top_safe = 0, bot_safe = 0;
+            if (!sb.enabled) { top_safe = 28; bot_safe = 684 - 46; }
+            else {
+                int th = pn_status_bar_text_height(sb.font_px);
+                int prog = sb.progress_bar != PN_SBAR_PROG_OFF ? 6 : 0;
+                top_safe = (int)sb.margin_px + th;
+                bot_safe = 684 - (int)sb.bottom_margin_px - th - prog;
+            }
+            for (size_t si = 0; si < sizeof sizes / sizeof *sizes; si++) {
+                pn_style_t sv = pn_style_default(sizes[si]);
+                sv.vertical = 1u;
+                pn_viewport_plan_t plan;
+                pn_viewport_plan_build(&sv, &plan);
+                for (unsigned k = 0; k < plan.pane_count; k++) {
+                    // Strictly inside status bar safe zone with breathing room
+                    assert(plan.panes[k].y >= top_safe + 6);
+                    assert(plan.panes[k].y + plan.panes[k].h <= bot_safe - 6);
+                }
+                // Render actual vertical CJK glyphs at u=0, middle, and column bottom; assert zero top/bottom clipping!
+                pn_font_t rf = {0};
+                pn_text_source_t rsrc = pn_font_reading_source();
+                assert(pn_font_open(&rf, pool, &rsrc, sizes[si]) == PN_OK);
+                pn_font_chain_t chain = {0};
+                assert(pn_font_chain_init(&chain, pool, &rf, NULL) == PN_OK);
+                pn_style_fonts_t sf = {0};
+                pn_frame_clear(&frame, 15);
+                pn_frame_t vp = pn_flow_view_rect(&frame, plan.panes[0]);
+                int inline_h = pn_flow_inline(&sv);
+                int last_u = ((inline_h / sizes[si]) - 1) * sizes[si];
+                assert(last_u >= sizes[si] * 2);
+                int mid_u = sizes[si] * 2;
+                // Measure 第 (0x7b2c) at u=0, mid_u, last_u in three separate columns
+                int col_bl[3] = {sizes[si], sizes[si] * 3, sizes[si] * 5};
+                int us[3] = {0, mid_u, last_u};
+                int heights[3] = {0, 0, 0};
+                for (int c = 0; c < 3; c++) {
+                    pn_frame_clear(&frame, 15);
+                    assert(pn_vertical_glyph(pool, &sf, 2u, &chain, PN_FONT_FACE_BODY, &vp, 0x7b2c, 0, 0, us[c], col_bl[c], sizes[si], sizes[si], false, false, 0, 0) == PN_OK);
+                    int y0 = 684, y1 = -1;
+                    for (int y = 0; y < 684; y++) {
+                        for (int x = 0; x < 1216; x++) {
+                            if (pn_frame_get(&frame, x, y) < 15u) {
+                                // Strictly outside status bar zones!
+                                assert(y >= top_safe + 6 && y < bot_safe - 6);
+                                if (y < y0) y0 = y;
+                                if (y > y1) y1 = y;
+                            }
+                        }
+                    }
+                    assert(y1 >= y0);
+                    heights[c] = y1 - y0 + 1;
+                }
+                assert(heights[0] == heights[1]); // Zero top clipping at u=0!
+                assert(heights[2] == heights[1]); // Zero bottom clipping at last_u!
+                pn_font_chain_clear(&chain);
+                pn_font_close(&rf);
+            }
+        }
+    }
+    pn_status_bar_set_active(&saved_sb);
+    pn_landscape_prefs_t lp_def = pn_landscape_prefs_default();
+    pn_landscape_prefs_set_active(&lp_def);
+
+    // 3. Landscape 1216x684 built-in reading backgrounds (rotated 90 deg, zero stretch, bit-exact clip/region, +/- margins)
+    const unsigned bg_ids[2] = {PN_READING_BACKGROUND_BAMBOO, PN_READING_BACKGROUND_PAPER};
+    for (int bi = 0; bi < 2; bi++) {
+        pn_frame_clear(&frame, 15);
+        assert(pn_reading_background_draw(bg_ids[bi], &frame) == PN_OK);
+        assert(count_non_white(&frame) > 5000u);
+        if (bg_ids[bi] == PN_READING_BACKGROUND_BAMBOO) dump_pgm_if_requested("09_landscape_bg_bamboo.pgm", &frame);
+        // Partial region restore must match full draw bit-for-bit
+        pn_frame_clear(&frame2, 15);
+        assert(pn_reading_background_region(bg_ids[bi], &frame2, 0, 60) == PN_OK);
+        assert(pn_reading_background_region(bg_ids[bi], &frame2, 624, 60) == PN_OK);
+        assert(memcmp(px, px2, 608u * 60u) == 0);
+        assert(memcmp(px + 608u * 624u, px2 + 608u * 624u, 608u * 60u) == 0);
+        // Positive margins & negative margins render cleanly without OOB or PN_INVALID
+        assert(pn_reading_background_draw_margins(bg_ids[bi], &frame2, 24, 24, 40, 40) == PN_OK);
+        assert(pn_reading_background_draw_margins(bg_ids[bi], &frame2, -40, -40, -60, -60) == PN_OK);
+        // Legacy portrait-saved huge vertical margins (e.g. 380+380 > 684) safely scale/clamp without PN_INVALID
+        assert(pn_reading_background_draw_margins(bg_ids[bi], &frame2, 380, 380, 0, 0) == PN_OK);
+    }
+
+    pn_free(px2);
+    pn_free(px);
+    printf("  [OK] Icon-only bottom nav, landscape Transfer Hub, vertical 36/44/64px zero-clip safe-zone & landscape reading backgrounds\n");
 }
 
 int main(void) {
@@ -588,6 +728,7 @@ int main(void) {
     test_pnlp_16_slot_orientation_and_clamp(&pool, &font, tmp);
     test_landscape_bookshelf_modes(&pool, &font);
     test_postcard_bookmark_lock_and_ripple(&pool, &font);
+    test_landscape_phase2_polish_and_bg(&pool, &font);
 
     pn_w_font_scope_end(&scope);
     pn_font_close(&font);

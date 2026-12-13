@@ -10,6 +10,7 @@
 #include "pn_key.h"
 #include "pn_landscape_prefs.h"
 #include "pn_orientation.h"
+#include "pn_widgets.h"
 #include <stdlib.h>
 /* 默认按当前激活状态栏留白确定正文区；竖排排除左右侧栏带并仅在返回条生效时排除底部。工具栏由调用方的专用命中处理。
  * Body region respects active status bar insets; vertical layout excludes side rails and only reserves the bottom when the return strip is active. */
@@ -61,7 +62,7 @@ static bool swipe_binding(bool root,uint8_t action,pn_reader_action_t *out){
 }
 static bool swipe_action(const pn_gesture_prefs_t *g,int x,int y,int dx,int dy,bool root,pn_reader_action_t *out){
     int lw=pn_ui_width(),lh=pn_ui_height();
-    int nav_y=pn_ui_landscape()?596:1104;
+    int nav_y=pn_w_nav_y();
     int bot_y=lh-176,vert_top=lh<800?140:260;
     bool horiz=abs(dx)>=64 && 2*abs(dx)>=3*abs(dy);
     bool vert=abs(dy)>=64 && 2*abs(dy)>=3*abs(dx);

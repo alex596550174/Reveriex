@@ -768,10 +768,14 @@ int pn_typeset_panel_hit(unsigned tab,int x,int y){
 }
 
 void pn_typeset_paper_diagram(pn_frame_t *frame,const pn_style_t *style,int x,int y,int w,int h){
-    int left=style->bg_margin_left>0?style->bg_margin_left*w/PN_UI_WIDTH:0;
-    int right=style->bg_margin_right>0?style->bg_margin_right*w/PN_UI_WIDTH:0;
-    int top=style->bg_margin_top>0?style->bg_margin_top*h/PN_UI_HEIGHT:0;
-    int bottom=style->bg_margin_bottom>0?style->bg_margin_bottom*h/PN_UI_HEIGHT:0;
-    pn_frame_rect(frame,x+left,y+top,w-left-right,h-top-bottom,13);
-    pn_w_outline(frame,x+left,y+top,w-left-right,h-top-bottom,1,8);
+    int fw=pn_ui_width(),fh=pn_ui_height();
+    int left=style->bg_margin_left>0?style->bg_margin_left*w/fw:0;
+    int right=style->bg_margin_right>0?style->bg_margin_right*w/fw:0;
+    int top=style->bg_margin_top>0?style->bg_margin_top*h/fh:0;
+    int bottom=style->bg_margin_bottom>0?style->bg_margin_bottom*h/fh:0;
+    int dw=w-left-right,dh=h-top-bottom;
+    if(dw<2){left=0;dw=w;}
+    if(dh<2){top=0;dh=h;}
+    pn_frame_rect(frame,x+left,y+top,dw,dh,13);
+    pn_w_outline(frame,x+left,y+top,dw,dh,1,8);
 }

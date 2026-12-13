@@ -78,8 +78,10 @@ static pn_status_t draw_sideways(pn_pool_t *pool,pn_style_fonts_t *styles,unsign
             }
         }
     }else if(s==PN_OK){
+        ink_bounds_t b=ink_bounds(&tile);
+        int extra=(b.right>=b.left && b.left<draw_pad && u<draw_pad-b.left)?(draw_pad-b.left-u):0;
         for(int j=0;j<h;j++)for(int i=0;i<w;i++){
-            int dy=u+i-draw_pad;
+            int dy=u+i-draw_pad+extra;
             blend_pixel(view,center-h/2+h-1-j,dy,pn_frame_get(&tile,i,j),dy<reverse?15:ink);
         }
     }
@@ -101,10 +103,26 @@ pn_status_t pn_vertical_glyph(pn_pool_t *pool,pn_style_fonts_t *styles,unsigned 
         }
         return draw_sideways(pool,styles,role,chain,face,view,cp,center,u,advance,px,reference,italic,prepared,ink,reverse);
     }
-    uint32_t mapped=punctuation(cp);int x=center-px/2,y=u+px*7/8;
-    if(pn_vertical_upright_ascii(cp) || (role==0 && cp<0x2000)){
-        pn_font_choice_t upright;
-        if(pn_style_fonts_choose(styles,role,chain,face,cp,&upright)==PN_OK)x+=(px-(upright.advance_64+32)/64)/2;
+    uint32_t mapped=punctuation(cp);
+    pn_font_choice_t choice={0};
+    bool has_choice=pn_style_fonts_choose(styles,role,chain,face,mapped,&choice)==PN_OK;
+    if(!has_choice && mapped!=cp){mapped=cp;has_choice=pn_style_fonts_choose(styles,role,chain,face,cp,&choice)==PN_OK;}
+    int cell_base=(px*7+4)/8;
+    bool upright_ascii=pn_vertical_upright_ascii(cp);
+    if(has_choice && choice.ascent>0 && !upright_ascii){
+        // 按字体真实 ascent/descent 计算竖排全格字基线，确保 u=0 首字上沿（含大字号/章标题）不被视口顶沿裁切，同时保持西文直立字符位于本字格内不侵占下字。
+        // Place full-cell vertical baseline from real font ascent/descent so u=0 top glyphs (including large body/chapter headings) never clip, while keeping upright ASCII strictly inside its own cell.
+        int min_top=choice.ascent+1;
+        int centered=(px+choice.ascent-choice.descent+1)/2;
+        int max_bot=px-choice.descent;
+        cell_base=centered<min_top?min_top:centered;
+        if(max_bot>=min_top && cell_base>max_bot)cell_base=max_bot;
+        int max_safe=px+(px+7)/8;
+        if(cell_base>max_safe)cell_base=max_safe;
+    }
+    int x=center-px/2,y=u+cell_base;
+    if(upright_ascii || (role==0 && cp<0x2000)){
+        if(has_choice)x+=(px-(choice.advance_64+32)/64)/2;
     }
     pn_status_t s=pn_style_fonts_draw(styles,role,chain,face,view,mapped,x*64,y,italic,prepared,ink,0);
     if(s==PN_EMPTY && mapped!=cp){mapped=cp;s=pn_style_fonts_draw(styles,role,chain,face,view,cp,x*64,y,italic,prepared,ink,0);}

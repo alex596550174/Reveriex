@@ -75,7 +75,11 @@ static pn_status_t reading_rect(unsigned index,pn_frame_t *frame,int x,int y,int
     const uint8_t *data=pn_reading_art_packed+start;size_t size=end-start,at=1;unsigned remaining=0;bool repeat=false;uint8_t value=0,row[342]={0};
     if(size<2 || data[0]>1)return PN_CORRUPT;
     bool native=width==684 && height==1216 && !((x|first_x|last_x)&1);
-    // 保留原生每个像素，仅用一行4bpp暂存；缩略图独立缩放，正文不放大。/ Preserve every native pixel with one 4bpp row of scratch; only gallery thumbnails are scaled.
+    bool rotate90=width>height;
+    int dy_begin=clip_y>y?clip_y-y:0,dy_end=clip_y+clip_height<y+height?clip_y+clip_height-y:height;
+    if(dy_begin>=dy_end)return PN_OK;
+    // 保留原生每个像素，仅用一行4bpp暂存；横屏目标（width>height）逆时针90°映射，保持1216×684原生1:1比例零拉伸失真。
+    // Preserve every native pixel with one 4bpp row of scratch; landscape targets (width>height) rotate 90° CCW for 1:1 native 1216x684 aspect with zero stretching.
     for(int sy=0;sy<1216;sy++){
         if(!(sy&31)){pn_status_t s=pn_cancel_checkpoint();if(s!=PN_OK)return s;}
         for(unsigned b=0;b<342;b++){
@@ -85,7 +89,19 @@ static pn_status_t reading_rect(unsigned index,pn_frame_t *frame,int x,int y,int
             row[b]=(uint8_t)(value^(data[0]?row[b]:0));remaining--;
         }
         if(native){if(y+sy>=clip_y && y+sy<clip_y+clip_height)memcpy(frame->pixels+(size_t)(y+sy)*frame->stride+(x+first_x)/2,row+first_x/2,(size_t)(last_x-first_x)/2);}
-        else{
+        else if(rotate90){
+            int first_dx=(int)(((int64_t)sy*width+1215)/1216),last_dx=(int)(((int64_t)(sy+1)*width+1215)/1216);
+            if(first_dx<first_x)first_dx=first_x;
+            if(last_dx>last_x)last_dx=last_x;
+            if(first_dx<last_dx){
+                for(int dy=dy_begin;dy<dy_end;dy++){
+                    unsigned sx=(unsigned)((int64_t)(height-1-dy)*684/height);
+                    if(sx>=684u)sx=683u;
+                    uint8_t shade=(uint8_t)((row[sx/2u]>>((sx&1u)*4u))&15u);
+                    for(int dx=first_dx;dx<last_dx;dx++)pn_frame_pixel(frame,x+dx,y+dy,shade);
+                }
+            }
+        }else{
             int first=(sy*height+1215)/1216,last=((sy+1)*height+1215)/1216;
             for(int dy=first;dy<last;dy++)if(y+dy>=clip_y && y+dy<clip_y+clip_height)for(int dx=first_x;dx<last_x;dx++){unsigned sx=(unsigned)dx*684u/(unsigned)width;pn_frame_pixel(frame,x+dx,y+dy,(uint8_t)((row[sx/2]>>((sx%2)*4))&15u));}
         }

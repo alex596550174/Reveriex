@@ -48,9 +48,9 @@ typedef enum {
 
 /// 四个一级页使用同源导航。/ Four root pages share navigation.
 typedef enum {PN_NAV_HOME=0,PN_NAV_LIBRARY,PN_NAV_TRANSFER,PN_NAV_SETTINGS} pn_navigation_t;
-/// 动态底栏顶边与高度：竖屏1104/112，横屏596/88。/ Dynamic bottom-nav top Y and height: 1104/112 in portrait, 596/88 in landscape.
-static inline int pn_w_nav_y(void){return pn_ui_landscape()?596:1104;}
-static inline int pn_w_nav_h(void){return pn_ui_landscape()?88:112;}
+/// 动态底栏顶边与高度：竖屏1104/112，横屏608/76（纯图标极简底栏）。/ Dynamic bottom-nav top Y and height: 1104/112 in portrait, 608/76 (icon-only minimalist bar) in landscape.
+static inline int pn_w_nav_y(void){return pn_ui_landscape()?608:1104;}
+static inline int pn_w_nav_h(void){return pn_ui_landscape()?76:112;}
 /// 只绘制；字号恢复；命中返回0..3或-1。/ Drawing only; restores font size; hits return 0..3 or -1.
 pn_status_t pn_w_navigation(pn_font_t *font,pn_frame_t *frame,pn_navigation_t active);
 int pn_w_navigation_hit(int x,int y);

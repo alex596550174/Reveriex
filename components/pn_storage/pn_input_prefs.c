@@ -216,7 +216,7 @@ void pn_status_bar_insets(bool hide_bars,int *top_px,int *bottom_px){
     const pn_status_bar_prefs_t *eff=effective_sbar();
     int top=0,bot=0;
     if(!hide_bars){
-        int text_h=pn_status_bar_text_height(eff->font_px)+4;
+        int text_h=pn_status_bar_text_height(eff->font_px)+(pn_ui_landscape()?10:4);
         int prog_h=eff->progress_bar!=PN_SBAR_PROG_OFF?6:0;
         int top_m=(int)eff->margin_px,bot_m=(int)eff->bottom_margin_px;
         if(pn_ui_landscape()){
@@ -226,7 +226,7 @@ void pn_status_bar_insets(bool hide_bars,int *top_px,int *bottom_px){
             if(top_m>(int)PN_LAND_MARGIN_MAX)top_m=(int)PN_LAND_MARGIN_MAX;
             if(bot_m>(int)PN_LAND_MARGIN_MAX)bot_m=(int)PN_LAND_MARGIN_MAX;
         }
-        if(!eff->enabled){top=pn_ui_landscape()?28:32;bot=pn_ui_landscape()?56:72;}
+        if(!eff->enabled){top=pn_ui_landscape()?38:32;bot=pn_ui_landscape()?56:72;}
         else if(eff->position==PN_SBAR_POS_DUAL){
             top=top_m+text_h;
             bot=bot_m+text_h+prog_h;

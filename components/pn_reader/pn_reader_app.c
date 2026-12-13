@@ -519,7 +519,7 @@ static pn_status_t txt_prepare_spread(app_t *a,const pn_viewport_plan_t *plan,co
         char title[sizeof a->spread_opener_title]="";
         if(txt_peek_chapter_heading(a,receipt->anchor.begin,receipt->anchor.paragraph,title,sizeof title,&body_start) && body_start<a->reader.decoder.source.size){
             int hpx=txt_heading_pixels(&a->style);
-            int oh=hpx+92;if(oh<124)oh=124;if(oh>146)oh=146;oh=(oh+1)&~1;
+            int oh=hpx+68;if(oh<96)oh=96;if(oh>120)oh=120;oh=(oh+1)&~1;
             if(plan->body.h-oh>=lay.line_height*3){
                 pn_layout_t sub=lay;sub.height=plan->body.h-oh;
                 pn_text_reader_t work=a->reader.decoder;work.cursor=body_start;

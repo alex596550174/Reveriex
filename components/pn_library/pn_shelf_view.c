@@ -840,8 +840,8 @@ static pn_status_t home_render_landscape(const pn_catalog_page_t *page,pn_font_t
         if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,*options->home_date?options->home_date:"日期待校时",884,88,300,PN_ALIGN_RIGHT,PN_UI_MUTED,false);}
     }
 
-    // 2. 左上卡「正在阅读」（x=32, y=126, w=564, h=284）/ Top-left card: Currently Reading
-    pn_w_card_rect(frame,32,126,564,284);
+    // 2. 左上卡「正在阅读」（x=32, y=126, w=564, h=290）/ Top-left card: Currently Reading
+    pn_w_card_rect(frame,32,126,564,290);
     if(s==PN_OK){s=pn_font_size(font,23);if(s==PN_OK)s=pn_w_text_ex(font,frame,"正在阅读",56,158,220,PN_ALIGN_LEFT,PN_UI_INK,true);}
     draw_diag_arrow(frame,554,138,20,5);
     bool has_last=(covers && covers->has_last) || page->count>0;
@@ -876,10 +876,10 @@ static pn_status_t home_render_landscape(const pn_catalog_page_t *page,pn_font_t
         if(s==PN_OK){s=pn_font_size(font,21);if(s==PN_OK)s=pn_w_text_lines_ex(font,frame,"前往书架挑选一本好书，下次从这里继续阅读。",164,298,404,2u,32,PN_UI_MUTED,false);}
     }
 
-    // 3. 左下卡「快捷设置」（x=32, y=424, w=564, h=164）：字号 / 蓝牙(替换原亮度) / 主题 / 目录
+    // 3. 左下卡「快捷设置」（x=32, y=430, w=564, h=166）：字号 / 蓝牙(替换原亮度) / 主题 / 目录
     // Bottom-left card: Quick Settings — Font / Bluetooth (replaces Brightness) / Theme / TOC
-    pn_w_card_rect(frame,32,424,564,164);
-    if(s==PN_OK){s=pn_font_size(font,23);if(s==PN_OK)s=pn_w_text_ex(font,frame,"快捷设置",56,456,220,PN_ALIGN_LEFT,PN_UI_INK,true);}
+    pn_w_card_rect(frame,32,430,564,166);
+    if(s==PN_OK){s=pn_font_size(font,23);if(s==PN_OK)s=pn_w_text_ex(font,frame,"快捷设置",56,462,220,PN_ALIGN_LEFT,PN_UI_INK,true);}
     {
         const char *qlabels[4]={"字号",options->ble_connected?"蓝牙·已连":options->ble_enabled?"蓝牙·开":"蓝牙","主题","目录"};
         for(unsigned i=0;i<4u && s==PN_OK;i++){
@@ -887,27 +887,27 @@ static pn_status_t home_render_landscape(const pn_catalog_page_t *page,pn_font_t
             int mid=cx+cw/2;
             if(i==0){
                 s=pn_font_size(font,36);
-                if(s==PN_OK)s=pn_w_text_ex(font,frame,"Aa",cx,526,cw,PN_ALIGN_CENTER,PN_UI_INK,false);
+                if(s==PN_OK)s=pn_w_text_ex(font,frame,"Aa",cx,532,cw,PN_ALIGN_CENTER,PN_UI_INK,false);
             }else if(i==1){
                 bool ble_on=options->ble_enabled || options->ble_connected;
                 if(ble_on){
-                    pn_w_round_fill(frame,mid-24,484,48,48,14,PN_UI_SURFACE);
-                    pn_w_round_stroke(frame,mid-24,484,48,48,14,1.5f,PN_UI_INK);
-                    pn_w_dot(frame,(float)(mid+16),(float)492,4.0f,PN_UI_INK);
+                    pn_w_round_fill(frame,mid-24,490,48,48,14,PN_UI_SURFACE);
+                    pn_w_round_stroke(frame,mid-24,490,48,48,14,1.5f,PN_UI_INK);
+                    pn_w_dot(frame,(float)(mid+16),(float)498,4.0f,PN_UI_INK);
                 }
-                pn_w_icon(frame,PN_ICON_BLUETOOTH,mid-18,490,36,ble_on?PN_UI_INK:4);
+                pn_w_icon(frame,PN_ICON_BLUETOOTH,mid-18,496,36,ble_on?PN_UI_INK:4);
             }else if(i==2){
-                pn_w_icon(frame,PN_ICON_THEME,mid-18,490,36,PN_UI_INK);
+                pn_w_icon(frame,PN_ICON_THEME,mid-18,496,36,PN_UI_INK);
             }else{
-                pn_w_icon(frame,PN_ICON_TOC,mid-18,490,36,PN_UI_INK);
+                pn_w_icon(frame,PN_ICON_TOC,mid-18,496,36,PN_UI_INK);
             }
-            if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,frame,qlabels[i],cx+4,562,cw-8,PN_ALIGN_CENTER,i==1 && (options->ble_enabled || options->ble_connected)?PN_UI_INK:5,i==1 && options->ble_connected);}
+            if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,frame,qlabels[i],cx+4,568,cw-8,PN_ALIGN_CENTER,i==1 && (options->ble_enabled || options->ble_connected)?PN_UI_INK:5,i==1 && options->ble_connected);}
         }
     }
 
-    // 4. 右上卡「阅读节奏」（x=620, y=126, w=564, h=196）：左本月总时长 + 右 7 列月历热力图
+    // 4. 右上卡「阅读节奏」（x=620, y=126, w=564, h=200）：左本月总时长 + 右 7 列月历热力图
     // Top-right card: Reading Rhythm — left monthly duration + right 7-col monthly calendar heatmap
-    pn_w_card_rect(frame,620,126,564,196);
+    pn_w_card_rect(frame,620,126,564,200);
     if(s==PN_OK){s=pn_font_size(font,23);if(s==PN_OK)s=pn_w_text_ex(font,frame,"阅读节奏",644,158,200,PN_ALIGN_LEFT,PN_UI_INK,true);}
     pn_w_icon(frame,PN_ICON_CHEVRON,1148,138,20,6);
     {
@@ -960,10 +960,10 @@ static pn_status_t home_render_landscape(const pn_catalog_page_t *page,pn_font_t
         }
     }
 
-    // 5. 右下卡「最近阅读」（x=620, y=336, w=564, h=252）：单层木搁板（bindings.pn4）+ 翻页指示
+    // 5. 右下卡「最近阅读」（x=620, y=340, w=564, h=256）：单层木搁板（bindings.pn4）+ 翻页指示
     // Bottom-right card: Recently Read — single-tier wooden spine shelf (bindings.pn4) + pager
-    pn_w_card_rect(frame,620,336,564,252);
-    if(s==PN_OK){s=pn_font_size(font,23);if(s==PN_OK)s=pn_w_text_ex(font,frame,"最近阅读",644,368,240,PN_ALIGN_LEFT,PN_UI_INK,true);}
+    pn_w_card_rect(frame,620,340,564,256);
+    if(s==PN_OK){s=pn_font_size(font,23);if(s==PN_OK)s=pn_w_text_ex(font,frame,"最近阅读",644,372,240,PN_ALIGN_LEFT,PN_UI_INK,true);}
     if(page->count>0){
         if(s==PN_OK)s=land_home_spine_render(page,font,frame,covers,options,selected);
         unsigned per=PN_SPINES_PER_ROW;
@@ -972,21 +972,21 @@ static pn_status_t home_render_landscape(const pn_catalog_page_t *page,pn_font_t
         if(pages<cur)pages=cur;
         if(pages<1u)pages=1u;
         char pinfo[32];snprintf(pinfo,sizeof pinfo,"%u / %u",cur,pages);
-        if(s==PN_OK){s=pn_font_size(font,19);if(s==PN_OK)s=pn_w_text_ex(font,frame,pinfo,848,571,108,PN_ALIGN_CENTER,5,false);}
+        if(s==PN_OK){s=pn_font_size(font,19);if(s==PN_OK)s=pn_w_text_ex(font,frame,pinfo,848,577,108,PN_ALIGN_CENTER,5,false);}
         // 左右圆形翻页箭头 / Circular prev/next paging buttons
         bool has_prev=page->index>0,has_next=page->more;
         if(pages>1u){
-            pn_w_ring(frame,824.0f,564.0f,14.0f,1.5f,has_prev?PN_UI_INK:11);
-            pn_w_icon(frame,PN_ICON_BACK,816,556,16,has_prev?PN_UI_INK:11);
-            pn_w_ring(frame,980.0f,564.0f,14.0f,1.5f,has_next?PN_UI_INK:11);
-            pn_w_icon(frame,PN_ICON_CHEVRON,972,556,16,has_next?PN_UI_INK:11);
+            pn_w_ring(frame,824.0f,570.0f,14.0f,1.5f,has_prev?PN_UI_INK:11);
+            pn_w_icon(frame,PN_ICON_BACK,816,562,16,has_prev?PN_UI_INK:11);
+            pn_w_ring(frame,980.0f,570.0f,14.0f,1.5f,has_next?PN_UI_INK:11);
+            pn_w_icon(frame,PN_ICON_CHEVRON,972,562,16,has_next?PN_UI_INK:11);
         }
     }else{
-        if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,"支持通过 Wi-Fi 或 USB 导入图书",644,442,516,PN_ALIGN_CENTER,PN_UI_MUTED,false);}
-        if(s==PN_OK){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_button(font,frame,"导入图书",782,486,240,60,PN_W_SELECTED);}
+        if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,"支持通过 Wi-Fi 或 USB 导入图书",644,446,516,PN_ALIGN_CENTER,PN_UI_MUTED,false);}
+        if(s==PN_OK){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_button(font,frame,"导入图书",782,490,240,60,PN_W_SELECTED);}
     }
 
-    // 6. 底部横向 4 项导航栏（主页 / 书架 / 下载 / 设置）/ Bottom 4-item navigation bar
+    // 6. 底部极简纯图标 4 项导航栏 / Bottom minimalist icon-only 4-item navigation bar
     if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_navigation(font,frame,PN_NAV_HOME);}
     pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;
 }
@@ -1109,7 +1109,7 @@ static pn_status_t shelf_render_landscape(const pn_catalog_page_t *page,pn_font_
             s=pn_font_size(font,26);if(s==PN_OK)s=pn_w_button(font,frame,options->query?"修改搜索词":"导入图书",478,386,260,72,options->query?0u:PN_W_SELECTED);
         }
     }
-    // 底部页码与总数（y=552..588）。/ Bottom centered pager and total book count.
+    // 底部页码与总数（y=560..596）。/ Bottom centered pager and total book count.
     if(s==PN_OK && page->count && page->total){
         unsigned per=(unsigned)visible,cur=(unsigned)(page->index/per)+1u,pages=(unsigned)((page->total+per-1u)/per);
         if(pages<cur)pages=cur;
@@ -1117,16 +1117,16 @@ static pn_status_t shelf_render_landscape(const pn_catalog_page_t *page,pn_font_
             for(int side=0;side<2;side++){
                 bool en=side?page->more:page->index>0;
                 int bx=side?696:456;
-                pn_w_round_fill(frame,bx,554,64,34,12,en?PN_UI_SURFACE:PN_UI_PAPER);
-                if(en)pn_w_round_stroke(frame,bx,554,64,34,12,1.0f,11);
-                pn_w_icon(frame,side?PN_ICON_CHEVRON:PN_ICON_BACK,bx+22,561,20,en?PN_UI_INK:PN_UI_RULE);
+                pn_w_round_fill(frame,bx,560,64,34,12,en?PN_UI_SURFACE:PN_UI_PAPER);
+                if(en)pn_w_round_stroke(frame,bx,560,64,34,12,1.0f,11);
+                pn_w_icon(frame,side?PN_ICON_CHEVRON:PN_ICON_BACK,bx+22,567,20,en?PN_UI_INK:PN_UI_RULE);
             }
         }
         char pinfo[48];snprintf(pinfo,sizeof pinfo,"%u / %u",cur,pages);
         s=pn_font_size(font,21);
-        if(s==PN_OK)s=pn_w_text_ex(font,frame,pinfo,528,578,160,PN_ALIGN_CENTER,5,false);
+        if(s==PN_OK)s=pn_w_text_ex(font,frame,pinfo,528,584,160,PN_ALIGN_CENTER,5,false);
         char total[32];snprintf(total,sizeof total,"共 %zu 本",page->total);
-        if(s==PN_OK)s=pn_w_text_ex(font,frame,total,984,578,200,PN_ALIGN_RIGHT,5,false);
+        if(s==PN_OK)s=pn_w_text_ex(font,frame,total,984,584,200,PN_ALIGN_RIGHT,5,false);
     }
     if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_navigation(font,frame,PN_NAV_LIBRARY);}
     if(s==PN_OK && options->folder_choices)s=folder_dialog(options,font,frame);
@@ -1340,21 +1340,21 @@ int pn_shelf_hit_ex(const pn_catalog_page_t *page,int x,int y,const pn_shelf_opt
     if(pn_ui_landscape()){
         if(options->home){
             // 左上「正在阅读」卡 / Top-left Currently Reading card
-            if(x>=32 && x<596 && y>=126 && y<410)return page->count?PN_SHELF_CONTINUE:PN_SHELF_HOME;
+            if(x>=32 && x<596 && y>=126 && y<416)return page->count?PN_SHELF_CONTINUE:PN_SHELF_HOME;
             // 左下「快捷设置」4 等宽键 / Bottom-left Quick Settings 4 equal-width buttons
-            if(x>=44 && x<584 && y>=466 && y<584){
+            if(x>=44 && x<584 && y>=470 && y<596){
                 static const int qcmds[4]={PN_SHELF_QUICK_FONT,PN_SHELF_QUICK_BLE,PN_SHELF_QUICK_THEME,PN_SHELF_QUICK_TOC};
                 int qi=(x-44)/135;
                 return (qi>=0 && qi<4)?qcmds[qi]:-1;
             }
             // 右上「阅读节奏」卡 / Top-right Reading Rhythm card
-            if(x>=620 && x<1184 && y>=126 && y<322)return PN_SHELF_READING_STATS;
+            if(x>=620 && x<1184 && y>=126 && y<326)return PN_SHELF_READING_STATS;
             // 右下「最近阅读」单层木搁板与翻页箭头 / Bottom-right Recent Reads shelf & pager arrows
-            if(x>=620 && x<1184 && y>=336 && y<588){
+            if(x>=620 && x<1184 && y>=340 && y<596){
                 if(!page->count){
-                    return (y>=486 && y<546 && x>=782 && x<1022)?PN_SHELF_TRANSFER:-1;
+                    return (y>=490 && y<550 && x>=782 && x<1022)?PN_SHELF_TRANSFER:-1;
                 }
-                if(y>=544){
+                if(y>=548){
                     if(page->index>0 && x>=788 && x<856)return PN_SHELF_PREVIOUS;
                     if(page->more && x>=948 && x<1016)return PN_SHELF_NEXT;
                     return -1;

@@ -649,7 +649,7 @@ static pn_status_t epub_prepare_spread(app_t *a,const pn_viewport_plan_t *plan,c
         if(tlen>0 && has_body){
             pn_xhtml_position_t body_pos=(hend<a->page.count)?a->page.nodes[hend].position:a->page.next;
             int hpx=(a->style.pixels*pn_style_chapter_scale(&a->style)+50)/100;
-            int oh=hpx+92;if(oh<124)oh=124;if(oh>146)oh=146;oh=(oh+1)&~1;
+            int oh=hpx+68;if(oh<96)oh=96;if(oh>120)oh=120;oh=(oh+1)&~1;
             if(plan->body.h-oh>=lay.line_height*3){
                 pn_layout_t sub=lay;sub.height=plan->body.h-oh;
                 pn_status_t rs=pn_epub_page_prepare(a->pool,&a->epub,receipt->anchor.begin.path,a->salt,&body_pos,&sub,&measure,&a->page);

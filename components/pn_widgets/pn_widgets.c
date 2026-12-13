@@ -665,42 +665,24 @@ pn_status_t pn_w_card_row(pn_font_t *font,pn_frame_t *frame,const char *label,co
 /* 四栏绘制与命中共用像素契约。/ Four tabs share a drawing and hit-testing pixel contract. */
 pn_status_t pn_w_navigation(pn_font_t *font,pn_frame_t *frame,pn_navigation_t active){
     static const pn_icon_t icons[]={PN_ICON_HOME,PN_ICON_SHELF,PN_ICON_TRANSFER,PN_ICON_SETTINGS};
-    static const char *const labels[]={"主页","书架","下载","设置"};
     if(!font || !font->impl || !frame || !frame->pixels || active<PN_NAV_HOME || active>PN_NAV_SETTINGS)return PN_INVALID;
-    // 轻量柔和卡片风格底栏：细浅灰顶线，选中项为浅雾圆角胶囊配纯黑图标，未选中为柔和中灰图标；横屏额外展示图标下方清晰标签；整栏命中保持不变。
-    // Lightweight soft-card bottom bar: fine top rule, fog rounded pill with ink icon for active tab, muted icons for inactive tabs; landscape adds crisp labels below icons; hit areas unchanged.
+    // 轻量柔和卡片风格纯图标底栏（横竖屏统一极简无文字）：细浅灰顶线，选中项为浅雾圆角胶囊配纯黑图标，未选中为柔和中灰图标。
+    // Lightweight soft-card icon-only bottom bar (unified across portrait and landscape): fine top rule, fog rounded pill with ink icon for active tab, muted icons for inactive tabs.
     int fw=frame->width,ny=pn_w_nav_y(),nh=pn_w_nav_h();
     pn_frame_rect(frame,0,ny,fw,nh,PN_UI_PAPER);
     pn_frame_rect(frame,0,ny,fw,1,PN_UI_SELECT);
-    if(pn_ui_landscape()){
-        int original=font->pixels;
-        pn_status_t s=pn_font_size(font,20);
-        int pill_w=160,pill_h=72,icon_sz=30;
-        int pill_y=ny+(nh-pill_h)/2,icon_y=pill_y+8,base_y=pill_y+pill_h-11;
-        for(unsigned i=0;i<4 && s==PN_OK;i++){
-            int cx=(int)((unsigned)fw*(2*i+1)/8);
-            bool on=i==(unsigned)active;
-            if(on){
-                pn_w_round_fill(frame,cx-pill_w/2,pill_y,pill_w,pill_h,18,PN_UI_SURFACE);
-                pn_w_round_stroke(frame,cx-pill_w/2,pill_y,pill_w,pill_h,18,1.5f,PN_UI_ACTIVE);
-            }
-            pn_w_icon(frame,icons[i],cx-icon_sz/2,icon_y,icon_sz,on?PN_UI_INK:6);
-            s=pn_w_text_ex(font,frame,labels[i],cx-pill_w/2+8,base_y,pill_w-16,PN_ALIGN_CENTER,on?PN_UI_INK:5,on);
-        }
-        pn_status_t restored=pn_font_size(font,original);
-        return s==PN_OK?restored:s;
-    }
-    int pill_w=116,pill_h=72;
-    int icon_sz=42;
+    bool land=pn_ui_landscape();
+    int pill_w=land?132:116,pill_h=land?56:72,pill_r=land?18:22;
+    int icon_sz=land?36:42;
     int pill_y=ny+(nh-pill_h)/2,icon_y=ny+(nh-icon_sz)/2;
     for(unsigned i=0;i<4;i++){
         int cx=(int)((unsigned)fw*(2*i+1)/8);
         bool on=i==(unsigned)active;
         if(on){
-            pn_w_round_fill(frame,cx-pill_w/2,pill_y,pill_w,pill_h,22,PN_UI_SURFACE);
-            pn_w_round_stroke(frame,cx-pill_w/2,pill_y,pill_w,pill_h,22,1.5f,PN_UI_ACTIVE);
+            pn_w_round_fill(frame,cx-pill_w/2,pill_y,pill_w,pill_h,pill_r,PN_UI_SURFACE);
+            pn_w_round_stroke(frame,cx-pill_w/2,pill_y,pill_w,pill_h,pill_r,1.5f,PN_UI_ACTIVE);
         }
-        pn_w_icon(frame,icons[i],cx-icon_sz/2,icon_y,icon_sz,on?PN_UI_INK:7);
+        pn_w_icon(frame,icons[i],cx-icon_sz/2,icon_y,icon_sz,on?PN_UI_INK:(land?6:7));
     }
     return PN_OK;
 }

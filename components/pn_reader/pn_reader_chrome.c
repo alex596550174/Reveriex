@@ -122,62 +122,26 @@ static bool split_chapter_heading(const char *title,char *num_out,size_t num_cap
     return false;
 }
 pn_status_t pn_reader_draw_dual_opener(pn_font_t *ui,pn_frame_t *frame,int bx,int by,int bw,int opener_h,const char *title,int heading_px,const pn_frame_t *banner){
+    (void)banner;
     if(!ui || !ui->impl || !frame || !frame->pixels || !title || !*title || bw<120 || opener_h<64)return PN_OK;
     int orig=ui->pixels;
-    // 1. 左侧淡墨山水纹饰（或外部 /piconano/banners/ 自定义章头横幅柔和淡入）/ Subtle ink-wash motif on top-left (or optional custom banner)
-    if(banner && banner->pixels && banner->width>=32 && banner->height>=16){
-        int bh=opener_h-20;if(bh<32)bh=32;
-        int draw_w=banner->width*bh/banner->height;
-        if(draw_w>bw)draw_w=bw;
-        for(int dy=0;dy<bh;dy++){
-            int sy=dy*banner->height/bh;
-            for(int dx=0;dx<draw_w;dx++){
-                int sx=dx*banner->width/draw_w;
-                uint8_t g=pn_frame_get(banner,sx,sy);
-                g=(uint8_t)(10u+(g*5u+7u)/15u); // 柔和混白，绝不干扰标题对比度 / Soft wash to keep title contrast crisp
-                pn_frame_pixel(frame,bx+dx,by+dy,g);
-            }
-        }
-    }else{
-        // 纯整数淡墨远山与水墨枝影，零位图占用 / Pure integer pale ink hills + pine accent, zero Flash bitmap bytes
-        static const int ridge[][2]={{0,62},{58,34},{112,48},{172,24},{236,52},{304,38},{356,64}};
-        int max_y=opener_h-24;if(max_y>68)max_y=68;
-        for(size_t i=1;i<sizeof ridge/sizeof *ridge;i++){
-            int x0=ridge[i-1][0],y0=ridge[i-1][1],x1=ridge[i][0],y1=ridge[i][1];
-            if(x0>=bw/3)break;
-            for(int x=x0;x<x1 && x<bw/3;x++){
-                int y=y0+(y1-y0)*(x-x0)/(x1-x0);
-                if(y<max_y)pn_frame_rect(frame,bx+x,by+y,1,max_y-y,14);
-            }
-        }
-        pn_w_line(frame,(float)(bx+8),(float)(by+22),(float)(bx+92),(float)(by+16),2.0f,12);
-        pn_w_line(frame,(float)(bx+46),(float)(by+18),(float)(bx+46),(float)(by+58),2.0f,12);
-        pn_frame_rect(frame,bx+4,by+56,108,1,13);
-    }
-    // 2. 顶部居中双层倒三角饰纹 ▼（对应概念图2章头中心徽章）/ Centered double inverted-chevron ornament ▼ (Concept 2 header emblem)
-    int cx=bx+bw/2,oy=by+12;
-    for(int r=0;r<7;r++){
-        int half=6-r;
-        pn_frame_rect(frame,cx-half,oy+r,half*2+1,1,3);
-    }
-    pn_frame_rect(frame,cx-10,oy+9,21,1,8);
-    // 3. 章号与章名居中双行排版 / Centered chapter number + large bold chapter title
+    // 横屏双栏纯净通栏章头：不绘制任何背景底带、山水插画或顶饰，仅保留干净章号/章名与细分隔线。
+    // Clean landscape dual-column full-width chapter opener: no background strip, landscape motif, or ornaments—pure chapter typography and a subtle rule.
     char num[48]="",sub[160]="";
     pn_status_t s=PN_OK;
     if(heading_px>42)heading_px=42;
     if(heading_px<28)heading_px=28;
     if(split_chapter_heading(title,num,sizeof num,sub,sizeof sub)){
         s=pn_font_size(ui,20);
-        if(s==PN_OK)s=pn_w_text_ex(ui,frame,num,bx+16,by+48,bw-32,PN_ALIGN_CENTER,5,false);
+        if(s==PN_OK)s=pn_w_text_ex(ui,frame,num,bx+16,by+28,bw-32,PN_ALIGN_CENTER,5,false);
         if(s==PN_OK)s=pn_font_size(ui,heading_px);
-        if(s==PN_OK)s=pn_w_text_ex(ui,frame,sub,bx+16,by+opener_h-30,bw-32,PN_ALIGN_CENTER,PN_UI_INK,true);
+        if(s==PN_OK)s=pn_w_text_ex(ui,frame,sub,bx+16,by+opener_h-28,bw-32,PN_ALIGN_CENTER,PN_UI_INK,true);
     }else{
         s=pn_font_size(ui,heading_px);
-        int base_y=by+(opener_h-20+heading_px)/2+4;
+        int base_y=by+(opener_h-16+heading_px)/2+2;
         if(s==PN_OK)s=pn_w_text_ex(ui,frame,title,bx+16,base_y,bw-32,PN_ALIGN_CENTER,PN_UI_INK,true);
     }
-    // 4. 全宽通栏细横线（概念图2清晰分隔线）/ Crisp full-width horizontal rule (Concept 2 divider)
-    pn_frame_rect(frame,bx,by+opener_h-14,bw,1,10);
+    pn_frame_rect(frame,bx,by+opener_h-12,bw,1,10);
     pn_status_t restored=pn_font_size(ui,orig);return s==PN_OK?restored:s;
 }
 pn_status_t pn_reader_footer_progress(pn_font_t *ui,pn_font_t *fallback,pn_frame_t *frame,const char *left,const char *right,int basis,unsigned background){

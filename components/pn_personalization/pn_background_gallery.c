@@ -83,15 +83,24 @@ static void image_display_label(const char *name,char *out,size_t cap){
 void pn_background_gallery_paint_labeled(const pn_background_gallery_t *ui,pn_font_t *font,const pn_style_t *s,pn_frame_t *f){
     const gallery_t *g=ui?ui->impl:NULL;if(!g || !f || !f->pixels)return;
     int saved_px=(font && font->impl)?font->pixels:0;
-    for(size_t i=0;i<g->page.count && i<N;i++){int x=32+(int)(i%3)*212,y=476+(int)(i/3)*286;
+    bool land=(f->width==1216 && f->height==684);
+    for(size_t i=0;i<g->page.count && i<N;i++){
+        int x=land?(412+(int)(i%3)*262):(32+(int)(i%3)*212);
+        int y=land?(182+(int)(i/3)*206):(476+(int)(i/3)*286);
+        int cw=land?248:196,ch=land?192:266;
         bool selected=s->background==PN_READING_BACKGROUND_EXTERNAL && !strcmp(s->background_name,g->page.items[i].name);
-        pn_w_round_stroke(f,x,y,196,266,10,selected?3:1,selected?PN_UI_INK:PN_UI_RULE);
-        int tw=font?118:124,th=font?210:220,tx=x+(196-tw)/2,ty=y+(font?10:12);
-        if(g->valid[i]){pn_frame_t thumb={(uint8_t *)g->pixels[i],144,256,72};for(int row=0;row<th;row++)for(int col=0;col<tw;col++)pn_frame_pixel(f,tx+col,ty+row,pn_frame_get(&thumb,col*144/tw,row*256/th));}
-        else pn_w_icon(f,PN_ICON_IMAGE,x+78,y+96,40,PN_UI_RULE);
+        if(land)pn_w_round_fill(f,x,y,cw,ch,12,PN_UI_SURFACE);
+        pn_w_round_stroke(f,x,y,cw,ch,land?12:10,selected?3:1,selected?PN_UI_INK:PN_UI_RULE);
+        int tw=land?82:(font?118:124),th=land?146:(font?210:220);
+        int tx=x+(cw-tw)/2,ty=y+(land?8:(font?10:12));
+        if(g->valid[i]){
+            pn_frame_t thumb={(uint8_t *)g->pixels[i],144,256,72};
+            for(int row=0;row<th;row++)for(int col=0;col<tw;col++)pn_frame_pixel(f,tx+col,ty+row,pn_frame_get(&thumb,col*144/tw,row*256/th));
+            if(land)pn_w_outline(f,tx-1,ty-1,tw+2,th+2,1,11);
+        }else pn_w_icon(f,PN_ICON_IMAGE,x+(cw-40)/2,y+(ch-64)/2,40,PN_UI_RULE);
         if(font && font->impl){
             char label[PN_CATALOG_NAME_MAX];image_display_label(g->page.items[i].name,label,sizeof label);
-            if(pn_font_size(font,20)==PN_OK)(void)pn_w_text_ex(font,f,label,x+8,y+248,180,PN_ALIGN_CENTER,PN_UI_INK,selected);
+            if(pn_font_size(font,land?19:20)==PN_OK)(void)pn_w_text_ex(font,f,label,x+8,y+(land?178:248),cw-16,PN_ALIGN_CENTER,PN_UI_INK,selected);
         }
     }
     if(saved_px>0)(void)pn_font_size(font,saved_px);
