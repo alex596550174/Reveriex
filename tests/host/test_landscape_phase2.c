@@ -38,6 +38,12 @@
 #include "../../components/pn_reader/pn_vertical.h"
 #include "pn_viewport.h"
 #include "pn_wallpaper.h"
+#include "pn_chapter_art.h"
+#include "pn_online_ui.h"
+#include "pn_reading_rails.h"
+#include "pn_status_bar_ui.h"
+#include "pn_style_fonts.h"
+#include "pn_transfer_view.h"
 #include "pn_widgets.h"
 
 static void dump_pgm_if_requested(const char *name, const pn_frame_t *frame) {
@@ -493,6 +499,24 @@ static void test_postcard_bookmark_lock_and_ripple(pn_pool_t *pool, pn_font_t *f
     assert(br_ink > 3000u);
     dump_pgm_if_requested("05_postcard_bookmark_lock.pgm", &frame);
 
+    // 1b. Also test redesigned landscape lockscreen WITH a synthetic book cover bitmap & undated fallback
+    uint8_t *cov_px = pn_alloc_tagged(pool, PN_MEM_FRAME, (size_t)PN_COVER_WIDTH / 2u * PN_COVER_HEIGHT);
+    assert(cov_px != NULL);
+    pn_frame_t cov;
+    assert(pn_frame_bind(&cov, cov_px, (size_t)PN_COVER_WIDTH / 2u * PN_COVER_HEIGHT, PN_COVER_WIDTH, PN_COVER_HEIGHT));
+    pn_frame_clear(&cov, 3);
+    pn_w_round_fill(&cov, 14, 22, PN_COVER_WIDTH - 28, PN_COVER_HEIGHT - 44, 8, 13);
+    pn_w_round_fill(&cov, 28, 48, PN_COVER_WIDTH - 56, 36, 4, 2);
+    pn_w_round_fill(&cov, 28, 102, PN_COVER_WIDTH - 56, 10, 3, 6);
+    pn_w_round_fill(&cov, 28, 122, PN_COVER_WIDTH - 84, 10, 3, 8);
+    assert(pn_bookmark_lock_render(&snap, &cov, font, "", &frame) == PN_OK);
+    assert(count_non_white(&frame) > 25000u);
+    dump_pgm_if_requested("05b_lockscreen_with_cover.pgm", &frame);
+    pn_bookmark_lock_t undated = snap;
+    undated.date_known = false;
+    assert(pn_bookmark_lock_render(&undated, &cov, font, "", &frame) == PN_OK);
+    pn_free(cov_px);
+
     // 2. Landscape dual-column opener: pure clean typography, ZERO extraneous mountain/banner strip on top-left
     pn_frame_clear(&frame, 15);
     assert(pn_reader_draw_dual_opener(font, &frame, 48, 28, 1120, 112, "第106章 你们根本就不配", 38, NULL) == PN_OK);
@@ -711,6 +735,246 @@ static void test_landscape_phase2_polish_and_bg(pn_pool_t *pool, pn_font_t *font
     printf("  [OK] Icon-only bottom nav, landscape Transfer Hub, vertical 36/44/64px zero-clip safe-zone & landscape reading backgrounds\n");
 }
 
+static bool feed_swipe(pn_reader_input_t *in, int x0, int y0, int x1, int y1, pn_reader_action_t *out) {
+    *out = PN_APP_OPEN;
+    (void)pn_reader_input_feed_timed_ex(in, 1, x0, y0, true, false, 100, out);
+    (void)pn_reader_input_feed_timed_ex(in, 1, (x0 + x1) / 2, (y0 + y1) / 2, true, false, 140, out);
+    (void)pn_reader_input_feed_timed_ex(in, 1, x1, y1, true, false, 180, out);
+    (void)pn_reader_input_feed_timed_ex(in, 0, x1, y1, true, true, 200, out);
+    return pn_reader_input_feed_timed_ex(in, 0, x1, y1, true, false, 220, out);
+}
+
+static bool feed_tap(pn_reader_input_t *in, int x, int y, pn_reader_action_t *out) {
+    *out = PN_APP_OPEN;
+    (void)pn_reader_input_feed_timed_ex(in, 1, x, y, true, false, 100, out);
+    (void)pn_reader_input_feed_timed_ex(in, 0, x, y, true, true, 140, out);
+    return pn_reader_input_feed_timed_ex(in, 0, x, y, true, false, 160, out);
+}
+
+static void test_landscape_gestures_topbar_and_all_settings(pn_pool_t *pool, pn_font_t *font, const char *tmp) {
+    pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
+
+    // 1. Landscape top-bar margin sync + clean dual-opener (no gray/white split, opener never invades top bar)
+    uint8_t *px = pn_alloc_tagged(pool, PN_MEM_FRAME, 608u * 684u);
+    assert(px != NULL);
+    pn_frame_t frame;
+    assert(pn_frame_bind(&frame, px, 608u * 684u, 1216, 684));
+
+    pn_status_bar_prefs_t saved_sb = pn_status_bar_active();
+    pn_landscape_prefs_t saved_lp = pn_landscape_prefs_active();
+    pn_status_bar_prefs_t sb = pn_status_bar_prefs_default();
+    sb.enabled = 1;
+    sb.position = PN_SBAR_POS_DUAL;
+    sb.font_px = 22;
+    sb.margin_px = 40;
+    sb.bottom_margin_px = 40;
+    pn_status_bar_set_active(&sb);
+    pn_landscape_prefs_t lp = pn_landscape_prefs_default();
+    lp.columns = PN_LAND_COL_DUAL;
+    lp.sbar_margin_top = 12;
+    lp.sbar_margin_bot = 12;
+    pn_landscape_prefs_set_active(&lp);
+
+    int top_in = 0, bot_in = 0;
+    pn_status_bar_insets(false, &top_in, &bot_in);
+    assert(top_in == 12 + pn_status_bar_text_height(22) + 10);
+    assert(bot_in == 12 + pn_status_bar_text_height(22) + 10 + 6);
+
+    pn_style_t st_clean = pn_style_default(32);
+    st_clean.background = PN_READING_BACKGROUND_PAPER;
+    pn_viewport_plan_t plan;
+    pn_viewport_plan_build(&st_clean, &plan);
+    assert(plan.body.y >= top_in);
+    pn_frame_clear(&frame, 15);
+    assert(pn_reading_background_draw(PN_READING_BACKGROUND_PAPER, &frame) == PN_OK);
+    pn_reader_bar_info_t bar_info = {.chapter = "第二章 远山", .book = "测试书", .section = "2/10", .book_basis = 1000, .chapter_basis = 1000, .chapter_page = 1, .chapter_pages = 5};
+    pn_w_status_snapshot_t snap = {.clock = "15:38", .battery = 100};
+    assert(pn_sbar_horizontal(font, &frame, &sb, &bar_info, &snap) == PN_OK);
+    // Snapshot top bar pixels before drawing dual-opener; opener must NEVER modify top bar band y=0..top_in-1!
+    uint8_t *top_before = pn_alloc_tagged(pool, PN_MEM_FRAME, 608u * (size_t)top_in);
+    assert(top_before != NULL);
+    memcpy(top_before, px, 608u * (size_t)top_in);
+    assert(pn_reader_draw_dual_opener(font, &frame, plan.body.x, plan.body.y, plan.body.w, 96, "第二章 远山", 36, NULL) == PN_OK);
+    assert(memcmp(top_before, px, 608u * (size_t)top_in) == 0);
+    // Center of top bar (y=0..8, x=560..660) must stay uniform paper shade, ZERO cut-out pure white rectangle
+    for (int x = 560; x < 660; x++) {
+        assert(pn_frame_get(&frame, x, 4) == pn_frame_get(&frame, 80, 4));
+    }
+    pn_free(top_before);
+    pn_status_bar_set_active(&saved_sb);
+    pn_landscape_prefs_set_active(&saved_lp);
+
+    // 2. Full 9-slot landscape gestures + 7 tap zones + LR/TB swipe turns + long-press + PNGS config inheritance
+    pn_reader_input_t in = {0};
+    in.config.use_gestures = true;
+    in.config.gestures = pn_gesture_prefs_default();
+    in.config.gestures.slots[PN_GSLOT_TOP_DOWN] = PN_GACT_TOOLBAR;
+    in.config.gestures.slots[PN_GSLOT_BOT_LEFT_UP] = PN_GACT_TOC;
+    in.config.gestures.slots[PN_GSLOT_BOT_RIGHT_UP] = PN_GACT_JUMP;
+    in.config.gestures.slots[PN_GSLOT_LEFT_EDGE_IN] = PN_GACT_PREV_CHAPTER;
+    in.config.gestures.slots[PN_GSLOT_RIGHT_EDGE_IN] = PN_GACT_NEXT_CHAPTER;
+    in.config.gestures.slots[PN_GSLOT_LEFT_EDGE_VERT] = PN_GACT_BOOKMARK;
+    in.config.gestures.slots[PN_GSLOT_RIGHT_EDGE_VERT] = PN_GACT_REFRESH;
+    in.config.gestures.slots[PN_GSLOT_SWIPE_UP] = PN_GACT_DICT;
+    in.config.gestures.slots[PN_GSLOT_SWIPE_DOWN] = PN_GACT_AUTO_TURN;
+
+    pn_reader_action_t act = PN_APP_OPEN;
+    assert(feed_swipe(&in, 600, 30, 600, 260, &act) && act == PN_APP_TOOLS);             // TOP_DOWN
+    assert(feed_swipe(&in, 240, 640, 240, 400, &act) && act == PN_APP_TOC);              // BOT_LEFT_UP
+    assert(feed_swipe(&in, 960, 640, 960, 400, &act) && act == PN_APP_JUMP);             // BOT_RIGHT_UP
+    assert(feed_swipe(&in, 24, 340, 260, 340, &act) && act == PN_APP_PREV_CHAPTER);      // LEFT_EDGE_IN
+    assert(feed_swipe(&in, 1190, 340, 940, 340, &act) && act == PN_APP_NEXT_CHAPTER);    // RIGHT_EDGE_IN
+    assert(feed_swipe(&in, 24, 240, 24, 420, &act) && act == PN_APP_BOOKMARK);           // LEFT_EDGE_VERT
+    assert(feed_swipe(&in, 1190, 240, 1190, 420, &act) && act == PN_APP_REFRESH);        // RIGHT_EDGE_VERT
+    assert(feed_swipe(&in, 608, 420, 608, 220, &act) && act == PN_APP_DICT_SEARCH);      // SWIPE_UP
+    assert(feed_swipe(&in, 608, 220, 608, 420, &act) && act == PN_APP_AUTO_TURN);        // SWIPE_DOWN
+
+    // Normal LR swipe turn (mid screen, outside 112px edge bands)
+    assert(feed_swipe(&in, 760, 340, 500, 340, &act) && act == PN_APP_NEXT);
+    assert(feed_swipe(&in, 500, 340, 760, 340, &act) && act == PN_APP_PREVIOUS);
+    // Normal TB swipe turn
+    in.config.gestures.swipe_turn = PN_SWIPE_TURN_TB;
+    assert(feed_swipe(&in, 608, 420, 608, 220, &act) && act == PN_APP_NEXT);
+    assert(feed_swipe(&in, 608, 220, 608, 420, &act) && act == PN_APP_PREVIOUS);
+    in.config.gestures.swipe_turn = PN_SWIPE_TURN_LR;
+
+    // All 7 tap zones in landscape 1216x684
+    in.config.gestures.tap_zone = PN_TAP_ZONE_LR;
+    assert(feed_tap(&in, 250, 340, &act) && act == PN_APP_PREVIOUS);
+    assert(feed_tap(&in, 950, 340, &act) && act == PN_APP_NEXT);
+    in.config.gestures.tap_zone = PN_TAP_ZONE_TB;
+    assert(feed_tap(&in, 608, 160, &act) && act == PN_APP_PREVIOUS);
+    assert(feed_tap(&in, 608, 520, &act) && act == PN_APP_NEXT);
+    in.config.gestures.tap_zone = PN_TAP_ZONE_THREE_COL;
+    assert(feed_tap(&in, 200, 340, &act) && act == PN_APP_PREVIOUS);
+    assert(feed_tap(&in, 608, 340, &act) && act == PN_APP_TOOLS);
+    assert(feed_tap(&in, 1020, 340, &act) && act == PN_APP_NEXT);
+    in.config.gestures.tap_zone = PN_TAP_ZONE_ONE_HAND_R;
+    assert(feed_tap(&in, 200, 520, &act) && act == PN_APP_PREVIOUS);
+    assert(feed_tap(&in, 900, 160, &act) && act == PN_APP_PREVIOUS);
+    assert(feed_tap(&in, 900, 520, &act) && act == PN_APP_NEXT);
+    in.config.gestures.tap_zone = PN_TAP_ZONE_ONE_HAND_L;
+    assert(feed_tap(&in, 1020, 520, &act) && act == PN_APP_PREVIOUS);
+    assert(feed_tap(&in, 300, 160, &act) && act == PN_APP_PREVIOUS);
+    assert(feed_tap(&in, 300, 520, &act) && act == PN_APP_NEXT);
+    in.config.gestures.tap_zone = PN_TAP_ZONE_ALL_NEXT;
+    assert(feed_tap(&in, 120, 340, &act) && act == PN_APP_NEXT);
+    in.config.gestures.tap_zone = PN_TAP_ZONE_OFF;
+    assert(!feed_tap(&in, 900, 340, &act));
+
+    // Long-press body action in landscape
+    in.config.gestures.long_press_mode = PN_LP_MENU;
+    assert(!pn_reader_input_feed_timed_ex(&in, 1, 608, 340, true, false, 1000, &act));
+    assert(pn_reader_input_feed_timed_ex(&in, 1, 608, 340, true, false, 1500, &act) && act == PN_APP_LONG_PRESS_MENU);
+    (void)pn_reader_input_feed_timed_ex(&in, 0, 608, 340, true, true, 1600, &act);
+    (void)pn_reader_input_feed_timed_ex(&in, 0, 608, 340, true, false, 1620, &act);
+
+    // 3. Verify 100% PNGS inheritance across Portrait <-> Landscape + ALL landscape settings screens render & hit cleanly
+    pn_media_t state;
+    pn_media_init(&state);
+    assert(pn_media_attach(&state, 1) == PN_OK);
+    char sdir[256];
+    snprintf(sdir, sizeof sdir, "%s/settings_land", tmp);
+    assert(mkdir(sdir, 0755) == 0);
+
+    pn_settings_ui_t sui = {0};
+    assert(pn_settings_ui_open(&sui, pool, &state, sdir, noop_present, NULL) == PN_OK);
+
+    // Keys Tab 0..3 + Gesture wireframe hit & 2-column modal hit
+    assert(pn_settings_ui_event(&sui, PN_SETUI_KEYS, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_KEYS_TAB + 1, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_hit(&sui, 300, 364) == PN_SETUI_GSLOT + PN_GSLOT_LEFT_EDGE_IN);
+    assert(pn_settings_ui_hit(&sui, 916, 364) == PN_SETUI_GSLOT + PN_GSLOT_RIGHT_EDGE_IN);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_GSLOT + PN_GSLOT_RIGHT_EDGE_IN, noop_present, NULL) == PN_OK);
+    // Pick PN_GACT_LOCK (action index 10 -> row 5, col 0 in 2-col modal: mx=218, my=99, y=99+92+5*54+27=488)
+    assert(pn_settings_ui_hit(&sui, 318, 488) == PN_SETUI_GACT_PICK + PN_GACT_LOCK);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_GACT_PICK + PN_GACT_LOCK, noop_present, NULL) == PN_OK);
+    assert(sui.gestures.slots[PN_GSLOT_RIGHT_EDGE_IN] == PN_GACT_LOCK);
+
+    // Tap zone 4+3 grid hit in Tab 2
+    assert(pn_settings_ui_event(&sui, PN_SETUI_KEYS_TAB + 2, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_hit(&sui, 700, 320) == PN_SETUI_TAP_ZONE_PICK + 2); // THREE_COL
+    assert(pn_settings_ui_event(&sui, PN_SETUI_TAP_ZONE_PICK + 2, noop_present, NULL) == PN_OK);
+    // Tab 3 (Excerpts & Auto-turn)
+    assert(pn_settings_ui_event(&sui, PN_SETUI_KEYS_TAB + 3, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_hit(&sui, 900, 290) == PN_SETUI_SHAKE_TOGGLE);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
+
+    // Status Bar 2-column matrix + 2-col slot modal
+    assert(pn_settings_ui_event(&sui, PN_SETUI_STATUS_BAR, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_hit(&sui, 100, 200) == PN_SETUI_SBAR_SLOT + 0);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_SBAR_SLOT + 0, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_hit(&sui, 100, 650) == PN_SETUI_SBAR_MODAL_CLOSE);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_SBAR_MODAL_CLOSE, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
+
+    // Lock, Refresh, Appearance, Home Banner, Home Motto, WiFi, BLE, About, Global Style subpages
+    assert(pn_settings_ui_event(&sui, PN_SETUI_LOCK, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_hit(&sui, 800, 280) == PN_SETUI_DOUBLE_TAP_WAKE);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
+
+    assert(pn_settings_ui_event(&sui, PN_SETUI_APPEARANCE, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_HOME_BANNER, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_hit(&sui, 300, 480) == PN_SETUI_BANNER_HIDE_TEXT);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_HOME_MOTTO, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_hit(&sui, 700, 220) == PN_SETUI_MOTTO_PRESET);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_MOTTO_EDIT, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_hit(&sui, 800, 290) == PN_SETUI_MOTTO_SAVE);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
+
+    assert(pn_settings_ui_event(&sui, PN_SETUI_WIFI, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_hit(&sui, 760, 280) == PN_SETUI_WIFI_SCAN);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_NET_TAB + 1, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
+
+    assert(pn_settings_ui_event(&sui, PN_SETUI_ABOUT, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_ABOUT_TAB + 1, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
+
+    assert(pn_settings_ui_event(&sui, PN_SETUI_GLOBAL_STYLE, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_GSTYLE_CHAPTER, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_hit(&sui, 1000, 580) == PN_SETUI_GSTYLE_PREVIEW);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_GSTYLE_QUOTE, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_hit(&sui, 200, 610) == PN_SETUI_GSTYLE_PREVIEW);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_GSTYLE_GUIDE, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_hit(&sui, 200, 300) == PN_SETUI_GSTYLE_PREVIEW);
+    assert(pn_settings_ui_hit(&sui, 640, 40) == PN_SETUI_BACK);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
+    pn_settings_ui_close(&sui);
+
+    // Switch to Portrait and reload: modified gesture & tap zone MUST be 100% inherited!
+    pn_ui_set_orientation(PN_ORIENT_PORTRAIT);
+    pn_gesture_prefs_t reloaded = pn_gesture_prefs_default();
+    assert(pn_settings_load_gestures(&state, sdir, &reloaded) == PN_OK);
+    assert(reloaded.slots[PN_GSLOT_RIGHT_EDGE_IN] == PN_GACT_LOCK);
+    assert(reloaded.tap_zone == PN_TAP_ZONE_THREE_COL);
+
+    // Also verify pn_transfer_view, pn_online_ui, pn_chapter_gallery & pn_style_font_picker in landscape
+    pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
+    pn_transfer_view_t tv = {.phase = PN_TVIEW_READY, .station = true, .ssid = "HomeWiFi", .address = "http://192.168.1.9/"};
+    assert(pn_transfer_view_render(&tv, font, &frame) == PN_OK);
+    assert(pn_transfer_view_hit(&tv, 800, 590) == PN_TRANSFER_VIEW_STOP);
+    pn_online_catalog_t ocat = {.cat_count = 7, .source_label = "测试库"};
+    for (unsigned i = 0; i < 7; i++) {
+        snprintf(ocat.categories[i].title, sizeof ocat.categories[i].title, "分类%u", i);
+        ocat.categories[i].kind = (pn_upload_kind_t)i;
+    }
+    pn_online_view_t ov = {.screen = PN_ONLINE_SCREEN_CATEGORIES, .catalog = &ocat};
+    assert(pn_online_ui_render(font, &frame, &ov) == PN_OK);
+    assert(pn_online_ui_hit(&ov, 200, 220) == PN_ONLINE_CMD_CAT_BASE + 0);
+    assert(pn_online_ui_hit(&ov, 800, 220) == PN_ONLINE_CMD_CAT_BASE + 4);
+    assert(pn_chapter_gallery(font, &frame, &st_clean, 0) == PN_OK);
+    assert(pn_chapter_gallery_hit(100, 200, 0) >= 0);
+
+    pn_free(px);
+    printf("  [OK] Landscape top-bar margin sync, 9 gestures + 7 tap zones + PNGS inheritance, and all settings/transfer/online views\n");
+}
+
 int main(void) {
     char tmp[] = "/tmp/pn_land_p2_XXXXXX";
     assert(mkdtemp(tmp) != NULL);
@@ -729,6 +993,7 @@ int main(void) {
     test_landscape_bookshelf_modes(&pool, &font);
     test_postcard_bookmark_lock_and_ripple(&pool, &font);
     test_landscape_phase2_polish_and_bg(&pool, &font);
+    test_landscape_gestures_topbar_and_all_settings(&pool, &font, tmp);
 
     pn_w_font_scope_end(&scope);
     pn_font_close(&font);

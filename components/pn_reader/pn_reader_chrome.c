@@ -208,13 +208,22 @@ pn_status_t pn_reader_custom_bar_render(pn_font_t *ui,pn_font_t *fallback,pn_fra
     int prog_h=cfg.progress_bar!=PN_SBAR_PROG_OFF?6:0;
     pn_status_t s=PN_OK;
     if(background!=PN_READING_BACKGROUND_EXTERNAL){
+        pn_landscape_prefs_t lp=pn_landscape_prefs_active();
         if(cfg.position!=PN_SBAR_POS_BOTTOM){
             int top_track=cfg.position==PN_SBAR_POS_TOP?prog_h:0;
-            int top_m=(int)cfg.margin_px;if(frame->height==684 && top_m>(int)PN_LAND_MARGIN_MAX)top_m=(int)PN_LAND_MARGIN_MAX;
+            int top_m=(int)cfg.margin_px;
+            if(frame->height==684){
+                if(lp.sbar_margin_top!=PN_LAND_MARGIN_INHERIT)top_m=(int)lp.sbar_margin_top;
+                if(top_m>(int)PN_LAND_MARGIN_MAX)top_m=(int)PN_LAND_MARGIN_MAX;
+            }
             s=pn_reading_background_region(background,frame,0,top_m+text_h+top_track+2);
         }
         if(s==PN_OK && cfg.position!=PN_SBAR_POS_TOP){
-            int bot_m=(int)cfg.bottom_margin_px;if(frame->height==684 && bot_m>(int)PN_LAND_MARGIN_MAX)bot_m=(int)PN_LAND_MARGIN_MAX;
+            int bot_m=(int)cfg.bottom_margin_px;
+            if(frame->height==684){
+                if(lp.sbar_margin_bot!=PN_LAND_MARGIN_INHERIT)bot_m=(int)lp.sbar_margin_bot;
+                if(bot_m>(int)PN_LAND_MARGIN_MAX)bot_m=(int)PN_LAND_MARGIN_MAX;
+            }
             int bottom_h=bot_m+text_h+prog_h;
             s=pn_reading_background_region(background,frame,frame->height-bottom_h,bottom_h);
         }

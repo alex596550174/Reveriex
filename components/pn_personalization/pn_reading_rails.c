@@ -110,7 +110,12 @@ pn_status_t pn_sbar_horizontal(pn_font_t *font,pn_frame_t *frame,const pn_status
         pn_frame_t band={frame->pixels+left/2,frame->width-left-right,frame->height,frame->stride};
         int track_h=!bottom && cfg->position==PN_SBAR_POS_DUAL?0:track;
         int margin=pn_status_bar_edge_margin(cfg,bottom);
-        if(frame->height==684 && margin>(int)PN_LAND_MARGIN_MAX)margin=(int)PN_LAND_MARGIN_MAX;
+        if(frame->height==684){
+            pn_landscape_prefs_t lp=pn_landscape_prefs_active();
+            uint16_t ov=bottom?lp.sbar_margin_bot:lp.sbar_margin_top;
+            if(ov!=PN_LAND_MARGIN_INHERIT)margin=(int)ov;
+            if(margin>(int)PN_LAND_MARGIN_MAX)margin=(int)PN_LAND_MARGIN_MAX;
+        }
         int y=bottom?frame->height-margin-h:margin+track_h;
         int baseline=y+h-(h-fpx)/2-2;
         const uint8_t *slots=bottom && cfg->position==PN_SBAR_POS_DUAL?cfg->bottom_slots:cfg->slots;

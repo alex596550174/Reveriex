@@ -256,7 +256,7 @@ int main(int argc,char **argv){
     assert(pn_media_release(&media,&lease)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==0);
 
-    /* V2 一级页：阅读（全局排版、翻页与按键、阅读状态栏）、外观与屏幕（字体与界面、锁屏与唤醒默认进壁纸与遮罩、屏幕刷新）、设备与系统（WiFi 网络、时间、更新与关于）；3 组 8 行、热区互不重叠。
+    /* V2 一级页：阅读（全局排版、翻页与按键、阅读状态栏）、外观与屏幕（字体与界面、锁屏与唤醒默认进壁纸与遮罩、屏幕刷新与方向）、设备与系统（WiFi 网络、时间、更新与关于）；3 组 8 行、热区互不重叠。
      * V2 Root page: 3 groups, 8 rows (Reading / Appearance & Screen / Device & System), single page without scrolling; Lock & Wake defaults to Wallpaper & Mask tab. */
     assert(pn_settings_ui_hit(&ui,100,170)==-1 && pn_settings_ui_hit(&ui,100,230)==PN_SETUI_GLOBAL_STYLE && pn_settings_ui_hit(&ui,100,318)==PN_SETUI_KEYS && pn_settings_ui_hit(&ui,100,406)==PN_SETUI_STATUS_BAR && pn_settings_ui_hit(&ui,100,475)==-1 && pn_settings_ui_hit(&ui,100,550)==PN_SETUI_FONTS && pn_settings_ui_hit(&ui,100,638)==PN_SETUI_WALLPAPER && pn_settings_ui_hit(&ui,100,726)==PN_SETUI_REFRESH && pn_settings_ui_hit(&ui,100,795)==-1 && pn_settings_ui_hit(&ui,100,870)==PN_SETUI_WIFI && pn_settings_ui_hit(&ui,100,958)==PN_SETUI_ABOUT && pn_settings_ui_hit(&ui,100,1040)==-1 && pn_settings_ui_hit(&ui,100,60)==-1 && pn_settings_ui_hit(&ui,560,100)==-1);
     assert(pn_settings_ui_event(&ui,PN_SETUI_WALLPAPER,present,NULL)==PN_OK && ui.request==PN_SETUI_WALLPAPER && ui.active);ui.request=0;
@@ -501,7 +501,7 @@ int main(int argc,char **argv){
     assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==0);
     assert(pn_settings_ui_hit(&ui,100,1150)==PN_SETUI_HOME && pn_settings_ui_hit(&ui,260,1150)==PN_SETUI_SHELF && pn_settings_ui_hit(&ui,430,1150)==PN_SETUI_TRANSFER && pn_settings_ui_hit(&ui,600,1150)==-1);
     assert(pn_settings_ui_event(&ui,PN_SETUI_TRANSFER,present,NULL)==PN_OK && ui.request==PN_SETUI_TRANSFER && ui.active);ui.request=0;
-    /* 屏幕刷新（纯净 3 区块：刷新策略、翻页刷新、界面切换动效 + 立即全刷）。
+    /* 屏幕刷新与方向（刷新策略、翻页刷新、界面切换动效、屏幕方向 + 立即全刷）。
      * Screen Refresh (clean 3 sections: strategy, page-turn effect, UI transition effect + Full Refresh). */
     assert(pn_settings_ui_event(&ui,PN_SETUI_REFRESH,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==2 && pn_settings_ui_hit(&ui,100,60)==PN_SETUI_BACK);
     {

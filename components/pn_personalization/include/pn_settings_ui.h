@@ -311,7 +311,7 @@ pn_status_t pn_settings_ui_wifi_candidate(const pn_settings_ui_t *,pn_network_cr
 /// Report the connection test: OK saves and returns to the network page; EMPTY no network, INVALID authentication, IO timeout, BUSY radio in use, UNSUPPORTED untestable, CANCELLED; all keep the input and, except cancellation, offer saving anyway.
 pn_status_t pn_settings_ui_scan_result(pn_settings_ui_t *,pn_status_t,const pn_network_scan_t *,pn_settings_present_fn,void *); ///< 交付扫描结果 / Deliver a completed scan
 pn_status_t pn_settings_ui_wifi_result(pn_settings_ui_t *,pn_status_t result,pn_settings_present_fn present,void *ctx);
-/// 当前子页：0首页，1翻页与按键，2屏幕刷新，3时间更新与关于，4界面与书架，5锁屏与唤醒等。/ Current screen: 0 root, 1 keys, 2 refresh, 3 about/time/update, 4 appearance, 5 lock & wake, etc.
+/// 当前子页：0首页，1翻页与按键，2屏幕刷新与方向，3时间更新与关于，4界面与书架，5锁屏与唤醒等。/ Current screen: 0 root, 1 keys, 2 refresh & orientation, 3 about/time/update, 4 appearance, 5 lock & wake, etc.
 int pn_settings_ui_screen(const pn_settings_ui_t *ui);
 /// 当前分页序号（带页签子页返回0..3，其余返回0）。/ Active tab index on tabbed sub-pages (0 otherwise).
 int pn_settings_ui_tab(const pn_settings_ui_t *ui);

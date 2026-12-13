@@ -2874,7 +2874,7 @@ static void begin_settings_at(int initial_screen,uint8_t initial_tab){
     if(initial_screen){snap.has_initial_screen=true;snap.initial_screen=initial_screen;snap.initial_tab=initial_tab;}
     {const esp_app_desc_t *app=esp_app_get_description();if(app){char version[24];memcpy(version,app->version,sizeof version-1);version[sizeof version-1]=0;snprintf(snap.about.version,sizeof snap.about.version,"版本 %.20s",version);}
      storage_note(snap.about.storage,sizeof snap.about.storage);snprintf(snap.about.internal,sizeof snap.about.internal,"%s",data_ready?"可用（阅读记录、书签与设置）":"不可用");
-     snprintf(snap.about.screen,sizeof snap.about.screen,"4.7 英寸 · 684×1216 · 16 级灰阶");snap.has_about=true;}
+     snprintf(snap.about.screen,sizeof snap.about.screen,"%s",pn_ui_landscape()?"4.7 英寸 · 1216×684（横屏）· 16 级灰阶":"4.7 英寸 · 684×1216 · 16 级灰阶");snap.has_about=true;}
     pn_settings_frame_cache_t fc={.ctx=&menu_cache,.begin=settings_cache_begin,.commit=settings_cache_commit,.abort=settings_cache_abort,.font_epoch=menu_font_epoch};
     pn_profile_span_t span;pn_profile_begin(&span,NULL,"ui.settings.open");
     pn_status_t status=pn_settings_ui_open_fast(&settings_ui,&pool,data_ready?&data_media:NULL,data_ready?"/data/progress":NULL,pool.limit>=4u*1024u*1024u?&management_font:NULL,&snap,pool.limit>=4u*1024u*1024u?&fc:NULL,present,NULL);

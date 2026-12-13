@@ -177,6 +177,22 @@ pn_status_t pn_style_font_picker_render(const pn_style_font_picker_t *p,const pn
     pn_status_t s=pn_w_header(font,frame,"< 返回",role?"选择引号字体":"选择标题字体",NULL);
     const pn_book_id_t *key=role?&style->quote_font:&style->chapter_font;
     unsigned face=role?style->quote_face:style->chapter_face;
+    if(frame->width==1216 && frame->height==684){
+        if(s==PN_OK)s=pn_font_size(font,24);
+        for(unsigned i=0;s==PN_OK && i<3;i++)s=pn_w_button(font,frame,pn_style_face_label(i),32+(int)i*392,142,368,64,
+            !pn_style_font_selected(key) && face==i?PN_W_SELECTED:0);
+        if(s==PN_OK)s=pn_w_group(font,frame,"已安装字体",244);
+        if(s==PN_OK && (!p->page || !p->page->count))s=pn_w_text_ex(font,frame,"暂无已安装字体",32,304,1152,PN_ALIGN_LEFT,PN_UI_MUTED,false);
+        for(size_t i=0;s==PN_OK && p->page && i<p->page->count && i<6u;i++){
+            int x=32+(int)(i%2)*588,y=260+(int)(i/2)*96;
+            s=pn_w_button(font,frame,p->page->items[i].name,x,y,564,82,
+                pn_style_font_selected(key) && !strcmp(p->labels[role],p->page->items[i].name)?PN_W_SELECTED:0);
+        }
+        if(s==PN_OK && notice)s=pn_w_text_ex(font,frame,notice,32,568,1152,PN_ALIGN_LEFT,PN_UI_MUTED,false);
+        if(s==PN_OK)s=pn_w_button(font,frame,"上一页",32,592,260,68,p->page && p->page->index?0:PN_W_DISABLED);
+        if(s==PN_OK)s=pn_w_button(font,frame,"下一页",924,592,260,68,p->page && p->page->more?0:PN_W_DISABLED);
+        return s;
+    }
     if(s==PN_OK)s=pn_font_size(font,24);
     for(unsigned i=0;s==PN_OK && i<3;i++)s=pn_w_button(font,frame,pn_style_face_label(i),32+(int)i*212,150,196,72,
         !pn_style_font_selected(key) && face==i?PN_W_SELECTED:0);
@@ -194,6 +210,17 @@ pn_status_t pn_style_font_picker_render(const pn_style_font_picker_t *p,const pn
 }
 int pn_style_font_picker_hit(const pn_style_font_picker_t *p,int x,int y){
     if(pn_w_header_hit(x,y,false)==1)return PN_STYLE_FONT_BACK;
+    if(pn_ui_landscape()){
+        if(x<32 || x>=1184)return -1;
+        if(y>=142 && y<206 && (x-32)%392<368)return PN_STYLE_FONT_BODY+(x-32)/392;
+        if(!p->page)return -1;
+        if(y>=592 && y<660){if(x<292 && p->page->index)return PN_STYLE_FONT_PREVIOUS;if(x>=924 && p->page->more)return PN_STYLE_FONT_NEXT;return -1;}
+        for(size_t i=0;i<p->page->count && i<6u;i++){
+            int rx=32+(int)(i%2)*588,ry=260+(int)(i/2)*96;
+            if(x>=rx && x<rx+564 && y>=ry && y<ry+82)return PN_STYLE_FONT_ROW+(int)i;
+        }
+        return -1;
+    }
     if(x<32 || x>=652)return -1;
     if(y>=150 && y<222 && (x-32)%212<196)return PN_STYLE_FONT_BODY+(x-32)/212;
     if(!p->page)return -1;
