@@ -10,6 +10,7 @@
 #include "pn_brand.h"
 #include "pn_font_manage.h"
 #include "pn_font_preview.h"
+#include "pn_orientation.h"
 #include "pn_widgets.h"
 #include "pn_sd_layout.h"
 #include "pn_text_file.h"
@@ -96,7 +97,7 @@ static void load_global(fm_t *f){load_record(f,false);load_record(f,true);}
 static bool is_system(const fm_t *f,const char *path){return f->system_known && f->system_set && f->system.primary.kind==PN_FONT_FILE && !strcmp(f->system.primary.path,path);}
 static int fm_default_card_y(const fm_t *f){return f->tabbed?256:184;}
 static int fm_list_row_y(const fm_t *f){return f->tabbed?508:434;}
-static size_t fm_list_rows(const fm_t *f){return f->tabbed?5u:6u;}
+static size_t fm_list_rows(const fm_t *f){return pn_ui_landscape()?4u:(f->tabbed?5u:6u);}
 static pn_status_t load_page(fm_t *f,const char *cursor,bool previous){
     pn_catalog_page_t *next=pn_alloc_tagged(f->pool,PN_MEM_UI,sizeof *next);
     if(!next)return PN_NO_MEMORY;
@@ -196,8 +197,141 @@ static pn_status_t scroll_rows(fm_t *f){
 #define DETAIL_BUTTON_Y 924
 #define DETAIL_BACK_Y 1044
 #define CONFIRM_BUTTON_Y 1084
+/* 横屏字体管理页常量（1216×684 左右分栏：左当前字体，右TF卡字体列表+翻页）。
+ * Landscape font-management constants (1216x684 split: current fonts left, TF-card font list & pager right). */
+#define FM_LAND_LEFT_X 32
+#define FM_LAND_LEFT_W 540
+#define FM_LAND_RIGHT_X 604
+#define FM_LAND_RIGHT_W 580
+#define FM_LAND_ROW_H 92
+#define FM_LAND_PAGER_Y 596
+#define FM_LAND_PAGER_H 64
+#define FM_LAND_DETAIL_BOTTOM 476
+#define FM_LAND_DETAIL_BTN_Y 564
+#define FM_LAND_DETAIL_BTN_H 88
+#define FM_LAND_DETAIL_BTN_W 272
+#define FM_LAND_DETAIL_BTN_GAP 20
+static int fm_land_top_y(const fm_t *f){return f->tabbed?194:136;}
+static int fm_land_card_y(const fm_t *f){return fm_land_top_y(f)+16;}
+static pn_status_t draw_group_label(fm_t *f,const char *label,int x,int y,int w){
+    pn_frame_rect(&f->canvas,x,y-18,3,20,PN_UI_INK);
+    int original=f->ui.pixels;pn_status_t s=pn_font_size(&f->ui,22);
+    if(s==PN_OK)s=pn_w_text_ex(&f->ui,&f->canvas,label,x+12,y,w-12,PN_ALIGN_LEFT,PN_UI_MUTED,true);
+    pn_status_t restored=pn_font_size(&f->ui,original);return s==PN_OK?restored:s;
+}
+static pn_status_t draw_screen_landscape(fm_t *f,pn_font_manage_screen_t screen){
+    pn_status_t s=PN_OK;char line[PN_CATALOG_PATH_MAX+128];
+    if(screen==PN_FMU_LIST){
+        int top_y=fm_land_top_y(f),card_y=fm_land_card_y(f);
+        size_t rows=fm_list_rows(f);
+        s=pn_w_header(&f->ui,&f->canvas,f->tabbed?"< 设置":"< 返回",f->tabbed?"字体与界面":"字体管理",NULL);
+        if(s==PN_OK && f->tabbed){
+            static const char *const tabs[2]={"字体管理","界面与书架"};
+            s=pn_w_tabs(&f->ui,&f->canvas,tabs,2u,0u,PN_W_TABS_Y,PN_W_TABS_H);
+        }
+        char system_name[PN_CATALOG_NAME_MAX],reading_name[PN_CATALOG_NAME_MAX];
+        const char *label;
+        if(!f->system_known)label="记录暂时无法读取";else if(f->system_set && f->system.primary.kind==PN_FONT_FILE){const char *slash=strrchr(f->system.primary.path,'/');label=slash?slash+1:f->system.primary.path;}else label="固件字体";
+        snprintf(system_name,sizeof system_name,"%.*s",(int)sizeof system_name-1,pn_brand_label(label));
+        if(!f->global_known)label="记录暂时无法读取";else if(f->global_set && f->global.primary.kind==PN_FONT_FILE){const char *slash=strrchr(f->global.primary.path,'/');label=slash?slash+1:f->global.primary.path;}else label="固件字体";
+        snprintf(reading_name,sizeof reading_name,"%.*s",(int)sizeof reading_name-1,pn_brand_label(label));
+        if(s==PN_OK)s=draw_group_label(f,"当前字体",FM_LAND_LEFT_X,top_y,FM_LAND_LEFT_W);
+        pn_w_round_fill(&f->canvas,FM_LAND_LEFT_X,card_y,FM_LAND_LEFT_W,2*FM_LAND_ROW_H,18,PN_UI_PAPER);
+        pn_w_round_stroke(&f->canvas,FM_LAND_LEFT_X,card_y,FM_LAND_LEFT_W,2*FM_LAND_ROW_H,18,1.5f,9);
+        pn_frame_rect(&f->canvas,FM_LAND_LEFT_X+16,card_y+FM_LAND_ROW_H,FM_LAND_LEFT_W-32,1,PN_UI_RULE);
+        const char *titles[2]={system_name,reading_name};
+        const char *subs[2]={"系统字体 · 界面与菜单","阅读字体 · 未单独设置的书"};
+        bool can_reset[2]={f->system_set && f->system.primary.kind==PN_FONT_FILE,f->global_set && f->global.primary.kind==PN_FONT_FILE};
+        int original=f->ui.pixels;
+        for(int i=0;i<2 && s==PN_OK;i++){
+            int ry=card_y+i*FM_LAND_ROW_H;
+            pn_w_round_fill(&f->canvas,FM_LAND_LEFT_X+14,ry+23,46,46,10,13);
+            pn_w_icon(&f->canvas,PN_ICON_FONT,FM_LAND_LEFT_X+23,ry+32,28,PN_UI_INK);
+            s=pn_font_size(&f->ui,26);
+            if(s==PN_OK)s=pn_w_text_ex(&f->ui,&f->canvas,titles[i],FM_LAND_LEFT_X+72,ry+42,FM_LAND_LEFT_W-198,PN_ALIGN_LEFT,PN_UI_INK,true);
+            if(s==PN_OK)s=pn_font_size(&f->ui,20);
+            if(s==PN_OK)s=pn_w_text_ex(&f->ui,&f->canvas,subs[i],FM_LAND_LEFT_X+72,ry+72,FM_LAND_LEFT_W-198,PN_ALIGN_LEFT,PN_UI_MUTED,false);
+            if(s==PN_OK)s=pn_font_size(&f->ui,24);
+            if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,"重置",FM_LAND_LEFT_X+FM_LAND_LEFT_W-116,ry+20,100,52,can_reset[i]?0u:PN_W_DISABLED);
+        }
+        if(s==PN_OK){
+            int note_y=card_y+2*FM_LAND_ROW_H+34;
+            s=pn_font_size(&f->ui,22);
+            if(s==PN_OK)s=pn_w_text_lines(&f->ui,&f->canvas,*f->message?f->message:"点选右侧 TF 卡字体可设为系统或阅读字体；单书字体仍可在阅读排版中独立设置。",FM_LAND_LEFT_X+4,note_y,FM_LAND_LEFT_W-8,3,34,NULL);
+        }
+        if(s==PN_OK)s=pn_font_size(&f->ui,original);
+        if(s==PN_OK)s=draw_group_label(f,"TF卡字体（备选）",FM_LAND_RIGHT_X,top_y,FM_LAND_RIGHT_W);
+        size_t shown=f->page.count<rows?f->page.count:rows;
+        if(shown){
+            pn_w_round_fill(&f->canvas,FM_LAND_RIGHT_X,card_y,FM_LAND_RIGHT_W,(int)shown*FM_LAND_ROW_H,18,PN_UI_PAPER);
+            pn_w_round_stroke(&f->canvas,FM_LAND_RIGHT_X,card_y,FM_LAND_RIGHT_W,(int)shown*FM_LAND_ROW_H,18,1.5f,9);
+        }
+        for(size_t i=0;i<shown && s==PN_OK;i++){
+            const pn_catalog_item_t *item=&f->page.items[i];bool global=is_global(f,item->path);
+            snprintf(line,sizeof line,"%llu KB%s%s",(unsigned long long)((item->size+1023)/1024),global?" · 阅读默认":"",is_system(f,item->path)?" · 系统":"");
+            int ry=card_y+(int)i*FM_LAND_ROW_H;
+            if(i>0)pn_frame_rect(&f->canvas,FM_LAND_RIGHT_X+16,ry,FM_LAND_RIGHT_W-32,1,PN_UI_RULE);
+            if(f->sample_ready[i]){
+                pn_frame_t tile;pn_frame_bind(&tile,f->samples[i],sizeof f->samples[i],46,46);
+                for(int r=0;r<46;r++)for(int c=0;c<46;c++)pn_frame_pixel(&f->canvas,FM_LAND_RIGHT_X+16+c,ry+23+r,pn_frame_get(&tile,c,r));
+            }else{
+                pn_w_round_fill(&f->canvas,FM_LAND_RIGHT_X+16,ry+23,46,46,10,13);
+                pn_w_icon(&f->canvas,PN_ICON_FONT,FM_LAND_RIGHT_X+25,ry+32,28,PN_UI_INK);
+            }
+            s=pn_font_size(&f->ui,26);
+            if(s==PN_OK)s=pn_w_text_ex(&f->ui,&f->canvas,pn_brand_label(item->name),FM_LAND_RIGHT_X+76,ry+40,FM_LAND_RIGHT_W-116,PN_ALIGN_LEFT,PN_UI_INK,true);
+            if(s==PN_OK)s=pn_font_size(&f->ui,20);
+            if(s==PN_OK)s=pn_w_text_ex(&f->ui,&f->canvas,line,FM_LAND_RIGHT_X+76,ry+70,FM_LAND_RIGHT_W-116,PN_ALIGN_LEFT,PN_UI_MUTED,false);
+            pn_w_icon(&f->canvas,PN_ICON_CHEVRON,FM_LAND_RIGHT_X+FM_LAND_RIGHT_W-34,ry+34,24,PN_UI_MUTED);
+        }
+        if(s==PN_OK && !f->page.count){
+            pn_w_round_fill(&f->canvas,FM_LAND_RIGHT_X,card_y,FM_LAND_RIGHT_W,140,16,14);
+            pn_w_round_stroke(&f->canvas,FM_LAND_RIGHT_X,card_y,FM_LAND_RIGHT_W,140,16,1.2f,10);
+            s=pn_font_size(&f->ui,22);
+            if(s==PN_OK)s=pn_w_text_lines(&f->ui,&f->canvas,"阅读缺字已自动由内置字库补齐；可在「下载 → 字体」安装或上传 TTF / OTF 字体。",FM_LAND_RIGHT_X+20,card_y+42,FM_LAND_RIGHT_W-40,3,36,NULL);
+        }
+        if(s==PN_OK){
+            char count[128];
+            if(f->page.total)snprintf(count,sizeof count,"共 %zu 款 · %zu / %zu",f->page.total,f->page.index/rows+1,(f->page.total+rows-1)/rows);
+            else snprintf(count,sizeof count,"共 0 款");
+            s=pn_font_size(&f->ui,22);
+            if(s==PN_OK)s=pn_w_text_ex(&f->ui,&f->canvas,count,FM_LAND_RIGHT_X+164,FM_LAND_PAGER_Y+40,FM_LAND_RIGHT_W-328,PN_ALIGN_CENTER,4,false);
+            if(s==PN_OK)s=pn_font_size(&f->ui,24);
+            if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,"上一页",FM_LAND_RIGHT_X,FM_LAND_PAGER_Y,160,FM_LAND_PAGER_H,0u);
+            if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,"下一页",FM_LAND_RIGHT_X+FM_LAND_RIGHT_W-160,FM_LAND_PAGER_Y,160,FM_LAND_PAGER_H,0u);
+        }
+        pn_status_t restored=pn_font_size(&f->ui,original);if(s==PN_OK)s=restored;
+    }else if(screen==PN_FMU_DETAIL){
+        pn_font_t *body=pn_font_asset_font(&f->asset);int original=f->ui.pixels;
+        s=pn_font_size(&f->ui,32);
+        if(s==PN_OK)s=pn_font_preview_draw_bounded(&f->ui,body,&f->info,f->reference.size,f->checked,f->missing,FM_LAND_DETAIL_BOTTOM,&f->canvas);
+        pn_status_t restored=pn_font_size(&f->ui,original);if(s==PN_OK)s=restored;
+        if(s==PN_OK){pn_frame_rect(&f->canvas,0,FM_LAND_DETAIL_BOTTOM,1216,684-FM_LAND_DETAIL_BOTTOM,15);pn_frame_rect(&f->canvas,32,FM_LAND_DETAIL_BOTTOM+4,1152,2,PN_UI_RULE);}
+        if(s==PN_OK){s=pn_font_size(&f->ui,*f->message?26:30);if(s==PN_OK)s=pn_w_text(&f->ui,&f->canvas,*f->message?f->message:pn_brand_label(f->name),32,534,1152,PN_ALIGN_LEFT);pn_status_t again=pn_font_size(&f->ui,original);if(s==PN_OK)s=again;}
+        if(s==PN_OK){s=pn_font_size(&f->ui,26);
+            int bx=32,bw=FM_LAND_DETAIL_BTN_W,bg=FM_LAND_DETAIL_BTN_GAP;
+            if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,is_global(f,f->selected)?"恢复固件阅读字体":"设为阅读字体",bx,FM_LAND_DETAIL_BTN_Y,bw,FM_LAND_DETAIL_BTN_H,0u);
+            if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,is_system(f,f->selected)?"恢复固件系统字体":"设为系统字体",bx+(bw+bg),FM_LAND_DETAIL_BTN_Y,bw,FM_LAND_DETAIL_BTN_H,0u);
+            if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,protected_font(f)?"保留字库":"删除",bx+2*(bw+bg),FM_LAND_DETAIL_BTN_Y,bw,FM_LAND_DETAIL_BTN_H,protected_font(f)?PN_W_DISABLED:0u);
+            if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,"返回",bx+3*(bw+bg),FM_LAND_DETAIL_BTN_Y,bw,FM_LAND_DETAIL_BTN_H,0u);
+            pn_status_t again=pn_font_size(&f->ui,original);if(s==PN_OK)s=again;}
+    }else{
+        s=pn_w_header(&f->ui,&f->canvas,"","删除字体？",NULL);
+        int original=f->ui.pixels;
+        if(s==PN_OK)s=pn_font_size(&f->ui,34);
+        if(s==PN_OK)s=pn_w_text_lines(&f->ui,&f->canvas,pn_brand_label(f->name),32,184,1152,2,46,NULL);
+        if(s==PN_OK)s=pn_font_size(&f->ui,28);
+        if(s==PN_OK)s=pn_w_text_lines(&f->ui,&f->canvas,"使用它的书将暂用默认字体；阅读位置与字体选择记录都会保留。删除后文件无法恢复。",32,290,1152,3,44,NULL);
+        if(s==PN_OK && is_global(f,f->selected))s=pn_w_text(&f->ui,&f->canvas,"这是当前的默认阅读字体。",32,440,1152,PN_ALIGN_LEFT);
+        if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,"取消",32,FM_LAND_DETAIL_BTN_Y,560,FM_LAND_DETAIL_BTN_H,0u);
+        if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,"删除",624,FM_LAND_DETAIL_BTN_Y,560,FM_LAND_DETAIL_BTN_H,0u);
+        pn_status_t restored=pn_font_size(&f->ui,original);if(s==PN_OK)s=restored;
+    }
+    return s;
+}
 static pn_status_t draw_screen(fm_t *f,pn_font_manage_screen_t screen){
     pn_frame_clear(&f->canvas,15);pn_status_t s=PN_OK;char line[PN_CATALOG_PATH_MAX+128];
+    if(f->canvas.width==1216 && f->canvas.height==684)return draw_screen_landscape(f,screen);
     if(screen==PN_FMU_LIST){
         int default_y=fm_default_card_y(f),list_y=fm_list_row_y(f);
         size_t rows=fm_list_rows(f);
@@ -315,9 +449,11 @@ pn_status_t pn_font_manage_open_tabbed(pn_font_manage_t *ui,pn_pool_t *pool,pn_m
     memset(f,0,sizeof *f);f->pool=pool;f->fonts=font_media;f->state=state_media;f->tabbed=tabbed;strcpy(f->font_dir,font_dir);
     pn_cache_attach(pool,&f->row_owner,PN_CACHE_BITMAP,f,row_bytes,row_drop);
     if(state_media)strcpy(f->state_dir,state_dir);
-    f->pixels=pn_alloc_tagged(pool,PN_MEM_UI,(size_t)W/2*H);
+    int uw=pn_ui_width(),uh=pn_ui_height();
+    size_t cap=(size_t)uw/2u*(size_t)uh;
+    f->pixels=pn_alloc_tagged(pool,PN_MEM_UI,cap);
     pn_status_t status=f->pixels?PN_OK:PN_NO_MEMORY;
-    if(status==PN_OK){(void)pn_frame_bind(&f->canvas,f->pixels,(size_t)W/2*H,W,H);pn_text_source_t builtin=pn_font_builtin_source();status=pn_font_open(&f->ui,pool,&builtin,28);f->ui.interface_text=true;}
+    if(status==PN_OK){(void)pn_frame_bind(&f->canvas,f->pixels,cap,uw,uh);pn_text_source_t builtin=pn_font_builtin_source();status=pn_font_open(&f->ui,pool,&builtin,28);f->ui.interface_text=true;}
     if(status!=PN_OK){pn_cache_detach(&f->row_owner);pn_free(f->pixels);pn_free(f);return status;}
     load_global(f);
     if(load_page(f,"",false)!=PN_OK)memset(&f->page,0,sizeof f->page);
@@ -415,8 +551,44 @@ pn_status_t pn_font_manage_event(pn_font_manage_t *ui,int command,pn_font_manage
 }
 pn_status_t pn_font_manage_present(pn_font_manage_t *ui,pn_font_manage_present_fn present,void *ctx){if(!ui || !ui->impl || !present)return PN_INVALID;return show(ui,present,ctx);}
 int pn_font_manage_hit(const pn_font_manage_t *ui,int x,int y){
-    if(!ui || !ui->impl || ((const fm_t *)ui->impl)->busy || x<0 || x>=W)return -1;
+    int uw=pn_ui_width(),uh=pn_ui_height();
+    if(!ui || !ui->impl || ((const fm_t *)ui->impl)->busy || x<0 || x>=uw || y<0 || y>=uh)return -1;
     const fm_t *f=ui->impl;
+    if(uw==1216 && uh==684){
+        if(ui->screen==PN_FMU_LIST){
+            if(pn_w_header_hit(x,y,false)==1)return PN_FMU_BACK;
+            if(f->tabbed){
+                int tab=pn_w_tabs_hit(2u,PN_W_TABS_Y,PN_W_TABS_H,x,y);
+                if(tab==0)return PN_FMU_TAB_FONTS;
+                if(tab==1)return PN_FMU_TAB_APPEARANCE;
+            }
+            int card_y=fm_land_card_y(f);
+            size_t rows=fm_list_rows(f),vis=f->page.count<rows?f->page.count:rows;
+            int reset_x=FM_LAND_LEFT_X+FM_LAND_LEFT_W-116;
+            if(x>=reset_x && x<reset_x+100 && y>=card_y && y<card_y+2*FM_LAND_ROW_H)return y<card_y+FM_LAND_ROW_H?PN_FMU_RESET_SYSTEM:PN_FMU_RESET_READING;
+            if(x>=FM_LAND_RIGHT_X && x<FM_LAND_RIGHT_X+FM_LAND_RIGHT_W){
+                if(y>=card_y && y<card_y+(int)vis*FM_LAND_ROW_H)return PN_FMU_ROW+(y-card_y)/FM_LAND_ROW_H;
+                if(y>=FM_LAND_PAGER_Y && y<FM_LAND_PAGER_Y+FM_LAND_PAGER_H){
+                    if(x<FM_LAND_RIGHT_X+160)return PN_FMU_PREVIOUS;
+                    if(x>=FM_LAND_RIGHT_X+FM_LAND_RIGHT_W-160)return PN_FMU_NEXT;
+                }
+            }
+            return -1;
+        }
+        if(y>=FM_LAND_DETAIL_BTN_Y && y<FM_LAND_DETAIL_BTN_Y+FM_LAND_DETAIL_BTN_H){
+            if(ui->screen==PN_FMU_DETAIL){
+                int bx=32,bw=FM_LAND_DETAIL_BTN_W,bg=FM_LAND_DETAIL_BTN_GAP;
+                if(x>=bx && x<bx+bw)return PN_FMU_DEFAULT;
+                if(x>=bx+(bw+bg) && x<bx+(bw+bg)+bw)return PN_FMU_SYSTEM;
+                if(x>=bx+2*(bw+bg) && x<bx+2*(bw+bg)+bw)return !protected_font(f)?PN_FMU_DELETE:-1;
+                if(x>=bx+3*(bw+bg) && x<bx+3*(bw+bg)+bw)return PN_FMU_BACK;
+                return -1;
+            }
+            if(x>=32 && x<592)return PN_FMU_CANCEL;
+            if(x>=624 && x<1184)return PN_FMU_CONFIRM;
+        }
+        return -1;
+    }
     if(ui->screen==PN_FMU_LIST){
         if(pn_w_header_hit(x,y,false)==1)return PN_FMU_BACK;
         if(f->tabbed){
@@ -456,6 +628,7 @@ static pn_status_t render_motion(void *ctx,int offset,bool binary,const pn_frame
 }
 pn_status_t pn_font_manage_motion(pn_font_manage_t *ui,pn_list_present_fn present,void *ctx){
     if(!ui || !ui->impl || !present || ui->screen!=PN_FMU_LIST)return PN_INVALID;
+    if(pn_ui_landscape())return PN_EMPTY;
     fm_t *f=ui->impl;size_t rows=fm_list_rows(f);int list_y=fm_list_row_y(f);
     if(f->motion.impl)return PN_BUSY;
     if(f->page.total>(size_t)(INT_MAX-1216)/PN_W_CARD_ROW_H)return PN_LIMIT;
