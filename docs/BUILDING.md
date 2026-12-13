@@ -26,6 +26,12 @@ python tools/agent_workbench.py report codex trial close
 
 开发预览可运行 `python tools/dev.py sdl-run` 后使用 `tools/run_sim.ps1 -Demo`，进入同一入口。要在可见模拟器接收本机事件，将桥接命令改为 `python tools/agent_workbench.py bridge --snapshot-file build-dev/workbench.pnw`。模拟器用文件替换 USB 端口。退出AI看板或锁屏会结束设备接收；刷机、诊断或 USB 传书前先在电脑用 Ctrl+C 结束桥接。
 
+## 1.4.0 正式构建（2026-12-13）
+
+固件源码 `962ee890e173a7cf1893ffd3c83c7e0886d4e98a`。锁定 ESP-IDF v6.1 的正式板级应用为 5,516,592 字节，SHA-256 为 `d2a864f47244ef5ab2e5cf7dcd2accb03735ccd74b7c3bb6bab9ad04e14eb76d`。6 MiB 槽剩余 774,864 字节（12.32%），旧设备签名 OTA 上限 5,662,310 字节，余量 145,718 字节。独立 CI 应用为 5,275,152 字节（SHA-256 `039b4280e26f7541a4e5e0d08114bf6037bdb6ec3e36b9a95651e085cecf2a2d`）。
+
+板级构建启用 NimBLE 与蓝牙翻页，默认用户偏好关闭；叠加横屏全套功能（右手 0° / 左手 180°、2×2 横屏主页、横/竖 × 单/双栏阅读排版、1216×684 书签锁屏、横屏书架与全套设置页适配）与 Flash 方案 B 深度瘦身（移除 AI 看板并无损压缩内置字体、传书网页及游戏题库），保留全部 8 款游戏与蓝牙功能并大幅提升 OTA 余量。保留数据升级、完整安装、离线网页安装与签名 OTA 使用同一板级应用，沿用原 P-256 信任锚和已资格引导。正式镜像的 `hardware_acceptance` 与 `verifiedOnHardware` 为 false；按用户要求严格保留本机 COM3 真机现有调试固件不变。
+
 ## 1.3.10 正式构建（2026-12-12）
 
 固件源码 `85b2dabff8d60d6378c232ec03f15a9bd160683b`。锁定 ESP-IDF v6.1 的正式板级应用为 5,661,728 字节，SHA-256 为 `5847513a850d16d44cc19cca1b8dd8ef53c4a8d3fddbff49ec67e7a71c906b4c`。6 MiB 槽剩余 629,728 字节（10.01%），旧设备签名 OTA 上限 5,662,310 字节，余量 582 字节。独立 CI 应用为 5,420,432 字节（SHA-256 `385671117c517b4821a411bfb5eb371ce22cfc3c757335c4de5087e9ab9d0251`）。
