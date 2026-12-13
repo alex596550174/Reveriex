@@ -219,9 +219,9 @@ static wui_layout_t wui_layout(bool tabbed){
 #define WUI_LAND_CTL_W 246
 #define WUI_LAND_CTL_GAP 20
 #define WUI_LAND_CTL_H 76
-static int wui_land_bar_y(bool tabbed){return tabbed?182:126;}
-static int wui_land_grid_y(bool tabbed){return tabbed?250:194;}
-static int wui_land_card_h(bool tabbed){return tabbed?326:382;}
+static int wui_land_bar_y(bool tabbed){return tabbed?218:138;}
+static int wui_land_grid_y(bool tabbed){return tabbed?284:204;}
+static int wui_land_card_h(bool tabbed){return tabbed?294:372;}
 static pn_status_t draw_landscape(ui_t *u,pn_wallpaper_screen_t screen){
     pn_status_t s=PN_OK;char line[PN_WALLPAPER_PATH_MAX+64];
     if(screen==PN_WUI_LIST){

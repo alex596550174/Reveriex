@@ -203,7 +203,7 @@ static pn_status_t scroll_rows(fm_t *f){
 #define FM_LAND_LEFT_W 540
 #define FM_LAND_RIGHT_X 604
 #define FM_LAND_RIGHT_W 580
-#define FM_LAND_ROW_H 92
+#define FM_LAND_ROW_H 82
 #define FM_LAND_PAGER_Y 596
 #define FM_LAND_PAGER_H 64
 #define FM_LAND_DETAIL_BOTTOM 476
@@ -211,8 +211,8 @@ static pn_status_t scroll_rows(fm_t *f){
 #define FM_LAND_DETAIL_BTN_H 88
 #define FM_LAND_DETAIL_BTN_W 272
 #define FM_LAND_DETAIL_BTN_GAP 20
-static int fm_land_top_y(const fm_t *f){return f->tabbed?194:136;}
-static int fm_land_card_y(const fm_t *f){return fm_land_top_y(f)+16;}
+static int fm_land_top_y(const fm_t *f){return f->tabbed?236:144;}
+static int fm_land_card_y(const fm_t *f){return fm_land_top_y(f)+14;}
 static pn_status_t draw_group_label(fm_t *f,const char *label,int x,int y,int w){
     pn_frame_rect(&f->canvas,x,y-18,3,20,PN_UI_INK);
     int original=f->ui.pixels;pn_status_t s=pn_font_size(&f->ui,22);
@@ -245,14 +245,14 @@ static pn_status_t draw_screen_landscape(fm_t *f,pn_font_manage_screen_t screen)
         int original=f->ui.pixels;
         for(int i=0;i<2 && s==PN_OK;i++){
             int ry=card_y+i*FM_LAND_ROW_H;
-            pn_w_round_fill(&f->canvas,FM_LAND_LEFT_X+14,ry+23,46,46,10,13);
-            pn_w_icon(&f->canvas,PN_ICON_FONT,FM_LAND_LEFT_X+23,ry+32,28,PN_UI_INK);
-            s=pn_font_size(&f->ui,26);
-            if(s==PN_OK)s=pn_w_text_ex(&f->ui,&f->canvas,titles[i],FM_LAND_LEFT_X+72,ry+42,FM_LAND_LEFT_W-198,PN_ALIGN_LEFT,PN_UI_INK,true);
+            pn_w_round_fill(&f->canvas,FM_LAND_LEFT_X+14,ry+18,46,46,10,13);
+            pn_w_icon(&f->canvas,PN_ICON_FONT,FM_LAND_LEFT_X+23,ry+27,28,PN_UI_INK);
+            s=pn_font_size(&f->ui,25);
+            if(s==PN_OK)s=pn_w_text_ex(&f->ui,&f->canvas,titles[i],FM_LAND_LEFT_X+72,ry+37,FM_LAND_LEFT_W-198,PN_ALIGN_LEFT,PN_UI_INK,true);
             if(s==PN_OK)s=pn_font_size(&f->ui,20);
-            if(s==PN_OK)s=pn_w_text_ex(&f->ui,&f->canvas,subs[i],FM_LAND_LEFT_X+72,ry+72,FM_LAND_LEFT_W-198,PN_ALIGN_LEFT,PN_UI_MUTED,false);
+            if(s==PN_OK)s=pn_w_text_ex(&f->ui,&f->canvas,subs[i],FM_LAND_LEFT_X+72,ry+65,FM_LAND_LEFT_W-198,PN_ALIGN_LEFT,PN_UI_MUTED,false);
             if(s==PN_OK)s=pn_font_size(&f->ui,24);
-            if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,"重置",FM_LAND_LEFT_X+FM_LAND_LEFT_W-116,ry+20,100,52,can_reset[i]?0u:PN_W_DISABLED);
+            if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,"重置",FM_LAND_LEFT_X+FM_LAND_LEFT_W-116,ry+15,100,52,can_reset[i]?0u:PN_W_DISABLED);
         }
         if(s==PN_OK){
             int note_y=card_y+2*FM_LAND_ROW_H+34;
@@ -273,16 +273,16 @@ static pn_status_t draw_screen_landscape(fm_t *f,pn_font_manage_screen_t screen)
             if(i>0)pn_frame_rect(&f->canvas,FM_LAND_RIGHT_X+16,ry,FM_LAND_RIGHT_W-32,1,PN_UI_RULE);
             if(f->sample_ready[i]){
                 pn_frame_t tile;pn_frame_bind(&tile,f->samples[i],sizeof f->samples[i],46,46);
-                for(int r=0;r<46;r++)for(int c=0;c<46;c++)pn_frame_pixel(&f->canvas,FM_LAND_RIGHT_X+16+c,ry+23+r,pn_frame_get(&tile,c,r));
+                for(int r=0;r<46;r++)for(int c=0;c<46;c++)pn_frame_pixel(&f->canvas,FM_LAND_RIGHT_X+16+c,ry+18+r,pn_frame_get(&tile,c,r));
             }else{
-                pn_w_round_fill(&f->canvas,FM_LAND_RIGHT_X+16,ry+23,46,46,10,13);
-                pn_w_icon(&f->canvas,PN_ICON_FONT,FM_LAND_RIGHT_X+25,ry+32,28,PN_UI_INK);
+                pn_w_round_fill(&f->canvas,FM_LAND_RIGHT_X+16,ry+18,46,46,10,13);
+                pn_w_icon(&f->canvas,PN_ICON_FONT,FM_LAND_RIGHT_X+25,ry+27,28,PN_UI_INK);
             }
-            s=pn_font_size(&f->ui,26);
-            if(s==PN_OK)s=pn_w_text_ex(&f->ui,&f->canvas,pn_brand_label(item->name),FM_LAND_RIGHT_X+76,ry+40,FM_LAND_RIGHT_W-116,PN_ALIGN_LEFT,PN_UI_INK,true);
+            s=pn_font_size(&f->ui,25);
+            if(s==PN_OK)s=pn_w_text_ex(&f->ui,&f->canvas,pn_brand_label(item->name),FM_LAND_RIGHT_X+76,ry+36,FM_LAND_RIGHT_W-116,PN_ALIGN_LEFT,PN_UI_INK,true);
             if(s==PN_OK)s=pn_font_size(&f->ui,20);
-            if(s==PN_OK)s=pn_w_text_ex(&f->ui,&f->canvas,line,FM_LAND_RIGHT_X+76,ry+70,FM_LAND_RIGHT_W-116,PN_ALIGN_LEFT,PN_UI_MUTED,false);
-            pn_w_icon(&f->canvas,PN_ICON_CHEVRON,FM_LAND_RIGHT_X+FM_LAND_RIGHT_W-34,ry+34,24,PN_UI_MUTED);
+            if(s==PN_OK)s=pn_w_text_ex(&f->ui,&f->canvas,line,FM_LAND_RIGHT_X+76,ry+64,FM_LAND_RIGHT_W-116,PN_ALIGN_LEFT,PN_UI_MUTED,false);
+            pn_w_icon(&f->canvas,PN_ICON_CHEVRON,FM_LAND_RIGHT_X+FM_LAND_RIGHT_W-34,ry+29,24,PN_UI_MUTED);
         }
         if(s==PN_OK && !f->page.count){
             pn_w_round_fill(&f->canvas,FM_LAND_RIGHT_X,card_y,FM_LAND_RIGHT_W,140,16,14);
