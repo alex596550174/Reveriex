@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory() as folder:
     for href,status in [('missing.css',10),('https://example.invalid/sheet.css',9),('../../escape.css',9),('sheet.css?x=1',9)]:
         content=body.replace('<body>','<head><link rel="stylesheet" href="'+href+'"/></head><body>')
         write(content);r=run(False);assert f'body status={status} '.encode() in r.stderr,r.stderr
-    for text,status in [('img {width:1px',10),(' ' * 65537,4),('img{width:1px}' * 513,4),('img{width:1px}\0',10)]:
+    for text,status in [('img {width:1px',10),(' ' * 131073,4),('img{width:1px}' * 2049,4),('img{width:1px}\0',10)]:
         write(body,css=text);r=run(False);assert f'body status={status} '.encode() in r.stderr,r.stderr
     for copies,text in [(17,' '),(3,' '*50000)]:
         head='<head>'+('<style>'+text+'</style>')*copies+'</head>'

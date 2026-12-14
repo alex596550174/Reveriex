@@ -76,6 +76,8 @@ with tempfile.TemporaryDirectory() as folder:
         ('img.a {width:12px} img {width:7px}', '', '', 12),
         ('img {width:12px !important; width:7px}', '', '', 12),
         ('img {width:12px; /* ignored quote \" */ width:9px}', '', '', 9),
+        # 首尾跨越旧的单表和规则上限，首条同优先级被覆盖，哈希冲突仍要精确匹配。/ Cross both old limits, checking source order and a class hash collision.
+        ('.a {width:3px}'+' '*65537+'.other {width:5px}'*900+'img.b.a , .c {width:13px} .A {width:4px!important}', '', '', 13),
     ]
     for css,embedded,inline,width in cases:
         write(with_image=True,css=css,head_css=embedded,img_style=inline,img_attrs='id="target" class="b a"')
@@ -87,8 +89,11 @@ with tempfile.TemporaryDirectory() as folder:
     raw=bytearray(book.read_bytes());names,extra=struct.unpack_from('<HH',raw,offset+26)
     raw[offset+30+names+extra+5]^=1;book.write_bytes(raw)
     run(1,42,False)
-    write(with_image=True,css=' ' * 65537);run(1,43,False)
-    write(with_image=True,css='img{width:1px}' * 513);run(1,45,False)
+    write(with_image=True,css=' ' * 131072);run(1,43)
+    write(with_image=True,css=' ' * 131072,head_css='x{}');run(1,41,False)
+    write(with_image=True,css=' ' * 131073);run(1,39,False)
+    write(with_image=True,css='img{width:1px}' * 2048);run(1,45)
+    write(with_image=True,css='img{width:1px}' * 2049);run(1,47,False)
     # 按内容识别JPEG，即使扩展名与OPF媒体声明仍为PNG。/ Detect JPEG content even when extension and OPF media type still say PNG.
     fixtures=pathlib.Path(font).parents[2]/'tests'/'fixtures'
     for index,name in enumerate(['jpeg-baseline.jpg','jpeg-progressive.jpg']):

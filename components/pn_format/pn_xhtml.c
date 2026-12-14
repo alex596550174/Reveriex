@@ -19,7 +19,9 @@ typedef struct {
     uint64_t element,offset;uint32_t run;bool body,seen_text,boundary,foreign,link;
     pn_xhtml_style_t style;pn_xhtml_block_t block;
 } frame_t;
-typedef struct {char selector[256];char *declarations;uint32_t specificity;} rule_t;
+// 单表共享整章额度，选择器借用源缓冲。/ Sheets share the chapter budget and selectors borrow the source buffer.
+enum { CSS_BYTES_MAX=128*1024, CSS_RULES_MAX=2048 };
+typedef struct {const char *selector,*declarations;uint32_t specificity,class_bit;} rule_t;
 typedef struct {
     pn_pool_t *pool;pn_epub_t *epub;rule_t *rules;size_t count,capacity,total,sources;
     char *buffers[16];
@@ -243,14 +245,34 @@ static void sheet_close(sheet_t *sheet){
     for(size_t i=0;i<sheet->sources;i++)pn_free(sheet->buffers[i]);
     pn_free(sheet->rules);sheet->rules=NULL;
 }
+// 位冲突只增加精确匹配，保持级联顺序。/ Collisions only add exact checks, preserving cascade order.
+static uint32_t css_class_bit(const char *s,size_t n){
+    uint32_t h=0;
+    for(size_t i=0;i<n;i++)h=h*33u+(unsigned char)s[i];
+    return UINT32_C(1)<<(h%32);
+}
+static uint32_t css_classes(const char *s){
+    uint32_t mask=0;
+    while(s && *s){
+        while(css_space(*s))s++;
+        const char *start=s;
+        while(*s && !css_space(*s))s++;
+        if(s!=start)mask|=css_class_bit(start,(size_t)(s-start));
+    }
+    return mask;
+}
 static pn_status_t rule_add(sheet_t *sheet,const char *selector_text,char *declarations){
     uint32_t specificity;
     if(!selector(selector_text,NULL,NULL,NULL,&specificity))return PN_OK;
-    if(sheet->count==512)return PN_LIMIT;
+    if(sheet->count==CSS_RULES_MAX)return PN_LIMIT;
     if(sheet->count==sheet->capacity){size_t cap=sheet->capacity?sheet->capacity*2:32;rule_t *rules=pn_alloc_tagged(sheet->pool,PN_MEM_DOCUMENT,cap*sizeof *rules);if(!rules)return PN_NO_MEMORY;
         if(sheet->count)memcpy(rules,sheet->rules,sheet->count*sizeof *rules);
         pn_free(sheet->rules);sheet->rules=rules;sheet->capacity=cap;}
-    rule_t *rule=&sheet->rules[sheet->count++];strcpy(rule->selector,selector_text);rule->declarations=declarations;rule->specificity=specificity;return PN_OK;
+    rule_t *rule=&sheet->rules[sheet->count++];
+    rule->selector=selector_text;rule->declarations=declarations;rule->specificity=specificity;rule->class_bit=0;
+    const char *name=strchr(selector_text,'.');
+    if(name){name++;size_t n=0;while(ident_char(name[n]))n++;rule->class_bit=css_class_bit(name,n);}
+    return PN_OK;
 }
 static pn_status_t sheet_parse(sheet_t *sheet,char *css,size_t n){
     // 注释原位替换为空格，字符串保留；源码缓冲归sheet所有。/ Replace comments in place with spaces, preserving strings; sheet owns source buffers.
@@ -299,7 +321,10 @@ static pn_status_t sheet_parse(sheet_t *sheet,char *css,size_t n){
         }
         if(!supported)continue;
         css[close]=0;
-        for(size_t k=0;k<count;k++){memcpy(selected,css+starts[k],lengths[k]);selected[lengths[k]]=0;pn_status_t status=rule_add(sheet,selected,css+body);if(status!=PN_OK)return status;}
+        for(size_t k=0;k<count;k++){
+            css[starts[k]+lengths[k]]=0;
+            pn_status_t status=rule_add(sheet,css+starts[k],css+body);if(status!=PN_OK)return status;
+        }
     }
     return PN_OK;
 }
@@ -393,8 +418,10 @@ static pn_status_t start(void *ctx,const char *name,const char *const *attrs){
     if(memo && p->style_memo.valid && p->style_memo.rules==rules && !strcmp(p->style_memo.tag,local) && !memcmp(&p->style_memo.before,&f->style,sizeof f->style))f->style=p->style_memo.after;
     else{
     pn_xhtml_style_t before=f->style;cascade_t cascade={0};
+    uint32_t mask=rules?css_classes(classes):0;
     if(p->sheet && html)for(size_t i=0;i<rules;i++){
         rule_t *rule=&p->sheet->rules[i];
+        if(rule->class_bit && !(rule->class_bit & mask))continue;
         if(selector(rule->selector,local,css_id,classes,NULL))inline_style(&f->style,rule->declarations,&cascade,rule->specificity);
     }
     inline_style(&f->style,declarations,&cascade,UINT32_C(0x01000000));
@@ -503,9 +530,9 @@ static pn_status_t sheet_buffer(sheet_t *sheet,char **buffer,size_t *capacity){
     *capacity=4097;*buffer=pn_alloc_tagged(sheet->pool,PN_MEM_DOCUMENT,*capacity);return *buffer?PN_OK:PN_NO_MEMORY;
 }
 static pn_status_t sheet_append(sheet_t *sheet,char **buffer,size_t *size,size_t *capacity,const void *data,size_t n){
-    if(n>65536-*size || n>131072-sheet->total-*size)return PN_LIMIT;
+    if(n>CSS_BYTES_MAX-sheet->total-*size)return PN_LIMIT;
     if(*size+n+1>*capacity){size_t cap=*capacity;
-        while(cap<*size+n+1){cap*=2;if(cap>65537)cap=65537;}
+        while(cap<*size+n+1){cap*=2;if(cap>CSS_BYTES_MAX+1)cap=CSS_BYTES_MAX+1;}
         char *grown=pn_alloc_tagged(sheet->pool,PN_MEM_DOCUMENT,cap);if(!grown)return PN_NO_MEMORY;
         if(*size)memcpy(grown,*buffer,*size);
         pn_free(*buffer);*buffer=grown;*capacity=cap;
@@ -513,7 +540,7 @@ static pn_status_t sheet_append(sheet_t *sheet,char **buffer,size_t *size,size_t
     memcpy(*buffer+*size,data,n);*size+=n;return PN_OK;
 }
 static pn_status_t sheet_finish(sheet_t *sheet,char *buffer,size_t size){
-    if(size>65536 || size>131072-sheet->total){pn_free(buffer);return PN_LIMIT;}
+    if(size>CSS_BYTES_MAX-sheet->total){pn_free(buffer);return PN_LIMIT;}
     buffer[size]=0;sheet->buffers[sheet->sources++]=buffer;sheet->total+=size;
     return sheet_parse(sheet,buffer,size);
 }

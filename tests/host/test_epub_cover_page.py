@@ -34,4 +34,25 @@ with tempfile.TemporaryDirectory() as temporary:
         left=(684-vw)//2+x;top=32+y
         assert bounds==(left,top,left+rw,top+rh),(label,bounds,matches)
         print('PASS cover fit',label,(x,y,rw,rh),flush=True)
+    # 从插图翻到复杂样式正文，比较完整帧、位置及跨章回翻。/ Compare full frames, positions and reverse turns across a large stylesheet boundary.
+    def turn(css,page,back=False):
+        with zipfile.ZipFile(book,'w',compression=zipfile.ZIP_DEFLATED) as z:
+            z.writestr('mimetype','application/epub+zip',compress_type=zipfile.ZIP_STORED)
+            z.writestr('META-INF/container.xml','<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
+            z.writestr('book.opf','<package xmlns="http://www.idpf.org/2007/opf" xmlns:d="http://purl.org/dc/elements/1.1/" version="2.0" unique-identifier="uid"><metadata><d:title>Boundary</d:title><d:identifier id="uid">large</d:identifier></metadata><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="b" href="b.xhtml" media-type="application/xhtml+xml"/><item id="im" href="a.png" media-type="image/png"/><item id="css" href="s.css" media-type="text/css"/></manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>')
+            z.writestr('a.xhtml','<html xmlns="http://www.w3.org/1999/xhtml"><body><img src="a.png"/></body></html>')
+            z.writestr('a.png',png(16,24))
+            z.writestr('b.xhtml','<html xmlns="http://www.w3.org/1999/xhtml"><head><link rel="stylesheet" href="s.css"/><style>.tail{font-style:italic}</style></head><body><p class="tail">First paragraph</p><p>Second paragraph</p></body></html>')
+            z.writestr('s.css',css)
+        env=dict(os.environ)
+        if back:env['PN_EPUB_BACKTRACK']='1'
+        r=subprocess.run([sys.argv[1],str(book),'',str(page),str(target),'44'],env=env,capture_output=True,timeout=30)
+        assert r.returncode==0 and b'used=0 live=0' in r.stderr,r.stderr
+        return r.stdout,target.read_bytes()
+    small='.tail{text-align:right}'
+    large='.tail{text-align:left}'+' '*96000+'.irrelevant{display:none}'*900+small
+    front=turn(small,1)
+    body=turn(small,2)
+    assert b'path=b.xhtml' in body[0] and body[1]!=turn('.tail{text-align:left}',2)[1]
+    assert turn(large,2)==body and turn(large,2,True)==front
 print('Standalone cover: portrait/landscape/tall/square pixels, inline/logo/caption/multi guards and broken-image fallback passed')
