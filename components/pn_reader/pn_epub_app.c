@@ -1009,7 +1009,10 @@ static pn_status_t paint_footer(app_t *a,pn_frame_t *frame,bool at_end,unsigned 
 }
 static bool bitmap_location(const pn_epub_location_t *a,const pn_epub_location_t *b){return !strcmp(a->path,b->path) && a->version==b->version && a->chapter_start==b->chapter_start && a->position.element==b->position.element && a->position.run==b->position.run && a->position.offset==b->position.offset && a->position.kind==b->position.kind;}
 static bool bitmap_key(app_t *a,pn_job_token_t token,const pn_epub_reader_anchor_t *anchor){return a->bitmap_token.session==token.session && a->bitmap_token.generation==token.generation && a->bitmap_anchor.has_next==anchor->has_next && bitmap_location(&a->bitmap_anchor.begin,&anchor->begin) && (!anchor->has_next || bitmap_location(&a->bitmap_anchor.next,&anchor->next));}
-static bool bitmap_allowed(const app_t *a){return ((a->style.comic&PN_COMIC_ON) || !pn_landscape_dual_active()) && !a->suspended && !a->lost && !a->style_preview && !a->style_pending && !a->font_preview && !a->font_pending && !a->font_view && !a->draft_render;}
+// 双栏的第二栏与跨栏章头在显示时组装，单栏预绘不能代表整个摊开页。
+// The second pane and spanning opener are composed at presentation. A single pane cannot stand in for a spread.
+static bool single_pane(const app_t *a){return (a->style.comic&PN_COMIC_ON) || !pn_landscape_dual_active();}
+static bool bitmap_allowed(const app_t *a){return single_pane(a) && !a->suspended && !a->lost && !a->style_preview && !a->style_pending && !a->font_preview && !a->font_pending && !a->font_view && !a->draft_render;}
 static pn_status_t bitmap_finish(app_t *);
 static pn_status_t bitmap_copy(app_t *a,pn_frame_t *frame,const pn_epub_reader_receipt_t *receipt,unsigned *missing,unsigned *missing_images){
     if(!bitmap_allowed(a) || receipt->intent!=PN_READ_NEXT || (!a->bitmap.ready && (!a->bitmap.working || (!a->bitmap.cursor && !a->bitmap.pending) || a->bitmap.total!=a->page.count)) || !bitmap_key(a,receipt->token,&receipt->anchor))return PN_EMPTY;
@@ -1093,7 +1096,7 @@ static pn_status_t paint_impl(app_t *a,pn_frame_t *frame,const pn_epub_reader_re
     if(a->resume_pixels_ready){
         a->resume_pixels_ready=false;missing=a->resume_missing;status=font_size(a,a->resume_pixels);
         if(status==PN_OK)status=pn_reader_bar_restore_paper(&a->paper,&a->style,frame);
-    }else if(a->first_paint.ready && frame->pixels==a->frame.pixels && pn_first_paint_matches(&a->first_paint,receipt->token,receipt->ticket)){
+    }else if(single_pane(a) && a->first_paint.ready && frame->pixels==a->frame.pixels && pn_first_paint_matches(&a->first_paint,receipt->token,receipt->ticket)){
         pn_profile_span_t first;pn_profile_begin(&first,a->pool,"epub.first.use");
         status=font_size(a,a->first_paint.pixels);if(status==PN_OK)status=pn_font_chain_validate(chain(a));if(status==PN_OK)status=pn_style_fonts_validate(&a->special_fonts);missing=a->first_paint.missing;a->first_paint.ready=false;pn_profile_end(&first,status);
     }else status=bitmap_copy(a,frame,receipt,&missing,&missing_images);
@@ -2370,7 +2373,7 @@ pn_status_t pn_epub_app_prepare_unshown(pn_epub_app_t *app){
 }
 pn_status_t pn_epub_app_verify_unshown(pn_epub_app_t *app){if(!app || !app->impl)return PN_INVALID;app_t *a=app->impl;return unshown(a)?verify_sources(a,false):PN_BUSY;}
 bool pn_epub_app_unshown_paint_pending(const pn_epub_app_t *app){
-    const app_t *a=app?app->impl:NULL;return a && unshown(a) && a->unshown_layout && a->page.valid && !a->page.image_count && !a->first_paint.ready && !a->first_paint.stopped;
+    const app_t *a=app?app->impl:NULL;return a && single_pane(a) && unshown(a) && a->unshown_layout && a->page.valid && !a->page.image_count && !a->first_paint.ready && !a->first_paint.stopped;
 }
 pn_status_t pn_epub_app_paint_unshown(pn_epub_app_t *app,size_t budget,size_t reserve){
     if(!app || !app->impl || !budget)return PN_INVALID;
