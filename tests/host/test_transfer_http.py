@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory() as directory:
   for at in range(0,len(content),65536):
    block=content[at:at+65536];assert call(resource_url+'/chunks','PUT',block,token,extra={'X-Offset':str(at),'X-Chunk-SHA256':hashlib.sha256(block).hexdigest()})[0]==200
   assert call(resource_url+'/complete','POST',{'sha256':sha},token)[0]==200
-  assert (root/{'font':'piconano/fonts','cover':'piconano/covers','wallpaper':'piconano/wallpapers'}[kind]/name).read_bytes()==content
+  assert (root/{'font':'piconano/fonts','cover':'piconano/covers','wallpaper':'piconano/wallpapers/portrait'}[kind]/name).read_bytes()==content
  # 已安装字体：列表、需要授权与来源的删除、身份不符拒绝、成功删除。/ Installed fonts: listing, authorized same-origin deletion, identity mismatch refusal, successful deletion.
  font_bytes=(root/'piconano/fonts/测试字体.ttf').read_bytes();font_sha=hashlib.sha256(font_bytes).hexdigest();quoted=urllib.parse.quote('测试字体.ttf')
  assert call('/api/v1/fonts')[0]==401
@@ -72,9 +72,11 @@ with tempfile.TemporaryDirectory() as directory:
  # 封面/壁纸使用相同owner，目录和身份隔离；删除原图不触碰内部缓存。/ Covers/wallpapers share the owner with isolated directories/identities; deleting sources leaves internal caches intact.
  internal=root/'internal-lock.a';internal.write_bytes(b'preserved internal bitmap')
  for route,name in [('covers','封面.png'),('wallpapers','原生透明.png'),('wallpapers','锁屏.jpg')]:
-  source=root/'piconano'/route/name;content=source.read_bytes();quoted=urllib.parse.quote(name);sha=hashlib.sha256(content).hexdigest()
+  folder=root/'piconano'/route
+  if route=='wallpapers':folder=folder/'portrait'
+  source=folder/name;content=source.read_bytes();quoted=urllib.parse.quote(name);sha=hashlib.sha256(content).hexdigest()
   assert call('/api/v1/'+route)[0]==401
-  wanted=[{'name':p.name,'size':p.stat().st_size} for p in sorted((root/'piconano'/route).iterdir(),key=lambda p:p.name)]
+  wanted=[{'name':p.name,'size':p.stat().st_size} for p in sorted(folder.iterdir(),key=lambda p:p.name)]
   assert call('/api/v1/'+route,token=token)[1]=={'more':False,'items':wanted}
   assert call('/api/v1/'+route+'?after='+quoted,token=token)[1]=={'more':False,'items':[item for item in wanted if item['name']>name]}
   url=f'/api/v1/{route}?name={quoted}&size={len(content)}&sha256={sha}'
@@ -83,6 +85,16 @@ with tempfile.TemporaryDirectory() as directory:
   assert call(url,'DELETE',token=token)[0]==200 and not source.exists()
   assert internal.read_bytes()==b'preserved internal bitmap'
   assert call('/api/v1/'+route,token=token)[1]=={'more':False,'items':[item for item in wanted if item['name']!=name]}
+ # 同名旧图只在方向图删除后可见。/ Reveal a legacy duplicate only after deleting the oriented image.
+ legacy=root/'piconano/wallpapers/x.png';legacy.write_bytes(b'old')
+ current=legacy.parent/'portrait/x.png';current.write_bytes(b'newer')
+ def remove_image(data):
+  return call(f'/api/v1/wallpapers?name=x.png&size={len(data)}&sha256={hashlib.sha256(data).hexdigest()}','DELETE',token=token)[0]
+ assert call('/api/v1/wallpapers',token=token)[1]=={'more':False,'items':[{'name':'x.png','size':5}]}
+ assert remove_image(b'old')==409 and current.exists() and legacy.exists()
+ assert remove_image(b'newer')==200 and legacy.exists() and not current.exists()
+ assert call('/api/v1/wallpapers',token=token)[1]=={'more':False,'items':[{'name':'x.png','size':3}]}
+ assert remove_image(b'old')==200 and not legacy.exists()
  # 关闭等待已接收HTTP线程，不提前销毁原生管道。/ Close waits for admitted HTTP threads before destroying native pipes.
  entered=threading.Event();release=threading.Event();closed=threading.Event();native_call=app.worker.call
  def gated(command,body=b''):

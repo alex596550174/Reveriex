@@ -35,6 +35,7 @@ typedef enum {
     PN_TC_POWER, ///< 电源短按（锁屏后须实体键唤醒） / Power short press (waking requires the physical key)
     PN_TC_HEAP, ///< 堆最大块/最低水位与任务栈；遍历堆会关中断，只在两显示job之间执行 / Heap largest/minimum and task stacks; heap walks mask interrupts, so it runs only between display jobs
     PN_TC_LOADING, ///< 诊断专用等待画面姿态，不打开书或保存记录 / Diagnostic-only waiting pose without opening a book or saving records
+    PN_TC_ANCHOR, ///< 章节与元素定位 / Spine and element navigation
     PN_TC_CACHE, ///< 缓存读故障0..2，3隔离开书 / Cache faults 0..2, 3 isolated open
 } pn_tc_kind_t;
 

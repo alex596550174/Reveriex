@@ -5181,6 +5181,14 @@ static void device_task(void *arg){
             if(ota.impl){ota_lock_pending=true;update_command(PN_SETUI_UPDATE_CANCEL);}else if(prepare_lock())lock_and_sleep("");else last_input=now;}
         lock_sleep_retry_tick(now_ms(),available==PN_EMPTY);now=now_ms();
         #if PN_DEVICE_TEST_CONSOLE
+        {unsigned target=pn_device_test_console_take_anchor();
+         if(target && !locked && !opening && epub.impl && reader_active() && !status_page && !toolbar_open &&
+            !footnote_ui.active && !lp_menu.active && !styles.active && !fonts.active && !toc.active &&
+            !jump_ui.active && bookmarks.mode==PN_BUI_CLOSED && dict_ui.mode==PN_DUI_CLOSED){
+            pn_status_t result=pn_epub_app_element_jump(&epub,(target>>16)-1,target&65535u,now_ms(),present,NULL);
+            ESP_LOGI(TAG,"Anchor result=%d",result);
+            report_reader_result(result);
+         }}
         {unsigned mode;if(pn_device_test_console_take_cache(&mode)){
             if(locked || opening || reader_active())ESP_LOGW(TAG,"Bootstrap test rejected: return to idle home first");
             else if(mode==3){fresh_next=true;ESP_LOGI(TAG,"Isolated archive open armed");}

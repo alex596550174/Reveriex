@@ -21,6 +21,7 @@ static pn_key_event_t run_key(const char *line,int *key,unsigned *samples){
 int main(void){
     pn_tc_command_t c=parse_ok("7 ping");assert(c.kind==PN_TC_PING && c.seq==7);
     assert(parse_ok("1 version").kind==PN_TC_VERSION && parse_ok("2 status").kind==PN_TC_STATUS && parse_ok("3 shot").kind==PN_TC_SHOT && parse_ok("4 power").kind==PN_TC_POWER && parse_ok("5 heap").kind==PN_TC_HEAP);
+    c=parse_ok("6 anchor 9 82");assert(c.kind==PN_TC_ANCHOR && c.phase==655442 && !pn_tc_is_gesture(&c));
     c=parse_ok("6 loading 0");assert(c.kind==PN_TC_LOADING && !c.phase && !pn_tc_is_gesture(&c));
     c=parse_ok("6 loading 3");assert(c.kind==PN_TC_LOADING && c.phase==3);
     c=parse_ok("9 cache 3");assert(c.kind==PN_TC_CACHE && c.phase==3);

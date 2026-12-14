@@ -17,5 +17,7 @@ bool pn_device_test_console_take_power(void);
 /// 产品owner消费一次待绘姿态；控制台线程不访问模型、画布或硬件。/ Product owner consumes one pending pose; the console thread never accesses models, canvases or hardware.
 bool pn_device_test_console_take_loading(unsigned *phase);
 /// 产品owner消费缓存读端诊断请求，控制台线程不访问模型/TF。/ Product owner consumes a cache-read diagnostic request; console threads never access models/TF.
+/// 消费一次章节元素定位请求。/ Consume one spine and element navigation request.
+unsigned pn_device_test_console_take_anchor(void);
 bool pn_device_test_console_take_cache(unsigned *mode);
 #endif
