@@ -130,6 +130,8 @@ typedef struct {
     pn_font_preferences_t font_scratch;
     pn_epub_location_t font_tx_origin,font_tx_target;
     pn_font_set_t font_tx_prev;
+    const pn_font_preferences_t *font_tx_prefs;
+    int8_t font_tx_inherit;
     bool font_tx_old_use;
 } app_t;
 static const pn_font_preferences_t FONT_INHERIT_RECORD={.inherit=true};
@@ -2641,9 +2643,9 @@ static pn_status_t font_stage(pn_epub_app_t *app,const pn_font_preferences_t *pr
     bool swapped=false;
     pn_status_t status=font_stage_prepare(a,prefs,&swapped);
     if(!swapped)return status;
-    a->font_render=hint;a->draft_render=hint;
+    a->font_render=hint;a->draft_render=hint;a->font_tx_prefs=prefs;
     if(status==PN_OK)status=pn_epub_app_jump(app,&a->font_tx_target,now,present,ctx);
-    a->draft_render=false;a->font_render=false;
+    a->font_tx_prefs=NULL;a->draft_render=false;a->font_render=false;
     if(a->last_confirmed){pn_font_set_close(&a->font_tx_prev);a->font_origin=a->font_tx_origin;a->font_preview=true;a->draft_fonts=*prefs;return status;}
     return font_stage_rollback(a,status);
 }
@@ -2665,7 +2667,10 @@ static pn_status_t font_apply_record(pn_epub_app_t *app,const pn_font_preference
     if(!app || !app->impl || pn_font_preferences_validate(prefs,true)!=PN_OK)return PN_INVALID;
     app_t *a=app->impl;if(a->global_pending || (a->font_pending && (!font_equal(prefs,&a->pending_fonts) || !font_equal(record,&a->pending_record))))return PN_BUSY;
     pn_status_t status=font_load_before(a);if(status!=PN_OK)return status;
-    status=font_stage(app,prefs,now,present,ctx,false);if(!a->last_confirmed)return status;
+    a->font_tx_inherit=record->inherit?2:1;
+    status=font_stage(app,prefs,now,present,ctx,false);
+    a->font_tx_inherit=0;
+    if(!a->last_confirmed)return status;
     a->pending_fonts=*prefs;a->pending_record=*record;a->font_pending=a->persistent;pn_status_t saved=font_write(a,record);if(saved!=PN_OK)return saved;font_accept(a);return status;
 }
 pn_status_t pn_epub_app_font_apply(pn_epub_app_t *app,const pn_font_preferences_t *prefs,uint64_t now,pn_reader_present_fn present,void *ctx){return font_apply_record(app,prefs,prefs,now,present,ctx);}
@@ -2703,7 +2708,7 @@ pn_status_t pn_epub_app_font_inherit_view(pn_epub_app_t *app,pn_reader_overlay_f
     app_t *a=app->impl;if(a->font_view)return PN_BUSY;a->font_view=paint;a->font_view_ctx=view_ctx;
     pn_status_t status=pn_epub_app_font_inherit(app,now,present,ctx);a->font_view=NULL;a->font_view_ctx=NULL;return status;
 }
-bool pn_epub_app_font_is_inherited(const pn_epub_app_t *app){return app && app->impl && ((app_t *)app->impl)->font_inherited;}
+bool pn_epub_app_font_is_inherited(const pn_epub_app_t *app){if(!app || !app->impl)return false;const app_t *a=app->impl;return a->font_tx_inherit?a->font_tx_inherit==2:a->font_inherited;}
 pn_status_t pn_epub_app_font_default(pn_epub_app_t *app,const pn_font_preferences_t *prefs){
     if(!app || !app->impl || pn_font_preferences_validate(prefs,true)!=PN_OK)return PN_INVALID;
     app_t *a=app->impl;if(a->lost)return PN_STALE_MEDIA;if(!a->persistent)return PN_UNSUPPORTED;if(a->font_pending || a->style_pending)return PN_BUSY;
@@ -2727,8 +2732,8 @@ static pn_status_t sample_read(void *ctx,uint64_t at,uint8_t *out,size_t cap,siz
 pn_status_t pn_epub_app_fonts_get(pn_epub_app_t *app,pn_font_preferences_t *out,char *directory,size_t capacity){
     if(!app || !app->impl || !out || !directory || !capacity)return PN_INVALID;
     app_t *a=app->impl;if(a->lost)return PN_STALE_MEDIA;
-    if(!a->fonts_known){memset(&a->font_scratch,0,sizeof a->font_scratch);pn_status_t status=PN_OK;if(*a->boot_primary)status=pn_font_reference_capture(a->pool,a->media,&a->book_lease,a->boot_primary,&a->font_scratch.primary);if(status==PN_OK && *a->boot_fallback)status=pn_font_reference_capture(a->pool,a->media,&a->book_lease,a->boot_fallback,&a->font_scratch.fallback);if(status!=PN_OK)return status;a->live_fonts=a->font_scratch;a->fonts_known=true;}
-    const pn_font_preferences_t *p=a->font_use_draft?&a->draft_fonts:&a->live_fonts;const char *path=p->primary.kind==PN_FONT_FILE?p->primary.path:p->fallback.kind==PN_FONT_FILE?p->fallback.path:NULL;
+    if(!a->font_tx_prefs && !a->fonts_known){memset(&a->font_scratch,0,sizeof a->font_scratch);pn_status_t status=PN_OK;if(*a->boot_primary)status=pn_font_reference_capture(a->pool,a->media,&a->book_lease,a->boot_primary,&a->font_scratch.primary);if(status==PN_OK && *a->boot_fallback)status=pn_font_reference_capture(a->pool,a->media,&a->book_lease,a->boot_fallback,&a->font_scratch.fallback);if(status!=PN_OK)return status;a->live_fonts=a->font_scratch;a->fonts_known=true;}
+    const pn_font_preferences_t *p=a->font_tx_prefs?a->font_tx_prefs:(a->font_use_draft?&a->draft_fonts:&a->live_fonts);const char *path=p->primary.kind==PN_FONT_FILE?p->primary.path:p->fallback.kind==PN_FONT_FILE?p->fallback.path:NULL;
     if(path){strcpy(a->font_io_scratch.folder,path);char *slash=strrchr(a->font_io_scratch.folder,'/');if(!slash)return PN_INVALID;if(slash==a->font_io_scratch.folder)slash[1]=0;else *slash=0;}else{
 #ifdef ESP_PLATFORM
         strcpy(a->font_io_scratch.folder,PN_SD_MOUNT "/" PN_SD_FONTS);
