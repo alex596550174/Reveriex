@@ -100,9 +100,10 @@ static void stage(transfer_t *s,unsigned value){lock(s);s->state.stage=value;unl
 static void memory_stage(const char *phase){
  (void)phase;
 #ifdef ESP_PLATFORM
+ // 启停时只读取计数器，避免跨任务遍历整个堆。/ Read counters only during transitions to avoid cross-task heap walks.
  // 同时记录MALLOC_CAP_DMA：ESP32-S3的RTC Fast RAM属于INTERNAL但不支持DMA，单看INTERNAL会掩盖SDMMC/Wi-Fi的DMA耗尽。
  // Also log MALLOC_CAP_DMA: ESP32-S3 RTC Fast RAM is INTERNAL but non-DMA, so INTERNAL alone can mask SDMMC/Wi-Fi DMA exhaustion.
- ESP_LOGI("pn_transfer","phase=%s internal_free=%zu largest=%zu minimum=%zu dma_free=%zu dma_largest=%zu dma_min=%zu psram_free=%zu psram_largest=%zu stack_hwm=%u",phase,heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),heap_caps_get_free_size(MALLOC_CAP_DMA|MALLOC_CAP_8BIT),heap_caps_get_largest_free_block(MALLOC_CAP_DMA|MALLOC_CAP_8BIT),heap_caps_get_minimum_free_size(MALLOC_CAP_DMA|MALLOC_CAP_8BIT),heap_caps_get_free_size(MALLOC_CAP_SPIRAM),heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),(unsigned)uxTaskGetStackHighWaterMark(NULL));
+ ESP_LOGI("pn_transfer","phase=%s internal_free=%zu minimum=%zu dma_free=%zu dma_min=%zu psram_free=%zu stack_hwm=%u",phase,heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),heap_caps_get_free_size(MALLOC_CAP_DMA|MALLOC_CAP_8BIT),heap_caps_get_minimum_free_size(MALLOC_CAP_DMA|MALLOC_CAP_8BIT),heap_caps_get_free_size(MALLOC_CAP_SPIRAM),(unsigned)uxTaskGetStackHighWaterMark(NULL));
 #else
  (void)phase;
 #endif

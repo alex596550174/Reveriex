@@ -34,6 +34,7 @@ typedef struct {
  SemaphoreHandle_t serial; ///< 请求缓冲串行使用 / Serialize access to request buffers
  char authority[64],origin[80],token[33];
  bool closing;
+ bool registered; ///< 全部路由已发布 / All routes published
  struct {bool ready,rssi_known;int rssi;unsigned disconnects,reconnects,reason;} diagnostics; ///< 无口令快照 / Credential-free snapshot
  const pn_device_network_sink_t *network;
  const pn_device_transfer_install_sink_t *install; ///< 已提交书籍身份出口 / Committed-book identity outlet
@@ -52,7 +53,14 @@ static int receive(httpd_handle_t server,int socket,char *out,size_t cap,int fla
  if(is_closing(s))return HTTPD_SOCK_ERR_FAIL;
  return n<0?(errno==EAGAIN || errno==EWOULDBLOCK?HTTPD_SOCK_ERR_TIMEOUT:HTTPD_SOCK_ERR_FAIL):n;
 }
-static esp_err_t opened(httpd_handle_t server,int socket){return httpd_sess_set_recv_override(server,socket,receive);}
+static esp_err_t opened(httpd_handle_t server,int socket){
+ // 服务线程早于路由注册启动，避免请求读到尚未填完的路由表。
+ // The server task starts before registration. Keep requests away from partially populated routes.
+ http_t *s=httpd_get_global_user_ctx(server);
+ if(!s)return ESP_FAIL;
+ lock(s);bool accept=s->registered && !s->closing;unlock(s);
+ return accept?httpd_sess_set_recv_override(server,socket,receive):ESP_FAIL;
+}
 static void keep_context(void *ctx){(void)ctx;}
 static bool header(httpd_req_t *r,const char *key,char *out,size_t cap){size_t n=httpd_req_get_hdr_value_len(r,key);out[0]=0;return n && n<cap && httpd_req_get_hdr_value_str(r,key,out,cap)==ESP_OK;}
 static bool unique_headers(httpd_req_t *r,unsigned *presence){
@@ -83,7 +91,7 @@ static esp_err_t send_data_ex(httpd_req_t *r,unsigned status,const char *mime,co
  esp_err_t result=httpd_resp_send(r,data,(int)n);
 #ifdef ESP_PLATFORM
  // 只记录响应结果与内存，不记录URL查询、令牌或用户内容。/ Record response results and memory only, never URL queries, tokens or user content.
- if(result!=ESP_OK){int socket_error=errno;ESP_LOGW("pn_http","response failed status=%u bytes=%zu result=%d errno=%d internal_free=%zu largest=%zu",status,n,(int)result,socket_error,heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));}
+ if(result!=ESP_OK){int socket_error=errno;ESP_LOGW("pn_http","response failed status=%u bytes=%zu result=%d errno=%d internal_free=%zu",status,n,(int)result,socket_error,heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));}
 #endif
  // 错误会关闭连接；先读掉不超过64KiB的未读正文，否则对端在发送中收到RST，只看到“发送请求失败”而不是状态码；408已超时不再阻塞排空。
  // Errors close the connection; drain up to 64 KiB of unread body first so the peer sees the status instead of RST, except 408 which already timed out.
@@ -319,6 +327,7 @@ pn_status_t pn_device_transfer_http_open(pn_device_transfer_http_t *out,pn_trans
  esp_err_t result=httpd_start(&s->server,&cfg);out->impl=s;
  if(result==ESP_OK){const int methods[]={HTTP_GET,HTTP_POST,HTTP_PUT,HTTP_DELETE};for(unsigned i=0;i<4;i++){httpd_uri_t uri={.uri="/*",.method=methods[i],.handler=dispatch,.user_ctx=s};result=httpd_register_uri_handler(s->server,&uri);if(result!=ESP_OK)break;}}
  if(result!=ESP_OK){(void)pn_device_transfer_http_request_stop(out);if(s->server && httpd_stop(s->server)!=ESP_OK)return PN_IO;vSemaphoreDelete(s->auth);vSemaphoreDelete(s->serial);heap_caps_free(s);out->impl=NULL;return PN_IO;}
+ lock(s);s->registered=true;unlock(s);
  return PN_OK;
 }
 pn_status_t pn_device_transfer_http_request_stop(pn_device_transfer_http_t *out){if(!out || !out->impl)return PN_INVALID;http_t *s=out->impl;lock(s);s->closing=true;memset(s->token,0,sizeof s->token);unlock(s);return pn_transfer_worker_request_stop(s->worker);}

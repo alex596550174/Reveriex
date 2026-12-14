@@ -26,5 +26,19 @@ int main(void){
     assert(emitted==4 && events[3].peak_bytes==after);
     pn_profile_begin(&outer,&p,"again");pn_profile_end(&outer,PN_OK);
     pn_profile_port(NULL,NULL,NULL);pn_profile_begin(&outer,&p,"off");pn_profile_end(&outer,PN_IO);pn_profile_observe(&p,"off",PN_IO,10,&io);
-    assert(!pn_profile_time() && emitted==5 && !p.used && !p.live);return 0;
+    assert(!pn_profile_time() && emitted==5 && !p.used && !p.live);
+    // 模拟设备常驻计数区，跨越嵌套上限并复用旧槽。/ Exercise device storage across the nesting limit and slot reuse.
+    static pn_profile_workspace_t storage;
+    pn_profile_bind(&storage,clock_us,emit,NULL);emitted=0;
+    pn_profile_span_t nested[17];
+    for(unsigned i=0;i<17;i++){pn_profile_begin(&nested[i],&p,"nested");assert(nested[i].active==(i<16));}
+    pn_profile_bind(NULL,NULL,NULL,NULL);
+    a=pn_alloc(&p,64);assert(a);after=p.used;pn_free(a);
+    pn_profile_end(&nested[16],PN_OK);pn_profile_end(&nested[0],PN_OK);
+    assert(emitted==1 && events[0].peak_bytes==after);
+    pn_profile_begin(&outer,&p,"again");pn_profile_begin(&inner,&p,"reused");
+    pn_profile_end(&nested[1],PN_OK);assert(emitted==1);
+    pn_profile_end(&inner,PN_OK);pn_profile_end(&outer,PN_OK);
+    pn_profile_bind(NULL,NULL,NULL,NULL);
+    assert(!pn_profile_time() && emitted==3 && !p.used && !p.live);return 0;
 }

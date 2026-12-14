@@ -47,7 +47,11 @@ esp_err_t httpd_start(httpd_handle_t *h,const httpd_config_t *cfg){
 void *httpd_get_global_user_ctx(httpd_handle_t h){assert(h==&route);return global_context;}
 esp_err_t httpd_sess_set_recv_override(httpd_handle_t h,int fd,httpd_recv_func_t callback){(void)fd;assert(h==&route);receive=callback;return ESP_OK;}
 esp_err_t httpd_stop(httpd_handle_t h){assert(h==&route);return http_stop_fails?ESP_FAIL:ESP_OK;}
-esp_err_t httpd_register_uri_handler(httpd_handle_t h,const httpd_uri_t *r){assert(h==&route);route=*r;return ESP_OK;}
+esp_err_t httpd_register_uri_handler(httpd_handle_t h,const httpd_uri_t *r){
+    // SDK 监听先于路由注册，模拟浏览器仍在轮询。/ The SDK listens before registration, while a browser may still be polling.
+    assert(h==&route && open_socket(h,7)==ESP_FAIL);
+    route=*r;return ESP_OK;
+}
 static const char *header(const char *name){const char *at=scratch;for(unsigned i=0;i<headers;i++){const char *colon=strchr(at,':');if(colon && (size_t)(colon-at)==strlen(name) && !strncasecmp(at,name,strlen(name))){while(*++colon==' ');return colon;}if(i+1<headers){at+=strlen(at)+1;while(!*at)at++;}}return NULL;}
 size_t httpd_req_get_hdr_value_len(httpd_req_t *r,const char *name){(void)r;const char *value=header(name);return value?strlen(value):0;}
 esp_err_t httpd_req_get_hdr_value_str(httpd_req_t *r,const char *name,char *out,size_t cap){(void)r;const char *value=header(name);if(!value || strlen(value)>=cap)return ESP_FAIL;strcpy(out,value);return ESP_OK;}
@@ -172,6 +176,7 @@ int main(void){
  const char *duplicate="{\"kind\":\"book\",\"kind\":\"font\",\"name\":\"dup.txt\",\"size\":1,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}";json=request(HTTP_POST,"/api/v1/uploads",duplicate,strlen(duplicate),token,NULL);assert(code==400);cJSON_Delete(json);
  now+=300001;json=request(HTTP_GET,"/api/v1/session",NULL,0,NULL,NULL);assert(code==200);cJSON_Delete(json);
  assert(pn_device_transfer_http_request_stop(&server)==PN_OK);json=request(HTTP_GET,"/api/v1/session",NULL,0,token,NULL);assert(code==503);cJSON_Delete(json);
+ assert(open_socket(&route,sockets[0])==ESP_FAIL);
  assert(receive(&route,sockets[0],&received,1,0)==HTTPD_SOCK_ERR_FAIL);close(sockets[0]);close(sockets[1]);
  assert(pn_device_transfer_http_close(&server)==PN_OK && !native_allocations);assert(pn_transfer_worker_close(&worker)==PN_OK && !pn_media_active(&media));
  puts("Device HTTP handler: SDK stubs, real JSON/worker/files, pairing, duplicates, expiry and stopping passed");return 0;

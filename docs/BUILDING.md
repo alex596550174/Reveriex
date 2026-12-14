@@ -686,6 +686,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/run_sim.ps1
 
 `python tools/dev.py firmware-diag`构建`build-diag`，在板级默认上开启`CONFIG_PN_TEST_CONSOLE`与`CONFIG_PN_PROFILE`，应用版本为`<版本>-diag`，设置页可见；产品/发布构建关闭性能计时且不编译该控制台，钩子为空。指令语法与合成时间线在`components/pn_ui/pn_test_console.c`，设备与模拟器共用；设备在输入任务的触摸采样层用合成采样替代一次读数，因此三键、阅读手势和底栏导航仍走产品原代码，但不覆盖触控芯片I2C/固件本身。截屏在显示任务两job之间读取epdiy已显示参考（后缓冲），回传board布局4bpp并逐行CRC，`known=0`表示参考未知。每个显示job完成后上报`PNT 0 display kind start end ms status`，时间为设备esp_timer毫秒。
 
+常规诊断构建启用任务栈末端观察点。仅排查堆越界时可在独立构建目录把 `sdkconfig.heap-check` 追加到 `SDKCONFIG_DEFAULTS` 末尾。轻量堆哨兵也会增加每次分配的开销，带蓝牙的诊断版曾在局域网服务就绪后无法为 SDMMC 分配 512 字节。传书回归需核验文件读写和 DMA 余量，不能仅凭服务启动判定通过。
+
 | 指令（每行`<seq> <verb> ...`） | 作用 |
 | --- | --- |
 | `ping` / `version` / `status` | 连通、版本与ELF摘要、view/输入原子计数（不遍历堆） |

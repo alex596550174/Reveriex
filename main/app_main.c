@@ -4966,7 +4966,10 @@ static void execute_reader_action(pn_reader_action_t action,int x,int y,bool is_
 static void ble_wake_product_cb(void *ctx){pn_device_async_wake((pn_device_async_t *)ctx);}
 static void device_task(void *arg){
 #if defined(ESP_PLATFORM)
-    pn_profile_port(profile_clock,profile_emit,NULL);
+    // IDF 为每个任务在栈上预留 TLS，仅产品任务需要完整的峰值表。
+    // IDF reserves TLS on every task stack. Only the product task needs the full peak table.
+    static pn_profile_workspace_t profile_workspace;
+    pn_profile_bind(&profile_workspace,profile_clock,profile_emit,NULL);
 #endif
     #ifdef ESP_PLATFORM
     pn_status_t sha_status=pn_device_identity_init();ESP_LOGI(TAG,"Hardware SHA self-test status=%d",(int)sha_status);

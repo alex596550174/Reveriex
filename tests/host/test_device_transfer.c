@@ -77,6 +77,17 @@ int main(void){
  assert(pn_reader_app_open_on_media(&reader,&pool,&media,book,NULL,progress,44,2000)==PN_OK);assert(pn_reader_app_step(&reader,PN_APP_OPEN,2000,presented,NULL)==PN_OK);assert(pn_reader_app_progress(&reader,&after)==PN_OK);assert(before.source_offset==after.source_offset);assert(pn_reader_app_close(&reader,2001)==PN_OK);
  assert(pn_device_transfer_open(&session,&media,root,&config)==PN_OK);wait_for(&session,true);http_stop_fails=true;assert(pn_device_transfer_request_stop(&session)==PN_OK);state=wait_for(&session,2);assert(state.error==PN_IO && pn_device_transfer_close(&session)==PN_BUSY);http_stop_fails=false;assert(pn_device_transfer_request_stop(&session)==PN_OK);wait_for(&session,false);assert(pn_device_transfer_close(&session)==PN_OK && !native_allocations);
  config.mode=PN_WIFI_STA;strcpy(config.ssid,"test-network");strcpy(config.password,"reader-password");
+ // 连续进入、查询并退出，下一轮不得继承上一轮的句柄或媒体租约。
+ // Repeated visits must release every handler and media lease before the next session.
+ for(unsigned visit=0;visit<12;visit++){
+  assert(pn_device_transfer_open(&session,&media,root,&config)==PN_OK);
+  wait_for(&session,1);
+  json=request(HTTP_GET,"/api/v1/session",NULL,0,NULL,NULL);assert(code==200);cJSON_Delete(json);
+  assert(pn_device_transfer_request_stop(&session)==PN_OK);
+  state=wait_for(&session,0);assert(state.phase==PN_DTRANSFER_STOPPED);
+  assert(pn_device_transfer_close(&session)==PN_OK && !session.impl && !native_allocations);
+  assert(!wifi_callback && !ip_callback && !radio && !pn_media_active(&media));
+ }
  assert(pn_device_transfer_open(&session,&media,root,&config)==PN_OK);wait_for(&session,1);
  unsigned connected_before=connection_calls;void *http_before=route.user_ctx;
  json=request(HTTP_GET,"/api/v1/session",NULL,0,NULL,NULL);assert(code==200);char automatic[33];strcpy(automatic,cJSON_GetObjectItemCaseSensitive(json,"token")->valuestring);cJSON_Delete(json);

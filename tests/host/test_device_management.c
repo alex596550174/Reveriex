@@ -165,6 +165,9 @@ static void home_reading_key_checks(void){
     before=home_reading_key(1,&a);a.total_ms=60000;assert(home_reading_key(1,&a)!=before);
     a.dated=false;before=home_reading_key(1,&a);a.week_ms[0]+=70000;assert(home_reading_key(1,&a)==before);
 }
+static void observe_repaint(void *ctx,const pn_profile_event_t *event){
+    if(!strcmp(event->phase,"wallpaper.keys"))*(size_t *)ctx=event->peak_bytes;
+}
 int main(void){
     // 真实PMU状态映射：正在充电才显示闪电，满电/未知/错误不得沿用旧标记。/ Actual PMU mapping: only active charging gets a bolt; full/unknown/errors never retain it.
     for(unsigned state=0;state<=4;state++){charge_snapshot.charge_state=(uint8_t)state;assert(battery_percent()==87 && pn_w_status_snapshot().charging==(state==2));}
@@ -779,6 +782,28 @@ int main(void){
     sd_async=true;sd_probing=true;sd_polls=3;
     file_manager_open();assert(files_mode && file_manager);
     pn_file_manager_t *locked_files=file_manager;
+    // 横屏壁纸第二页反复按键重绘，临时帧应在每次重绘后归还。
+    // Repeated focus changes on the second landscape wallpaper page must return each temporary frame.
+    pn_orientation_t saved_orientation=pn_ui_orientation();
+    pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_L);
+    locked_files->category=PN_FM_CAT_WALLPAPERS;locked_files->view=PN_FM_VIEW_LIST;
+    locked_files->page=1;locked_files->count=5;locked_files->total=PN_FM_PAGE_SIZE+5;
+    for(unsigned i=0;i<5;i++)snprintf(locked_files->items[i].name,PN_FM_NAME_MAX,"wall%u.png",i);
+    assert(file_manager_paint()==PN_OK);
+    size_t peak=0,frames=pool.memory[PN_MEM_FRAME].used;
+    static pn_profile_workspace_t counters;
+    pn_profile_bind(&counters,profile_clock,observe_repaint,&peak);
+    for(unsigned i=0;i<15;i++){
+        pn_profile_span_t repaint;pn_profile_begin(&repaint,&pool,"wallpaper.keys");
+        shown=presents;peak=0;
+        handle_key(PN_KEY_3,PN_KEY_SHORT);
+        pn_profile_end(&repaint,PN_OK);
+        assert(presents>shown && files_mode && pn_focus_current(&focus_nav));
+        assert(peak>=415872 && pool.memory[PN_MEM_FRAME].used==frames);
+    }
+    pn_profile_bind(NULL,NULL,NULL,NULL);
+    pn_ui_set_orientation(saved_orientation);
+    locked_files->count=locked_files->total=0;
     locked_files->category=PN_FM_CAT_BOOKS;locked_files->view=PN_FM_VIEW_LIST;locked_files->page=2;
     snprintf(locked_files->subpath,sizeof locked_files->subpath,"fixture");
     assert(file_manager_paint()==PN_OK && prepare_lock());
