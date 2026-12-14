@@ -2879,7 +2879,7 @@ pn_status_t pn_epub_app_element_jump(pn_epub_app_t *app,size_t index,unsigned el
     pn_epub_location_t at={.version=PN_XHTML_LOCATOR_VERSION,.chapter_start=true};
     if(strlen(item.path)>=sizeof at.path)return PN_LIMIT;
     strcpy(at.path,item.path);
-    if(element){at.chapter_start=false;at.position=(pn_xhtml_position_t){.element=element,.kind=PN_XHTML_ELEMENT};}
+    if(element){at.chapter_start=false;at.position=(pn_xhtml_position_t){.element=element,.kind=PN_XHTML_TEXT_POSITION};}
     return jump_section_start(app,&at,now,present,ctx);
 }
 static pn_status_t jump_section_start(pn_epub_app_t *app,const pn_epub_location_t *at,uint64_t now,pn_reader_present_fn present,void *ctx){
