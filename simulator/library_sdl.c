@@ -1533,6 +1533,7 @@ static int management_focus_hit(void *ctx,int x,int y){library_t *s=ctx;int c=ma
 static void management_focus_rescan(library_t *s){
     int keep=-1;const pn_focus_item_t *current=pn_focus_current(&s->management_focus);if(current)keep=current->code;
     pn_focus_scan(&s->management_focus,management_focus_hit,s,NULL,0);
+    if(s->files_open)pn_file_manager_order_focus(s->file_manager,&s->management_focus);
     for(size_t i=0;keep>=0 && i<s->management_focus.count;i++)if(s->management_focus.items[i].code==keep)s->management_focus.index=(int)i;
 }
 static void management_repaint(library_t *s){

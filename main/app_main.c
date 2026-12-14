@@ -4222,6 +4222,7 @@ static int focus_hit(void *ctx,int x,int y){(void)ctx;int c=active_hit(x,y);retu
 static void focus_rescan(void){
     int keep=-1;const pn_focus_item_t *current=pn_focus_current(&focus_nav);if(current)keep=current->code;
     pn_focus_scan(&focus_nav,focus_hit,NULL,NULL,0);
+    if(files_mode)pn_file_manager_order_focus(file_manager,&focus_nav);
     for(size_t i=0;keep>=0 && i<focus_nav.count;i++)if(focus_nav.items[i].code==keep)focus_nav.index=(int)i;
 }
 /// 当前是否是阻断确认弹窗（删除字体/删除书签），是则给出确认与取消的命中码。/ Whether a blocking confirmation dialog (delete font / delete bookmark) is showing, giving its confirm and cancel hit codes.

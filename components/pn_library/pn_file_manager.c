@@ -205,6 +205,29 @@ pn_status_t pn_file_manager_scan_roots(pn_file_manager_t *fm,pn_media_t *media,c
     return pn_media_validate(media,lease);
 }
 
+static size_t page_size(void){return pn_ui_landscape()?PN_FM_PAGE_MAX:PN_FM_PAGE_SIZE;}
+
+/// 旋转重扫时保留原页首项所在页。/ Retain the page containing the old first item on rotation.
+static void rebase_page(size_t *page,size_t *stride){
+    if(*stride && *stride!=page_size())*page=(*page * *stride)/page_size();
+    *stride=page_size();
+}
+
+void pn_file_manager_order_focus(const pn_file_manager_t *fm,pn_focus_t *focus){
+    if(!fm || !focus || !pn_ui_landscape())return;
+    int base=fm->view==PN_FM_VIEW_LIST?PN_FM_ITEM_BASE:fm->view==PN_FM_VIEW_MOVE?PN_FM_MOVE_BASE:-1;
+    if(base<0)return;
+    for(size_t i=1;i<focus->count;i++){
+        pn_focus_item_t item=focus->items[i];
+        if(item.code<base || item.code>=base+(int)PN_FM_PAGE_MAX)continue;
+        size_t j=i;
+        while(j && focus->items[j-1].code>item.code && focus->items[j-1].code<base+(int)PN_FM_PAGE_MAX){
+            focus->items[j]=focus->items[j-1];j--;
+        }
+        focus->items[j]=item;
+    }
+}
+
 static pn_status_t scan_page_pass(const pn_file_manager_t *fm,pn_media_t *media,const pn_media_lease_t *lease,const char *dir_path,
     const pn_fm_usage_t *usage,bool has_cutoff,bool cut_dir,const char *cut_name,pn_fm_entry_t *out,size_t *out_count,size_t *out_total){
     DIR *dir=opendir(dir_path);
@@ -235,8 +258,8 @@ static pn_status_t scan_page_pass(const pn_file_manager_t *fm,pn_media_t *media,
         if(has_cutoff && entry_compare(is_dir,name,cut_dir,cut_name)<=0)continue;
         size_t pos=0;
         while(pos<count && entry_compare(out[pos].is_dir,out[pos].name,is_dir,name)<0)pos++;
-        if(pos>=PN_FM_PAGE_SIZE)continue;
-        size_t next_count=count<PN_FM_PAGE_SIZE?count+1:PN_FM_PAGE_SIZE;
+        if(pos>=page_size())continue;
+        size_t next_count=count<page_size()?count+1:page_size();
         for(size_t i=next_count-1;i>pos;i--)out[i]=out[i-1];
         memset(&out[pos],0,sizeof out[pos]);
         strcpy(out[pos].name,name);
@@ -258,13 +281,14 @@ pn_status_t pn_file_manager_scan(pn_file_manager_t *fm,pn_media_t *media,const p
     pn_status_t status=pn_media_validate(media,lease);if(status!=PN_OK)return status;
     char dir_path[PN_FM_PATH_MAX];
     status=pn_file_manager_build_path(fm,NULL,dir_path,sizeof dir_path);if(status!=PN_OK)return status;
+    rebase_page(&fm->page,&fm->list_stride);
     fm->count=0;fm->total=0;
     size_t count=0,total=0;
     status=scan_page_pass(fm,media,lease,dir_path,usage,false,false,"",fm->items,&count,&total);
     if(status!=PN_OK)return status;
     fm->total=total;
     if(!total){fm->page=0;fm->count=0;return PN_OK;}
-    size_t max_page=(total-1u)/PN_FM_PAGE_SIZE;
+    size_t max_page=(total-1u)/page_size();
     if(fm->page>max_page)fm->page=max_page;
     for(size_t p=1;p<=fm->page;p++){
         if(!count)break;
@@ -296,7 +320,7 @@ pn_status_t pn_file_manager_scan_move_targets(pn_file_manager_t *fm,pn_media_t *
     const char *books_dir=fm->cat_dirs[PN_FM_CAT_BOOKS];
     // 收集 books 根目录（空串）及按字典序排列的子目录当前页。/ Collect books root (empty string) plus sorted subfolders for the current page.
     fm->move_count=0;fm->move_total=1;
-    char page_buf[PN_FM_PAGE_SIZE][PN_FM_SUBPATH_MAX];
+    char page_buf[PN_FM_PAGE_MAX][PN_FM_SUBPATH_MAX];
     size_t total_dirs=0;
     DIR *dir=opendir(books_dir);
     if(!dir){
@@ -320,7 +344,8 @@ pn_status_t pn_file_manager_scan_move_targets(pn_file_manager_t *fm,pn_media_t *
     if(closedir(dir)!=0 && status==PN_OK)status=PN_IO;
     if(status!=PN_OK)return status;
     fm->move_total=1u+total_dirs;
-    size_t max_page=(fm->move_total-1u)/PN_FM_PAGE_SIZE;
+    rebase_page(&fm->move_page,&fm->move_stride);
+    size_t max_page=(fm->move_total-1u)/page_size();
     if(fm->move_page>max_page)fm->move_page=max_page;
     // 逐页提取目标：第 0 页首项固定为 books 根目录（""），其余按字典序填充。/ Page extraction: page 0 starts with books root (""); remaining entries follow alphabetically.
     size_t filled=0;
@@ -329,8 +354,8 @@ pn_status_t pn_file_manager_scan_move_targets(pn_file_manager_t *fm,pn_media_t *
     for(size_t p=0;p<=fm->move_page;p++){
         filled=0;
         if(p==0){page_buf[0][0]=0;filled=1;}
-        size_t need=PN_FM_PAGE_SIZE-filled;
-        char sub_buf[PN_FM_PAGE_SIZE][PN_FM_SUBPATH_MAX];
+        size_t need=page_size()-filled;
+        char sub_buf[PN_FM_PAGE_MAX][PN_FM_SUBPATH_MAX];
         size_t sub_count=0;
         dir=opendir(books_dir);if(!dir)return PN_IO;
         for(;;){
@@ -534,7 +559,7 @@ static pn_status_t draw_paging_ex(pn_font_t *font,pn_frame_t *frame,size_t page,
     return s;
 }
 static pn_status_t draw_paging(pn_font_t *font,pn_frame_t *frame,size_t page,size_t total){
-    return draw_paging_ex(font,frame,page,total,PN_FM_PAGE_SIZE);
+    return draw_paging_ex(font,frame,page,total,page_size());
 }
 
 static bool browse_ignored_dir(const char *name){
@@ -644,11 +669,11 @@ static pn_status_t draw_list_backdrop(const pn_file_manager_t *fm,pn_font_t *fon
                 }
             }
         }else if(s==PN_OK){
-            // 横屏 2 列卡片（左 5 行 + 右 4 行），保持每页 9 条与竖屏一致。/ Landscape 2-column cards (5 left + 4 right), keeping 9 items/page.
+            // 横屏先填左栏，再填右栏。/ Fill the left column before the right.
             size_t left_n=fm->count>5u?5u:fm->count;
             size_t right_n=fm->count>5u?fm->count-5u:0u;
             pn_w_card_rect(frame,32,174,564,(int)left_n*78);
-            if(right_n)pn_w_card_rect(frame,620,174,564,(int)right_n*78);
+            if(right_n)pn_w_card_rect(frame,620,174,564,(int)left_n*78);
             for(size_t i=0;i<fm->count && s==PN_OK;i++){
                 const pn_fm_entry_t *e=&fm->items[i];
                 int cx=i<5u?32:620;
@@ -809,7 +834,7 @@ pn_status_t pn_file_manager_render(const pn_file_manager_t *fm,pn_font_t *font,p
                 size_t left_n=fm->move_count>5u?5u:fm->move_count;
                 size_t right_n=fm->move_count>5u?fm->move_count-5u:0u;
                 pn_w_card_rect(frame,32,174,564,(int)left_n*78);
-                if(right_n)pn_w_card_rect(frame,620,174,564,(int)right_n*78);
+                if(right_n)pn_w_card_rect(frame,620,174,564,(int)left_n*78);
                 for(size_t i=0;i<fm->move_count && s==PN_OK;i++){
                     const char *sub=fm->move_targets[i];
                     int cx=i<5u?32:620;
@@ -1184,10 +1209,10 @@ int pn_file_manager_hit(const pn_file_manager_t *fm,int x,int y){
             }else if(y>=174 && y<174+5*78){
                 size_t row=(size_t)((y-174)/78);
                 if(x>=32 && x<596 && row<fm->count && row<5u)return PN_FM_ITEM_BASE+(int)row;
-                if(x>=620 && x<1184 && row<4u && 5u+row<fm->count)return PN_FM_ITEM_BASE+(int)(5u+row);
+                if(x>=620 && x<1184 && row<5u && 5u+row<fm->count)return PN_FM_ITEM_BASE+(int)(5u+row);
             }
             if(y>=584 && y<656){
-                size_t pages=fm->total?(fm->total+PN_FM_PAGE_SIZE-1u)/PN_FM_PAGE_SIZE:1u;
+                size_t pages=fm->total?(fm->total+page_size()-1u)/page_size():1u;
                 if(x>=32 && x<252)return fm->page>0?PN_FM_PREV:-1;
                 if(x>=964 && x<1184)return (fm->page+1u)<pages?PN_FM_NEXT:-1;
             }
@@ -1238,7 +1263,7 @@ int pn_file_manager_hit(const pn_file_manager_t *fm,int x,int y){
                 int idx=-1;
                 size_t row=(size_t)((y-174)/78);
                 if(x>=32 && x<596 && row<fm->move_count && row<5u)idx=(int)row;
-                else if(x>=620 && x<1184 && row<4u && 5u+row<fm->move_count)idx=(int)(5u+row);
+                else if(x>=620 && x<1184 && row<5u && 5u+row<fm->move_count)idx=(int)(5u+row);
                 if(idx>=0){
                     if(pn_file_manager_is_image_category(fm->category)){
                         if(image_move_target_cat(fm->move_targets[idx])==(int)fm->category)return -1;
@@ -1247,7 +1272,7 @@ int pn_file_manager_hit(const pn_file_manager_t *fm,int x,int y){
                 }
             }
             if(y>=584 && y<656){
-                size_t pages=fm->move_total?(fm->move_total+PN_FM_PAGE_SIZE-1u)/PN_FM_PAGE_SIZE:1u;
+                size_t pages=fm->move_total?(fm->move_total+page_size()-1u)/page_size():1u;
                 if(x>=32 && x<252)return fm->move_page>0?PN_FM_PREV:-1;
                 if(x>=964 && x<1184)return (fm->move_page+1u)<pages?PN_FM_NEXT:-1;
             }
@@ -1332,7 +1357,7 @@ int pn_file_manager_hit(const pn_file_manager_t *fm,int x,int y){
             return PN_FM_ITEM_BASE+(y-LIST_CARD_Y)/LIST_ROW_H;
         }
         if(y>=PAGE_BAR_Y && y<PAGE_BAR_Y+PAGE_BAR_H){
-            size_t pages=fm->total?(fm->total+PN_FM_PAGE_SIZE-1u)/PN_FM_PAGE_SIZE:1u;
+            size_t pages=fm->total?(fm->total+page_size()-1u)/page_size():1u;
             if(x>=32 && x<232)return fm->page>0?PN_FM_PREV:-1;
             if(x>=452 && x<652)return (fm->page+1u)<pages?PN_FM_NEXT:-1;
         }
@@ -1372,7 +1397,7 @@ int pn_file_manager_hit(const pn_file_manager_t *fm,int x,int y){
             return PN_FM_MOVE_BASE+idx;
         }
         if(y>=PAGE_BAR_Y && y<PAGE_BAR_Y+PAGE_BAR_H){
-            size_t pages=fm->move_total?(fm->move_total+PN_FM_PAGE_SIZE-1u)/PN_FM_PAGE_SIZE:1u;
+            size_t pages=fm->move_total?(fm->move_total+page_size()-1u)/page_size():1u;
             if(x>=32 && x<232)return fm->move_page>0?PN_FM_PREV:-1;
             if(x>=452 && x<652)return (fm->move_page+1u)<pages?PN_FM_NEXT:-1;
         }

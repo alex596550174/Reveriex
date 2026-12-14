@@ -78,7 +78,33 @@ static void check_scan_rows(pn_orientation_t orientation,const EpdWaveformPhases
     }
     free(panel);free(src);
 }
+#include "output_common/line_queue.h"
+static uint8_t **original_rows;
+static uint8_t pixels[64][304];
+static bool fail_rows;
+LineQueue_t __wrap_lq_init(int count,int size);
+LineQueue_t __real_lq_init(int count,int size){
+    assert(count==64 && size==304);
+    original_rows=calloc(64,sizeof(*original_rows));assert(original_rows);
+    for(int i=0;i<count;i++)original_rows[i]=pixels[i];
+    return (LineQueue_t){.size=count,.element_size=(size_t)size,.bufs=original_rows};
+}
+uint8_t **pn_test_row_alloc(int count){
+    return fail_rows?NULL:calloc((size_t)count,sizeof(uint8_t *));
+}
+/// 强制片内表申请失败，原表仍可读写并由队列释放。/ Force allocation failure and verify original ownership and access.
+static void test_row_tables(void){
+    for(int attempt=0;attempt<2;attempt++){
+        fail_rows=attempt==0;
+        LineQueue_t q=__wrap_lq_init(64,304);
+        assert(q.size==64 && q.element_size==304);
+        if(fail_rows)assert(q.bufs==original_rows);
+        for(int i=0;i<64;i++){assert(q.bufs[i]==pixels[i]);q.bufs[i][303]=(uint8_t)i;}
+        free(q.bufs);
+    }
+}
 int main(void){
+    test_row_tables();
     e0470_waveform_init();
     const EpdWaveformPhases *full=e0470_waveform_phases(&E0470_FULL_WAVEFORM,2);
     assert(full && full->phases==48);

@@ -179,23 +179,31 @@ void IRAM_ATTR pn_device_pack_line(const uint32_t *line,uint8_t *out,const uint8
     }
 }
 
-#if defined(ESP_PLATFORM)
-#include "output_common/lut.h"
+#if defined(ESP_PLATFORM) || defined(PN_TEST_ROW_VECTOR)
 #include "output_common/line_queue.h"
+#ifdef ESP_PLATFORM
 #include "esp_heap_caps.h"
+#define PN_ROW_ALLOC(n) heap_caps_calloc((n),sizeof(uint8_t *),MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)
+#else
+extern uint8_t **pn_test_row_alloc(int count);
+#define PN_ROW_ALLOC(n) pn_test_row_alloc(n)
+#endif
 #include <stdlib.h>
 /// 行指针表由供数任务和中断共享，按指针数放入片内，驱动仍负责原有行分配和队列销毁。
 /// Keep the producer/ISR pointer array in internal RAM. The driver still owns row allocation and queue teardown.
 LineQueue_t __real_lq_init(int count,int size);
 LineQueue_t __wrap_lq_init(int count,int size){
     LineQueue_t queue=__real_lq_init(count,size);
-    uint8_t **rows=heap_caps_calloc(count,sizeof(*rows),MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+    uint8_t **rows=PN_ROW_ALLOC(count);
     if(!rows)return queue;
     memcpy(rows,queue.bufs,count*sizeof(*rows));
     free(queue.bufs);
     queue.bufs=rows;
     return queue;
 }
+#endif
+#ifdef ESP_PLATFORM
+#include "output_common/lut.h"
 _Static_assert((int)MODE_PACKING_1PPB_DIFFERENCE==(int)PACKING_1PPB_DIFFERENCE && (int)MODE_GC16==(int)GC16_TYPE && (int)MODE_GL16==(int)GL16_TYPE,"epdiy mode values");
 /// 仅普通 1K 差分表走定长打包，波纹与其他打包方式保留各自的查表函数。
 /// Only ordinary 1K difference tables use bounded packing. Keep ripple and other packing modes separate.

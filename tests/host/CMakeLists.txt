@@ -524,6 +524,8 @@ add_test(NAME product_open_loop COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SO
 set_tests_properties(identity_takeover opening_feedback product_open_loop PROPERTIES RESOURCE_LOCK device_fixture_mounts)
 target_compile_definitions(test_device_management PRIVATE CONFIG_PN_UI_FEEDBACK=1)
 add_test(NAME device_management COMMAND test_device_management)
+# 复用挂载点的字体和进度目录不可在热会话校验期间被并行夹具替换。/ Keep shared font and progress fixtures stable through hot-session verification.
+set_tests_properties(device_management PROPERTIES RESOURCE_LOCK device_fixture_mounts)
 target_include_directories(test_device_boot BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/device_stubs ${PN_ROOT}/main)
 target_link_libraries(test_device_boot PRIVATE pn_core)
 foreach(case nvs vcom ready mount missing_card underrun wake_idle sd_async)
