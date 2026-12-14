@@ -32,6 +32,11 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#if defined(__GNUC__) || defined(__clang__)
+#define PN_NOINLINE __attribute__((noinline))
+#else
+#define PN_NOINLINE
+#endif
 typedef struct {
     pn_resume_t resume; ///< 空闲借帧落盘，下一页由pin保护 / Idle frame borrow, with next-page pin protection
     pn_book_id_t resume_key;pn_style_t resume_style; ///< 布局与完整绘制身份 / Layout and complete visual identity
@@ -118,7 +123,15 @@ typedef struct {
     pn_refresh_policy_t refresh;pn_paper_t paper;
     pn_highlight_t *highlights;size_t highlight_count; ///< 按需缓存的本书有效高亮，无摘录时不占内存 / Lazy-loaded live highlights (NULL when none)
     pn_font_reference_t probed;bool probed_valid;uint64_t probed_ticket; ///< 本会话同一READ租约下刚由探查完整校验的字体引用，应用时免重复整文件SHA / Font reference fully verified by this session's probe under the same READ lease, letting apply skip a second whole-file SHA
+    /* 串行单owner紧凑暂存区：把大型字体/日志结构体移出任务栈同时复用互斥槽位，保持低池内存峰值。
+     * Serialized single-owner compact scratch: moves large font/journal structs off the task stack while aliasing mutually exclusive slots to keep pool peak low. */
+    union { pn_journal_files_t files; char folder[PN_FONT_REFERENCE_PATH_MAX]; } font_io_scratch;
+    pn_font_preferences_t font_scratch;
+    pn_font_set_t font_tx_prev;
+    uint64_t font_tx_origin,font_tx_target;
+    bool font_tx_old_use;
 } app_t;
+static const pn_font_preferences_t FONT_INHERIT_RECORD={.inherit=true};
 /// 输入/挂起放弃未提交包后，原页有效时只重试对应槽。/ After input/suspend cancels an uncommitted package, retry only its slot while the page remains valid.
 static void resume_retry_slot(app_t *a,int slot){if(slot==0)a->resume_dirty=true;else if(slot==1)a->resume_next_dirty=true;}
 static void resume_abort_retry(app_t *a){resume_retry_slot(a,pn_resume_pending_slot(&a->resume));pn_resume_abort(&a->resume);}
@@ -1547,8 +1560,10 @@ static pn_status_t change_layout(app_t *a,const pn_style_t *style){
 }
 /// 在新字号的章分页中找到包含原首字的页，保留原始锚点供取消预览。
 /// Locate the new page containing the old first character, keeping the original anchor for cancellation.
-static pn_status_t jump_reflowed(pn_reader_app_t *app,uint64_t target,uint64_t now,pn_reader_present_fn present,void *ctx){
-    app_t *a=app->impl;
+/* 独立解析重排后的页首字节偏移并弹栈，避免与 step_location()/paint_font_view() 叠栈。
+ * Resolve the repaginated TXT page offset in its own noinline frame so locals pop before step_location()/paint_font_view(). */
+static PN_NOINLINE pn_status_t resolve_reflow_offset(app_t *a,uint64_t *target_io){
+    uint64_t target=*target_io;
     if(!a->style.hide_bars && chapter_slot(pn_status_bar_active(),PN_SBAR_SLOT_CHAPTER_PAGES)){
         pn_status_t s=txt_section_range(a,target);
         if(s!=PN_OK)return s;
@@ -1581,7 +1596,12 @@ static pn_status_t jump_reflowed(pn_reader_app_t *app,uint64_t target,uint64_t n
         pn_free(page.glyphs);
         if(s!=PN_OK)return s;
     }
-    return step_location(app,PN_APP_OPEN,true,target,now,present,ctx,NULL,-1);
+    *target_io=target;return PN_OK;
+}
+static pn_status_t jump_reflowed(pn_reader_app_t *app,uint64_t target,uint64_t now,pn_reader_present_fn present,void *ctx){
+    app_t *a=app->impl;
+    pn_status_t s=resolve_reflow_offset(a,&target);
+    return s==PN_OK?step_location(app,PN_APP_OPEN,true,target,now,present,ctx,NULL,-1):s;
 }
 static pn_status_t preview_style(pn_reader_app_t *app,const pn_style_t *style,uint64_t now,pn_reader_present_fn present,void *ctx,bool hint,bool restore_origin){
     if(app && app->impl)((app_t *)app->impl)->last_confirmed=false;
@@ -1724,28 +1744,75 @@ static bool font_equal(const pn_font_preferences_t *a,const pn_font_preferences_
     return true;
 }
 static pn_status_t font_io(app_t *a,pn_journal_files_t *files,pn_journal_io_t *io){if(!a->persistent)return PN_UNSUPPORTED;return pn_font_preferences_files(files,&a->state_media,&a->state_lease,a->state_directory,&a->book,io);}
-static pn_status_t scoped_font_write(app_t *a,const pn_font_preferences_t *prefs,const pn_book_id_t *book){
+static PN_NOINLINE pn_status_t scoped_font_write(app_t *a,const pn_font_preferences_t *prefs,const pn_book_id_t *book){
     if(!a->persistent)return PN_UNSUPPORTED;
-    pn_journal_files_t files;pn_journal_io_t io;pn_status_t status=pn_font_preferences_files(&files,&a->state_media,&a->state_lease,a->state_directory,book,&io);if(status!=PN_OK)return status;pn_font_preferences_t loaded;
-    status=pn_font_preferences_load(&io,a->pool,book,&loaded);if(status==PN_OK && font_equal(&loaded,prefs))return PN_OK;if(status==PN_EMPTY && book && prefs->inherit)return PN_OK;if(status!=PN_OK && status!=PN_EMPTY)return status;
+    pn_journal_io_t io;pn_status_t status=pn_font_preferences_files(&a->font_io_scratch.files,&a->state_media,&a->state_lease,a->state_directory,book,&io);if(status!=PN_OK)return status;
+    status=pn_font_preferences_load(&io,a->pool,book,&a->font_scratch);if(status==PN_OK && font_equal(&a->font_scratch,prefs))return PN_OK;if(status==PN_EMPTY && book && prefs->inherit)return PN_OK;if(status!=PN_OK && status!=PN_EMPTY)return status;
     status=pn_font_preferences_save(&io,a->pool,book,prefs);
-    if(status!=PN_OK && pn_font_preferences_load(&io,a->pool,book,&loaded)==PN_OK && font_equal(&loaded,prefs))status=PN_OK;
+    if(status!=PN_OK && pn_font_preferences_load(&io,a->pool,book,&a->font_scratch)==PN_OK && font_equal(&a->font_scratch,prefs))status=PN_OK;
     return status;
 }
 static pn_status_t font_write(app_t *a,const pn_font_preferences_t *prefs){return a->persistent?scoped_font_write(a,prefs,&a->book):PN_OK;}
 static pn_status_t global_write(app_t *a,const pn_font_preferences_t *prefs){return scoped_font_write(a,prefs,NULL);}
-static pn_status_t font_relayout(app_t *a){pn_status_t status=ensure_body(a,a->style.pixels);pn_layout_t next;if(status==PN_OK)status=layout(a,&next);if(status==PN_OK)status=build_metrics(a,&a->reader.metrics);if(status==PN_OK)status=pn_reader_reflow(&a->reader,&next);if(status==PN_OK)status=pn_display_set_token(&a->display,a->reader.token);if(status==PN_OK)a->force_full=true;return status;}
+static pn_status_t font_relayout(app_t *a){
+    /* 换字体后统一清零双栏后栏、回翻历史栈、首屏预绘与邻页位图缓存，避免右栏残影或旧字形复用。
+     * Clear dual-column second pane, spread back-turn stack, first-paint state, and neighbor bitmap cache on font change. */
+    a->pane2.valid=false;a->pane2.count=0;a->spread_prev_count=0;a->spread_full_opener=false;
+    a->first_paint.ready=false;pn_page_bitmap_invalidate(&a->bitmap);
+    pn_status_t status=ensure_body(a,a->style.pixels);pn_layout_t next;
+    if(status==PN_OK)status=layout(a,&next);
+    if(status==PN_OK)status=build_metrics(a,&a->reader.metrics);
+    if(status==PN_OK)status=pn_reader_reflow(&a->reader,&next);
+    if(status==PN_OK)status=pn_display_set_token(&a->display,a->reader.token);
+    if(status==PN_OK)a->force_full=true;
+    return status;
+}
 static void font_metadata_reset(app_t *a){pn_font_close(&a->metadata);a->metadata_tried=false;}
+/* 字体切换阶段1：校验候选字体、重排并解析新页偏移，结束后弹栈再进入绘制，切断深层同步叠栈。
+ * Font switch phase 1: verify candidate, relayout, and resolve reflow offset, popping this frame before rendering. */
+static PN_NOINLINE pn_status_t font_stage_prepare(app_t *a,const pn_font_preferences_t *prefs,bool *swapped){
+    *swapped=false;
+    a->font_tx_origin=a->font_preview?a->font_origin:a->reader.visible.begin;
+    a->font_tx_old_use=a->font_use_draft;
+    a->font_tx_prev=(pn_font_set_t){0};
+    pn_font_set_t candidate={0};
+    pn_status_t status=pn_font_set_open_verified(&candidate,a->pool,a->book_media,&a->book_lease,prefs,a->style.pixels,a->probed_valid && a->probed_ticket==a->book_lease.ticket?&a->probed:NULL);
+    if(status!=PN_OK)return status;
+    (void)pn_font_set_move(&a->font_tx_prev,&a->font_draft);
+    (void)pn_font_set_move(&a->font_draft,&candidate);
+    *swapped=true;
+    a->font_use_draft=true;font_metadata_reset(a);
+    status=font_relayout(a);
+    a->font_tx_target=a->font_tx_origin;
+    if(status==PN_OK)status=resolve_reflow_offset(a,&a->font_tx_target);
+    return status;
+}
+/* 字体切换失败回滚：先将 managed_body / managed_chain 重新绑定回保留的旧字体集，再释放失败候选，消除 UAF。
+ * Font switch rollback: rebind managed_body / managed_chain to the retained old font set before closing the failed draft to prevent UAF. */
+static PN_NOINLINE pn_status_t font_stage_rollback(app_t *a,pn_status_t status){
+    pn_font_set_t failed={0};
+    (void)pn_font_set_move(&failed,&a->font_draft);
+    (void)pn_font_set_move(&a->font_draft,&a->font_tx_prev);
+    a->font_use_draft=a->font_tx_old_use;
+    a->managed_body=NULL;a->managed_chain=NULL;
+    font_metadata_reset(a);
+    (void)ensure_size(a,a->style.pixels);
+    pn_font_set_close(&failed);
+    pn_status_t restored=font_relayout(a);
+    return restored!=PN_OK?restored:status;
+}
 static pn_status_t font_stage(pn_reader_app_t *app,const pn_font_preferences_t *prefs,uint64_t now,pn_reader_present_fn present,void *ctx,bool hint){
     if(app && app->impl)((app_t *)app->impl)->last_confirmed=false;
     if(!app || !app->impl || !present || pn_font_preferences_validate(prefs,true)!=PN_OK)return PN_INVALID;
     app_t *a=app->impl;if(a->media_lost)return PN_STALE_MEDIA;if(!a->reader.has_visible)return PN_EMPTY;if(now<a->last_now)return PN_INVALID;if(a->style_preview || a->style_pending)return PN_BUSY;
-    uint64_t origin=a->font_preview?a->font_origin:a->reader.visible.begin;pn_font_set_t candidate={0},previous={0};bool old_use=a->font_use_draft;pn_font_preferences_t old_draft=a->draft_fonts;
-    pn_status_t status=pn_font_set_open_verified(&candidate,a->pool,a->book_media,&a->book_lease,prefs,a->style.pixels,a->probed_valid && a->probed_ticket==a->book_lease.ticket?&a->probed:NULL);if(status!=PN_OK)return status;
-    (void)pn_font_set_move(&previous,&a->font_draft);(void)pn_font_set_move(&a->font_draft,&candidate);a->font_use_draft=true;a->draft_fonts=*prefs;font_metadata_reset(a);status=font_relayout(a);
-    a->font_render=hint;a->draft_render=hint;if(status==PN_OK)status=jump_reflowed(app,origin,now,present,ctx);a->draft_render=false;a->font_render=false;
-    if(a->last_confirmed){pn_font_set_close(&previous);a->font_origin=origin;a->font_preview=true;a->draft_fonts=*prefs;return status;}
-    pn_font_set_close(&a->font_draft);(void)pn_font_set_move(&a->font_draft,&previous);a->font_use_draft=old_use;a->draft_fonts=old_draft;font_metadata_reset(a);pn_status_t restored=font_relayout(a);return restored!=PN_OK?restored:status;
+    bool swapped=false;
+    pn_status_t status=font_stage_prepare(a,prefs,&swapped);
+    if(!swapped)return status;
+    a->font_render=hint;a->draft_render=hint;
+    if(status==PN_OK)status=step_location(app,PN_APP_OPEN,true,a->font_tx_target,now,present,ctx,NULL,-1);
+    a->draft_render=false;a->font_render=false;
+    if(a->last_confirmed){pn_font_set_close(&a->font_tx_prev);a->font_origin=a->font_tx_origin;a->font_preview=true;a->draft_fonts=*prefs;return status;}
+    return font_stage_rollback(a,status);
 }
 static void font_accept(app_t *a){
     font_metadata_reset(a);pn_font_set_close(&a->font_live);(void)pn_font_set_move(&a->font_live,&a->font_draft);a->font_use_draft=false;a->font_preview=false;a->font_pending=false;a->live_fonts=a->pending_fonts;a->fonts_known=true;a->font_inherited=a->pending_record.inherit;
@@ -1755,13 +1822,18 @@ static void font_accept(app_t *a){
     a->external_font=false;
 }
 pn_status_t pn_reader_app_font_preview(pn_reader_app_t *app,const pn_font_preferences_t *prefs,uint64_t now,pn_reader_present_fn present,void *ctx){return font_stage(app,prefs,now,present,ctx,true);}
+static PN_NOINLINE pn_status_t font_load_before(app_t *a){
+    if(a->font_pending)return PN_OK;
+    a->before_fonts=(pn_font_preferences_t){.inherit=true};
+    if(a->persistent){pn_journal_io_t io;pn_status_t status=font_io(a,&a->font_io_scratch.files,&io);if(status==PN_OK)status=pn_font_preferences_load(&io,a->pool,&a->book,&a->before_fonts);if(status!=PN_OK && status!=PN_EMPTY)return status;}
+    return PN_OK;
+}
 static pn_status_t font_apply_record(pn_reader_app_t *app,const pn_font_preferences_t *prefs,const pn_font_preferences_t *record,uint64_t now,pn_reader_present_fn present,void *ctx){
     if(app && app->impl)((app_t *)app->impl)->last_confirmed=false;
     if(!app || !app->impl || pn_font_preferences_validate(prefs,true)!=PN_OK)return PN_INVALID;
-    app_t *a=app->impl;if(a->global_pending || (a->font_pending && (!font_equal(prefs,&a->pending_fonts) || !font_equal(record,&a->pending_record))))return PN_BUSY;pn_font_preferences_t before={.inherit=true};
-    if(!a->font_pending && a->persistent){pn_journal_files_t files;pn_journal_io_t io;pn_status_t status=font_io(a,&files,&io);if(status==PN_OK)status=pn_font_preferences_load(&io,a->pool,&a->book,&before);if(status!=PN_OK && status!=PN_EMPTY)return status;}
-    pn_status_t status=font_stage(app,prefs,now,present,ctx,false);if(!a->last_confirmed)return status;
-    if(!a->font_pending)a->before_fonts=before;
+    app_t *a=app->impl;if(a->global_pending || (a->font_pending && (!font_equal(prefs,&a->pending_fonts) || !font_equal(record,&a->pending_record))))return PN_BUSY;
+    pn_status_t status=font_load_before(a);if(status!=PN_OK)return status;
+    status=font_stage(app,prefs,now,present,ctx,false);if(!a->last_confirmed)return status;
     a->pending_fonts=*prefs;a->pending_record=*record;a->font_pending=a->persistent;pn_status_t saved=font_write(a,record);if(saved!=PN_OK)return saved;font_accept(a);return status;
 }
 pn_status_t pn_reader_app_font_apply(pn_reader_app_t *app,const pn_font_preferences_t *prefs,uint64_t now,pn_reader_present_fn present,void *ctx){return font_apply_record(app,prefs,prefs,now,present,ctx);}
@@ -1778,14 +1850,19 @@ pn_status_t pn_reader_app_font_cancel_view(pn_reader_app_t *app,pn_reader_overla
     app_t *a=app->impl;if(a->font_view)return PN_BUSY;a->font_view=paint;a->font_view_ctx=view_ctx;
     pn_status_t status=pn_reader_app_font_cancel(app,now,present,ctx);a->font_view=NULL;a->font_view_ctx=NULL;return status;
 }
+static PN_NOINLINE pn_status_t font_inherit_load(app_t *a){
+    memset(&a->font_scratch,0,sizeof a->font_scratch);
+    if(a->font_pending){if(!a->pending_record.inherit)return PN_BUSY;a->font_scratch=a->pending_fonts;return PN_OK;}
+    pn_journal_io_t io;pn_status_t status=pn_font_preferences_files(&a->font_io_scratch.files,&a->state_media,&a->state_lease,a->state_directory,NULL,&io);
+    if(status==PN_OK)status=pn_font_preferences_load(&io,a->pool,NULL,&a->font_scratch);
+    return status==PN_EMPTY?PN_OK:status;
+}
 pn_status_t pn_reader_app_font_inherit(pn_reader_app_t *app,uint64_t now,pn_reader_present_fn present,void *ctx){
     if(app && app->impl)((app_t *)app->impl)->last_confirmed=false;
     if(!app || !app->impl || !present)return PN_INVALID;
     app_t *a=app->impl;if(a->media_lost)return PN_STALE_MEDIA;if(!a->persistent)return PN_UNSUPPORTED;if(a->global_pending)return PN_BUSY;
-    pn_font_preferences_t concrete={0},record={.inherit=true};
-    if(a->font_pending){if(!a->pending_record.inherit)return PN_BUSY;concrete=a->pending_fonts;}
-    else{pn_journal_files_t files;pn_journal_io_t io;pn_status_t status=pn_font_preferences_files(&files,&a->state_media,&a->state_lease,a->state_directory,NULL,&io);if(status==PN_OK)status=pn_font_preferences_load(&io,a->pool,NULL,&concrete);if(status!=PN_OK && status!=PN_EMPTY)return status;}
-    return font_apply_record(app,&concrete,&record,now,present,ctx);
+    pn_status_t status=font_inherit_load(a);if(status!=PN_OK)return status;
+    return font_apply_record(app,&a->font_scratch,&FONT_INHERIT_RECORD,now,present,ctx);
 }
 /// 继承事务只呈现目标页，失败不提交覆盖记录。/ Inheritance presents only the destination and preserves records on failure.
 pn_status_t pn_reader_app_font_inherit_view(pn_reader_app_t *app,pn_reader_overlay_fn paint,void *view_ctx,uint64_t now,pn_reader_present_fn present,void *ctx){
@@ -1799,7 +1876,7 @@ pn_status_t pn_reader_app_font_default(pn_reader_app_t *app,const pn_font_prefer
     if(!app || !app->impl || pn_font_preferences_validate(prefs,true)!=PN_OK)return PN_INVALID;
     app_t *a=app->impl;if(a->media_lost)return PN_STALE_MEDIA;if(!a->persistent)return PN_UNSUPPORTED;if(a->font_pending || a->style_pending)return PN_BUSY;
     if(a->global_pending){if(!font_equal(prefs,&a->global_fonts))return PN_BUSY;pn_status_t status=global_write(a,&a->global_fonts);if(status==PN_OK)a->global_pending=false;return status;}
-    pn_journal_files_t files;pn_journal_io_t io;pn_font_preferences_t old;pn_status_t status=pn_font_preferences_files(&files,&a->state_media,&a->state_lease,a->state_directory,NULL,&io);if(status==PN_OK)status=pn_font_preferences_load(&io,a->pool,NULL,&old);if(status!=PN_OK && status!=PN_EMPTY)return status;
+    pn_journal_io_t io;pn_status_t status=pn_font_preferences_files(&a->font_io_scratch.files,&a->state_media,&a->state_lease,a->state_directory,NULL,&io);if(status==PN_OK)status=pn_font_preferences_load(&io,a->pool,NULL,&a->font_scratch);if(status!=PN_OK && status!=PN_EMPTY)return status;
     pn_font_set_t candidate={0};status=pn_font_set_open_verified(&candidate,a->pool,a->book_media,&a->book_lease,prefs,a->style.pixels,a->probed_valid && a->probed_ticket==a->book_lease.ticket?&a->probed:NULL);if(status!=PN_OK)return status;pn_font_set_close(&candidate);
     a->global_fonts=*prefs;a->global_pending=true;status=global_write(a,prefs);if(status==PN_OK)a->global_pending=false;return status;
 }
@@ -1818,31 +1895,31 @@ static pn_status_t sample_read(void *ctx,uint64_t at,uint8_t *out,size_t cap,siz
 pn_status_t pn_reader_app_fonts_get(pn_reader_app_t *app,pn_font_preferences_t *out,char *directory,size_t capacity){
     if(!app || !app->impl || !out || !directory || !capacity)return PN_INVALID;
     app_t *a=app->impl;if(a->media_lost)return PN_STALE_MEDIA;
-    if(!a->fonts_known){pn_font_preferences_t p={0};pn_status_t status=PN_OK;if(*a->boot_primary)status=pn_font_reference_capture(a->pool,a->book_media,&a->book_lease,a->boot_primary,&p.primary);if(status==PN_OK && *a->boot_fallback)status=pn_font_reference_capture(a->pool,a->book_media,&a->book_lease,a->boot_fallback,&p.fallback);if(status!=PN_OK)return status;a->live_fonts=p;a->fonts_known=true;}
+    if(!a->fonts_known){memset(&a->font_scratch,0,sizeof a->font_scratch);pn_status_t status=PN_OK;if(*a->boot_primary)status=pn_font_reference_capture(a->pool,a->book_media,&a->book_lease,a->boot_primary,&a->font_scratch.primary);if(status==PN_OK && *a->boot_fallback)status=pn_font_reference_capture(a->pool,a->book_media,&a->book_lease,a->boot_fallback,&a->font_scratch.fallback);if(status!=PN_OK)return status;a->live_fonts=a->font_scratch;a->fonts_known=true;}
     const pn_font_preferences_t *p=a->font_use_draft?&a->draft_fonts:&a->live_fonts;const char *path=p->primary.kind==PN_FONT_FILE?p->primary.path:p->fallback.kind==PN_FONT_FILE?p->fallback.path:NULL;
-    char folder[PN_FONT_REFERENCE_PATH_MAX];if(path){strcpy(folder,path);char *slash=strrchr(folder,'/');if(!slash)return PN_INVALID;if(slash==folder)slash[1]=0;else *slash=0;}else{
+    if(path){strcpy(a->font_io_scratch.folder,path);char *slash=strrchr(a->font_io_scratch.folder,'/');if(!slash)return PN_INVALID;if(slash==a->font_io_scratch.folder)slash[1]=0;else *slash=0;}else{
 #ifdef ESP_PLATFORM
-        strcpy(folder,PN_SD_MOUNT "/" PN_SD_FONTS);
+        strcpy(a->font_io_scratch.folder,PN_SD_MOUNT "/" PN_SD_FONTS);
 #else
-        if(!getcwd(folder,sizeof folder))return PN_IO;
-        size_t n=strlen(folder);if(n+11>=sizeof folder)return PN_LIMIT;strcat(folder,"/sim-fonts");
+        if(!getcwd(a->font_io_scratch.folder,sizeof a->font_io_scratch.folder))return PN_IO;
+        size_t n=strlen(a->font_io_scratch.folder);if(n+11>=sizeof a->font_io_scratch.folder)return PN_LIMIT;strcat(a->font_io_scratch.folder,"/sim-fonts");
 #endif
     }
-    if(strlen(folder)>=capacity)return PN_LIMIT;
-    strcpy(directory,folder);*out=*p;return PN_OK;
+    if(strlen(a->font_io_scratch.folder)>=capacity)return PN_LIMIT;
+    strcpy(directory,a->font_io_scratch.folder);*out=*p;return PN_OK;
 }
 pn_status_t pn_reader_app_fonts_page(pn_reader_app_t *app,const char *directory,const char *cursor,bool reverse,pn_catalog_page_t *out){if(!app || !app->impl)return PN_INVALID;
     app_t *a=app->impl;if(a->media_lost)return PN_STALE_MEDIA;return reverse?pn_catalog_font_page_before(a->book_media,&a->book_lease,directory,cursor,out):pn_catalog_font_page(a->book_media,&a->book_lease,directory,cursor,out);}
 pn_status_t pn_reader_app_fonts_probe(pn_reader_app_t *app,const pn_catalog_item_t *item,pn_font_reference_t *ref,pn_font_info_t *info,unsigned *checked,unsigned *missing){
     if(!app || !app->impl || !item || !ref || !info || !checked || !missing || item->format!=PN_FILE_TTF)return PN_INVALID;
     app_t *a=app->impl;if(a->media_lost)return PN_STALE_MEDIA;
-    a->probed_valid=false;pn_font_asset_t asset={0};pn_status_t status=pn_font_asset_open(&asset,a->pool,a->book_media,&a->book_lease,item->path,item->size,a->style.pixels);pn_font_reference_t reference;pn_font_info_t metadata;unsigned absent=0;uint32_t points[128];size_t count=0;
+    a->probed_valid=false;pn_font_asset_t asset={0};pn_status_t status=pn_font_asset_open(&asset,a->pool,a->book_media,&a->book_lease,item->path,item->size,a->style.pixels);pn_font_info_t metadata;unsigned absent=0;uint32_t points[128];size_t count=0;
     const char *text=pn_font_preview_text();pn_text_source_t source={(void *)text,strlen(text),sample_read,NULL};pn_text_reader_t reader;pn_text_char_t c;pn_status_t decoded=pn_text_open(&reader,&source,PN_TEXT_UTF8);if(decoded==PN_OK)while((decoded=pn_text_next(&reader,&c))==PN_OK){if(c.codepoint==10 || c.codepoint==32)continue;if(count>=128){decoded=PN_LIMIT;break;}points[count++]=c.codepoint;}
     if(status==PN_OK && decoded!=PN_EMPTY)status=decoded;
     if(status==PN_OK)status=pn_font_asset_sample(&asset,points,count,&absent);
-    if(status==PN_OK)status=pn_font_asset_details(&asset,&reference,&metadata);
+    if(status==PN_OK)status=pn_font_asset_details(&asset,&a->font_scratch.primary,&metadata);
     (void)pn_font_asset_close(&asset);
-    if(status==PN_OK){*ref=reference;*info=metadata;*checked=(unsigned)count;*missing=absent;a->probed=reference;a->probed_valid=true;a->probed_ticket=a->book_lease.ticket;}return status;
+    if(status==PN_OK){*ref=a->font_scratch.primary;*info=metadata;*checked=(unsigned)count;*missing=absent;a->probed=a->font_scratch.primary;a->probed_valid=true;a->probed_ticket=a->book_lease.ticket;}return status;
 }
 pn_font_t *pn_reader_app_body_font(const pn_reader_app_t *app){return app && app->impl?body((app_t *)app->impl):NULL;}
 

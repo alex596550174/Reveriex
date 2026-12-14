@@ -17,6 +17,8 @@
 #include "pn_bookmark_lock.h"
 #include "pn_builtin_art.h"
 #include "pn_font.h"
+#include "pn_feedback.h"
+#include "pn_focus.h"
 #include "pn_frame.h"
 #include "pn_key.h"
 #include "pn_landscape_prefs.h"
@@ -975,6 +977,116 @@ static void test_landscape_gestures_topbar_and_all_settings(pn_pool_t *pool, pn_
     printf("  [OK] Landscape top-bar margin sync, 9 gestures + 7 tap zones + PNGS inheritance, and all settings/transfer/online views\n");
 }
 
+static int right_half_focus_hit(void *ctx, int x, int y) {
+    (void)ctx;
+    if (x >= 40 && x < 240 && y >= 140 && y < 220) return 101;
+    if (x >= 800 && x < 1120 && y >= 140 && y < 220) return 202;
+    if (x >= 900 && x < 1160 && y >= 480 && y < 560) return 303;
+    return -1;
+}
+
+static void test_v141_batch1_fixes(pn_pool_t *pool, pn_font_t *font) {
+    pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
+    uint8_t *px = pn_alloc_tagged(pool, PN_MEM_FRAME, 608u * 684u);
+    pn_frame_t frame;
+    assert(pn_frame_bind(&frame, px, 608u * 684u, 1216, 684));
+    pn_catalog_page_t *page = calloc(1, sizeof *page);
+    assert(page != NULL);
+
+    // P1-1: Landscape 2x2 Home respects BOTH home_rhythm modes and ALL 4 home_recent_style modes
+    pn_shelf_options_t opt = {
+        .home = true,
+        .home_rhythm = PN_HOME_RHYTHM_WEEK,
+        .home_recent_style = PN_HOME_RECENT_LIST,
+        .reading = {.dated = true, .weekday = 3, .week_ms = {1800000u, 900000u, 3600000u, 1200000u, 0, 0, 0}},
+        .reading_month = {.month = 12, .days = 31, .today = 14, .first_weekday = 1, .day_ms = {600000u, 1800000u, 3600000u}},
+    };
+    assert(pn_shelf_capacity(&opt) == 3u);
+    make_catalog_page(page, 3, 0, 9);
+    assert(pn_shelf_render_ex(page, font, &frame, 1, false, true, NULL, &opt) == PN_OK);
+    // Capture top-right rhythm card pixel hash for WEEK vs MONTH
+    uint32_t week_sig = 0;
+    for (int y = 166; y < 322; y++) for (int x = 636; x < 1170; x++) week_sig = week_sig * 31u + pn_frame_get(&frame, x, y);
+    assert(pn_shelf_hit_ex(page, 900, 220, &opt) == PN_SHELF_READING_STATS);
+    assert(pn_shelf_hit_ex(page, 800, 410, &opt) == 0);
+    assert(pn_shelf_hit_ex(page, 800, 474, &opt) == 1);
+    assert(pn_shelf_hit_ex(page, 800, 538, &opt) == 2);
+    assert(pn_shelf_hit_ex(page, 1146, 364, &opt) == PN_SHELF_NEXT);
+    assert(pn_shelf_hit_ex(page, 1022, 364, &opt) == -1);
+    page->index = 3; page->more = false;
+    assert(pn_shelf_hit_ex(page, 1022, 364, &opt) == PN_SHELF_PREVIOUS);
+    assert(pn_shelf_hit_ex(page, 1146, 364, &opt) == -1);
+
+    // Switch rhythm to MONTH and verify distinct top-right rendering
+    opt.home_rhythm = PN_HOME_RHYTHM_MONTH;
+    make_catalog_page(page, 3, 0, 9);
+    assert(pn_shelf_render_ex(page, font, &frame, -1, false, true, NULL, &opt) == PN_OK);
+    uint32_t month_sig = 0;
+    for (int y = 166; y < 322; y++) for (int x = 636; x < 1170; x++) month_sig = month_sig * 31u + pn_frame_get(&frame, x, y);
+    assert(month_sig != week_sig);
+
+    // COVERS (4/page)
+    opt.home_recent_style = PN_HOME_RECENT_COVERS;
+    assert(pn_shelf_capacity(&opt) == 4u);
+    make_catalog_page(page, 4, 0, 10);
+    assert(pn_shelf_render_ex(page, font, &frame, 2, false, true, NULL, &opt) == PN_OK);
+    for (int i = 0; i < 4; i++) assert(pn_shelf_hit_ex(page, 640 + i * 134 + 60, 460, &opt) == i);
+    assert(pn_shelf_hit_ex(page, 1146, 364, &opt) == PN_SHELF_NEXT);
+
+    // MINIMAL (4/page)
+    opt.home_recent_style = PN_HOME_RECENT_MINIMAL;
+    assert(pn_shelf_capacity(&opt) == 4u);
+    make_catalog_page(page, 4, 0, 10);
+    assert(pn_shelf_render_ex(page, font, &frame, 0, false, true, NULL, &opt) == PN_OK);
+    for (int i = 0; i < 4; i++) assert(pn_shelf_hit_ex(page, 760, 392 + i * 48 + 20, &opt) == i);
+
+    // SPINES (8/page)
+    opt.home_recent_style = PN_HOME_RECENT_SPINES;
+    assert(pn_shelf_capacity(&opt) == PN_SPINES_PER_ROW);
+
+    // P1-4: Three-key focus scanner reaches right half (x >= 684) in landscape
+    pn_focus_t focus = {0};
+    pn_focus_scan(&focus, right_half_focus_hit, NULL, NULL, 0);
+    assert(focus.count == 3u);
+    assert(focus.items[0].code == 101);
+    assert(focus.items[1].code == 202 && focus.items[1].x >= 798);
+    assert(focus.items[2].code == 303 && focus.items[2].x >= 898);
+
+    // P1-5: Touch feedback idle settle handles landscape right-half and bottom clamping to 684
+    pn_feedback_idle_t idle = {0};
+    pn_feedback_idle_note(&idle, (pn_feedback_box_t){900, 644, 240, 36}, 1000u);
+    assert(idle.pending);
+    pn_feedback_idle_plan_t fplan = {0};
+    assert(pn_feedback_idle_plan(&idle, 1000u + PN_FEEDBACK_IDLE_MS, false, &fplan) == PN_OK);
+    assert(fplan.area.x == 0 && fplan.area.width == 1216 && fplan.area.y == 640 && fplan.area.y + fplan.area.height == 684);
+    pn_feedback_idle_receipt(&idle, fplan, PN_OK, 2000u);
+    assert(!idle.pending && idle.completed == 1u);
+
+    // P1-7: Landscape library Recent tab has NO ghost hotzone at A-Z / Sort / Folder
+    pn_shelf_options_t rec = {.home = false, .recent = true, .folder_label = "全部", .favorites_tab = true, .entertainment_tab = true, .search = true, .layout_toggle = true};
+    make_catalog_page(page, 4, 0, 4);
+    assert(pn_shelf_hit_ex(page, 620, 82, &rec) == -1);
+    assert(pn_shelf_hit_ex(page, 710, 82, &rec) == -1);
+    assert(pn_shelf_hit_ex(page, 820, 82, &rec) == -1);
+    assert(pn_shelf_hit_ex(page, 910, 82, &rec) == PN_SHELF_EXCERPTS);
+
+    // P1-8: List empty state Import button & wooden-spine last-page Import pill are both tappable
+    pn_shelf_options_t list_empty = {.home = false, .list_mode = true, .import_tile = true};
+    make_catalog_page(page, 0, 0, 0);
+    assert(pn_shelf_render_ex(page, font, &frame, -1, false, true, NULL, &list_empty) == PN_OK);
+    assert(pn_shelf_hit_ex(page, 608, 420, &list_empty) == PN_SHELF_IMPORT);
+
+    pn_shelf_options_t spine_last = {.home = false, .style = PN_SHELF_SPINES, .import_tile = true};
+    make_catalog_page(page, 6, 0, 6);
+    pn_shelf_prepare_spines(page, NULL, 7u);
+    assert(pn_shelf_render_ex(page, font, &frame, -1, false, true, NULL, &spine_last) == PN_OK);
+    assert(pn_shelf_hit_ex(page, 96, 576, &spine_last) == PN_SHELF_IMPORT);
+
+    pn_free(px);
+    free(page);
+    printf("  [OK] v1.4.1 Batch 1 fixes (2x2 Home 2+4 styles, focus right-half, idle settle clamp, Recent ghost hit, Import buttons)\n");
+}
+
 int main(void) {
     char tmp[] = "/tmp/pn_land_p2_XXXXXX";
     assert(mkdtemp(tmp) != NULL);
@@ -994,6 +1106,7 @@ int main(void) {
     test_postcard_bookmark_lock_and_ripple(&pool, &font);
     test_landscape_phase2_polish_and_bg(&pool, &font);
     test_landscape_gestures_topbar_and_all_settings(&pool, &font, tmp);
+    test_v141_batch1_fixes(&pool, &font);
 
     pn_w_font_scope_end(&scope);
     pn_font_close(&font);

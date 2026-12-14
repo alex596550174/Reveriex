@@ -849,7 +849,7 @@ static pn_status_t draw_wifi_edit(su_t *u,const pn_keyboard_t *before){
         if(s==PN_OK && pw)s=pn_w_button(font,f,u->testing?"取消测试":u->reveal?"隐藏密码":"显示密码",296,258,264,68,0u);
         if(s==PN_OK && pw && u->test_failed)s=pn_w_button(font,f,"仍然保存（不验证）",576,258,284,68,0u);
         if(s==PN_OK)s=pn_w_button(font,f,u->testing?"连接中…":pw?"测试并保存":"下一步",876,258,308,68,u->testing?PN_W_DISABLED:PN_W_SELECTED);
-        if(s==PN_OK && u->testing)s=pn_w_loading(font,f,"正在连接网络",u->message,-1,380);
+        if(s==PN_OK && u->testing)s=pn_w_loading(font,f,"正在连接网络",u->message,-1,-1);
         if(s==PN_OK && !u->testing)s=pn_keyboard_render_changed(&u->kb,before,font,f,KB_Y);
         return s;
     }
@@ -888,9 +888,9 @@ static const style_tile_t style_tiles[PN_SHELF_STYLE_COUNT]={
 /* 横屏「界面与书架」两栏布局常量（1216×684：左系统文字与主页个性，右书架密度与全部5款样式卡）。
  * Landscape "UI & Shelf" two-column layout constants (1216x684: system font & home left, shelf density & all 5 style cards right). */
 enum { APL_LEFT_X=32, APL_LEFT_W=544, APL_LSEG_X=168, APL_LSEG_W=408, APL_RIGHT_X=608, APL_RIGHT_W=576,
-       APL_RSEG_X=744, APL_RSEG_W=440, APL_GRP_Y=236, APL_SIZE_Y=252, APL_DEPTH_Y=312, APL_CTL_H=48,
-       APL_HOME_GRP_Y=394, APL_HOME_Y=410, APL_HOME_ROW_H=72, APL_RECENT_Y=566, APL_RHYTHM_Y=622, APL_SCTL_H=46,
-       APL_DENS_Y=252, APL_STYLE_H=134 };
+       APL_RSEG_X=744, APL_RSEG_W=440, APL_GRP_Y=230, APL_SIZE_Y=246, APL_DEPTH_Y=304, APL_CTL_H=46,
+       APL_HOME_GRP_Y=380, APL_HOME_Y=394, APL_HOME_ROW_H=68, APL_RECENT_Y=542, APL_RHYTHM_Y=598, APL_SCTL_H=46,
+       APL_DENS_Y=246, APL_STYLE_H=134 };
 static const style_tile_t land_style_tiles[PN_SHELF_STYLE_COUNT]={
     [PN_SHELF_DEFAULT]={608,316,182},[PN_SHELF_MINIMAL]={805,316,182},[PN_SHELF_WOOD]={1002,316,182},
     [PN_SHELF_SPINES]={608,464,280},[PN_SHELF_PAPER]={904,464,280}

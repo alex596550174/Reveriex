@@ -98,7 +98,7 @@ static pn_status_t draw_keys_tab_keys(pn_settings_ui_t *ui,su_t *u){
         if(s==PN_OK)s=pn_w_segments_in(font,f,key2_long_names,key2_long_notes,PN_KEY2_LONG_COUNT,(int)(g->key2_long_action<PN_KEY2_LONG_COUNT?g->key2_long_action:0u),32,486,568,78,false);
         // 右列：竖排顺向翻页（独立持久化至 landscape_prefs）+ 横屏三键说明。
         // Right column: vertical natural-order turn toggle (saved in landscape_prefs) + landscape 3-key note.
-        pn_w_card_rect(f,624,238,560,1);
+        pn_w_card_rect(f,624,238,560,PN_W_CARD_ROW_H);
         bool vflip=ui->landscape.vertical_flip_turn!=0u;
         if(s==PN_OK)s=pn_w_card_row_rect(font,f,"竖排顺向翻页",vflip?"竖排点按左侧/右滑翻下一页":"保持横向一致方向",NULL,-1,vflip?PN_ROW_ON:PN_ROW_OFF,624,238,560,PN_W_CARD_ROW_H,true);
         pn_w_round_fill(f,624,362,560,202,16,PN_UI_SURFACE);

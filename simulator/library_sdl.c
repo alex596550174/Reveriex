@@ -215,7 +215,7 @@ static pn_shelf_options_t shelf_options(const library_t *s){
     const char *charging=getenv("PN_SIM_CHARGING");pn_w_set_charging(charging && !strcmp(charging,"1"));
     pn_w_set_battery(sim_battery());bool query=!s->recent_mode && !s->fav_mode && *s->query;
     const char *folder_lbl=(!s->home && !s->recent_mode && !s->fav_mode && !query && s->shelf_folder_count>0)?(s->shelf_folder_index==0?"全部":s->shelf_folders[s->shelf_folder_index-1u].label):NULL;
-    pn_shelf_options_t o={.home=s->home,.home_header=s->home_prefs.header,.home_banner=(s->home && s->home_banner_pixels)?&s->home_banner_frame:NULL,.home_banner_depth=s->home_prefs.banner_depth,.home_banner_hide_text=s->home_prefs.banner_hide_text,.entertainment_tab=true,.entertainment=s->home?0:s->entertainment,.battery_percent=-1,.tools_hidden=s->shelf_prefs.tools_hidden,.columns=s->shelf_prefs.columns,.style=s->shelf_prefs.style,.sort=(uint8_t)s->shelf_sort,.folder_label=folder_lbl,.folder_choices=s->folder_picker?s->shelf_folders:NULL,.folder_count=s->shelf_folder_count,.folder_selected=s->shelf_folder_index,.folder_focus=s->folder_focus,.folder_page=s->folder_page,.actions=s->actions_mode?&s->actions:NULL,.search=true,.layout_toggle=true,.favorites_tab=true,.favorites=s->fav_mode,.list_mode=s->list_mode || query,.query=query};
+    pn_shelf_options_t o={.home=s->home,.home_header=s->home_prefs.header,.home_banner=(s->home && s->home_banner_pixels)?&s->home_banner_frame:NULL,.home_banner_depth=s->home_prefs.banner_depth,.home_banner_hide_text=s->home_prefs.banner_hide_text,.entertainment_tab=true,.entertainment=s->home?0:s->entertainment,.battery_percent=-1,.tools_hidden=s->shelf_prefs.tools_hidden,.columns=s->shelf_prefs.columns,.style=s->shelf_prefs.style,.sort=(uint8_t)s->shelf_sort,.folder_label=folder_lbl,.folder_choices=s->folder_picker?s->shelf_folders:NULL,.folder_count=s->shelf_folder_count,.folder_selected=s->shelf_folder_index,.folder_focus=s->folder_focus,.folder_page=s->folder_page,.actions=s->actions_mode?&s->actions:NULL,.search=true,.layout_toggle=true,.favorites_tab=true,.favorites=s->fav_mode,.recent=s->recent_mode,.list_mode=s->list_mode || query,.query=query};
     if(o.home){uint64_t utc=0;bool dated=stats_clock(&utc);o.reading=pn_reading_stats_summary(&s->reading_stats,dated,utc);
         o.home_recent_style=s->home_prefs.recent_style;o.home_rhythm=s->home_prefs.rhythm;
         char bt_msg[48]="";pn_bt_toolbar_label(&s->ble.sm,bt_msg,sizeof bt_msg);
@@ -223,7 +223,7 @@ static pn_shelf_options_t shelf_options(const library_t *s){
         o.reading.known=o.reading.known && s->covers && s->covers->has_last && s->covers->last.identified && !memcmp(s->covers->last.expected.sha256,s->reading_stats.book.id.sha256,32);
         unsigned year,month,day,weekday;if(dated && pn_bookmark_lock_date((uint32_t)(utc/1000u),&year,&month,&day,&weekday)){
             o.reading.dated=true;o.reading.weekday=weekday;snprintf(o.home_date,sizeof o.home_date,"%u月%u日 · 周%s",month,day,((const char *const[]){"一","二","三","四","五","六","日"})[weekday]);
-            if(pn_ui_landscape() || o.home_rhythm==PN_HOME_RHYTHM_MONTH)o.reading_month=pn_reading_stats_month(&s->reading_stats,utc,month,day,pn_bookmark_lock_month_days(year,month));
+            if(o.home_rhythm==PN_HOME_RHYTHM_MONTH)o.reading_month=pn_reading_stats_month(&s->reading_stats,utc,month,day,pn_bookmark_lock_month_days(year,month));
         }
     }
     return o;
@@ -713,7 +713,7 @@ static void covers_reset(library_t *s){
     s->shelf_focus_visible=false;
     covers_ensure(s);
     bool changed;pn_catalog_item_t last;bool has_last=covers_last(s,&last);
-    if(s->home && (pn_ui_landscape() || s->home_prefs.recent_style==PN_HOME_RECENT_SPINES))pn_shelf_prepare_home_spines(s->page);
+    if(s->home && s->home_prefs.recent_style==PN_HOME_RECENT_SPINES)pn_shelf_prepare_home_spines(s->page);
     else pn_shelf_prepare_spines(s->page,has_last?s->recent:NULL,s->spine_seed);
     if(!s->covers)return;
     s->covers_shown_at=0;s->covers_dirty=false;s->covers_cache_done=true;
@@ -1034,7 +1034,7 @@ static pn_status_t page(library_t *s,bool previous,bool first){
         status=pn_catalog_favorites_page(s->favorites,start,per,s->page);if(status==PN_OK){s->fav_start=start;s->selected=s->page->count?0:-1;covers_reset(s);status=draw(s);printf("favorites_page start=%zu count=%zu\n",start,s->page->count);}return status;
     }
     if(s->home || s->recent_mode){
-        if(!first && s->home && (s->home_prefs.recent_style!=PN_HOME_RECENT_SPINES || (previous?!s->page->index:!s->page->more)))return PN_EMPTY;
+        if(!first && s->home && ((!pn_ui_landscape() && s->home_prefs.recent_style!=PN_HOME_RECENT_SPINES) || (previous?!s->page->index:!s->page->more)))return PN_EMPTY;
         pn_status_t status=recent_load(s);if(status!=PN_OK)return status;
         size_t per=shelf_per_page(s);size_t start=first?0:previous?(s->recent_start>=per?s->recent_start-per:0):s->recent_start+per;
         if(start>=s->recent->count && start)return PN_EMPTY;
@@ -1904,7 +1904,7 @@ static int library_worker(void *ctx){
         if(navigation_consumed)shelf_gesture=(pn_shelf_gesture_t){0};
         if(navigation_consumed && !navigation_selected){feedback_restore(s);s->feedback_tap=(pn_tap_t){0};s->pointer_down=false;tap=(pn_tap_t){0};pn_reader_input_cancel(&input);continue;}
         {bool active=!s->folder_picker && !s->entertainment && !reading(s) && !s->locked && !s->hub && !s->files_open && !s->index && !s->search_open && !s->actions_mode && !s->stats_open && s->excerpts_ui.mode==PN_EXUI_CLOSED && !s->settings.impl && !s->wallpaper.impl && !s->font_manage.impl;
-         bool home_spines=active && s->home && (pn_ui_landscape() || s->home_prefs.recent_style==PN_HOME_RECENT_SPINES) && s->page && s->page->count>0;
+         bool home_spines=active && s->home && s->home_prefs.recent_style==PN_HOME_RECENT_SPINES && s->page && s->page->count>0;
          bool swipe=active && (!s->home || (home_spines && (s->page->more || s->page->index>0)));
          pn_shelf_options_t opt={.home=s->home,.home_recent_style=s->home_prefs.recent_style,.home_rhythm=s->home_prefs.rhythm};
          uint32_t identity=active?pn_shelf_gesture_identity(s->page,&opt):0;
@@ -2876,13 +2876,14 @@ static int library_worker(void *ctx){
                 if(key==SDLK_1 || key==SDLK_2 || key==SDLK_3){
                     if(s->home){
                         bool spines=s->home_prefs.recent_style==PN_HOME_RECENT_SPINES;
-                        if(key==SDLK_2){hit=s->page->count?(s->shelf_focus_visible?s->selected:spines && s->page->index?PN_SHELF_CONTINUE:0):PN_SHELF_HOME;commit=true;}
+                        bool paged=spines || pn_ui_landscape();
+                        if(key==SDLK_2){hit=s->page->count?(s->shelf_focus_visible?s->selected:paged && s->page->index?PN_SHELF_CONTINUE:0):PN_SHELF_HOME;commit=true;}
                         else if(s->page->count){
                             bool previous=key==SDLK_1;
                             int before=s->shelf_focus_visible?s->selected:-1;
                             int next=before<0?(previous?(int)s->page->count-1:0):before+(previous?-1:1);
                             if(next>=0 && (size_t)next<s->page->count){s->selected=next;s->shelf_focus_visible=true;status=draw_focus(s,before);}
-                            else if(spines && (previous?s->page->index>0:s->page->more)){
+                            else if(paged && (previous?s->page->index>0:s->page->more)){
                                 status=page(s,previous,false);
                                 if(status==PN_OK){s->selected=previous?(int)s->page->count-1:0;s->shelf_focus_visible=true;status=draw_focus(s,-1);}
                             }

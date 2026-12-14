@@ -14,11 +14,11 @@
 #include <string.h>
 #include <inttypes.h>
 typedef struct {bool ready,explicit_directory,focus_visible,inherited;bool success_notice; ///< 成功提示不提供失败重试 / Success notices do not offer error Retry
- pn_pool_t *pool;pn_reader_app_t *reader;pn_epub_app_t *epub;pn_catalog_page_t page;pn_font_preferences_t draft,current;pn_font_info_t info;char directory[PN_FONT_REFERENCE_PATH_MAX],cursor[PN_CATALOG_NAME_MAX];unsigned checked,missing;const char *notice;pn_reader_overlay_fn return_paint;void *return_ctx;} ui_t;
+ pn_pool_t *pool;pn_reader_app_t *reader;pn_epub_app_t *epub;pn_catalog_page_t page;pn_font_preferences_t draft,current;pn_font_info_t info;char directory[PN_FONT_REFERENCE_PATH_MAX],cursor[PN_CATALOG_NAME_MAX];union { char dir[PN_FONT_REFERENCE_PATH_MAX]; char cursor[PN_CATALOG_NAME_MAX]; struct { pn_font_reference_t ref; pn_font_info_t info; } probe; } scratch;unsigned checked,missing;const char *notice;pn_reader_overlay_fn return_paint;void *return_ctx;} ui_t;
 /* 调用方目录优先，重试读取偏好不能改回旧字体所在目录。/ The caller's directory wins; retrying preferences cannot restore the old font's folder. */
 static pn_status_t preferences(ui_t *s){
- char inferred[PN_FONT_REFERENCE_PATH_MAX];pn_status_t status=s->epub?pn_epub_app_fonts_get(s->epub,&s->draft,inferred,sizeof inferred):pn_reader_app_fonts_get(s->reader,&s->draft,inferred,sizeof inferred);
- if(status==PN_OK && !s->explicit_directory)strcpy(s->directory,inferred);
+ pn_status_t status=s->epub?pn_epub_app_fonts_get(s->epub,&s->draft,s->scratch.dir,sizeof s->scratch.dir):pn_reader_app_fonts_get(s->reader,&s->draft,s->scratch.dir,sizeof s->scratch.dir);
+ if(status==PN_OK && !s->explicit_directory)strcpy(s->directory,s->scratch.dir);
  if(status==PN_OK){s->current=s->draft;s->inherited=s->epub?pn_epub_app_font_is_inherited(s->epub):pn_reader_app_font_is_inherited(s->reader);}
  s->ready=status==PN_OK;return status;
 }
@@ -198,10 +198,10 @@ pn_status_t pn_font_ui_event(pn_font_ui_t *u,int command,uint64_t now,pn_reader_
  else if(command==PN_FUI_BACK){u->mode=0;}
  else if(command==PN_FUI_PRIMARY){u->mode=0;}
  else if(command==PN_FUI_FALLBACK){status=PN_UNSUPPORTED;}
- else if(command==PN_FUI_NEXT || command==PN_FUI_PREVIOUS){char cursor[PN_CATALOG_NAME_MAX];if(!s->page.count || (command==PN_FUI_NEXT && !s->page.more))status=PN_EMPTY;else{strcpy(cursor,s->page.items[command==PN_FUI_NEXT?s->page.count-1:0].name);status=page(u,cursor,command==PN_FUI_PREVIOUS);}}
+ else if(command==PN_FUI_NEXT || command==PN_FUI_PREVIOUS){if(!s->page.count || (command==PN_FUI_NEXT && !s->page.more))status=PN_EMPTY;else{strcpy(s->scratch.cursor,s->page.items[command==PN_FUI_NEXT?s->page.count-1:0].name);status=page(u,s->scratch.cursor,command==PN_FUI_PREVIOUS);}}
  else if(command==PN_FUI_UP || command==PN_FUI_DOWN){int next=(int)u->selected+(command==PN_FUI_UP?-1:1);if(next>=0 && (size_t)next<s->page.count){u->selected=(unsigned)next;s->focus_visible=true;}else status=PN_EMPTY;}
  else if(command==PN_FUI_RESIDENT){s->draft=(pn_font_preferences_t){0};s->info=(pn_font_info_t){0};s->checked=s->missing=0;u->mode=1;}
- else if(command==PN_FUI_SELECT || (command>=PN_FUI_ROW && command<PN_FUI_ROW+6) || (command>=PN_FUI_INFO && command<PN_FUI_INFO+6)){bool direct=command>=PN_FUI_ROW && command<PN_FUI_ROW+6;unsigned row=command==PN_FUI_SELECT?u->selected:direct?(unsigned)(command-PN_FUI_ROW):(unsigned)(command-PN_FUI_INFO);if(row>=s->page.count)status=PN_EMPTY;else{status=busy_notice(u,present,ctx);if(status!=PN_OK){(void)pn_font_ui_present(u,present,ctx);return status;}pn_font_reference_t ref;pn_font_info_t info;unsigned checked,missing;status=s->epub?pn_epub_app_fonts_probe(s->epub,&s->page.items[row],&ref,&info,&checked,&missing):pn_reader_app_fonts_probe(s->reader,&s->page.items[row],&ref,&info,&checked,&missing);if(status==PN_OK){u->selected=row;s->draft=(pn_font_preferences_t){.primary=ref};s->info=info;s->checked=checked;s->missing=missing;u->mode=1;
+ else if(command==PN_FUI_SELECT || (command>=PN_FUI_ROW && command<PN_FUI_ROW+6) || (command>=PN_FUI_INFO && command<PN_FUI_INFO+6)){bool direct=command>=PN_FUI_ROW && command<PN_FUI_ROW+6;unsigned row=command==PN_FUI_SELECT?u->selected:direct?(unsigned)(command-PN_FUI_ROW):(unsigned)(command-PN_FUI_INFO);if(row>=s->page.count)status=PN_EMPTY;else{status=busy_notice(u,present,ctx);if(status!=PN_OK){(void)pn_font_ui_present(u,present,ctx);return status;}unsigned checked=0,missing=0;status=s->epub?pn_epub_app_fonts_probe(s->epub,&s->page.items[row],&s->scratch.probe.ref,&s->scratch.probe.info,&checked,&missing):pn_reader_app_fonts_probe(s->reader,&s->page.items[row],&s->scratch.probe.ref,&s->scratch.probe.info,&checked,&missing);if(status==PN_OK){u->selected=row;s->draft=(pn_font_preferences_t){0};s->draft.primary=s->scratch.probe.ref;s->info=s->scratch.probe.info;s->checked=checked;s->missing=missing;u->mode=1;
    // 点行即应用到本书并返回排版页看效果；右侧箭头才进详情。/ Tapping a row applies it to this book and returns to typesetting to show the result; only the chevron opens details.
    if(direct){status=apply_font(s,&s->draft,now,present,ctx);if(status==PN_OK){u->return_presented=s->return_paint!=NULL;u->active=false;return status;}u->mode=0;}}}}
  else if(command==PN_FUI_PREVIEW && u->mode==1){status=busy_notice(u,present,ctx);if(status!=PN_OK){(void)pn_font_ui_present(u,present,ctx);return status;}status=s->epub?pn_epub_app_font_preview(s->epub,&s->draft,now,present,ctx):pn_reader_app_font_preview(s->reader,&s->draft,now,present,ctx);if(confirmed(s)){u->preview=true;u->presented=true;return status;}}

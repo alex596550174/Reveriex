@@ -104,6 +104,7 @@ typedef struct {
     uint8_t entertainment; ///< 0书籍、1娱乐、2数独介绍；不含游戏状态 / 0 books, 1 entertainment, 2 Sudoku introduction; no game state
     bool favorites_tab; ///< 分类里显示“收藏” / Show Favorites among the categories
     bool favorites; ///< 当前为收藏视图 / Showing the favorites view
+    bool recent; ///< 当前为书库“最近”分类视图 / Showing the library Recent tab view
     bool import_tile; ///< 最后一页空格放“导入图书”卡、空书架给“导入图书”按钮 / An import tile in a free last-page slot and an import button on an empty shelf
     bool layout_toggle; ///< 显示网格/列表切换 / Show the grid/list toggle
     bool search; ///< 兼容保留，书架不提供搜索入口 / Retained for compatibility; no shelf search entry

@@ -903,7 +903,7 @@ static pn_status_t present_impl(void *ctx,const pn_frame_t *frame,pn_refresh_t p
     (void)ctx;
     // 临时子页/模态在下一轮发布view前也必须撤销旧底栏资格；只有主循环在已返回一级页后重新启用。
     // Transient subpages/modals revoke old root eligibility before the next view publication; only the loop enables it again after returning to a root.
-    if(async_port.panel && root_navigation_hit(80,1150)<0)pn_async_set_root(&async_port.input,false);
+    if(async_port.panel && root_navigation_hit(pn_ui_width()/8,pn_w_nav_y()+pn_w_nav_h()/2)<0)pn_async_set_root(&async_port.input,false);
 #if defined(CONFIG_PN_UI_FOLLOW) && CONFIG_PN_UI_FOLLOW
     pn_status_t stopped=pn_font_manage_motion_abort(&font_manage);if(stopped!=PN_OK)return stopped;
     stopped=pn_toc_ui_motion_abort(&toc);if(stopped!=PN_OK)return stopped;
@@ -1041,7 +1041,7 @@ static pn_status_t list_present(void *ctx,pn_list_stage_t stage,const pn_frame_t
 #endif
     }
     list_scan_t p={.stage=stage,.frame=frame,.area=area};pn_status_t s=pn_device_async_native(&async_port,list_scan_native,&p);
-    if(s==PN_OK && stage!=PN_LIST_REFERENCE)pn_feedback_idle_cover(&feedback_idle,p.full?(pn_feedback_box_t){0,0,684,1216}:(pn_feedback_box_t){area.x,area.y,area.width,area.height});
+    if(s==PN_OK && stage!=PN_LIST_REFERENCE)pn_feedback_idle_cover(&feedback_idle,p.full?(pn_feedback_box_t){0,0,pn_ui_width(),pn_ui_height()}:(pn_feedback_box_t){area.x,area.y,area.width,area.height});
     return s;
 }
 #endif
@@ -1158,17 +1158,24 @@ static void message(const char *title,const char *detail){
     uint8_t *pixels=pn_alloc_tagged(&pool,PN_MEM_FRAME,684u*1216u/2u);pn_frame_t frame;pn_font_t font={0};
     pn_status_t status=pn_frame_bind(&frame,pixels,684u*1216u/2u,pn_ui_width(),pn_ui_height())?PN_OK:PN_NO_MEMORY;
     if(status==PN_OK)status=management_font_begin(&font,28);
-    // 状态页：产品名、标题、按行说明，底部圆角“重试”按钮（点击区y>=1070）。/ Status page: product name, title, line-by-line explanation and a rounded Retry button at the bottom (touch area y>=1070).
-    if(status==PN_OK){pn_frame_clear(&frame,15);status=pn_w_text(&font,&frame,PN_BRAND_NAME,32,44,620,PN_ALIGN_LEFT);}
-    if(status==PN_OK)status=pn_font_size(&font,44);
-    if(status==PN_OK)status=pn_w_text_lines(&font,&frame,title,32,250,620,2,56,NULL);
-    if(status==PN_OK)status=pn_font_size(&font,32);
+    // 状态页：按逻辑画布自适应横竖屏排布，底部圆角“重试”按钮始终位于屏内。
+    // Status page: adapt layout to portrait/landscape logical dimensions so the rounded Retry button stays on screen.
+    int uw=pn_ui_width(),uh=pn_ui_height(),cw=uw-64;
+    bool land=pn_ui_landscape();
+    int title_y=land?150:250,detail_y=land?244:380,detail_step=land?42:56;
+    int btn_h=land?76:96,btn_y=uh-(land?108:126);
+    if(status==PN_OK){pn_frame_clear(&frame,15);status=pn_w_text(&font,&frame,PN_BRAND_NAME,32,44,cw,PN_ALIGN_LEFT);}
+    if(status==PN_OK)status=pn_font_size(&font,land?38:44);
+    if(status==PN_OK)status=pn_w_text_lines(&font,&frame,title,32,title_y,cw,2,land?48:56,NULL);
+    if(status==PN_OK)status=pn_font_size(&font,land?26:32);
     for(int line=0,at=0;status==PN_OK && detail[at] && line<8;line++){
         char part[128];int n=0;while(detail[at] && detail[at]!='\n' && n<(int)sizeof part-1)part[n++]=detail[at++];
         part[n]=0;if(detail[at]=='\n')at++;
-        status=pn_w_text(&font,&frame,part,32,380+line*56,620,PN_ALIGN_LEFT);
+        int ly=detail_y+line*detail_step;
+        if(ly>=btn_y-16)break;
+        status=pn_w_text(&font,&frame,part,32,ly,cw,PN_ALIGN_LEFT);
     }
-    if(status==PN_OK && !locked){status=pn_font_size(&font,34);if(status==PN_OK)status=pn_w_button(&font,&frame,"重试",32,1090,620,96,PN_W_SELECTED);}
+    if(status==PN_OK && !locked){status=pn_font_size(&font,land?30:34);if(status==PN_OK)status=pn_w_button(&font,&frame,"重试",land?(uw-360)/2:32,btn_y,land?360:cw,btn_h,PN_W_SELECTED);}
     if(status==PN_OK)status=present(NULL,&frame,PN_REFRESH_GC16);
     management_font_end(&font);pn_free(pixels);if(status!=PN_OK)ESP_LOGE(TAG,"Message unavailable: %d",(int)status);
 }
@@ -1456,7 +1463,7 @@ static pn_shelf_options_t shelf_options(void){
     scan_dirs_ensure();
     bool query=!recent_mode && !fav_mode && *search_query;
     const char *folder_lbl=(!home_mode && !recent_mode && !fav_mode && !query && shelf_folder_count>0)?(shelf_folder_index==0?"全部":shelf_folders[shelf_folder_index-1u].label):NULL;
-    pn_shelf_options_t o={.home=home_mode,.home_header=home_prefs.header,.home_banner=(home_mode && home_banner_pixels)?&home_banner_frame:NULL,.home_banner_depth=home_prefs.banner_depth,.home_banner_hide_text=home_prefs.banner_hide_text,.entertainment_tab=true,.entertainment=home_mode?0:entertainment,.battery_percent=-1,.tools_hidden=shelf_prefs.tools_hidden,.columns=shelf_prefs.columns,.style=shelf_prefs.style,.sort=(uint8_t)shelf_sort,.folder_label=folder_lbl,.folder_choices=folder_picker?shelf_folders:NULL,.folder_count=shelf_folder_count,.folder_selected=shelf_folder_index,.folder_focus=folder_focus,.folder_page=folder_page,.actions=actions_mode?&actions:NULL,.search=true,.import_tile=true,.layout_toggle=true,.favorites_tab=true,.favorites=fav_mode,.list_mode=list_mode || query,.query=query};
+    pn_shelf_options_t o={.home=home_mode,.home_header=home_prefs.header,.home_banner=(home_mode && home_banner_pixels)?&home_banner_frame:NULL,.home_banner_depth=home_prefs.banner_depth,.home_banner_hide_text=home_prefs.banner_hide_text,.entertainment_tab=true,.entertainment=home_mode?0:entertainment,.battery_percent=-1,.tools_hidden=shelf_prefs.tools_hidden,.columns=shelf_prefs.columns,.style=shelf_prefs.style,.sort=(uint8_t)shelf_sort,.folder_label=folder_lbl,.folder_choices=folder_picker?shelf_folders:NULL,.folder_count=shelf_folder_count,.folder_selected=shelf_folder_index,.folder_focus=folder_focus,.folder_page=folder_page,.actions=actions_mode?&actions:NULL,.search=true,.import_tile=true,.layout_toggle=true,.favorites_tab=true,.favorites=fav_mode,.recent=recent_mode,.list_mode=list_mode || query,.query=query};
     if(o.home){uint64_t utc=0;bool dated=reading_stats_clock(now_ms(),&utc);o.reading=pn_reading_stats_summary(&reading_stats,dated,utc);
         o.home_recent_style=home_prefs.recent_style;o.home_rhythm=home_prefs.rhythm;
         const char *bt_msg=pn_device_ble_toolbar_status();
@@ -1465,7 +1472,7 @@ static pn_shelf_options_t shelf_options(void){
         o.reading.known=o.reading.known && shelf_covers && shelf_covers->has_last && shelf_covers->last.identified && !memcmp(shelf_covers->last.expected.sha256,reading_stats.book.id.sha256,32);
         unsigned year,month,day,weekday;if(dated && pn_bookmark_lock_date((uint32_t)(utc/1000u),&year,&month,&day,&weekday)){
             o.reading.dated=true;o.reading.weekday=weekday;snprintf(o.home_date,sizeof o.home_date,"%u月%u日 · 周%s",month,day,((const char *const[]){"一","二","三","四","五","六","日"})[weekday]);
-            if(pn_ui_landscape() || o.home_rhythm==PN_HOME_RHYTHM_MONTH)o.reading_month=pn_reading_stats_month(&reading_stats,utc,month,day,pn_bookmark_lock_month_days(year,month));
+            if(o.home_rhythm==PN_HOME_RHYTHM_MONTH)o.reading_month=pn_reading_stats_month(&reading_stats,utc,month,day,pn_bookmark_lock_month_days(year,month));
         }
     }
     return o;
@@ -1544,7 +1551,7 @@ static uint64_t shelf_render_key(void){
             const pn_catalog_item_t *last=&shelf_covers->last;
             h=menu_hash_text(h,last->path);h=menu_hash(h,last->progress);
         }
-        if(pn_ui_landscape() || o.home_rhythm==PN_HOME_RHYTHM_MONTH){
+        if(o.home_rhythm==PN_HOME_RHYTHM_MONTH){
             h=menu_hash(h,o.reading_month.days);h=menu_hash(h,o.reading_month.first_weekday);
             for(unsigned i=0;i<o.reading_month.today;i++)h=menu_hash(h,o.reading_month.day_ms[i]);
         }
@@ -1582,7 +1589,7 @@ static pn_status_t draw_shelf(pn_refresh_t profile){
             if(status==PN_OK && hit){
                 if(!same_status){
                     status=management_font_begin(&font,24);
-                    if(status==PN_OK){pn_frame_rect(&frame,0,0,684,50,PN_UI_PAPER);status=pn_w_status(&font,&frame);management_font_end(&font);}
+                    if(status==PN_OK){pn_frame_rect(&frame,0,0,pn_ui_width(),50,PN_UI_PAPER);status=pn_w_status(&font,&frame);management_font_end(&font);}
                 }
             }else if(status==PN_OK){
                 status=management_font_begin(&font,24);
@@ -1787,7 +1794,7 @@ static void show_shelf_profile(const char *cursor,bool previous,pn_refresh_t pro
     if(status==PN_OK && !shelf_covers){shelf_covers=pn_cache_alloc(&pool,PN_CACHE_COVER,PN_MEM_UI,sizeof *shelf_covers);if(shelf_covers)pn_shelf_covers_reset(shelf_covers,NULL);}
     if(status==PN_OK){bool changed;pn_catalog_item_t last;bool has_last=refresh_last(&last);
         uint32_t seed=0;if(shelf_page->per_page==PN_CATALOG_PAGE_MAX)esp_fill_random(&seed,sizeof seed);
-        if(home_mode && (pn_ui_landscape() || home_prefs.recent_style==PN_HOME_RECENT_SPINES))pn_shelf_prepare_home_spines(shelf_page);
+        if(home_mode && home_prefs.recent_style==PN_HOME_RECENT_SPINES)pn_shelf_prepare_home_spines(shelf_page);
         else pn_shelf_prepare_spines(shelf_page,has_last?recent_snapshot:NULL,seed);
         covers_dirty=false;covers_cache_done=true;covers_shown_at=0;
         if(shelf_covers && pn_shelf_covers_bind(shelf_covers,shelf_page,has_last?&last:NULL,&pool,&sd_media,cover_cache,&changed)!=PN_OK){pn_shelf_covers_set_last(shelf_covers,NULL);pn_shelf_covers_reset(shelf_covers,NULL);}}
@@ -4161,7 +4168,7 @@ static pn_status_t battery_status_present(bool reader_body){
     uint8_t *pixels=pn_alloc_tagged(&pool,PN_MEM_FRAME,415872);pn_frame_t frame;pn_font_t font={0};
     pn_status_t status=pn_frame_bind(&frame,pixels,415872,pn_ui_width(),pn_ui_height())?pn_device_frame_restore(hardware.hl.back_fb,415872,&frame):PN_NO_MEMORY;
     if(status==PN_OK)status=management_font_begin(&font,24);
-    if(status==PN_OK){pn_frame_rect(&frame,0,0,684,50,PN_UI_PAPER);status=pn_w_status(&font,&frame);}
+    if(status==PN_OK){pn_frame_rect(&frame,0,0,pn_ui_width(),50,PN_UI_PAPER);status=pn_w_status(&font,&frame);}
     if(status==PN_OK)status=present(NULL,&frame,PN_REFRESH_GL16);
     if(status==PN_OK && shelf_mode && !focus_page() && shelf_draw_valid){shelf_draw_revision=async_port.revision;shelf_draw_status=pn_w_status_snapshot();}
     management_font_end(&font);pn_free(pixels);return status;
@@ -4287,7 +4294,7 @@ static void handle_key(int key,pn_key_event_t event){
     {int confirm=0,cancel=0;if(dialog_codes(&confirm,&cancel)){dialog_key(key,event,confirm,cancel);return;}}
     // 统一方案A三键：KEY1/KEY3移动焦点，KEY2短按确认/进入焦点，KEY2长按返回/关闭（顶层设置与传书返回主页）。
     // Unified Plan A three-key navigation: KEY1/KEY3 move focus, KEY2 short confirms/enters focus, KEY2 long returns/closes (top-level Settings/Hub return Home).
-    if(key==PN_KEY_2 && event==PN_KEY_LONG && root_navigation_hit(80,1150)>=0){
+    if(key==PN_KEY_2 && event==PN_KEY_LONG && root_navigation_hit(pn_ui_width()/8,pn_w_nav_y()+pn_w_nav_h()/2)>=0){
         if(prepare_lock())lock_and_sleep("");
         return;
     }
@@ -4370,15 +4377,16 @@ static void handle_key(int key,pn_key_event_t event){
             if(key==PN_KEY_2 && event==PN_KEY_LONG){if(shelf_focus>=0){int before=shelf_focus;shelf_focus=-1;(void)draw_shelf_focus(before);}return;}
             if(event!=PN_KEY_SHORT)return;
             bool spines=home_prefs.recent_style==PN_HOME_RECENT_SPINES;
+            bool paged=spines || pn_ui_landscape();
             if(key==PN_KEY_2){
                 if(!shelf_page->count){home_mode=false;show_shelf("",false);}
-                else if(spines && shelf_focus<0 && shelf_page->index)apply_selection(PN_SHELF_CONTINUE);
+                else if(paged && shelf_focus<0 && shelf_page->index)apply_selection(PN_SHELF_CONTINUE);
                 else open_shelf_item(shelf_focus<0?0:shelf_focus);
             }else if(shelf_page->count){
                 bool previous=key==PN_KEY_1;
                 int next=shelf_focus<0?(previous?(int)shelf_page->count-1:0):shelf_focus+(previous?-1:1);
                 if(next>=0 && next<(int)shelf_page->count){int before=shelf_focus;shelf_focus=next;(void)draw_shelf_focus(before);}
-                else if(spines && (previous?shelf_page->index>0:shelf_page->more)){
+                else if(paged && (previous?shelf_page->index>0:shelf_page->more)){
                     pending_shelf_focus=previous?-3:0;turn_shelf(previous);
                 }
             }
@@ -4486,7 +4494,7 @@ static int active_hit(int x,int y){
         pn_style_t st={0};
         hit=reader_style_get(&st)?pn_reader_bar_hit_style(x,y,&st,can_ret):pn_reader_bar_hit(x,y,reader_bars_hidden(),can_ret);
     }
-    else if(status_page && y>=1070)hit=9;
+    else if(status_page && y>=pn_ui_height()-(pn_ui_landscape()?124:146))hit=9;
     return hit;
 }
 /// 只有显示固定底栏的四个一级页允许按下切页；子页、模态和活动传输沿原确认规则。/ Only the four roots with fixed navigation switch on press; subpages, modals and active transfers retain normal confirmation.
@@ -4501,7 +4509,7 @@ static int root_navigation_hit(int x,int y){
 }
 #if defined(CONFIG_PN_UI_FEEDBACK) && CONFIG_PN_UI_FEEDBACK
 static pn_status_t feedback_read(void *ctx,pn_feedback_box_t box,pn_frame_t *out){(void)ctx;if(!panel_known)return PN_EMPTY;return pn_device_frame_extract(hardware.hl.back_fb,684u*1216u/2u,box,out);}
-static pn_status_t feedback_submit(void *ctx,const pn_feedback_patch_t *patch){(void)ctx;pn_status_t s=pn_device_async_feedback(&async_port,patch);if(s==PN_OK && !patch->settle){if(feedback_was_full)pn_feedback_idle_cover(&feedback_idle,(pn_feedback_box_t){0,0,684,1216});else pn_feedback_idle_note(&feedback_idle,patch->box,now_ms());}return s;}
+static pn_status_t feedback_submit(void *ctx,const pn_feedback_patch_t *patch){(void)ctx;pn_status_t s=pn_device_async_feedback(&async_port,patch);if(s==PN_OK && !patch->settle){if(feedback_was_full)pn_feedback_idle_cover(&feedback_idle,(pn_feedback_box_t){0,0,pn_ui_width(),pn_ui_height()});else pn_feedback_idle_note(&feedback_idle,patch->box,now_ms());}return s;}
 /// 空闲维护借用只有不可变范围，不借用UI或分配帧；失败保留候选并限频。/ Idle maintenance borrows immutable bounds only, without UI/frame allocation; failures retain/rate-limit candidates.
 static pn_status_t feedback_idle_tick(uint64_t now,bool busy){
     if((!panel_known && !settle_recoverable) || busy || press_feedback.active)return PN_EMPTY;
@@ -4782,7 +4790,11 @@ static void apply_selection_inner(int selection){
         pn_status_t status=pn_jump_ui_event(&jump_ui,selection,now_ms(),present,NULL);
         if(status!=PN_OK && status!=PN_EMPTY && status!=PN_BUSY)ESP_LOGW(TAG,"Jump UI: %d",(int)status);
     }
-    else if(fonts.active){(void)pn_font_ui_event(&fonts,selection,now_ms(),present,NULL);if(!fonts.active){bool returned=fonts.return_presented;pn_font_ui_close(&fonts);if(styles.active){if(returned){styles.presented=true;styles.preview=false;}else (void)pn_style_ui_present(&styles,present,NULL);}}}
+    else if(fonts.active){(void)pn_font_ui_event(&fonts,selection,now_ms(),present,NULL);
+#if defined(ESP_PLATFORM) && PN_DEVICE_TEST_CONSOLE
+        ESP_LOGI(TAG,"stack phase=font_ui_event cmd=%d owner=product minimum_bytes=%u",selection,(unsigned)uxTaskGetStackHighWaterMark(NULL));
+#endif
+        if(!fonts.active){bool returned=fonts.return_presented;pn_font_ui_close(&fonts);if(styles.active){if(returned){styles.presented=true;styles.preview=false;}else (void)pn_style_ui_present(&styles,present,NULL);}}}
     else if(toc.active){(void)pn_toc_ui_event(&toc,selection,now_ms(),present,NULL);}
     else if(selection==14 && reader_active() && !shelf_mode && !status_page && bookmarks.mode==PN_BUI_CLOSED && !styles.active && !toc.active && !fonts.active){pn_status_t status=epub.impl?pn_jump_ui_open_epub(&jump_ui,&epub,present,NULL):pn_jump_ui_open(&jump_ui,&reader,present,NULL);if(status!=PN_OK)ESP_LOGW(TAG,"Jump UI open: %d",(int)status);}
     else if(selection==13 && !shelf_mode && epub.impl && bookmarks.mode==PN_BUI_CLOSED && !styles.active){(void)begin_toc();}
@@ -4809,7 +4821,8 @@ static void apply_selection_inner(int selection){
 static void apply_selection(int selection){
     if(gesture_prefs.root_ripple && selection>=0){
         int from=settings_ui.impl?3:hub_mode?2:home_mode?0:1;
-        for(int to=0;to<4;to++)if(to!=from && root_navigation_hit(85+171*to,1150)==selection){
+        int ny=pn_w_nav_y()+pn_w_nav_h()/2,uw=pn_ui_width();
+        for(int to=0;to<4;to++)if(to!=from && root_navigation_hit((uw*(2*to+1))/8,ny)==selection){
             atomic_store(&root_effect_direction,to>from?1:-1);break;
         }
     }
@@ -4859,7 +4872,7 @@ static void root_navigation_cancel(pn_tap_press_t *press,const pn_device_input_e
 /// 真机UP先补最后坐标，再确认释放；普通空报告不得伪造终点。/ Apply the hardware UP endpoint before release confirmation; ordinary empty reports never invent an endpoint.
 static bool shelf_content_touch(pn_shelf_gesture_t *gesture,unsigned count,int x,int y,bool valid,bool ending,uint64_t at){
     bool active=shelf_mode && !folder_picker && !entertainment && !stats_mode && shelf_page && !locked && !actions_mode && !status_page && !reading_menu && !hub_mode && !index_mode && !search_mode && !settings_ui.impl && !transfer.impl && !usb.open;
-    bool home_spines=active && home_mode && (pn_ui_landscape() || home_prefs.recent_style==PN_HOME_RECENT_SPINES) && shelf_page->count>0;
+    bool home_spines=active && home_mode && home_prefs.recent_style==PN_HOME_RECENT_SPINES && shelf_page->count>0;
     bool swipe=active && (!home_mode || (home_spines && (shelf_page->more || shelf_page->index>0)));
     pn_shelf_options_t opt={.home=home_mode,.home_recent_style=home_prefs.recent_style,.home_rhythm=home_prefs.rhythm};
     uint32_t identity=active?pn_shelf_gesture_identity(shelf_page,&opt):0;
