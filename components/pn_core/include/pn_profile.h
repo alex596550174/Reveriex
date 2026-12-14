@@ -29,7 +29,7 @@ typedef struct {
 typedef uint64_t (*pn_profile_clock_fn)(void *); ///< 单调微秒时钟 / Monotonic microsecond clock
 typedef void (*pn_profile_emit_fn)(void *,const pn_profile_event_t *); ///< 同步只读回调，不得递归产品操作 / Synchronous read-only callback without recursive product operations
 typedef struct pn_profile_span {
-    struct pn_profile_span *previous; ///< 借用上层栈scope / Borrowed parent stack scope
+    unsigned slot,token; ///< 线程内峰值槽与代次 / Thread-local peak slot and generation
     pn_pool_t *pool; ///< 当前owner池，可为空 / Owner pool, optionally NULL
     const char *phase; ///< 静态阶段名 / Static phase name
     uint64_t started; ///< 起始微秒 / Starting microseconds

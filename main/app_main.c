@@ -1775,17 +1775,17 @@ static void show_shelf_profile(const char *cursor,bool previous,pn_refresh_t pro
     if(!home_mode && fav_mode){
         status=favorites_load();
         size_t start=!*cursor?0:previous?(fav_start>=shelf_per_page()?fav_start-shelf_per_page():0):fav_start+shelf_per_page();
-        if(status==PN_OK && start>=favorites->count && start){pn_free(next);return;}
+        if(status==PN_OK && start>=favorites->count && start){pn_profile_end(&span,PN_EMPTY);pn_free(next);return;}
         if(status==PN_OK){status=pn_catalog_favorites_page(favorites,start,shelf_per_page(),next);if(status==PN_OK)fav_start=start;}
         if(status==PN_OK && recent_snapshot)pn_catalog_apply_recent(next,recent_snapshot);
-        if(status!=PN_OK){fav_mode=false;pn_free(next);message("收藏读取失败","记录保留，点下方回书架");return;}
+        if(status!=PN_OK){fav_mode=false;pn_profile_end(&span,status);pn_free(next);message("收藏读取失败","记录保留，点下方回书架");return;}
     }else if(home_mode || recent_mode){
         status=load_recent();
         size_t per=shelf_per_page();
         size_t start=!*cursor?0:previous?(recent_start>=per?recent_start-per:0):recent_start+per;
-        if(status==PN_OK && start>=recent_snapshot->count && start){pn_free(next);return;}
+        if(status==PN_OK && start>=recent_snapshot->count && start){pn_profile_end(&span,PN_EMPTY);pn_free(next);return;}
         if(status==PN_OK){status=pn_catalog_recent_page_n(recent_snapshot,start,per,next);if(status==PN_OK)recent_start=start;}
-        if(status!=PN_OK){recent_mode=false;pn_free(next);message("历史读取失败","记录保留，点下方回书架");return;}
+        if(status!=PN_OK){recent_mode=false;pn_profile_end(&span,status);pn_free(next);message("历史读取失败","记录保留，点下方回书架");return;}
     }else{
         shelf_sort_load();
         scan_dirs_ensure();

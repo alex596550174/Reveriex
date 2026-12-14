@@ -9,3 +9,6 @@ CONFIG_PN_PROFILE=y
 CONFIG_PN_DIAG_NO_AUTO_LOCK=y
 # 锁屏只轮询不浅睡，串口可观察锁屏/解锁并用power指令唤醒；硬件睡眠须另测。/ Poll instead of sleeping while locked so serial observes lock/unlock and power can wake; test hardware sleep separately.
 CONFIG_PN_DIAG_NO_LOCK_SLEEP=y
+# 诊断镜像在写越界邻近位置捕获故障。/ Catch overruns closer to their source in diagnostic builds.
+CONFIG_HEAP_POISONING_LIGHT=y
+CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK=y
