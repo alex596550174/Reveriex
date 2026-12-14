@@ -16,6 +16,10 @@
 typedef void (*pn_ripple_build_fn)(uint8_t *lut,const EpdWaveformPhases *phases,int frame);
 typedef void (*pn_ripple_lookup_fn)(const uint32_t *line,uint8_t *out,const uint8_t *lut,uint32_t width);
 
+/// 普通差分扫描每四个像素打包一字节，使用原驱动的 256 项 32 位动作表。
+/// Pack four differential pixels per byte using the driver's 256-entry 32-bit action table.
+void pn_device_pack_line(const uint32_t *line,uint8_t *out,const uint8_t *lut,uint32_t width);
+
 /// 调用方提供的常驻内存：8张1KiB片内LUT及两方向行段表。/ Caller-provided resident memory: eight 1 KiB internal LUTs and per-direction row runs.
 typedef struct {
     uint32_t (*tables)[256]; ///< PN_RIPPLE_BANDS张填充LUT，须片内 / PN_RIPPLE_BANDS padded LUTs, internal memory

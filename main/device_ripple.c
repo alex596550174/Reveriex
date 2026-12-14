@@ -157,17 +157,55 @@ bool pn_device_ripple_end(void){
     return ok;
 }
 
+// 旋转只影响上游帧转换。向量查表只处理对齐的前段，最后 16 个像素按字节写到行末。
+// Rotation happens upstream. Vectorize the aligned prefix and finish the last 16 pixels with byte stores.
+_Static_assert(PN_RIPPLE_COLUMNS/4==304 && PN_RIPPLE_COLUMNS%64==0,"aligned E0470 scan row");
+#if defined(ESP_PLATFORM) || defined(PN_TEST_ROW_VECTOR)
+extern void calc_epd_input_1ppB_1k_S3_VE_aligned(const uint32_t *,uint8_t *,const uint8_t *,uint32_t);
+#endif
+void IRAM_ATTR pn_device_pack_line(const uint32_t *line,uint8_t *out,const uint8_t *lut,uint32_t width){
+    const uint8_t *src=(const uint8_t *)line;
+    const uint32_t *actions=(const uint32_t *)lut;
+    if(width!=PN_RIPPLE_COLUMNS)return;
+#if defined(ESP_PLATFORM) || defined(PN_TEST_ROW_VECTOR)
+    if(!(((uintptr_t)line|(uintptr_t)out)&15u)){
+        const uint32_t prefix=PN_RIPPLE_COLUMNS-16u;
+        calc_epd_input_1ppB_1k_S3_VE_aligned(line,out,lut,prefix);
+        src+=prefix;out+=prefix/4u;width-=prefix;
+    }
+#endif
+    for(uint32_t i=0;i<width/4u;i++,src+=4){
+        out[i]=(uint8_t)(actions[src[0]]|(actions[src[1]]<<2)|(actions[src[2]]<<4)|(actions[src[3]]<<6));
+    }
+}
+
 #if defined(ESP_PLATFORM)
 #include "output_common/lut.h"
+#include "output_common/line_queue.h"
+#include "esp_heap_caps.h"
+#include <stdlib.h>
+/// 行指针表由供数任务和中断共享，按指针数放入片内，驱动仍负责原有行分配和队列销毁。
+/// Keep the producer/ISR pointer array in internal RAM. The driver still owns row allocation and queue teardown.
+LineQueue_t __real_lq_init(int count,int size);
+LineQueue_t __wrap_lq_init(int count,int size){
+    LineQueue_t queue=__real_lq_init(count,size);
+    uint8_t **rows=heap_caps_calloc(count,sizeof(*rows),MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+    if(!rows)return queue;
+    memcpy(rows,queue.bufs,count*sizeof(*rows));
+    free(queue.bufs);
+    queue.bufs=rows;
+    return queue;
+}
 _Static_assert((int)MODE_PACKING_1PPB_DIFFERENCE==(int)PACKING_1PPB_DIFFERENCE && (int)MODE_GC16==(int)GC16_TYPE && (int)MODE_GL16==(int)GL16_TYPE,"epdiy mode values");
-/// 链接包装：仅render.c对外部选表函数的引用被替换，非水波纹任务原样返回。
-/// Link wrapper: only render.c's external selector reference is replaced; non-ripple jobs return unchanged.
+/// 仅普通 1K 差分表走定长打包，波纹与其他打包方式保留各自的查表函数。
+/// Only ordinary 1K difference tables use bounded packing. Keep ripple and other packing modes separate.
 LutFunctionPair __real_find_lut_functions(enum EpdDrawMode mode,uint32_t size);
 LutFunctionPair __wrap_find_lut_functions(enum EpdDrawMode mode,uint32_t size){
     LutFunctionPair pair=__real_find_lut_functions(mode,size);
     if(size<1024u)return pair;
     pn_ripple_build_fn build=pair.build_func;pn_ripple_lookup_fn lookup=pair.lookup_func;
     if(pn_device_ripple_select((int)mode,&build,&lookup)){pair.build_func=build;pair.lookup_func=lookup;}
+    else if(pair.build_func==epd_build_1ppB_lut_1k && pair.lookup_func)pair.lookup_func=pn_device_pack_line;
     return pair;
 }
 #endif

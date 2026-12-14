@@ -29,8 +29,7 @@ target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=tud_msc_read10_cb" 
 idf_component_get_property(pn_usb_library espressif__esp_tinyusb COMPONENT_LIB)
 target_compile_definitions(${pn_usb_library} PRIVATE tud_msc_start_stop_cb=pn_usb_library_start_stop_cb tud_msc_inquiry_cb=pn_usb_library_inquiry_cb)
 
-# 水波纹：只包装render.c对外部选表函数的引用，复用驱动原样；私有lut.h仅供该包装取得函数对类型。
-# Ripple: wrap only render.c's external LUT-selector reference, leaving the reused driver unchanged; the private lut.h only provides the function-pair type to the wrapper.
+# 显示适配层包装行队列初始化和选表，保留复用驱动。/ Wrap row queue setup and LUT selection in the board port.
 idf_component_get_property(pn_epdiy_dir epdiy COMPONENT_DIR)
 set_source_files_properties(device_ripple.c PROPERTIES INCLUDE_DIRECTORIES ${pn_epdiy_dir}/src)
-target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=find_lut_functions")
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=find_lut_functions" "-Wl,--wrap=lq_init")

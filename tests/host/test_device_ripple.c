@@ -2,6 +2,7 @@
  * 中文：水波纹选表对照原GC16与独立几何：每拍每像素动作、乱序行、短/跨段、坏指针与透明非水波任务。
  * English: ripple selection against the original GC16 and independent geometry: per-tick per-pixel actions, reordered rows, short/crossing runs, bad pointers and transparent non-ripple jobs. */
 #include "device_ripple.h"
+#include "device_frame.h"
 #include "e0470_epaper_waveform.h"
 #include <assert.h>
 #include <math.h>
@@ -27,8 +28,65 @@ static unsigned oracle_band(bool reverse,int row,int column){
     for(unsigned b=1;b<8;b++){double r=floor(320.0+(far-320.0)*b/8.0);if(d2>=r*r)band=b;}
     return band;
 }
+static unsigned vector_calls;
+/// 主机替身仅核对向量前段，行尾仍由实际适配器写入。/ The host double checks the vector prefix, leaving the tail to the board adapter.
+void calc_epd_input_1ppB_1k_S3_VE_aligned(const uint32_t *line,uint8_t *out,const uint8_t *lut,uint32_t width){
+    assert(!(((uintptr_t)line|(uintptr_t)out)&15u) && width==1200);
+    reference_lookup(line,out,lut,width);vector_calls++;
+}
+/// 从逻辑帧独立推导每个物理像素，检查整行、行尾和下一行的边界。
+/// Derive each physical pixel from logical coordinates and check both scan-row boundaries.
+static void check_scan_rows(pn_orientation_t orientation,const EpdWaveformPhases *wave){
+    const int portrait=orientation==PN_ORIENT_PORTRAIT;
+    const int width=portrait?H:W,height=portrait?W:H;
+    const size_t stride=(size_t)width/2u+3u,bytes=(size_t)W*H/2u;
+    uint8_t *src=malloc(stride*height),*panel=aligned_alloc(16,bytes);
+    assert(src && panel);
+    memset(src,0xa5,stride*height);
+    pn_frame_t frame={src,width,height,stride};
+    for(int y=0;y<height;y++)for(int x=0;x<width;x++)
+        pn_frame_pixel(&frame,x,y,(uint8_t)((3*x+5*y+(x*y)%17)&15));
+    assert(pn_device_frame_copy_orient(orientation,&frame,panel,bytes)==PN_OK);
+    _Alignas(16) uint8_t diff[W],guarded[16+W/4+16];
+    uint32_t actions[256];
+    for(int r=0;r<H;r++){
+        int phase=r%wave->phases;
+        reference_build((uint8_t *)actions,wave,phase);
+        for(int c=0;c<W;c++){
+            unsigned gray=(panel[(size_t)r*(W/2)+c/2]>>(4*(c&1)))&15u;
+            diff[c]=(uint8_t)((gray<<4)|((c+r)&15));
+        }
+        memset(guarded,0x6d,sizeof guarded);
+        pn_device_pack_line((const uint32_t *)diff,guarded+16,(const uint8_t *)actions,W);
+        _Alignas(16) uint8_t shifted[W/4+2];memset(shifted,0xa5,sizeof shifted);
+        if(r==0){
+            // 错把逻辑宽度或填充字节算入扫描宽度时不能触碰输出。/ Reject logical or padded widths without touching the destination.
+            pn_device_pack_line((const uint32_t *)diff,shifted+1,(const uint8_t *)actions,H);
+            pn_device_pack_line((const uint32_t *)diff,shifted+1,(const uint8_t *)actions,W+16);
+            for(size_t k=0;k<sizeof shifted;k++)assert(shifted[k]==0xa5);
+        }
+        pn_device_pack_line((const uint32_t *)diff,shifted+1,(const uint8_t *)actions,W);
+        assert(shifted[0]==0xa5 && shifted[W/4+1]==0xa5 && !memcmp(shifted+1,guarded+16,W/4));
+        for(int k=0;k<16;k++)assert(guarded[k]==0x6d && guarded[16+W/4+k]==0x6d);
+        for(int c=0;c<W;c++){
+            int x=portrait?H-1-r:orientation==PN_ORIENT_LANDSCAPE_R?c:W-1-c;
+            int y=portrait?c:orientation==PN_ORIENT_LANDSCAPE_R?r:H-1-r;
+            int gray=pn_frame_get(&frame,x,y);
+            int actual=(guarded[16+c/4]>>(2*(c&3)))&3;
+            assert(actual==e0470_phase_action(wave,phase,gray,(c+r)&15));
+        }
+    }
+    free(panel);free(src);
+}
 int main(void){
     e0470_waveform_init();
+    const EpdWaveformPhases *full=e0470_waveform_phases(&E0470_FULL_WAVEFORM,2);
+    assert(full && full->phases==48);
+    check_scan_rows(PN_ORIENT_PORTRAIT,full);
+    check_scan_rows(PN_ORIENT_LANDSCAPE_R,full);
+    check_scan_rows(PN_ORIENT_LANDSCAPE_L,full);
+    assert(vector_calls==3*H);
+    original_lookups=0;
     const EpdWaveformPhases *gc=e0470_waveform_phases(&E0470_WAVEFORM,2);assert(gc && !gc->phase_times);
     uint8_t *difference=aligned_alloc(16,(size_t)W*H),*out=malloc(W/4+2),*lut=malloc(1024);
     pn_device_ripple_memory_t memory={.tables=aligned_alloc(16,PN_RIPPLE_BANDS*1024),.rows={malloc(sizeof(pn_ripple_row_t)*H),malloc(sizeof(pn_ripple_row_t)*H)}};
