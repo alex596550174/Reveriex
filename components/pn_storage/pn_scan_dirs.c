@@ -6,6 +6,8 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include "pn_scan_dirs.h"
+#include "pn_orientation.h"
+#include <strings.h>
 #include "pn_mem_attr.h"
 #include "pn_crc32.h"
 #include <dirent.h>
@@ -252,7 +254,7 @@ bool pn_scan_dirs_path_allowed(pn_scan_cat_t cat,const char *full_path){
 
 /// 迭代深搜在单个根目录（最多3层子目录）中按文件名查找首个存在的常规文件。
 /// Iterative bounded-depth DFS finding the first regular file matching filename under root.
-static bool find_under_root(const char *root,const char *filename,char *out_path,size_t out_cap){
+static bool find_under_root(const char *skip,const char *root,const char *filename,char *out_path,size_t out_cap){
     // 先查根目录直接命中（最快路径）。/ Fast path: check root directly first.
     int n=snprintf(out_path,out_cap,"%s/%s",root,filename);
     if(n>0 && (size_t)n<out_cap){
@@ -278,7 +280,7 @@ static bool find_under_root(const char *root,const char *filename,char *out_path
             if(depth>=0)cur[len_stack[depth]]=0;
             continue;
         }
-        if(is_system_ignored_dir(e->d_name))continue;
+        if(is_system_ignored_dir(e->d_name) || (skip && depth==0 && !strcasecmp(skip,e->d_name)))continue;
         size_t base_len=len_stack[depth],nlen=strlen(e->d_name);
         if(base_len+1u+nlen>=sizeof cur)continue;
         cur[base_len]='/';memcpy(cur+base_len+1u,e->d_name,nlen+1u);
@@ -317,7 +319,9 @@ bool pn_scan_dirs_find_file(pn_scan_cat_t cat,const char *default_dir,const char
     char roots[1u+PN_SCAN_DIR_MAX][PN_SCAN_PATH_MAX];
     size_t nroots=pn_scan_dirs_collect_roots(cat,default_dir,roots,1u+PN_SCAN_DIR_MAX);
     for(size_t i=0;i<nroots;i++){
-        if(find_under_root(roots[i],filename,out_path,out_cap))return true;
+        const char *skip=cat==PN_SCAN_CAT_BACKGROUNDS || cat==PN_SCAN_CAT_WALLPAPERS || cat==PN_SCAN_CAT_MASKS?
+            (pn_ui_landscape()?PN_SD_PORTRAIT:PN_SD_LANDSCAPE):NULL;
+        if(find_under_root(skip,roots[i],filename,out_path,out_cap))return true;
     }
     out_path[0]=0;
     return false;

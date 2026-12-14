@@ -294,7 +294,7 @@ pn_status_t pn_reader_toolbar_top_render(pn_font_t *ui,pn_frame_t *frame,const p
     if(!ui || !ui->impl || !frame || !frame->pixels || !top)return PN_INVALID;
     bool land=(frame->width==1216 && frame->height==684);
     if(!land && (frame->width!=PN_UI_WIDTH || frame->height!=PN_UI_HEIGHT))return PN_INVALID;
-    int fw=frame->width,top_h=land?86:PN_TOOLBAR_TOP_H,btn_y=land?38:48,btn_h=land?42:50;
+    int fw=frame->width,top_h=PN_TOOLBAR_TOP_H,btn_y=48,btn_h=50;
     int original=ui->pixels;
     // 顶部信息条：白底＋底边轻影细线，即使在“去上下栏”模式下也能查看时间、电量、书名与进度，并一键加书签。
     // Top info strip: white sheet with subtle bottom hairline so clock, battery, title, progress and quick bookmark stay accessible even in bar-less mode.
@@ -385,17 +385,16 @@ pn_status_t pn_reader_toolbar_switches(pn_font_t *ui,pn_frame_t *frame,unsigned 
     if(!land && (frame->width!=PN_UI_WIDTH || frame->height!=PN_UI_HEIGHT))return PN_INVALID;
     int original=ui->pixels;
     if(land){
-        // 横屏紧凑单行8键工具栏：总高 <= 200 px（无快捷行134 px，含快捷行200 px）。
-        // Landscape compact single-row 8-key bottom sheet: height <= 200 px (134 px base, 200 px with quick toggles).
+        // 独立提示行，切换卡与按钮留出间距。/ Separate footer and gaps between control rows.
         bool has_quick=count>0;
-        int top=has_quick?484:550;
+        int top=has_quick?PN_LAND_QUICK:PN_LAND_SHEET;
         pn_w_round_fill(frame,-2,top-4,1220,684-top+44,PN_UI_CHIP_RADIUS,PN_UI_SELECT);
         pn_w_round_fill(frame,0,top,1216,684-top+40,PN_UI_CHIP_RADIUS,PN_UI_PAPER);
         pn_w_round_stroke(frame,-2,top,1220,684-top+40,PN_UI_CHIP_RADIUS,1.5f,9);
         pn_w_round_fill(frame,(1216-56)/2,top+10,56,4,2,10);
         pn_status_t status=PN_OK;
         if(has_quick){
-            int qw=switch_width(true,count),qy=498,qh=48;
+            int qw=switch_width(true,count),qy=PN_LAND_SWITCH_Y,qh=PN_LAND_SWITCH_H;
             const char *qtitle[]={"蓝牙翻页器","晃动翻页","漫画模式"};
             int drawn=0;
             for(int q=0;q<3 && status==PN_OK;q++){
@@ -403,24 +402,24 @@ pn_status_t pn_reader_toolbar_switches(pn_font_t *ui,pn_frame_t *frame,unsigned 
                 int x=22+drawn*(qw+16);
                 pn_w_round_fill(frame,x,qy,qw,qh,12,PN_UI_SURFACE);
                 pn_w_round_stroke(frame,x,qy,qw,qh,12,1.5f,10);
-                pn_w_toggle(frame,x+qw-78,qy+6,*qval[q]!=0);
+                pn_w_toggle(frame,x+qw-78,qy+14,*qval[q]!=0);
                 status=pn_font_size(ui,21);
-                if(status==PN_OK)status=pn_w_text_ex(ui,frame,qtitle[q],x+16,qy+32,140,PN_ALIGN_LEFT,PN_UI_INK,true);
-                if(status==PN_OK)status=pn_w_text_ex(ui,frame,*qval[q]?qval[q]:"已关闭",x+160,qy+32,qw-248,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
+                if(status==PN_OK)status=pn_w_text_ex(ui,frame,qtitle[q],x+16,qy+40,140,PN_ALIGN_LEFT,PN_UI_INK,true);
+                if(status==PN_OK)status=pn_w_text_ex(ui,frame,*qval[q]?qval[q]:"已关闭",x+160,qy+40,qw-248,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
                 drawn++;
             }
         }
-        int row_y=has_quick?554:568;
+        int row_y=PN_LAND_ROW;
         if(status==PN_OK)status=pn_font_size(ui,21);
         for(unsigned i=0;i<TOOL_COUNT && status==PN_OK;i++){
-            int x=22+(int)i*148,bw=136,bh=84;
+            int x=22+(int)i*148,bw=136,bh=PN_LAND_KEY_H;
             bool off=(unavailable&(1u<<tool_bits[i]))!=0;
             pn_w_round_fill(frame,x,row_y,bw,bh,14,off?PN_UI_PAPER:PN_UI_SURFACE);
             pn_w_round_stroke(frame,x,row_y,bw,bh,14,1.5f,off?PN_UI_SELECT:10);
-            pn_w_icon(frame,icons[i],x+(bw-30)/2,row_y+12,30,off?PN_UI_DISABLED:PN_UI_INK);
-            status=pn_w_text_ex(ui,frame,labels[i],x+4,row_y+bh-12,bw-8,PN_ALIGN_CENTER,off?PN_UI_DISABLED:PN_UI_INK,false);
+            pn_w_icon(frame,icons[i],x+(bw-30)/2,row_y+15,30,off?PN_UI_DISABLED:PN_UI_INK);
+            status=pn_w_text_ex(ui,frame,labels[i],x+4,row_y+bh-18,bw-8,PN_ALIGN_CENTER,off?PN_UI_DISABLED:PN_UI_INK,false);
         }
-        if(status==PN_OK){status=pn_font_size(ui,19);if(status==PN_OK)status=pn_w_text_ex(ui,frame,"点击正文空白处或按中键关闭",32,674,1152,PN_ALIGN_CENTER,5,false);}
+        if(status==PN_OK){status=pn_font_size(ui,19);if(status==PN_OK)status=pn_w_text_ex(ui,frame,"点击正文空白处或按中键关闭",32,670,1152,PN_ALIGN_CENTER,5,false);}
         pn_status_t restored=pn_font_size(ui,original);return status==PN_OK?restored:status;
     }
     // 底部面板：柔和圆角顶边、细描边与抓手；每个入口采用柔和浅雾底块，减少墨水屏残影与厚重边框感。
@@ -457,8 +456,8 @@ int pn_reader_toolbar_switch_hit(int x,int y,unsigned unavailable,bool ble_avail
     if(x<0 || x>=lw || y<0 || y>=lh)return -1;
     int shortcuts=ble_available+shake_available+comic;
     bool land=pn_ui_landscape();
-    int qy=land?498:QUICK_ROW_Y;
-    if(shortcuts && y>=qy && y<qy+(land?48:QUICK_ROW_H)){
+    int qy=land?PN_LAND_SWITCH_Y:QUICK_ROW_Y;
+    if(shortcuts && y>=qy && y<qy+(land?PN_LAND_SWITCH_H:QUICK_ROW_H)){
         int left=land?22:QUICK_ROW_X,w=switch_width(land,shortcuts);
         const bool present[]={ble_available,shake_available,comic};
         const int actions[]={PN_TOOL_BLE_TOGGLE,PN_TOOL_SHAKE_TOGGLE,PN_TOOL_COMIC};
@@ -469,12 +468,12 @@ int pn_reader_toolbar_switch_hit(int x,int y,unsigned unavailable,bool ble_avail
         return -1;
     }
     if(pn_ui_landscape()){
-        if(y>=32 && y<86 && x>=lw-152 && x<lw-20)return PN_TOOL_QUICK_BOOKMARK;
-        if(y>=32 && y<86 && x>=lw-260 && x<lw-152)return PN_TOOL_DICT;
-        int top=shortcuts?484:550;
+        if(y>=40 && y<PN_TOOLBAR_TOP_H && x>=lw-152 && x<lw-20)return PN_TOOL_QUICK_BOOKMARK;
+        if(y>=40 && y<PN_TOOLBAR_TOP_H && x>=lw-260 && x<lw-152)return PN_TOOL_DICT;
+        int top=shortcuts?PN_LAND_QUICK:PN_LAND_SHEET;
         if(y<top)return PN_TOOL_CLOSE;
-        int row_y=shortcuts?554:568;
-        if(y>=row_y && y<row_y+84 && x>=22 && x<1194){
+        int row_y=PN_LAND_ROW;
+        if(y>=row_y && y<row_y+PN_LAND_KEY_H && x>=22 && x<1194){
             unsigned i=(unsigned)(x-22)/148u;
             int dx=(x-22)%148;
             if(i<TOOL_COUNT && dx<136)return (unavailable&(1u<<tool_bits[i]))?-1:(int)tool_ids[i];

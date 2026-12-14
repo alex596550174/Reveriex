@@ -8,16 +8,15 @@ pn_status_t pn_reader_toolbar_present_ex(pn_pool_t *pool,pn_font_t *font,pn_fram
     if(!pool || !font || !frame || !frame->pixels || !present)return PN_INVALID;
     bool land=(frame->width==1216 && frame->height==684 && frame->stride>=608);
     if(!land && (frame->width!=684 || frame->height!=1216 || frame->stride<342))return PN_INVALID;
-    // 横屏底栏高度<=200px（单行8键），保证底部快照<=128 KiB不超应用池预算。
-    // Landscape bottom sheet stays <=200 px tall (single 8-key row) so its backup snapshot stays <=128 KiB.
-    const char *ble_status=top_info?top_info->ble_status:NULL;
+    // 最多保存 370 行，224960 字节。/ Save at most 370 rows, 224960 bytes.
+        const char *ble_status=top_info?top_info->ble_status:NULL;
     const char *shake_status=top_info?top_info->shake_status:NULL;
     int comic=top_info?top_info->comic:0;
     bool has_quick=(ble_status || shake_status || comic);
     const unsigned stride=land?608u:342u;
-    const unsigned top=land?(has_quick?484u:550u)-8u:((has_quick?PN_TOOLBAR_QUICK_Y:PN_TOOLBAR_Y)-8u);
+    const unsigned top=land?(has_quick?PN_LAND_QUICK:PN_LAND_SHEET)-8u:((has_quick?PN_TOOLBAR_QUICK_Y:PN_TOOLBAR_Y)-8u);
     const unsigned rows=(unsigned)frame->height-top;
-    const unsigned head_rows=top_info?((land?86u:PN_TOOLBAR_TOP_H)+4u):0u;
+    const unsigned head_rows=top_info?(PN_TOOLBAR_TOP_H+4u):0u;
     const size_t bytes=(size_t)stride*(rows+head_rows);
     uint8_t *saved=pn_alloc_tagged(pool,PN_MEM_FRAME,bytes);if(!saved)return PN_NO_MEMORY;
     for(unsigned y=0;y<rows;y++)memcpy(saved+(size_t)y*stride,frame->pixels+(size_t)(top+y)*frame->stride,stride);
@@ -26,8 +25,8 @@ pn_status_t pn_reader_toolbar_present_ex(pn_pool_t *pool,pn_font_t *font,pn_fram
     if(status==PN_OK && top_info)status=pn_reader_toolbar_top_render(font,frame,top_info);
     if(status==PN_OK && notice && *notice){
         int original=font->pixels;status=pn_font_size(font,land?21:24);
-        pn_frame_rect(frame,32,frame->height-(land?30:46),frame->width-64,land?30:46,15);
-        if(status==PN_OK)status=pn_w_text(font,frame,notice,32,frame->height-(land?8:16),frame->width-64,PN_ALIGN_CENTER);
+        pn_frame_rect(frame,32,land?PN_LAND_HINT:frame->height-46,frame->width-64,land?40:46,15);
+        if(status==PN_OK)status=pn_w_text(font,frame,notice,32,frame->height-(land?14:16),frame->width-64,PN_ALIGN_CENTER);
         pn_status_t restored=pn_font_size(font,original);if(status==PN_OK)status=restored;
     }
     if(status==PN_OK)status=present(ctx,frame,PN_REFRESH_GL16);

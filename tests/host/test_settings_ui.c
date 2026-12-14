@@ -457,6 +457,19 @@ int main(int argc,char **argv){
      assert(pn_home_banner_shade(4,PN_HOME_BANNER_DEPTH_DARK)>pn_home_banner_shade(4,PN_HOME_BANNER_DEPTH_RAW));
      assert(pn_home_banner_shade(4,PN_HOME_BANNER_DEPTH_RAW)==4);}
     assert(pn_settings_ui_event(&ui,PN_SETUI_APPEARANCE,present,NULL)==PN_OK && pn_settings_ui_hit(&ui,200,910)==PN_SETUI_HOME_MOTTO && pn_settings_ui_hit(&ui,200,1010)==PN_SETUI_HOME_BANNER);
+    {
+        int taps[][2]={{580,90},{75,450},{240,230},{75,450}};
+        for(unsigned i=0;i<4;i++){
+            int cmd=pn_settings_ui_hit(&ui,taps[i][0],taps[i][1]);
+            assert(cmd>=0 && pn_settings_ui_event(&ui,cmd,present,NULL)==PN_OK);
+        }
+        pn_home_prefs_t saved;
+        assert(pn_home_prefs_load_dir(&media,root,&saved)==PN_OK);
+        assert(pn_home_quick(saved.shortcuts,0)==PN_QUICK_BLE && pn_home_quick(saved.shortcuts,1)==PN_QUICK_SEARCH);
+        assert(pn_settings_ui_event(&ui,pn_settings_ui_hit(&ui,580,90),present,NULL)==PN_OK);
+        assert(pn_home_prefs_load_dir(&media,root,&saved)==PN_OK && !saved.shortcuts);
+        assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK);
+    }
     {const int xs[]={260,370,480,590};
      for(unsigned i=0;i<PN_HOME_RECENT_COUNT;i++){
          int cmd=pn_settings_ui_hit(&ui,xs[i],1088);
@@ -697,7 +710,7 @@ int main(int argc,char **argv){
             PN_SETUI_SYSTEM_DEPTH,PN_SETUI_SYSTEM_DEPTH+1,PN_SETUI_SYSTEM_DEPTH+2,
             PN_SETUI_COLUMNS,PN_SETUI_COLUMNS+1,
             PN_SETUI_STYLE,PN_SETUI_STYLE+1,PN_SETUI_STYLE+2,PN_SETUI_STYLE+3,PN_SETUI_STYLE_PAPER,
-            PN_SETUI_HOME_MOTTO,PN_SETUI_HOME_BANNER,
+            PN_SETUI_HOME_MOTTO,PN_SETUI_HOME_BANNER,PN_SETUI_QUICK_OPEN,
             PN_SETUI_HOME_RECENT_STYLE,PN_SETUI_HOME_RECENT_STYLE+1,PN_SETUI_HOME_RECENT_STYLE+2,PN_SETUI_HOME_RECENT_STYLE+3,
             PN_SETUI_HOME_RHYTHM,PN_SETUI_HOME_RHYTHM+1
         };

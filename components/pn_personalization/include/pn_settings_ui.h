@@ -21,6 +21,7 @@
 #define PN_SETUI_FONTS 3
 #define PN_SETUI_LAN 4 ///< 局域网传书（仅已保存家庭网络时出现）/ LAN transfer (shown only when a home network is saved)
 #define PN_SETUI_KEYS 5 ///< 打开“按键与手势” / Open "keys and gestures"
+#define PN_SETUI_QUICK_OPEN 1200 ///< 首页配置 / Home shortcuts
 #define PN_SETUI_REFRESH 6 ///< 打开“刷新与屏幕” / Open "refresh and screen"
 #define PN_SETUI_ABOUT 7 ///< 打开“存储与关于” / Open "storage and about"
 #define PN_SETUI_TOGGLE 8 ///< 加0–3对应左手/滑动/边缘点按/三键（在“按键与手势”页）/ Plus 0–3 for hand/swipe/edge taps/keys (on the keys page)

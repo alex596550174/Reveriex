@@ -25,6 +25,7 @@ typedef enum {
     PN_HOME_RHYTHM_COUNT ///< 阅读节奏样式数 / Rhythm style count
 } pn_home_rhythm_t;
 typedef struct {
+    uint16_t shortcuts; ///< 四个四位编号，零为默认 / Four nibble IDs, zero for defaults
     char header[PN_HOME_HEADER_MAX]; ///< 主页左上角自定义文案，空串回退“PicoNano” / Custom Home top-left text; empty falls back to "PicoNano"
     uint8_t ui_depth; ///< 0 标准、1 淡、2 深 / Standard, light or dark UI ink
     uint8_t ui_size; ///< 0 标准、1 小、2 大 / Standard, small, or large interface text
@@ -42,6 +43,15 @@ uint8_t pn_home_banner_shade(uint8_t pixel,uint8_t depth);
 const char *pn_home_banner_depth_label(uint8_t depth);
 /// 默认全空（显示PicoNano与默认山水）。/ Default empty preferences (PicoNano + default mountains).
 pn_home_prefs_t pn_home_prefs_default(void);
+/// 持久化顺序，只能追加 / Append-only persisted order
+enum { PN_QUICK_FONT, PN_QUICK_BLE, PN_QUICK_THEME, PN_QUICK_TOC, PN_QUICK_SEARCH, PN_QUICK_RECENT,
+       PN_QUICK_FAVORITES, PN_QUICK_EXCERPTS, PN_QUICK_TRANSFER, PN_QUICK_REFRESH, PN_QUICK_LOCK, PN_QUICK_STATS, PN_QUICK_COUNT };
+/// 读取位置 / Resolve a slot
+unsigned pn_home_quick(uint16_t packed,unsigned slot);
+/// 替换或交换 / Replace or swap
+uint16_t pn_home_assign(uint16_t packed,unsigned slot,unsigned action);
+/// 统一名称 / Shared caption
+const char *pn_home_quick_label(unsigned id);
 /// 绑定root下home_prefs.a/b，不建目录。/ Bind home_prefs.a/b under root without creating directories.
 pn_status_t pn_home_prefs_files(pn_journal_files_t *files,pn_media_t *media,const pn_media_lease_t *lease,const char *root,pn_journal_io_t *io);
 /// 读取偏好；无记录返回PN_EMPTY，错误保留输出。/ Load preferences; EMPTY if absent, preserving output on error.

@@ -1483,7 +1483,7 @@ static pn_shelf_options_t shelf_options(void){
     scan_dirs_ensure();
     bool query=!recent_mode && !fav_mode && *search_query;
     const char *folder_lbl=(!home_mode && !recent_mode && !fav_mode && !query && shelf_folder_count>0)?(shelf_folder_index==0?"全部":shelf_folders[shelf_folder_index-1u].label):NULL;
-    pn_shelf_options_t o={.home=home_mode,.home_header=home_prefs.header,.home_banner=(home_mode && home_banner_pixels)?&home_banner_frame:NULL,.home_banner_depth=home_prefs.banner_depth,.home_banner_hide_text=home_prefs.banner_hide_text,.entertainment_tab=true,.entertainment=home_mode?0:entertainment,.battery_percent=-1,.tools_hidden=shelf_prefs.tools_hidden,.columns=shelf_prefs.columns,.style=shelf_prefs.style,.sort=(uint8_t)shelf_sort,.folder_label=folder_lbl,.folder_choices=folder_picker?shelf_folders:NULL,.folder_count=shelf_folder_count,.folder_selected=shelf_folder_index,.folder_focus=folder_focus,.folder_page=folder_page,.actions=actions_mode?&actions:NULL,.search=true,.import_tile=true,.layout_toggle=true,.favorites_tab=true,.favorites=fav_mode,.recent=recent_mode,.list_mode=list_mode || query,.query=query};
+    pn_shelf_options_t o={.home=home_mode,.shortcuts=home_prefs.shortcuts,.home_header=home_prefs.header,.home_banner=(home_mode && home_banner_pixels)?&home_banner_frame:NULL,.home_banner_depth=home_prefs.banner_depth,.home_banner_hide_text=home_prefs.banner_hide_text,.entertainment_tab=true,.entertainment=home_mode?0:entertainment,.battery_percent=-1,.tools_hidden=shelf_prefs.tools_hidden,.columns=shelf_prefs.columns,.style=shelf_prefs.style,.sort=(uint8_t)shelf_sort,.folder_label=folder_lbl,.folder_choices=folder_picker?shelf_folders:NULL,.folder_count=shelf_folder_count,.folder_selected=shelf_folder_index,.folder_focus=folder_focus,.folder_page=folder_page,.actions=actions_mode?&actions:NULL,.search=true,.import_tile=true,.layout_toggle=true,.favorites_tab=true,.favorites=fav_mode,.recent=recent_mode,.list_mode=list_mode || query,.query=query};
     if(o.home){uint64_t utc=0;bool dated=reading_stats_clock(now_ms(),&utc);o.reading=pn_reading_stats_summary(&reading_stats,dated,utc);
         o.home_recent_style=home_prefs.recent_style;o.home_rhythm=home_prefs.rhythm;
         const char *bt_msg=pn_device_ble_toolbar_status();
@@ -1563,7 +1563,7 @@ static uint64_t shelf_render_key(void){
     if(!home_mode){h=menu_hash(h,shelf_folder_count);h=menu_hash_text(h,active_book_directory());}
     if(home_mode){
         pn_shelf_options_t o=shelf_options();
-        h=menu_hash(h,o.home_banner_hide_text);
+        h=menu_hash(h,home_prefs.shortcuts);h=menu_hash(h,o.home_banner_hide_text);
         if(!o.home_banner_hide_text)h=menu_hash_text(h,o.home_date);
         h=menu_hash_text(h,home_banner_pixels?home_banner_loaded:"");h=menu_hash(h,home_prefs.banner_depth);
         h=menu_hash(h,o.home_recent_style);h=menu_hash(h,o.home_rhythm);h=menu_hash(h,(uint64_t)o.ble_enabled);h=menu_hash(h,(uint64_t)o.ble_connected);h=home_reading_key(h,&o.reading);
@@ -2187,7 +2187,7 @@ static void identity_cache_transfer_installs(void){
     pn_upload_kind_t kind;char name[PN_UPLOAD_NAME_MAX];pn_book_id_t digest;bool changed=false;
     while(pn_device_transfer_take_install(&transfer,&kind,name,sizeof name,&digest)==PN_OK){
         if(kind==PN_UPLOAD_WALLPAPER || kind==PN_UPLOAD_BACKGROUND || kind==PN_UPLOAD_MASK || kind==PN_UPLOAD_BANNER){
-            const char *directory=kind==PN_UPLOAD_BACKGROUND?PN_SD_BACKGROUNDS:kind==PN_UPLOAD_MASK?PN_SD_MASKS:kind==PN_UPLOAD_BANNER?PN_SD_BANNERS:PN_SD_WALLPAPERS;
+            const char *directory=pn_upload_directory(kind);
             const char *cache=kind==PN_UPLOAD_BACKGROUND?PN_SD_BACKGROUND_CACHE:kind==PN_UPLOAD_MASK?PN_SD_MASK_CACHE:kind==PN_UPLOAD_BANNER?PN_SD_BANNER_CACHE:PN_SD_WALLPAPER_CACHE;
             char image[PN_CATALOG_PATH_MAX];int n=snprintf(image,sizeof image,"%s/%s/%s",PN_SD_MOUNT,directory,name);
             // 使用各类别固定缓存目录，不将客户端名字用作目录。/ Use each purpose's fixed cache directory, never a client name as a folder.
@@ -4796,6 +4796,8 @@ static void apply_selection_inner(int selection){
         if(data_ready)(void)pn_landscape_prefs_save_dir(&data_media,"/data/progress",&lp);
         pn_menu_cache_invalidate(&menu_cache);shelf_focus=-1;show_shelf("",false);
     }
+    else if(shelf_mode && selection==PN_SHELF_QUICK_REFRESH){begin_settings_at(PN_SETUI_REFRESH,0);}
+    else if(shelf_mode && selection==PN_SHELF_QUICK_LOCK){begin_settings_at(PN_SETUI_LOCK,0);}
     else if(shelf_mode && selection==PN_SHELF_QUICK_FONT){begin_settings_at(PN_SETUI_GLOBAL_STYLE,0);}
     else if(shelf_mode && selection==PN_SHELF_QUICK_BLE){begin_settings_at(PN_SETUI_WIFI,1);}
     else if(shelf_mode && selection==PN_SHELF_QUICK_THEME){begin_settings_at(PN_SETUI_APPEARANCE,0);}

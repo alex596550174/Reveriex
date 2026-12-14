@@ -11,7 +11,7 @@
 #include <string.h>
 #define BANNER_HIDE_TEXT_FLAG 0x40u
 #define PAYLOAD_SIZE (8+PN_HOME_HEADER_MAX+PN_HOME_BANNER_MAX)
-_Static_assert(PAYLOAD_SIZE+1<=PN_JOURNAL_PAYLOAD_MAX,"pn_home_prefs exceeds journal payload");
+_Static_assert(PAYLOAD_SIZE+3<=PN_JOURNAL_PAYLOAD_MAX,"pn_home_prefs exceeds journal payload");
 static bool valid_header(const char *s,size_t len){
     if(len>=PN_HOME_HEADER_MAX)return false;
     for(size_t i=0;i<len;i++){unsigned char c=(unsigned char)s[i];if(c<32 || c==127)return false;}
@@ -25,6 +25,35 @@ static bool valid_banner(const char *s,size_t len){
     return true;
 }
 pn_home_prefs_t pn_home_prefs_default(void){return (pn_home_prefs_t){0};}
+#define DEFAULT_KEYS 0x3210u
+unsigned pn_home_quick(uint16_t packed,unsigned slot){
+    if(slot>=4)return 0;
+    unsigned id=((packed?packed:DEFAULT_KEYS)>>(slot*4))&15u;
+    return id<PN_QUICK_COUNT?id:slot;
+}
+uint16_t pn_home_assign(uint16_t packed,unsigned slot,unsigned action){
+    if(slot>=4 || action>=PN_QUICK_COUNT)return packed;
+    unsigned old=pn_home_quick(packed,slot),result=0;
+    for(unsigned i=0;i<4;i++){
+        unsigned id=pn_home_quick(packed,i);
+        result|=(i==slot?action:id==action?old:id)<<(4*i);
+    }
+    return result==DEFAULT_KEYS?0:(uint16_t)result;
+}
+const char *pn_home_quick_label(unsigned id){
+    static const char *const labels[PN_QUICK_COUNT]={"字号","蓝牙","主题","目录","搜索","最近","收藏","摘录","传书","刷新方向","锁屏设置","统计"};
+    return id<PN_QUICK_COUNT?labels[id]:"";
+}
+static bool valid_keys(uint16_t keys){
+    if(!keys)return true;
+    unsigned used=0;
+    for(unsigned i=0;i<4;i++){
+        unsigned id=(keys>>(4*i))&15u;
+        if(id>=PN_QUICK_COUNT || (used&(1u<<id)))return false;
+        used|=1u<<id;
+    }
+    return true;
+}
 uint8_t pn_home_banner_shade(uint8_t pixel,uint8_t depth){
     unsigned px=pixel&15u;
     unsigned wash=depth==PN_HOME_BANNER_DEPTH_LIGHT?12u:depth==PN_HOME_BANNER_DEPTH_DARK?4u:depth==PN_HOME_BANNER_DEPTH_RAW?0u:8u;
@@ -52,11 +81,11 @@ pn_status_t pn_home_prefs_load(const pn_journal_io_t *io,pn_home_prefs_t *out){
     pn_record_t r;pn_status_t s=pn_journal_load(io,&r);if(s!=PN_OK)return s;
     if(r.size<8 || memcmp(r.payload,"PNHM",4))return PN_CORRUPT;
     uint8_t version=r.payload[4],flags=r.payload[7],size=flags,depth=0,banner_depth=0;
-    if(version<1 || version>6)return PN_UNSUPPORTED;
-    if(r.size!=PAYLOAD_SIZE+(version>=5))return PN_CORRUPT;
+    if(version<1 || version>7)return PN_UNSUPPORTED;
+    if(r.size!=(size_t)PAYLOAD_SIZE+(version>=5)+(version==7?2:0))return PN_CORRUPT;
     if(version==3){depth=flags>>4;size=flags&15u;}
     else if(version>=4){
-        if(flags&(version==6?0x80u:0xc0u))return PN_UNSUPPORTED;
+        if(flags&(version>=6?0x80u:0xc0u))return PN_UNSUPPORTED;
         size=flags&3u;banner_depth=(flags>>2)&3u;depth=(flags>>4)&3u;
     }
     if((version==1 && flags) || size>2 || depth>2)return PN_UNSUPPORTED;
@@ -64,9 +93,13 @@ pn_status_t pn_home_prefs_load(const pn_journal_io_t *io,pn_home_prefs_t *out){
     if((styles>>2)>=PN_HOME_RHYTHM_COUNT)return PN_UNSUPPORTED;
     size_t hlen=r.payload[5],blen=r.payload[6];
     if(!valid_header((const char *)r.payload+8,hlen) || !valid_banner((const char *)r.payload+8+PN_HOME_HEADER_MAX,blen))return PN_CORRUPT;
-    pn_home_prefs_t v={.ui_size=size,.ui_depth=depth,.banner_depth=banner_depth,.banner_hide_text=version==6 && (flags&BANNER_HIDE_TEXT_FLAG),.recent_style=styles&3u,.rhythm=styles>>2};
+    pn_home_prefs_t v={.ui_size=size,.ui_depth=depth,.banner_depth=banner_depth,.banner_hide_text=version>=6 && (flags&BANNER_HIDE_TEXT_FLAG),.recent_style=styles&3u,.rhythm=styles>>2};
     if(hlen)memcpy(v.header,r.payload+8,hlen);
     if(blen)memcpy(v.banner,r.payload+8+PN_HOME_HEADER_MAX,blen);
+    if(version==7){
+        v.shortcuts=r.payload[PAYLOAD_SIZE+1]|(uint16_t)r.payload[PAYLOAD_SIZE+2]<<8;
+        if(!valid_keys(v.shortcuts))return PN_CORRUPT;
+    }
     *out=v;return PN_OK;
 }
 static size_t bounded_len(const char *s,size_t limit){size_t n=0;while(n<limit && s[n])n++;return n;}
@@ -75,16 +108,19 @@ pn_status_t pn_home_prefs_save(const pn_journal_io_t *io,const pn_home_prefs_t *
        prefs->recent_style>=PN_HOME_RECENT_COUNT || prefs->rhythm>=PN_HOME_RHYTHM_COUNT)return PN_INVALID;
     size_t hlen=bounded_len(prefs->header,PN_HOME_HEADER_MAX),blen=bounded_len(prefs->banner,PN_HOME_BANNER_MAX);
     if(!valid_header(prefs->header,hlen) || !valid_banner(prefs->banner,blen))return PN_INVALID;
-    uint8_t data[PAYLOAD_SIZE+1]={0};
+    if(!valid_keys(prefs->shortcuts))return PN_INVALID;
+    uint8_t data[PAYLOAD_SIZE+3]={0};
     bool extended=prefs->banner_hide_text || prefs->recent_style || prefs->rhythm;
-    memcpy(data,"PNHM",4);data[4]=prefs->banner_hide_text?6:extended?5:prefs->banner_depth?4:prefs->ui_depth?3:prefs->ui_size?2:1;
+    memcpy(data,"PNHM",4);data[4]=prefs->shortcuts?7:prefs->banner_hide_text?6:extended?5:prefs->banner_depth?4:prefs->ui_depth?3:prefs->ui_size?2:1;
     data[7]=(uint8_t)((prefs->ui_depth<<4)|(prefs->banner_depth<<2)|prefs->ui_size);
     if(prefs->banner_hide_text)data[7]|=BANNER_HIDE_TEXT_FLAG;
     data[5]=(uint8_t)hlen;data[6]=(uint8_t)blen;
     if(hlen)memcpy(data+8,prefs->header,hlen);
     if(blen)memcpy(data+8+PN_HOME_HEADER_MAX,prefs->banner,blen);
     data[PAYLOAD_SIZE]=(uint8_t)(prefs->recent_style|(prefs->rhythm<<2));
-    return pn_journal_save(io,data,PAYLOAD_SIZE+extended);
+    data[PAYLOAD_SIZE+1]=(uint8_t)prefs->shortcuts;
+    data[PAYLOAD_SIZE+2]=(uint8_t)(prefs->shortcuts>>8);
+    return pn_journal_save(io,data,PAYLOAD_SIZE+(prefs->shortcuts?3:extended));
 }
 pn_status_t pn_home_prefs_load_dir(pn_media_t *state_media,const char *state_dir,pn_home_prefs_t *out){
     if(!state_media || !state_dir || !*state_dir || !out)return PN_INVALID;

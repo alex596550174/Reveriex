@@ -216,7 +216,7 @@ static pn_shelf_options_t shelf_options(const library_t *s){
     const char *charging=getenv("PN_SIM_CHARGING");pn_w_set_charging(charging && !strcmp(charging,"1"));
     pn_w_set_battery(sim_battery());bool query=!s->recent_mode && !s->fav_mode && *s->query;
     const char *folder_lbl=(!s->home && !s->recent_mode && !s->fav_mode && !query && s->shelf_folder_count>0)?(s->shelf_folder_index==0?"全部":s->shelf_folders[s->shelf_folder_index-1u].label):NULL;
-    pn_shelf_options_t o={.home=s->home,.home_header=s->home_prefs.header,.home_banner=(s->home && s->home_banner_pixels)?&s->home_banner_frame:NULL,.home_banner_depth=s->home_prefs.banner_depth,.home_banner_hide_text=s->home_prefs.banner_hide_text,.entertainment_tab=true,.entertainment=s->home?0:s->entertainment,.battery_percent=-1,.tools_hidden=s->shelf_prefs.tools_hidden,.columns=s->shelf_prefs.columns,.style=s->shelf_prefs.style,.sort=(uint8_t)s->shelf_sort,.folder_label=folder_lbl,.folder_choices=s->folder_picker?s->shelf_folders:NULL,.folder_count=s->shelf_folder_count,.folder_selected=s->shelf_folder_index,.folder_focus=s->folder_focus,.folder_page=s->folder_page,.actions=s->actions_mode?&s->actions:NULL,.search=true,.layout_toggle=true,.favorites_tab=true,.favorites=s->fav_mode,.recent=s->recent_mode,.list_mode=s->list_mode || query,.query=query};
+    pn_shelf_options_t o={.home=s->home,.shortcuts=s->home_prefs.shortcuts,.home_header=s->home_prefs.header,.home_banner=(s->home && s->home_banner_pixels)?&s->home_banner_frame:NULL,.home_banner_depth=s->home_prefs.banner_depth,.home_banner_hide_text=s->home_prefs.banner_hide_text,.entertainment_tab=true,.entertainment=s->home?0:s->entertainment,.battery_percent=-1,.tools_hidden=s->shelf_prefs.tools_hidden,.columns=s->shelf_prefs.columns,.style=s->shelf_prefs.style,.sort=(uint8_t)s->shelf_sort,.folder_label=folder_lbl,.folder_choices=s->folder_picker?s->shelf_folders:NULL,.folder_count=s->shelf_folder_count,.folder_selected=s->shelf_folder_index,.folder_focus=s->folder_focus,.folder_page=s->folder_page,.actions=s->actions_mode?&s->actions:NULL,.search=true,.layout_toggle=true,.favorites_tab=true,.favorites=s->fav_mode,.recent=s->recent_mode,.list_mode=s->list_mode || query,.query=query};
     if(o.home){uint64_t utc=0;bool dated=stats_clock(&utc);o.reading=pn_reading_stats_summary(&s->reading_stats,dated,utc);
         o.home_recent_style=s->home_prefs.recent_style;o.home_rhythm=s->home_prefs.rhythm;
         char bt_msg[48]="";pn_bt_toolbar_label(&s->ble.sm,bt_msg,sizeof bt_msg);
@@ -2995,6 +2995,8 @@ static int library_worker(void *ctx){
                     if(s->state_dir)(void)pn_landscape_prefs_save_dir(&s->state_media,s->state_dir,&lp);
                     status=page(s,false,true);
                 }
+                else if(hit==PN_SHELF_QUICK_REFRESH){status=open_settings_at(s,PN_SETUI_REFRESH,0);}
+                else if(hit==PN_SHELF_QUICK_LOCK){status=open_settings_at(s,PN_SETUI_LOCK,0);}
                 else if(hit==PN_SHELF_QUICK_FONT){status=open_settings_at(s,PN_SETUI_GLOBAL_STYLE,0);}
                 else if(hit==PN_SHELF_QUICK_BLE){status=open_settings_at(s,PN_SETUI_WIFI,1);}
                 else if(hit==PN_SHELF_QUICK_THEME){status=open_settings_at(s,PN_SETUI_APPEARANCE,0);}
@@ -3018,7 +3020,7 @@ static int library_worker(void *ctx){
                 else if(hit==PN_SHELF_TOGGLE){s->recent_mode=!s->recent_mode;*s->query=0;status=page(s,false,true);}
                 else if(hit==PN_SHELF_SEARCH && *s->query && !s->recent_mode){*s->query=0;status=page(s,false,true);}
                 else if(hit==PN_SHELF_SEARCH){pn_search_ui_open(&s->search,NULL);s->search_open=true;status=pn_search_ui_render(&s->search,&s->font,&s->frame);if(status==PN_OK)status=present(s,&s->frame,PN_REFRESH_GL16);}
-                else if(hit==PN_SHELF_TAB_ALL || hit==PN_SHELF_TAB_RECENT || hit==PN_SHELF_HOME || hit==PN_SHELF_TAB_FAVORITES){bool want=hit==PN_SHELF_TAB_RECENT,fav=hit==PN_SHELF_TAB_FAVORITES;if(hit==PN_SHELF_HOME || s->entertainment || want!=s->recent_mode || fav!=s->fav_mode){s->entertainment=0;s->home=false;s->recent_mode=want;s->fav_mode=fav;s->fav_start=0;*s->query=0;status=page(s,false,true);}}
+                else if(hit==PN_SHELF_TAB_ALL || hit==PN_SHELF_TAB_RECENT || hit==PN_SHELF_HOME || hit==PN_SHELF_TAB_FAVORITES){bool want=hit==PN_SHELF_TAB_RECENT,fav=hit==PN_SHELF_TAB_FAVORITES;if(s->home || hit==PN_SHELF_HOME || s->entertainment || want!=s->recent_mode || fav!=s->fav_mode){s->entertainment=0;s->home=false;s->recent_mode=want;s->fav_mode=fav;s->fav_start=0;*s->query=0;status=page(s,false,true);}}
                 else if(hit==PN_SHELF_INDEX && !s->recent_mode && !*s->query){status=pn_shelf_index_render(&s->font,&s->frame);if(status==PN_OK)status=present(s,&s->frame,PN_REFRESH_GL16);s->index=status==PN_OK;printf("index open status=%d\n",(int)status);}
                 else if(hit>=PN_SHELF_MORE && hit<PN_SHELF_MORE+PN_CATALOG_PAGE_MAX)open_actions(s,hit-PN_SHELF_MORE);
                 else if(hit==PN_SHELF_TRANSFER || hit==PN_SHELF_IMPORT)status=open_hub(s);

@@ -8,6 +8,8 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include "pn_catalog.h"
+#include "pn_orientation.h"
+#include "pn_sd_layout.h"
 #include "pn_cancel.h"
 #include "pn_text.h"
 #include "pn_pinyin.generated.h"
@@ -135,7 +137,10 @@ static pn_status_t walk_catalog(pn_media_t *media,const pn_media_lease_t *lease,
 #endif
             if(sr!=0){if(skipped_out)(*skipped_out)++;cur[base_len]=0;continue;}
             if(S_ISDIR(info.st_mode)){
-                if(!is_ignored_subdir(name) && depth<(int)PN_SCAN_MAX_DEPTH){
+                // 旧根目录继续共享，方向子目录仅在对应屏幕列出。/ Share legacy roots and filter orientation folders.
+                bool other=filter==2 && depth==0 && matched_cat!=PN_SCAN_CAT_BANNERS &&
+                    !strcasecmp(name,pn_ui_landscape()?PN_SD_PORTRAIT:PN_SD_LANDSCAPE);
+                if(!other && !is_ignored_subdir(name) && depth<(int)PN_SCAN_MAX_DEPTH){
                     DIR *sub=opendir(cur);
                     if(sub){
                         depth++;

@@ -15,6 +15,8 @@
 #define PN_SD_SYSTEM_FONT PN_SD_FONTS "/HarmonyOS_Sans_SC_Regular.ttf" ///< 固定完整系统中文字体，缺失时内置应急 / Fixed complete system CJK face, with resident emergency fallback when missing
 #define PN_SD_COVERS PN_SD_APP "/covers" ///< 封面原图 / Original covers
 #define PN_SD_BANNERS PN_SD_APP "/banners" ///< 首页顶部横幅原图 / Home top banner originals
+#define PN_SD_PORTRAIT "portrait" ///< 竖屏素材 / Portrait artwork
+#define PN_SD_LANDSCAPE "landscape" ///< 横屏素材 / Landscape artwork
 #define PN_SD_WALLPAPERS PN_SD_APP "/wallpapers" ///< 锁屏壁纸原图 / Lock-screen wallpaper originals
 #define PN_SD_MASKS PN_SD_APP "/masks" ///< 阅读遮罩原图（支持透明PNG）/ Reading lock-mask originals (transparent PNG supported)
 #define PN_SD_BACKGROUNDS PN_SD_APP "/backgrounds" ///< 外部阅读背景 / External reading backgrounds

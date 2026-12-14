@@ -11,6 +11,10 @@
 #include <string.h>
 static const uint8_t *original;static unsigned calls;static bool fail;
 static pn_status_t show(void *ctx,const pn_frame_t *f,pn_refresh_t mode){
+    if(f->width==1216){
+        assert(!memcmp(f->pixels+116*608,original+116*608,(430-116)*608));
+        return PN_IO;
+    }
     unsigned first=ctx?PN_TOOLBAR_TOP_H+4u:0u,top=ctx?PN_TOOLBAR_BLE_Y:PN_TOOLBAR_Y;
     calls++;assert(mode==PN_REFRESH_GL16 && !memcmp(f->pixels+first*342u,original+first*342u,(top-8u-first)*342u));
     assert(memcmp(f->pixels,original,PN_HW_FRAME_BYTES));return fail?PN_IO:PN_OK;
@@ -126,6 +130,17 @@ int main(void){
      fail=true;
      assert(pn_reader_toolbar_present_ex(&pool,&font,&frame,1,NULL,&top,show,&top)==PN_IO);
      assert(!memcmp(pixels,copy,PN_HW_FRAME_BYTES));
+    }
+    for(int left=0;left<2;left++){
+        pn_ui_set_orientation(left?PN_ORIENT_LANDSCAPE_L:PN_ORIENT_LANDSCAPE_R);
+        assert(pn_frame_bind(&frame,pixels,PN_HW_FRAME_BYTES,1216,684));
+        pn_toolbar_top_t bar={.ble_status="已连接",.shake_status="灵敏度极高",.comic=1,.quick_bookmark=true};
+        assert(pn_reader_toolbar_present_ex(&pool,&font,&frame,0,"已切换",&bar,show,&bar)==PN_IO);
+        assert(!memcmp(pixels,copy,PN_HW_FRAME_BYTES));
+        assert(pn_reader_toolbar_switch_hit(23,462,0,true,true,true)==PN_TOOL_BLE_TOGGLE);
+        assert(pn_reader_toolbar_switch_hit(608,525,0,true,true,true)==PN_TOOL_SHAKE_TOGGLE);
+        assert(pn_reader_toolbar_switch_hit(1100,500,0,true,true,true)==PN_TOOL_COMIC);
+        assert(pn_reader_toolbar_switch_hit(1100,97,0,true,true,true)==PN_TOOL_QUICK_BOOKMARK);
     }
     pn_font_close(&font);assert(!pool.used && !pool.live);free(pixels);free(copy);return 0;
 }
