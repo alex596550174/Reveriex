@@ -7,7 +7,11 @@ typedef struct {
     pn_frame_t frame,alpha;bool has_alpha,last_row;pn_image_rect_t rect;
     struct spng_ihdr header;struct spng_row_info row;uint8_t *rgba;
     uint64_t y,end_y;unsigned x;png_job_phase_t phase;
+    bool comic; ///< 漫画增强 / Comic enhancement
 } png_job_t;
+void pn_png_job_comic(pn_png_job_t *job){
+    if(job && job->impl)((png_job_t *)job->impl)->comic=true;
+}
 void pn_png_job_close(pn_png_job_t *job){
     if(!job || !job->impl)return;
     png_job_t *j=job->impl;job->impl=NULL;spng_ctx_free(j->decoder);pn_free(j->rgba);pn_free(j);
@@ -26,7 +30,7 @@ static void png_job_paint(png_job_t *j){
     while(j->y<j->end_y && budget){
         unsigned count=(unsigned)j->rect.width-j->x;
         if(count>budget)count=budget;
-        paint_span(&j->frame,j->has_alpha?&j->alpha:NULL,j->rect,&j->header,&j->row,j->rgba,(unsigned)j->y,j->x,j->x+count);
+        paint_span(j->comic,&j->frame,j->has_alpha?&j->alpha:NULL,j->rect,&j->header,&j->row,j->rgba,(unsigned)j->y,j->x,j->x+count);
         budget-=count;j->x+=count;
         if(j->x==(unsigned)j->rect.width){j->x=0;j->y++;}
     }
@@ -38,7 +42,7 @@ pn_status_t pn_png_job_step(pn_png_job_t *job,pn_png_info_t *info){
     png_job_t *j=job->impl;pn_pool_t *previous=current_pool;current_pool=j->pool;int rc=0;bool done=false;
     switch(j->phase){
     case PNG_JOB_HEADER:
-        rc=spng_set_image_limits(j->decoder,PNG_MAX_SIDE,PNG_MAX_SIDE);if(!rc)rc=spng_set_chunk_limits(j->decoder,PNG_MAX_CHUNK_BYTES,PNG_MAX_CHUNK_BYTES);
+        rc=spng_set_image_limits(j->decoder,PNG_MAX_SIDE,PNG_MAX_SIDE);if(!rc)rc=spng_set_chunk_limits(j->decoder,PNG_MAX_SOURCE_BYTES,PNG_MAX_SOURCE_BYTES);
         if(!rc)rc=spng_set_crc_action(j->decoder,SPNG_CRC_ERROR,SPNG_CRC_ERROR);
         if(!rc)rc=spng_set_png_stream(j->decoder,stream_read,&j->reader);
         if(!rc)rc=spng_get_ihdr(j->decoder,&j->header);

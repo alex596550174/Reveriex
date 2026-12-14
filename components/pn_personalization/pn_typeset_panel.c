@@ -521,7 +521,9 @@ static pn_status_t draw_landscape_panel(pn_font_t *font,pn_frame_t *f,const pn_s
             case PN_SETUI_GSTYLE_GUIDE:value=gstyles[st->reading_line<4?st->reading_line:0];break;
             case PN_SETUI_STATUS_BAR:value=st->hide_bars?"已隐藏":panel->bar_summary;break;
             case PN_SETUI_GSTYLE_BARS:subtitle="状态栏与页脚";on=!st->hide_bars;break;
-            case PN_SETUI_GSTYLE_IMAGES:subtitle="关闭后保留占位";on=!st->hide_images;break;
+            case PN_SETUI_GSTYLE_IMAGES:
+                subtitle=panel->epub?(st->comic==1?"漫画清晰":st->comic==2?"漫画原图":st->comic==3?"漫画黑边":st->comic==4?"漫画每页全刷":st->hide_images?"隐藏图片":"正文 · 点按进入漫画"):"关闭后保留占位";
+                on=!st->hide_images;break;
             default:break;
         }
         s=draw_land_style_cell(font,f,i,value,subtitle,on,gx,gy,style_cells[i].command==panel->selected_command);
@@ -665,7 +667,9 @@ pn_status_t pn_typeset_panel_draw(pn_font_t *font,pn_frame_t *f,const pn_style_t
             case PN_SETUI_GSTYLE_GUIDE:value=gstyles[st->reading_line<4?st->reading_line:0];break;
             case PN_SETUI_STATUS_BAR:value=st->hide_bars?"已隐藏":panel->bar_summary;break;
             case PN_SETUI_GSTYLE_BARS:subtitle=st->vertical?"竖排左右侧栏":"状态栏与页脚";on=!st->hide_bars;break;
-            case PN_SETUI_GSTYLE_IMAGES:subtitle="关闭后保留占位";on=!st->hide_images;break;
+            case PN_SETUI_GSTYLE_IMAGES:
+                subtitle=panel->epub?(st->comic==1?"漫画清晰":st->comic==2?"漫画原图":st->comic==3?"漫画黑边":st->comic==4?"漫画每页全刷":st->hide_images?"隐藏图片":"正文 · 点按进入漫画"):"关闭后保留占位";
+                on=!st->hide_images;break;
             default:break;
         }
         s=draw_style_cell(font,f,i,value,subtitle,on,x,y,style_cells[i].command==panel->selected_command);

@@ -269,6 +269,11 @@ pn_status_t pn_zip_scan_finish(pn_zip_scan_t *scan,pn_zip_t *zip){
     if(status==PN_OK)zip->impl=a;else archive_free(a);
     pn_profile_end(&span,status);return status;
 }
+pn_status_t pn_zip_scan_directory(const pn_zip_scan_t *scan,uint64_t *offset){
+    if(!scan || !scan->impl || !offset)return PN_INVALID;
+    *offset=((archive_t *)scan->impl)->directory;
+    return PN_OK;
+}
 void pn_zip_scan_abort(pn_zip_scan_t *scan){if(scan && scan->impl){archive_free(scan->impl);scan->impl=NULL;}}
 pn_status_t pn_zip_close(pn_zip_t *zip){if(!zip)return PN_INVALID;if(!zip->impl)return PN_OK;archive_t *a=zip->impl;if(a->streams)return PN_BUSY;pn_free(a->entries);pn_free(a);zip->impl=NULL;return PN_OK;}
 size_t pn_zip_count(const pn_zip_t *zip){return zip && zip->impl?((archive_t *)zip->impl)->count:0;}

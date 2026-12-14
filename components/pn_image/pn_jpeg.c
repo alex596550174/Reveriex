@@ -55,7 +55,7 @@ static void padding(decoder_t *d){
         d->bytes+=n;d->source.next_input_byte=d->buffer;d->source.bytes_in_buffer=n;
     }
 }
-static pn_status_t decode(pn_pool_t *pool,const pn_image_input_t *input,pn_frame_t *frame,pn_image_rect_t rect,pn_jpeg_info_t *info){
+static pn_status_t decode(bool comic,pn_pool_t *pool,const pn_image_input_t *input,pn_frame_t *frame,pn_image_rect_t rect,pn_jpeg_info_t *info){
     if(!pool || !input || !input->read || !info)return PN_INVALID;
     if(frame && (!frame->pixels || frame->width<1 || frame->height<1 || frame->width>4096 || frame->height>4096 || frame->stride<(size_t)(frame->width+1)/2 || frame->stride>SIZE_MAX/(size_t)frame->height || rect.width<1 || rect.height<1 || rect.width>4096 || rect.height>4096))return PN_INVALID;
     decoder_t *d=pn_alloc_tagged(pool,PN_MEM_IMAGE,sizeof *d);if(!d)return PN_NO_MEMORY;
@@ -84,7 +84,7 @@ static pn_status_t decode(pn_pool_t *pool,const pn_image_input_t *input,pn_frame
                 for(uint64_t y=a;y<b;y++)for(int x=0;x<rect.width;x++){
                     int64_t tx=(int64_t)rect.x+x,ty=(int64_t)rect.y+(int64_t)y;if(tx<0 || ty<0 || tx>=frame->width || ty>=frame->height)continue;
                     size_t source_x=(unsigned)x*output_w/(unsigned)rect.width;const uint8_t *rgb=d->row+source_x*3;
-                    unsigned gray=(77u*rgb[0]+150u*rgb[1]+29u*rgb[2]+128u)/256u,shade=(gray+8u)/17u;
+                    unsigned gray=(77u*rgb[0]+150u*rgb[1]+29u*rgb[2]+128u)/256u,shade=pn_image_shade(gray,(unsigned)tx,(unsigned)ty,comic);
                     pn_frame_pixel(frame,(int)tx,(int)ty,(uint8_t)(shade>15?15:shade));
                 }
             }
@@ -95,6 +95,7 @@ static pn_status_t decode(pn_pool_t *pool,const pn_image_input_t *input,pn_frame
     }
     jpeg_destroy_decompress(&d->jpeg);pn_free(d->row);pn_jpeg_memory_scope(previous);pn_status_t status=d->status;pn_free(d);return status;
 }
-pn_status_t pn_jpeg_probe(pn_pool_t *pool,const pn_image_input_t *input,pn_jpeg_info_t *info){return decode(pool,input,NULL,(pn_image_rect_t){0},info);}
-pn_status_t pn_jpeg_draw(pn_pool_t *pool,const pn_image_input_t *input,pn_frame_t *frame,pn_image_rect_t rect,pn_jpeg_info_t *info){if(!frame)return PN_INVALID;return decode(pool,input,frame,rect,info);}
+pn_status_t pn_jpeg_probe(pn_pool_t *pool,const pn_image_input_t *input,pn_jpeg_info_t *info){return decode(false,pool,input,NULL,(pn_image_rect_t){0},info);}
+pn_status_t pn_jpeg_draw(pn_pool_t *pool,const pn_image_input_t *input,pn_frame_t *frame,pn_image_rect_t rect,pn_jpeg_info_t *info){if(!frame)return PN_INVALID;return decode(false,pool,input,frame,rect,info);}
+pn_status_t pn_jpeg_draw_comic(pn_pool_t *pool,const pn_image_input_t *input,pn_frame_t *frame,pn_image_rect_t rect,pn_jpeg_info_t *info){if(!frame)return PN_INVALID;return decode(true,pool,input,frame,rect,info);}
 #include "pn_jpeg_job.inc"

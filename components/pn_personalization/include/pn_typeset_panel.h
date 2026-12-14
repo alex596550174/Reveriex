@@ -10,6 +10,7 @@ enum {
 };
 
 typedef struct {
+    bool epub; ///< 本书图片模式 / Book image mode
     const char *book_scope; ///< 单书预览标题，全局传空 / Book preview caption, NULL for global
     pn_font_t *body; ///< 预览借用的正文字体 / Borrowed body face for sample text
     pn_font_t *sample_fallback; ///< 样页的指定备用字体 / Selected fallback for the reading sample

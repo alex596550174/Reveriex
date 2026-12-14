@@ -108,7 +108,7 @@ static pn_status_t epub_cover(pn_pool_t *pool,pn_media_t *media,const pn_media_l
     pn_status_t status=pn_text_file_open(&file,media,lease,path,&source);
     if(status==PN_OK)status=pn_text_file_cache_bind(&source,pool);
     if(status==PN_OK)status=pn_zip_open(&zip,pool,&source);
-    if(status==PN_OK)status=pn_epub_open(&epub,pool,&zip,salt);
+    if(status==PN_OK)status=pn_cbz_path(path)?pn_cbz_open(&epub,pool,&zip):pn_epub_open(&epub,pool,&zip,salt);
     if(status==PN_OK)status=pn_epub_info(&epub,info);
     if(status==PN_OK && display){snprintf(display->title,sizeof display->title,"%s",info->title);snprintf(display->author,sizeof display->author,"%s",info->creator);}
     if(status==PN_OK && out && !*info->cover_path)status=PN_EMPTY;

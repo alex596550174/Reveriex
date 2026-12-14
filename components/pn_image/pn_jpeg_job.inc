@@ -6,7 +6,11 @@ typedef struct {
     decoder_t d;pn_pool_t *pool;pn_image_input_t input;pn_frame_t frame;pn_image_rect_t rect;
     pn_jpeg_info_t info;jpeg_job_phase_t phase;bool buffered;size_t padding;
     uint64_t y,end_y;unsigned x;
+    bool comic; ///< 漫画增强 / Comic enhancement
 } jpeg_job_t;
+void pn_jpeg_job_comic(pn_jpeg_job_t *job){
+    if(job && job->impl)((jpeg_job_t *)job->impl)->comic=true;
+}
 void pn_jpeg_job_close(pn_jpeg_job_t *job){
     if(!job || !job->impl)return;
     jpeg_job_t *j=job->impl;job->impl=NULL;jpeg_destroy_decompress(&j->d.jpeg);pn_free(j->d.row);pn_free(j);
@@ -30,7 +34,7 @@ static void jpeg_job_paint(jpeg_job_t *j){
         int64_t tx=(int64_t)j->rect.x+j->x,ty=(int64_t)j->rect.y+(int64_t)j->y;
         if(tx>=0 && ty>=0 && tx<j->frame.width && ty<j->frame.height){
             size_t sx=j->x*width/(unsigned)j->rect.width;const uint8_t *rgb=j->d.row+sx*3;
-            unsigned gray=(77u*rgb[0]+150u*rgb[1]+29u*rgb[2]+128u)/256u,shade=(gray+8u)/17u;pn_frame_pixel(&j->frame,(int)tx,(int)ty,(uint8_t)(shade>15?15:shade));
+            unsigned gray=(77u*rgb[0]+150u*rgb[1]+29u*rgb[2]+128u)/256u,shade=pn_image_shade(gray,(unsigned)tx,(unsigned)ty,j->comic);pn_frame_pixel(&j->frame,(int)tx,(int)ty,(uint8_t)(shade>15?15:shade));
         }
         count++;if(++j->x==(unsigned)j->rect.width){j->x=0;j->y++;}
     }

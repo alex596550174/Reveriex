@@ -81,6 +81,12 @@ static pn_status_t cover_extract_step(cover_extract_t *j){
         if(!j->zip_open.impl){s=pn_zip_job_begin(&j->zip_open,&j->sub,&j->book_source);if(s!=PN_OK){cover_extract_metadata_error(j,s);break;}}
         s=pn_zip_job_step(&j->zip_open,&j->zip);if(s==PN_OK)j->phase=CEX_META_EPUB;else if(s!=PN_BUSY)cover_extract_metadata_error(j,s);break;
     case CEX_META_EPUB:
+        if(pn_cbz_path(j->item.path)){
+            s=pn_cbz_open(&j->epub,&j->sub,&j->zip);
+            if(s==PN_OK)j->phase=CEX_META_INFO;
+            else cover_extract_metadata_error(j,s);
+            break;
+        }
         if(!j->publication.impl){s=pn_epub_job_begin(&j->publication,&j->sub,&j->zip,j->salt);if(s!=PN_OK){cover_extract_metadata_error(j,s);break;}}
         s=pn_epub_job_step(&j->publication,&j->epub);if(s==PN_OK)j->phase=CEX_META_INFO;else if(s!=PN_BUSY)cover_extract_metadata_error(j,s);break;
     case CEX_META_INFO:

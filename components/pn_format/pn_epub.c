@@ -265,7 +265,7 @@ static pn_status_t mimetype(pn_zip_t *zip){
     pn_zip_info_t info;status=pn_zip_info(zip,index,&info);if(status!=PN_OK)return status;
     const char expected[]="application/epub+zip";
     // 部分打包器压缩mimetype或写数据描述符；ZIP层已验证方法/描述符/长度，仍完整校验实际内容与CRC。/ Some packagers compress mimetype or add a descriptor; ZIP has verified method/descriptor/sizes, and content/CRC are still fully checked.
-    if(info.directory || info.local_offset!=0 || info.unpacked!=sizeof expected-1)return PN_CORRUPT;
+    if(info.directory || info.unpacked!=sizeof expected-1)return PN_CORRUPT;
     pn_zip_stream_t stream={0};status=pn_zip_stream_open(zip,index,&stream);uint8_t value[32];size_t used=0;
     while(status==PN_OK){size_t n=0;status=pn_zip_stream_read(&stream,value+used,sizeof value-used,&n);used+=n;}
     if(status==PN_EMPTY)status=pn_zip_stream_verified(&stream) && used==sizeof expected-1 && !memcmp(value,expected,sizeof expected-1)?PN_OK:PN_CORRUPT;
@@ -279,6 +279,7 @@ void pn_epub_close(pn_epub_t *epub){
     for(size_t i=0;i<b->info.spine_count;i++)pn_free(b->spine[i].idref);
     pn_free(b->chapter);pn_free(b->items);pn_free(b->spine);pn_free(b->spine_by_path);pn_free(b);epub->impl=NULL;epub->semantic_store=NULL;epub->source_guard=NULL;epub->source_guard_ctx=NULL;epub->source_compat=NULL;
 }
+#include "pn_cbz.inc"
 #define ENC "http://www.w3.org/2001/04/xmlenc#|"
 #define ENCRYPTION_PATH "META-INF/encryption.xml"
 typedef struct {
@@ -483,11 +484,19 @@ pn_status_t pn_epub_resource_open(pn_epub_t *epub,const char *path,pn_zip_stream
     uint32_t index;status=pn_zip_find(b->zip,path,&index);if(status!=PN_OK)return status;
     return pn_zip_stream_open(b->zip,index,stream);
 }
+pn_status_t pn_epub_job_chapter(pn_epub_t *epub,const char *path,pn_epub_chapter_input_t *input){
+    epub_t *b=epub?epub->impl:NULL;
+    if(!b || !input)return PN_INVALID;
+    if(b->info.cbz)return pn_epub_chapter_open(epub,path,input);
+    input->epub=epub;
+    return pn_epub_resource_open(epub,path,&input->stream);
+}
 pn_status_t pn_epub_chapter_open(pn_epub_t *epub,const char *path,pn_epub_chapter_input_t *input){
     if(!path || !input || strlen(path)>=PN_ZIP_PATH_MAX)return PN_INVALID;
     if(input->epub || input->stream.impl || input->bytes)return PN_BUSY;
     epub_t *b;pn_status_t status=validate(epub,&b);if(status!=PN_OK)return status;
     *input=(pn_epub_chapter_input_t){.epub=epub};
+    if(b->info.cbz)return comic_chapter(b,path,input);
     if(b->chapter && !strcmp(b->chapter_path,path)){
         input->bytes=b->chapter;input->size=b->chapter_size;b->chapter_borrows++;return PN_OK;
     }
@@ -526,6 +535,7 @@ pn_status_t pn_epub_chapter_read(void *ctx,uint8_t *out,size_t capacity,size_t *
 }
 void pn_epub_chapter_close(pn_epub_chapter_input_t *input){
     if(!input)return;
-    if(input->bytes && input->epub && input->epub->impl){epub_t *b=input->epub->impl;if(b->chapter_borrows)b->chapter_borrows--;}
+    pn_free(input->generated);
+    if(!input->generated && input->bytes && input->epub && input->epub->impl){epub_t *b=input->epub->impl;if(b->chapter_borrows)b->chapter_borrows--;}
     pn_zip_stream_close(&input->stream);memset(input,0,sizeof *input);
 }

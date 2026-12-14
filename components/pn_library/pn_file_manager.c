@@ -78,7 +78,7 @@ static bool has_ext(const char *name,const char *ext){
     return nl>el && ascii_casecmp(name+nl-el,ext)==0;
 }
 static bool is_readable_book(const char *name){
-    return has_ext(name,".txt") || has_ext(name,".epub");
+    return has_ext(name,".txt") || has_ext(name,".epub") || has_ext(name,".cbz");
 }
 static bool safe_leaf(const char *name,size_t max_len){
     if(!name || !*name || name[0]=='.')return false;

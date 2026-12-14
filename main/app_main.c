@@ -26,6 +26,7 @@
 #include "pn_reader_app.h"
 #include "pn_turn_transition.h"
 #include "pn_epub_app.h"
+#include "pn_epub.h"
 #include "pn_source_blocks.h"
 #include "pn_bootstrap.h"
 #include "pn_semantic_file.h"
@@ -3735,7 +3736,7 @@ static void file_manager_apply(int selection){
             char full[PN_FM_PATH_MAX];
             if(pn_file_manager_build_path(file_manager,file_manager->selected.name,full,sizeof full)==PN_OK){
                 const char *dot=strrchr(full,'.');
-                selected_format=(dot && (!strcmp(dot,".epub") || !strcmp(dot,".EPUB")))?PN_BOOK_EPUB:PN_BOOK_TXT;
+                selected_format=(dot && (!strcmp(dot,".epub") || !strcmp(dot,".EPUB") || pn_cbz_path(dot)))?PN_BOOK_EPUB:PN_BOOK_TXT;
                 snprintf(selected_path,sizeof selected_path,"%s",full);
                 selected_identified=false;selected_size=0;
                 file_manager_close();start_reader();
@@ -3973,10 +3974,10 @@ static void toolbar_top_info(pn_toolbar_top_t *out,char title_buf[128]){
     else{const char *slash=strrchr(selected_path,'/');if(slash)src=slash+1;}
     snprintf(title_buf,128,"%.127s",src);
     char *dot=strrchr(title_buf,'.');
-    if(dot && (!strcmp(dot,".txt") || !strcmp(dot,".TXT") || !strcmp(dot,".epub") || !strcmp(dot,".EPUB")))*dot=0;
+    if(dot && (!strcmp(dot,".txt") || !strcmp(dot,".TXT") || !strcmp(dot,".epub") || !strcmp(dot,".EPUB") || pn_cbz_path(dot)))*dot=0;
     unsigned basis=0;size_t sec=0,cnt=0;
     bool has_pct=epub.impl?(pn_epub_app_percent(&epub,&basis,&sec,&cnt)==PN_OK):(pn_reader_app_percent(&reader,&basis)==PN_OK);
-    out->title=title_buf;out->basis=has_pct?(int)basis:-1;out->bookmarked=toolbar_bookmarked;out->quick_bookmark=true;
+    out->title=title_buf;out->basis=has_pct?(int)basis:-1;out->bookmarked=toolbar_bookmarked;out->quick_bookmark=true;out->comic=pn_epub_app_comic_action(&epub);
 }
 /// 在最近一页上叠加工具栏并呈现；失败时保持原页面。/ Overlay the toolbar on the latest page and present it; the page stays on failure.
 static void toolbar_show_notice(const char *override_notice){
@@ -4713,7 +4714,10 @@ static void apply_selection_inner(int selection){
         }
     }
     else if(toolbar_open){
-        if(selection==PN_TOOL_CLOSE)toolbar_close(PN_REFRESH_GL16);
+        if(selection==PN_TOOL_COMIC && pn_epub_app_comic_action(&epub)){
+            toolbar_open=false;
+            if(pn_epub_app_toggle_comic(&epub,now_ms(),present,NULL)!=PN_OK)toolbar_close(PN_REFRESH_GL16);
+        }else if(selection==PN_TOOL_CLOSE || selection==PN_TOOL_COMIC)toolbar_close(PN_REFRESH_GL16);
         else if(selection==PN_TOOL_QUICK_BOOKMARK){
             uint64_t bid=0;pn_status_t bs=epub.impl?pn_epub_app_bookmark_add(&epub,"书签",&bid):pn_reader_app_bookmark_add(&reader,"书签",&bid);
             if(bs==PN_OK){toolbar_bookmarked=true;toolbar_show_notice("已添加书签");}

@@ -218,7 +218,7 @@ static pn_status_t build_metrics(app_t *a,pn_font_metrics_t *out){
     }
     return PN_OK;
 }
-static pn_status_t layout(app_t *a,pn_layout_t *out){int ascent,descent;pn_status_t s=pn_font_chain_vertical(chain(a),&ascent,&descent);if(s!=PN_OK)return s;int line=(body(a)->pixels*a->style.line_percent+99)/100;if(line<ascent+descent)line=ascent+descent;*out=(pn_layout_t){pn_flow_inline(&a->style),pn_flow_block(&a->style),line,ascent,body(a)->pixels*a->style.indent_em,body(a)->pixels*a->style.gap_percent/100,body(a)->pixels*64*a->style.tracking_percent/100,true,a->style.chapter_align,a->style.chapter_gap,styled_heading(a),a->style.chapter_style};a->chrome_top=pn_style_body_top(&a->style);return PN_OK;}
+static pn_status_t layout(app_t *a,pn_layout_t *out){int ascent,descent;pn_status_t s=pn_font_chain_vertical(chain(a),&ascent,&descent);if(s!=PN_OK)return s;int line=(body(a)->pixels*a->style.line_percent+99)/100;if(line<ascent+descent)line=ascent+descent;*out=(pn_layout_t){pn_flow_inline(&a->style),pn_flow_block(&a->style),line,ascent,body(a)->pixels*a->style.indent_em,body(a)->pixels*a->style.gap_percent/100,body(a)->pixels*64*a->style.tracking_percent/100,true,a->style.chapter_align,a->style.chapter_gap,styled_heading(a),a->style.chapter_style,false};a->chrome_top=pn_style_body_top(&a->style);return PN_OK;}
 /// 百分比取可见页末，重新开书仍定位到页首。/ Measure through the visible page end and resume at its beginning.
 static unsigned offset_basis(uint64_t offset,uint64_t size){
     if(!size)return 0;

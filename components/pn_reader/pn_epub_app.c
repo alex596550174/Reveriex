@@ -65,6 +65,7 @@ typedef struct {
     pn_page_index_t page_index;uint32_t index_generation;uint32_t build_flushed;bool build_flushing,build_failed,build_complete,build_metrics; ///< 分批编译收口及本代失败退避 / Batched compiler draining and per-layout failure backoff
     pn_pool_t *pool;pn_media_t local,state;pn_media_t *media;pn_media_lease_t book_lease,font_lease,fallback_lease,state_lease;
     pn_text_file_t book_file,font_file,fallback_file;pn_text_source_t font_source,fallback_source;pn_book_id_t book;pn_zip_t zip;pn_epub_t epub;pn_toc_t toc;pn_epub_info_t info;
+    bool sampled; ///< 大归档采样身份，不发布整书证明 / Sampled archive ID, never a full digest proof
     pn_text_file_verify_t verify;bool verify_book;pn_text_source_t book_source; ///< 快开后的整书SHA后台复核 / Background whole-book SHA verification after fast opening
     bool verify_font;void *verify_font_handle;pn_book_id_t font_expected; ///< 外置正文字体只核对大小，完整SHA在首屏后复核 / External body font checks size only; full SHA is verified after the first frame
     bool verify_fallback;void *verify_fallback_handle;pn_book_id_t fallback_expected; ///< 补字字体同样延迟复核 / The fallback face is deferred and verified the same way
@@ -208,7 +209,7 @@ static pn_status_t image_size(void *ctx,const char *path,int maxw,int maxh,int *
     uint64_t w=a->style.vertical?info.height:info.width,h=a->style.vertical?info.width:info.height;if(w>(unsigned)maxw){h=h*maxw/w;w=maxw;}if(h>(unsigned)maxh){w=w*maxh/h;h=maxh;}
     *outw=w?(int)w:1;*outh=h?(int)h:1;return PN_OK;
 }
-static pn_layout_t layout(const pn_style_t *s){return (pn_layout_t){.width=pn_flow_inline(s),.height=pn_flow_block(s),.line_height=(s->pixels*s->line_percent+99)/100,.indent=s->pixels*s->indent_em,.paragraph_gap=s->pixels*s->gap_percent/100,.letter_spacing_64=s->pixels*64*s->tracking_percent/100,.chapter_align=s->chapter_align,.chapter_gap=s->chapter_gap,.chapter_style_txt=pn_style_has_chapter_body(s),.chapter_style=s->chapter_style};}
+static pn_layout_t layout(const pn_style_t *s){return (pn_layout_t){.comic=s->comic!=0,.width=pn_flow_inline(s),.height=pn_flow_block(s),.line_height=(s->pixels*s->line_percent+99)/100,.indent=s->pixels*s->indent_em,.paragraph_gap=s->pixels*s->gap_percent/100,.letter_spacing_64=s->pixels*64*s->tracking_percent/100,.chapter_align=s->chapter_align,.chapter_gap=s->chapter_gap,.chapter_style_txt=pn_style_has_chapter_body(s),.chapter_style=s->chapter_style};}
 static bool visible_at_end(const app_t *a){
     pn_epub_reader_anchor_t anchor;
     return a && a->has_visible && pn_epub_reader_visible(&a->reader,&anchor)==PN_OK && !anchor.has_next;
@@ -579,7 +580,7 @@ static pn_status_t paint_image_node(app_t *a,const pn_epub_page_t *page,const pn
     if(!reclaim && a->bitmap.pending){*rect=a->bitmap_image_rect;return continue_bitmap_image(a);}
     const pn_epub_page_image_t *image=&page->images[n->image_index];pn_image_info_t info;
     int x=n->x_64/64,y=n->baseline-image->height,w=image->width,h=image->height;
-    bool standalone_fit=(page->count==1 && page->image_count==1 && (!strcmp(image->path,a->info.cover_path) || a->spread_solo));
+    bool standalone_fit=(page->count==1 && page->image_count==1 && (a->style.comic || a->info.cbz || a->info.fixed_layout || !strcmp(image->path,a->info.cover_path) || a->spread_solo));
     // 修复竖排非封面插图二次置换bug：非独占图仅变换一次，封面/跨栏独占图直接按物理视口等比居中。
     // Fix vertical non-cover double coordinate swap: transform inline images once; fit cover / Spread-Solo directly in physical viewport.
     if(!standalone_fit && a->style.vertical){int inline_pos=x;x=viewport->width-y-h;y=inline_pos;int t=h;h=w;w=t;}
@@ -609,13 +610,14 @@ static pn_status_t paint_image_node(app_t *a,const pn_epub_page_t *page,const pn
         if(!reclaim && a->pool->speculative && !svg){
             status=pn_epub_image_job_begin(&a->bitmap_decoder,a->pool,&a->epub,image->path,viewport,*rect);
             if(status!=PN_OK)return status;
+            if(a->style.comic && a->style.comic!=2)pn_image_job_comic(&a->bitmap_decoder.decoder);
             a->bitmap.discard_pending=discard_bitmap_image;
             a->bitmap_image_rect=*rect;
             a->bitmap.pending=&a->bitmap_decoder;
             return PN_BUSY;
         }
         pn_profile_span_t decoded;pn_profile_begin(&decoded,a->pool,"epub.raster.image");
-        status=svg?pn_epub_svg_page(a->pool,&a->epub,image->path,a->salt,viewport,*rect,&info):pn_epub_image_draw(a->pool,&a->epub,image->path,viewport,*rect,&info);
+        status=svg?pn_epub_svg_page(a->pool,&a->epub,image->path,a->salt,viewport,*rect,&info):(a->style.comic && a->style.comic!=2?pn_epub_image_draw_comic:pn_epub_image_draw)(a->pool,&a->epub,image->path,viewport,*rect,&info);
         pn_profile_end(&decoded,status);
     }
     if(status==PN_OK && cacheable && reclaim)pn_epub_image_cache_store_region(&a->image_cache,&a->book_file,image->path,&a->style,viewport,*rect,&underlay);
@@ -767,6 +769,10 @@ static pn_status_t current_toc_range(app_t *a,size_t *index,uint64_t *begin,uint
 pn_status_t pn_epub_app_toc_current(pn_epub_app_t *app,size_t *index){
     if(!app || !app->impl || !index)return PN_INVALID;
     app_t *a=app->impl;uint64_t begin,end;
+    if(a->info.cbz){
+        size_t total;
+        return pn_epub_app_section_info(app,&total,index);
+    }
     if(a->page.valid)return current_toc_range(a,index,&begin,&end);
     if(!a->has_visible)return PN_EMPTY;
     uint64_t order=0;pn_epub_location_t *loc=&a->visible.location;
@@ -909,7 +915,7 @@ static pn_status_t paint_footer(app_t *a,pn_frame_t *frame,bool at_end,unsigned 
 }
 static bool bitmap_location(const pn_epub_location_t *a,const pn_epub_location_t *b){return !strcmp(a->path,b->path) && a->version==b->version && a->chapter_start==b->chapter_start && a->position.element==b->position.element && a->position.run==b->position.run && a->position.offset==b->position.offset && a->position.kind==b->position.kind;}
 static bool bitmap_key(app_t *a,pn_job_token_t token,const pn_epub_reader_anchor_t *anchor){return a->bitmap_token.session==token.session && a->bitmap_token.generation==token.generation && a->bitmap_anchor.has_next==anchor->has_next && bitmap_location(&a->bitmap_anchor.begin,&anchor->begin) && (!anchor->has_next || bitmap_location(&a->bitmap_anchor.next,&anchor->next));}
-static bool bitmap_allowed(const app_t *a){return !pn_landscape_dual_active() && !a->suspended && !a->lost && !a->style_preview && !a->style_pending && !a->font_preview && !a->font_pending && !a->font_view && !a->draft_render;}
+static bool bitmap_allowed(const app_t *a){return (a->style.comic || !pn_landscape_dual_active()) && !a->suspended && !a->lost && !a->style_preview && !a->style_pending && !a->font_preview && !a->font_pending && !a->font_view && !a->draft_render;}
 static pn_status_t bitmap_finish(app_t *);
 static pn_status_t bitmap_copy(app_t *a,pn_frame_t *frame,const pn_epub_reader_receipt_t *receipt,unsigned *missing,unsigned *missing_images){
     if(!bitmap_allowed(a) || receipt->intent!=PN_READ_NEXT || (!a->bitmap.ready && (!a->bitmap.working || (!a->bitmap.cursor && !a->bitmap.pending) || a->bitmap.total!=a->page.count)) || !bitmap_key(a,receipt->token,&receipt->anchor))return PN_EMPTY;
@@ -921,7 +927,7 @@ static pn_status_t bitmap_copy(app_t *a,pn_frame_t *frame,const pn_epub_reader_r
     pn_profile_span_t checked;
     if(a->page.image_count && !a->style.hide_images){
         pn_profile_begin(&checked,a->pool,"epub.bitmap.source-check");
-        if(!pn_source_blocks_partial(&a->blocks))s=pn_text_file_verify_handle(a->pool,&a->book_file);
+        if(!a->sampled && !pn_source_blocks_partial(&a->blocks))s=pn_text_file_verify_handle(a->pool,&a->book_file);
         for(size_t i=0;s==PN_OK && i<a->page.image_count;i++)s=source_guard(a,a->page.images[i].path);
         pn_profile_end(&checked,s);
     }
@@ -940,6 +946,31 @@ static pn_status_t bitmap_copy(app_t *a,pn_frame_t *frame,const pn_epub_reader_r
     if(s==PN_NO_MEMORY){pn_page_bitmap_enable(&a->bitmap,false);pn_page_bitmap_enable(&a->bitmap,true);return PN_EMPTY;}return s;
 }
 static pn_status_t paint_impl(app_t *a,pn_frame_t *frame,const pn_epub_reader_receipt_t *receipt){
+    if(a->style.comic){
+        a->resume_pixels_ready=false;
+        a->first_paint.ready=false;
+        unsigned missing=0,images=0;
+        pn_status_t cached=bitmap_copy(a,frame,receipt,&missing,&images);
+        if(cached==PN_OK && !images)return PN_OK;
+        if(cached!=PN_OK && cached!=PN_EMPTY && cached!=PN_NO_MEMORY)return cached;
+        pn_frame_rect(frame,0,0,frame->width,frame->height,a->style.comic==3?0:15);
+        if(!a->page.image_count && ui_font_ready(a)!=PN_OK)return PN_EMPTY;
+        if(!a->page.image_count)return pn_w_text_ex(&a->ui,frame,"本页无图，请切回正文",0,frame->height/2,frame->width,PN_ALIGN_CENTER,6,false);
+        pn_image_rect_t rect;
+        pn_status_t result=paint_image_node(a,&a->page,a->page.nodes,frame,true,&rect);
+        if(result==PN_NO_MEMORY){
+            pn_epub_reader_prefetch_abort(&a->reader);
+            pn_page_bitmap_invalidate(&a->bitmap);
+            pn_frame_rect(frame,0,0,frame->width,frame->height,a->style.comic==3?0:15);
+            result=paint_image_node(a,&a->page,a->page.nodes,frame,true,&rect);
+        }
+        if(result==PN_UNSUPPORTED || result==PN_CORRUPT || result==PN_LIMIT){
+            if(ui_font_ready(a)!=PN_OK)return result;
+            pn_frame_rect(frame,0,0,frame->width,frame->height,15);
+            return pn_w_text_ex(&a->ui,frame,result==PN_UNSUPPORTED?"图片格式不支持（WebP）":"图片已损坏",0,frame->height/2,frame->width,PN_ALIGN_CENTER,6,false);
+        }
+        return result;
+    }
     unsigned missing=0,missing_images=0;
     pn_profile_span_t span;pn_profile_begin(&span,a->pool,"epub.raster.body");
     pn_status_t status;
@@ -1026,6 +1057,36 @@ static pn_status_t release(app_t *a){
 }
 /// 摘要读取的转发器，把读到的字节交给ZIP分步打开。/ Forwarder for hash reads, handing the bytes to the staged ZIP open.
 typedef struct {void *ctx;pn_status_t (*read_at)(void *,uint64_t,uint8_t *,size_t,size_t *);pn_zip_scan_t *scan;pn_source_blocks_t *blocks;} tap_t;
+// 大包按中央目录和三段样本识别，实际图片由 ZIP 流逐张校验。/ Large archives use directory and samples for identity, ZIP streams verify individual images.
+static bool large_archive(uint64_t bytes){return bytes>=64u*1024u*1024u;}
+static pn_status_t archive_identity(app_t *a,const pn_text_source_t *src,const pn_zip_scan_t *scan){
+    uint64_t start=0;
+    pn_status_t s=pn_zip_scan_directory(scan,&start);
+    if(s!=PN_OK || start>=src->size)return PN_CORRUPT;
+    uint8_t *buf=pn_alloc_tagged(a->pool,PN_MEM_DOCUMENT,4096);
+    if(!buf)return PN_NO_MEMORY;
+    pn_identity_accumulator_t sha;
+    pn_identity_accumulator_init(&sha);
+    pn_identity_accumulator_update(&sha,"PNZIP1",6);
+    pn_identity_accumulator_update(&sha,&src->size,sizeof src->size);
+    uint64_t offsets[]={start,0,src->size/2-2048,src->size-4096};
+    for(unsigned i=0;i<4 && s==PN_OK;i++){
+        uint64_t pos=offsets[i],end=i?pos+4096:src->size;
+        while(pos<end){
+            size_t n=0,cap=end-pos>4096?4096:(size_t)(end-pos);
+            s=src->read_at(src->ctx,pos,buf,cap,&n);
+            if(s!=PN_OK || !n || n>cap){if(s==PN_OK)s=PN_IO;break;}
+            pn_identity_accumulator_update(&sha,buf,n);
+            pos+=n;
+        }
+    }
+    pn_free(buf);
+    if(s==PN_OK){
+        pn_identity_accumulator_finish(&sha,&a->book);
+        a->sampled=true;
+    }
+    return s;
+}
 static pn_status_t tap_read(void *ctx,uint64_t offset,uint8_t *out,size_t cap,size_t *n){
     tap_t *t=ctx;pn_status_t status=t->read_at(t->ctx,offset,out,cap,n);if(status==PN_OK && t->scan)pn_zip_scan_feed(t->scan,offset,out,*n);if(status==PN_OK && t->blocks)pn_source_blocks_feed(t->blocks,offset,out,*n);return status;
 }
@@ -1142,6 +1203,10 @@ static pn_status_t open_state(app_t *a,const char *state,uint64_t now){
     pn_status_t status=state?state_open(a,state,now):PN_OK;
     if(status==PN_OK && !state){pn_status_bar_set_book_override(NULL);a->applied_status_bar=pn_status_bar_active();}
     if(status==PN_OK && a->persistent && pn_semantic_file_bind(&a->semantic_file,&a->state,&a->state_lease,a->state_directory,&a->book)==PN_OK)a->epub.semantic_store=&a->semantic_file.store;
+    if(a->info.cbz){
+        if(!a->style.comic)a->style.comic=1;
+        a->style.hide_images=0;
+    }
     a->saved_style=a->style;a->font_source=pn_font_reading_source();
     return status;
 }
@@ -1210,7 +1275,7 @@ static pn_status_t open_complete(app_t *a,const char *font,const char *state,uin
     if(status==PN_OK && state){pn_profile_span_t span;pn_profile_begin(&span,a->pool,"bootstrap.load");pn_status_t s=pn_bootstrap_load(a->pool,a->media,&a->book_lease,&a->book_source,&a->book,pn_page_index_tf_directory(),state,&a->zip,&a->epub);pn_profile_end(&span,s);loaded=s==PN_OK;if(s!=PN_OK && s!=PN_EMPTY)status=s;}
     if(status==PN_OK && !loaded)status=pn_zip_scan_finish(scan,&a->zip);
     pn_zip_scan_abort(scan);
-    if(status==PN_OK && !loaded)status=pn_epub_open(&a->epub,a->pool,&a->zip,a->salt);
+    if(status==PN_OK && !loaded)status=pn_cbz_path(a->book_path)?pn_cbz_open(&a->epub,a->pool,&a->zip):pn_epub_open(&a->epub,a->pool,&a->zip,a->salt);
     a->bootstrap_dirty=!loaded;
     if(status==PN_OK)status=open_metadata(a);
     if(status==PN_OK)status=open_state(a,state,now);
@@ -1223,7 +1288,7 @@ static pn_status_t pn_epub_app_open_on_media_impl(pn_epub_app_t *app,pn_pool_t *
     if(app->impl)return PN_BUSY;
     if(!next_session)return PN_LIMIT;
     app_t *a=NULL;pn_text_source_t source={0};pn_status_t status=open_start(&a,pool,media,book,pixels,now,&source);
-    if(status==PN_OK && state && pn_page_index_tf_directory()){
+    if(status==PN_OK && !large_archive(source.size) && state && pn_page_index_tf_directory()){
         pn_text_source_t wrapped;pn_status_t optional=pn_source_blocks_capture(&a->blocks,pool,a->media,&a->book_lease,&source,&wrapped);
         if(optional==PN_OK)a->book_source=source=wrapped;
     }
@@ -1231,10 +1296,11 @@ static pn_status_t pn_epub_app_open_on_media_impl(pn_epub_app_t *app,pn_pool_t *
     // The whole-book hash's sequential read also checks ZIP local headers, so opening no longer reads each entry randomly; a directory failure still finishes hashing before reporting the same error.
     pn_zip_scan_t scan={0};pn_status_t scanned=status==PN_OK?pn_zip_scan_begin(&scan,pool,&source):status;
     tap_t tap={source.ctx,source.read_at,scanned==PN_OK?&scan:NULL,a?&a->blocks:NULL};
-    if(status==PN_OK)status=pn_identity_stream_pooled(pool,&tap,source.size,tap_read,&a->book);
+    if(status==PN_OK && scanned==PN_OK && large_archive(source.size))status=archive_identity(a,&source,&scan);
+    else if(status==PN_OK)status=pn_identity_stream_pooled(pool,&tap,source.size,tap_read,&a->book);
     // 摘要确实来自同一已打开源；保留该句柄的身份而不再扫描整书。
     // The digest came from this exact open source; bind its identity without scanning the book again.
-    if(status==PN_OK){a->book_file.identity=a->book;a->book_file.identity_known=true;pn_source_blocks_finish(&a->blocks,&a->book);}
+    if(status==PN_OK && !a->sampled){a->book_file.identity=a->book;a->book_file.identity_known=true;pn_source_blocks_finish(&a->blocks,&a->book);}
     if(status==PN_OK && scanned!=PN_OK)status=scanned;
     if(status==PN_OK)status=open_complete(a,font,state,now,&scan);
     pn_zip_scan_abort(&scan);
@@ -1398,6 +1464,7 @@ static pn_status_t open_job_step(pn_epub_open_job_t *job,pn_epub_app_t *out){
     if(r->stage==0){
         if(!r->bootstrap_prechecked){
             r->bootstrap_prechecked=true;
+            if(large_archive(r->source.size))r->fast=false;
             if(r->fast){
                 pn_book_id_t actual;pn_status_t known=pn_text_file_identity_cached(&r->source,&actual);
                 if(known==PN_CANCELLED){r->bootstrap_prechecked=false;return known;}
@@ -1415,12 +1482,18 @@ static pn_status_t open_job_step(pn_epub_open_job_t *job,pn_epub_app_t *out){
                     if(s==PN_OK){r->app->book=r->expected;r->app->book_source=r->source=wrapped;r->identity_ready=true;}
                 }
             }
-            if(!r->identity_ready && r->has_state && pn_page_index_tf_directory()){
+            if(!large_archive(r->source.size) && !r->identity_ready && r->has_state && pn_page_index_tf_directory()){
                 pn_text_source_t wrapped;s=pn_source_blocks_capture(&r->app->blocks,r->app->pool,r->app->media,&r->app->book_lease,&r->source,&wrapped);
                 if(s==PN_OK)r->app->book_source=r->source=wrapped;
             }
             if(!r->identity_ready && r->fast && r->has_state && pn_bootstrap_hint(r->state,&r->expected)){
-                r->tap=(tap_t){r->source.ctx,r->source.read_at,NULL,&r->app->blocks};s=pn_identity_job_begin(&r->hash,r->app->pool,&r->tap,r->source.size,tap_read);
+                if(large_archive(r->source.size) && r->scanned==PN_OK){
+            s=archive_identity(r->app,&r->source,&r->scan);
+            if(s!=PN_OK)return s;
+            r->identity_ready=true;r->bootstrap_probed=true;r->stage=3;
+            return PN_BUSY;
+        }
+        r->tap=(tap_t){r->source.ctx,r->source.read_at,NULL,&r->app->blocks};s=pn_identity_job_begin(&r->hash,r->app->pool,&r->tap,r->source.size,tap_read);
                 if(s==PN_CANCELLED)return s;
                 if(s!=PN_OK){r->status=s;return s;}r->identity_only=true;r->stage=2;return PN_BUSY;
             }
@@ -1435,6 +1508,12 @@ static pn_status_t open_job_step(pn_epub_open_job_t *job,pn_epub_app_t *out){
         r->scanned=s;r->stage=r->identity_ready?3:1;return PN_BUSY;
     }
     if(r->stage==1){
+        if(large_archive(r->source.size) && r->scanned==PN_OK){
+            s=archive_identity(r->app,&r->source,&r->scan);
+            if(s!=PN_OK)return s;
+            r->identity_ready=true;r->bootstrap_probed=true;r->stage=3;
+            return PN_BUSY;
+        }
         r->tap=(tap_t){r->source.ctx,r->source.read_at,r->scanned==PN_OK?&r->scan:NULL,&r->app->blocks};
         s=pn_identity_job_begin(&r->hash,r->app->pool,&r->tap,r->source.size,tap_read);
         if(s==PN_CANCELLED)return s;
@@ -1466,8 +1545,9 @@ static pn_status_t open_job_step(pn_epub_open_job_t *job,pn_epub_app_t *out){
         if(s==PN_OK)s=open_entropy(r->app);
         if(s==PN_OK){r->stage++;return PN_BUSY;}
     }else if(r->stage==4){
-        if(!r->publication.impl)s=pn_epub_job_begin(&r->publication,r->app->pool,&r->app->zip,r->app->salt);
-        if(s==PN_OK)s=pn_epub_job_step(&r->publication,&r->app->epub);
+        if(pn_cbz_path(r->app->book_path))s=pn_cbz_open(&r->app->epub,r->app->pool,&r->app->zip);
+        else if(!r->publication.impl)s=pn_epub_job_begin(&r->publication,r->app->pool,&r->app->zip,r->app->salt);
+        if(s==PN_OK && !r->app->epub.impl)s=pn_epub_job_step(&r->publication,&r->app->epub);
         if(s==PN_BUSY || s==PN_CANCELLED)return s;
         if(s==PN_OK){r->app->bootstrap_dirty=true;r->stage++;return PN_BUSY;}
     }else if(r->stage==5){
@@ -1722,7 +1802,9 @@ static pn_status_t navigate(pn_epub_app_t *app,pn_reader_action_t action,const p
     if(status==PN_OK && !a->font_view && a->body_layer.paint)status=a->body_layer.paint(a->body_layer.ctx,frame);
     if(status==PN_OK && !a->font_view && a->sheet_paint)status=paint_sheet(a,frame);
     bool turn=intent==PN_READ_NEXT || intent==PN_READ_PREVIOUS;
-    pn_refresh_t profile=a->sheet_paint?PN_REFRESH_GL16:pn_refresh_policy_next(&a->refresh,!a->has_visible || a->force_full,turn);
+    pn_refresh_policy_t policy=a->refresh;
+    if(a->style.comic)policy.period=a->style.comic==4?1:4;
+    pn_refresh_t profile=a->sheet_paint?PN_REFRESH_GL16:pn_refresh_policy_next(&policy,!a->has_visible || a->force_full,turn);
     if(status==PN_OK)status=pn_display_publish(&a->display,&lease,receipt->ticket,profile);
     if(status!=PN_OK){if(lease.ticket)(void)pn_display_discard(&a->display,&lease);(void)pn_epub_reader_complete(&a->reader,receipt,false,now);if(return_resized)(void)sync_return_bar(a,prev_return_bar);a->force_full=true;return status;}
     pn_display_job_t job;status=pn_display_start(&a->display,&job);if(status!=PN_OK){(void)pn_epub_reader_complete(&a->reader,receipt,false,now);if(return_resized)(void)sync_return_bar(a,prev_return_bar);a->force_full=true;return status;}
@@ -1774,10 +1856,13 @@ typedef struct {app_t *app;const pn_epub_page_t *page;size_t budget;bool prepare
 /// One glyph is the smallest retained painting unit; check input before/after it without suppressing media/font validation.
 static pn_status_t bitmap_paint(void *ctx,pn_frame_t *frame,size_t first,size_t count,unsigned *missing){
     bitmap_work_t *work=ctx;app_t *a=work->app;if(count!=1)return PN_INVALID;
-    if(!first && !a->bitmap.pending)paint_guides(a,frame,work->page);
+    if(!first && !a->bitmap.pending){
+        if(a->style.comic)pn_frame_rect(frame,0,0,frame->width,frame->height,a->style.comic==3?0:15);
+        else paint_guides(a,frame,work->page);
+    }
     const pn_epub_page_node_t *node=&work->page->nodes[first];
     if(node->image_index!=UINT_MAX){
-        pn_frame_t viewport=pn_flow_view(frame,&a->style);pn_image_rect_t rect;
+        pn_frame_t viewport=a->style.comic?*frame:pn_flow_view(frame,&a->style);pn_image_rect_t rect;
         pn_profile_span_t timing;pn_profile_begin(&timing,a->pool,"epub.bitmap.image");
         pn_status_t s=paint_image_node(a,work->page,node,&viewport,false,&rect);pn_profile_end(&timing,s);
         // 保留原占位图和页脚，避免前台再次解码同一超限图片。 / Keep the normal placeholder and footer instead of decoding the same rejected image twice.
@@ -2079,7 +2164,7 @@ pn_status_t pn_epub_app_retained_source(const pn_epub_app_t *app,pn_media_t *med
 }
 static pn_status_t verify_sources(app_t *a,bool require_ui){
     if(a->lost)return PN_STALE_MEDIA;
-    pn_status_t s=pn_source_blocks_partial(&a->blocks)?a->book_source.validate(a->book_source.ctx):pn_text_file_verify_handle(a->pool,&a->book_file);
+    pn_status_t s=(a->sampled || pn_source_blocks_partial(&a->blocks))?a->book_source.validate(a->book_source.ctx):pn_text_file_verify_handle(a->pool,&a->book_file);
     if(s==PN_OK && a->has_visible && pn_source_blocks_partial(&a->blocks) && !pn_text_file_immutable(&a->raw_book_source)){
         // 主机不能把设备租约当作外部写排他；热恢复也重核当前页依赖。/ Host leases cannot exclude external writers; retained pages recheck their dependencies too.
         pn_epub_reader_anchor_t anchor;s=source_structure(a);
@@ -2174,6 +2259,20 @@ pn_status_t pn_epub_app_media_lost(pn_epub_app_t *app){
     pn_status_t status=pn_media_detach(a->media);suspend_fonts(a);pn_font_close(&a->ui);
     if(pn_epub_reader_reflow(&a->reader,&a->layout)==PN_OK){a->token.generation++;(void)pn_display_set_token(&a->display,a->token);}
     return status;
+}
+int pn_epub_app_comic_action(const pn_epub_app_t *app){
+    app_t *a=app?app->impl:NULL;
+    if(!a || a->info.cbz)return 0;
+    if(a->style.comic)return 2;
+    return a->info.fixed_layout || (a->page.image_count && a->page.image_count==a->page.count);
+}
+pn_status_t pn_epub_app_toggle_comic(pn_epub_app_t *app,uint64_t now,pn_reader_present_fn present,void *ctx){
+    int action=pn_epub_app_comic_action(app);
+    if(!action)return PN_EMPTY;
+    pn_style_t style=((app_t *)app->impl)->style;
+    style.comic=action==1;
+    style.hide_images=0;
+    return pn_epub_app_style_apply(app,&style,now,present,ctx);
 }
 pn_status_t pn_epub_app_style_get(const pn_epub_app_t *app,pn_style_t *out){if(!app || !app->impl || !out)return PN_INVALID;*out=((app_t *)app->impl)->style;return PN_OK;}
 bool pn_epub_app_style_is_inherited(const pn_epub_app_t *app){return !app || !app->impl || ((const app_t *)app->impl)->style_inherited;}
@@ -2325,7 +2424,9 @@ pn_status_t pn_epub_app_style_save_global(pn_epub_app_t *app,const pn_style_t *s
     pn_status_t valid=pn_style_validate(style);if(valid!=PN_OK)return valid;
     pn_journal_files_t gf;pn_journal_io_t gio;pn_book_id_t gid=pn_style_global_id();
     pn_status_t status=pn_style_global_files(&gf,&a->state,&a->state_lease,a->state_directory,&gio);
-    return status==PN_OK?pn_style_save(&gio,&gid,style):status;
+    pn_style_t global=*style;
+    global.comic=0;
+    return status==PN_OK?pn_style_save(&gio,&gid,&global):status;
 }
 pn_status_t pn_epub_app_style_use_global(pn_epub_app_t *app,uint64_t now,pn_reader_present_fn present,void *ctx){
     if(!app || !app->impl || !present)return PN_INVALID;
@@ -2356,8 +2457,26 @@ pn_status_t pn_epub_app_style_cancel(pn_epub_app_t *app,uint64_t now,pn_reader_p
 }
 
 static pn_status_t toc_open(app_t *a){if(a->lost)return PN_STALE_MEDIA;return a->toc.impl?PN_OK:pn_toc_open(&a->toc,a->pool,&a->epub,a->salt);}
-pn_status_t pn_epub_app_toc_count(pn_epub_app_t *app,size_t *out){if(!app || !app->impl || !out)return PN_INVALID;app_t *a=app->impl;pn_status_t status=toc_open(a);return status==PN_OK?pn_toc_count(&a->toc,out):status;}
-pn_status_t pn_epub_app_toc_get(pn_epub_app_t *app,size_t index,pn_toc_entry_t *out){if(!app || !app->impl || !out)return PN_INVALID;app_t *a=app->impl;pn_status_t status=toc_open(a);return status==PN_OK?pn_toc_get(&a->toc,index,out):status;}
+pn_status_t pn_epub_app_toc_count(pn_epub_app_t *app,size_t *out){if(!app || !app->impl || !out)return PN_INVALID;app_t *a=app->impl;
+    if(a->info.cbz){
+        if(!out)return PN_INVALID;
+        *out=a->info.spine_count;
+        return PN_OK;
+    }
+    pn_status_t status=toc_open(a);return status==PN_OK?pn_toc_count(&a->toc,out):status;}
+pn_status_t pn_epub_app_toc_get(pn_epub_app_t *app,size_t index,pn_toc_entry_t *out){if(!app || !app->impl || !out)return PN_INVALID;app_t *a=app->impl;
+    if(a->info.cbz){
+        pn_epub_item_t item;
+        pn_status_t s=pn_epub_spine(&a->epub,index,&item);
+        if(s!=PN_OK)return s;
+        *out=(pn_toc_entry_t){.target=true,.spine_index=index};
+        strcpy(out->path,item.path);
+        const char *name=strrchr(item.path,'/');
+        name=name?name+1:item.path;
+        snprintf(out->label,sizeof out->label,"%u  %.480s",(unsigned)(index+1),strlen(name)<480?name:"");
+        return PN_OK;
+    }
+    pn_status_t status=toc_open(a);return status==PN_OK?pn_toc_get(&a->toc,index,out):status;}
 pn_status_t pn_epub_app_toc_jump(pn_epub_app_t *app,size_t index,uint64_t now,pn_reader_present_fn present,void *ctx){
     if(app && app->impl)((app_t *)app->impl)->last_confirmed=false;
     if(!app || !app->impl)return PN_INVALID;

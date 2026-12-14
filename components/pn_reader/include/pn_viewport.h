@@ -55,7 +55,7 @@ static inline void pn_viewport_plan_build(const pn_style_t *s, pn_viewport_plan_
     out->panes[0] = out->body;
     out->panes[1] = (pn_pane_rect_t){0, 0, 0, 0};
 
-    if (!pn_ui_landscape() || !pn_landscape_dual_active()) return;
+    if (s->comic || !pn_ui_landscape() || !pn_landscape_dual_active()) return;
 
     pn_landscape_prefs_t lp = pn_landscape_prefs_active();
     int gutter = (int)lp.gutter_px;

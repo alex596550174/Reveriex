@@ -107,7 +107,10 @@ int main(int argc,char **argv){
     pn_style_ui_t ui={0};screen.fail=true;assert(pn_style_ui_open_epub(&ui,&app,present,&screen)==PN_IO && !ui.presented && pn_style_ui_event(&ui,PN_SUI_APPLY,now++,present,&screen)==PN_BUSY);
     screen.fail=false;assert(pn_style_ui_event(&ui,PN_SUI_RETRY,now++,present,&screen)==PN_OK);
     assert(pn_style_ui_event(&ui,PN_SUI_FIELD+7,now++,present,&screen)==PN_EMPTY && ui.draft.indent_em==2);
-    for(unsigned i=0;i<PN_SUI_FIELDS;i++){pn_status_t stepped=pn_style_ui_event(&ui,PN_SUI_FIELD+(int)i*2+(i==3?0:1),now++,present,&screen);assert(stepped==PN_OK);} /* 档位项首尾循环，到最宽的边距再加回到最窄 / option fields wrap, so the widest margin steps back to the narrowest */
+    // 正文预览测试走隐藏图片方向，避免切换到另一个图片位置。/ Preview text with hidden images, avoiding navigation into comic mode.
+    assert(pn_style_ui_event(&ui,PN_SUI_FIELD+25,now++,present,&screen)==PN_OK && ui.draft.comic==1);
+    assert(pn_style_ui_event(&ui,PN_SUI_FIELD+24,now++,present,&screen)==PN_OK && !ui.draft.comic);
+    for(unsigned i=0;i<PN_SUI_FIELDS;i++){pn_status_t stepped=pn_style_ui_event(&ui,PN_SUI_FIELD+(int)i*2+(i==3 || i==12?0:1),now++,present,&screen);assert(stepped==PN_OK);} /* 档位项首尾循环，到最宽的边距再加回到最窄 / option fields wrap, so the widest margin steps back to the narrowest */
     assert(pn_style_ui_event(&ui,PN_SUI_PREVIEW,now++,present,&screen)==PN_OK && ui.preview && pn_epub_app_progress(&app,&after)==PN_OK && same(&current,&after));
     assert(pn_style_ui_event(&ui,PN_SUI_FORM,now++,present,&screen)==PN_OK && pn_style_ui_event(&ui,PN_SUI_CANCEL,now++,present,&screen)==PN_OK && !ui.active);
     assert(pn_epub_app_style_get(&app,&draft)==PN_OK && !memcmp(&draft,&style,sizeof style));

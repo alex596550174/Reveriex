@@ -10,6 +10,14 @@
 #include "pn_alloc.h"
 #include "pn_types.h"
 #include "pn_frame.h"
+/// 量化到16灰阶，漫画增强使用4×4有序抖动 / Quantize to 16 levels with optional 4x4 ordered dithering
+static inline unsigned pn_image_shade(unsigned gray,unsigned x,unsigned y,bool comic){
+    if(!comic)return (gray+8u)/17u;
+    static const uint8_t matrix[16]={0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5};
+    if(gray<=12)return 0;
+    if(gray>=243)return 15;
+    return ((gray-12u)*255u/231u+matrix[(y%4)*4+x%4])/17u;
+}
 typedef struct {
     void *ctx; ///< 流owner / Stream owner
     pn_status_t (*read)(void *,uint8_t *,size_t,size_t *); ///< EOF须完成源完整性校验后返回EMPTY / Return EMPTY at EOF only after source integrity verification
@@ -27,6 +35,8 @@ pn_status_t pn_png_probe(const pn_image_input_t *input,pn_png_info_t *info);
 /// 校验到IEND及源EOF，拒绝尾随数据；错误可能改部分fb，调用方必须丢弃暂定帧。
 /// Verify through IEND and source EOF, rejecting trailing data; errors may change partial framebuffer data, requiring discard of the provisional frame.
 pn_status_t pn_png_draw(pn_pool_t *pool,const pn_image_input_t *input,pn_frame_t *frame,pn_image_rect_t rect,pn_png_info_t *info);
+/// 漫画灰阶增强与有序抖动 / Comic contrast and ordered dithering
+pn_status_t pn_png_draw_comic(pn_pool_t *pool,const pn_image_input_t *input,pn_frame_t *frame,pn_image_rect_t rect,pn_png_info_t *info);
 /// 分别写4bpp原灰度与透明度（0透明、15不透明），不与背景合成；两帧尺寸必须相同。
 /// Write separate 4bpp raw gray and alpha (0 transparent, 15 opaque) planes without compositing; frame dimensions must match.
 pn_status_t pn_png_draw_planes(pn_pool_t *pool,const pn_image_input_t *input,pn_frame_t *gray,pn_frame_t *alpha,pn_image_rect_t rect,pn_png_info_t *info);
@@ -37,5 +47,7 @@ pn_status_t pn_png_job_begin(pn_png_job_t *,pn_pool_t *,const pn_image_input_t *
 /// 推进一个头/扫描线/最多4096目标像素/尾校验阶段；BUSY继续，info仅成功更新。
 /// Advance one header/scanline/up-to-4096-target-pixels/tail-validation stage; continue on BUSY, updating info only on success.
 pn_status_t pn_png_job_step(pn_png_job_t *,pn_png_info_t *);
+/// 在首步前启用漫画增强 / Enable comic enhancement before the first step
+void pn_png_job_comic(pn_png_job_t *);
 /// 释放所有解码分配，不关闭借用源；幂等。/ Free all decoding allocations without closing the borrowed source, idempotently.
 void pn_png_job_close(pn_png_job_t *);

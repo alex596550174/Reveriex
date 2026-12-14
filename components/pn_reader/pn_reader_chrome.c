@@ -309,10 +309,17 @@ pn_status_t pn_reader_toolbar_top_render(pn_font_t *ui,pn_frame_t *frame,const p
         if(s==PN_OK)s=pn_w_text_ex(ui,frame,pct,right_limit-64,btn_y+btn_h/2+11,64,PN_ALIGN_RIGHT,5,true);
         right_limit-=72;
     }
+    int title_left=PN_UI_MARGIN;
+    if(s==PN_OK && top->comic){
+        pn_w_round_fill(frame,16,btn_y,104,btn_h,14,PN_UI_INK);
+        s=pn_font_size(ui,23);
+        if(s==PN_OK)s=pn_w_text_ex(ui,frame,top->comic==2?"正文":"漫画",16,btn_y+btn_h/2+10,104,PN_ALIGN_CENTER,PN_UI_PAPER,true);
+        title_left=132;
+    }
     if(s==PN_OK){
         const char *title=(top->title && *top->title)?top->title:"正在阅读";
         s=pn_font_size(ui,land?24:26);
-        if(s==PN_OK)s=pn_w_text_ex(ui,frame,title,PN_UI_MARGIN,btn_y+btn_h/2+12,right_limit-PN_UI_MARGIN,PN_ALIGN_LEFT,PN_UI_INK,true);
+        if(s==PN_OK)s=pn_w_text_ex(ui,frame,title,title_left,btn_y+btn_h/2+12,right_limit-title_left,PN_ALIGN_LEFT,PN_UI_INK,true);
     }
     if(s==PN_OK){
         // 顶栏离线查词入口，紧邻一键书签按钮。/ Top-bar offline dictionary lookup pill beside the quick bookmark button.
@@ -440,6 +447,7 @@ int pn_reader_toolbar_hit_ex(int x,int y,unsigned unavailable,bool ble_available
     int lw=pn_ui_width(),lh=pn_ui_height();
     if(x<0 || x>=lw || y<0 || y>=lh)return -1;
     bool shortcuts=ble_available || shake_available;
+    if(x>=16 && x<120 && y>=(pn_ui_landscape()?38:48) && y<(pn_ui_landscape()?80:98))return PN_TOOL_COMIC;
     if(pn_ui_landscape()){
         if(y>=32 && y<86 && x>=lw-152 && x<lw-20)return PN_TOOL_QUICK_BOOKMARK;
         if(y>=32 && y<86 && x>=lw-260 && x<lw-152)return PN_TOOL_DICT;

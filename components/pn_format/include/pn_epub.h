@@ -38,9 +38,14 @@ typedef struct {
     char package_path[PN_ZIP_PATH_MAX],nav_path[PN_ZIP_PATH_MAX],ncx_path[PN_ZIP_PATH_MAX],cover_path[PN_ZIP_PATH_MAX]; ///< OPF/目录/封面引用 / OPF/navigation/cover references
     size_t manifest_count,spine_count; ///< 资源及章节数量 / Resource and chapter counts
     unsigned version; ///< EPUB 2或3 / EPUB two or three
+    bool cbz; ///< 漫画归档 / Comic archive
     bool fixed_layout; ///< 固定版式，阅读层须独立处理 / Fixed layout requiring separate reader handling
     bool cover_declared; ///< 标准声明；false时路径仅filename候选 / Standard declaration; otherwise path is only a filename candidate
 } pn_epub_info_t;
+/// 按自然页序打开漫画包，关闭规则同 EPUB。/ Open an archive in natural page order with the EPUB lifetime rules.
+pn_status_t pn_cbz_open(pn_epub_t *,pn_pool_t *,pn_zip_t *);
+/// 检查漫画扩展名 / Check comic extension
+bool pn_cbz_path(const char *);
 /// 借用有效ZIP；salt须来自可信随机源；错误epub仍为空，必须先close再关ZIP和源。
 /// Borrow a valid ZIP with trusted random salt; errors leave epub empty; close before ZIP and source.
 pn_status_t pn_epub_open(pn_epub_t *epub,pn_pool_t *pool,pn_zip_t *zip,const uint8_t salt[16]);
@@ -74,6 +79,7 @@ pn_status_t pn_epub_resource_open(pn_epub_t *epub,const char *path,pn_zip_stream
 typedef struct {
     pn_epub_t *epub; ///< 借用出版物，须先关闭输入 / Borrowed publication; close input first
     pn_zip_stream_t stream; ///< 超限或内存不足时的流式回退 / Streaming fallback for limits or allocation failure
+    uint8_t *generated; ///< 虚拟章节 / Virtual chapter
     const uint8_t *bytes; ///< 已完成CRC验证的章缓存 / Chapter cache verified through CRC completion
     size_t size,offset; ///< 缓存长度与独立读取位置 / Cache size and independent read offset
 } pn_epub_chapter_input_t;

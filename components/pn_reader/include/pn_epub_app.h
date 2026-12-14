@@ -143,7 +143,11 @@ void pn_epub_app_jump_audit(const pn_epub_app_t *,const char *stage);
 pn_status_t pn_epub_app_media_lost(pn_epub_app_t *);
 /// 是否本次导航实际确认，保存错误不回滚屏幕。/ Whether navigation actually confirmed; save errors never roll back the screen.
 bool pn_epub_app_last_confirmed(const pn_epub_app_t *);
-/// 逐书当前配置。/ Current per-book configuration.
+/// 工具栏操作，0 隐藏、1 漫画、2 正文。/ Toolbar action, 0 hidden, 1 comic, 2 prose.
+int pn_epub_app_comic_action(const pn_epub_app_t *);
+/// 在当前位置切换本书漫画模式 / Toggle comic mode at current book location
+pn_status_t pn_epub_app_toggle_comic(pn_epub_app_t *,uint64_t,pn_reader_present_fn,void *);
+/// 获取当前样式 / Get current style
 pn_status_t pn_epub_app_style_get(const pn_epub_app_t *,pn_style_t *);
 /// 当前排版是否跟随全局默认（无单书排版覆盖）；预览不改变它。/ Whether the accepted typesetting follows global defaults (no per-book override); previews do not change it.
 bool pn_epub_app_style_is_inherited(const pn_epub_app_t *);

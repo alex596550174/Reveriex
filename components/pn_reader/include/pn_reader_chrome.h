@@ -35,6 +35,7 @@ typedef enum {
     PN_TOOL_GUIDE, ///< 阅读线半屏实时微调 / Live half-sheet reading-line editor
     PN_TOOL_AUTO_TURN, ///< 自动翻页开关与调速 / Auto page-turn toggle and speed
     PN_TOOL_BLE_TOGGLE, ///< 蓝牙翻页器快捷开关 / Bluetooth page-turner shortcut
+    PN_TOOL_COMIC, ///< 单页漫画 / Comic page
     PN_TOOL_SHAKE_TOGGLE ///< 晃动翻页快捷开关 / Shake-to-turn shortcut
 } pn_reader_tool_t;
 #include "pn_reading_rails.h"
@@ -61,6 +62,7 @@ int pn_reader_bar_hit_style(int x,int y,const pn_style_t *style,bool can_return)
 typedef struct {
     const char *title; ///< 书名 / Book title
     int basis; ///< 阅读进度0..10000，负值未知 / Progress 0..10000, negative when unknown
+    int comic; ///< 0 隐藏，1 进入，2 返回 / Hidden, enter, return
     bool bookmarked; ///< 当前页已标记书签 / Whether the current page is bookmarked
     bool quick_bookmark; ///< 是否显示右侧一键书签按钮 / Show one-tap bookmark button on the right
     const char *ble_status; ///< NULL 时隐藏蓝牙卡片，空串表示关闭 / NULL hides the Bluetooth card, empty means off

@@ -50,6 +50,8 @@ void pn_zip_scan_feed(pn_zip_scan_t *scan,uint64_t offset,const uint8_t *bytes,s
 /// 未截取的条目随机读校验，再查重叠/重名；与pn_zip_open相同的完整校验，成功才设置zip。scan随后为空。
 /// Validate uncaptured entries with random reads, then overlap/duplicates; the same full validation as pn_zip_open, setting zip only on success. scan is empty afterwards.
 pn_status_t pn_zip_scan_finish(pn_zip_scan_t *scan,pn_zip_t *zip);
+/// 已验证中央目录起点 / Validated central directory offset
+pn_status_t pn_zip_scan_directory(const pn_zip_scan_t *,uint64_t *);
 /// 释放未完成的分步打开；幂等。/ Release an unfinished staged open idempotently.
 void pn_zip_scan_abort(pn_zip_scan_t *scan);
 /// 有流仍活动返回BUSY；不关闭借用的source。/ BUSY with active streams; never close borrowed source.

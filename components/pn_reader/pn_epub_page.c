@@ -419,6 +419,15 @@ static pn_status_t process_event(layout_t *l,const pn_xhtml_event_t *event,uint6
         if(l->active && !l->full){line_end_ex(l,false,0,event->kind==PN_XHTML_TEXT || event->kind==PN_XHTML_IMAGE);next(l,&event->position,l->page->count,order);}
         return PN_OK;
     }
+    if(l->layout->comic){
+        if(!l->active || l->full || event->kind!=PN_XHTML_IMAGE)return PN_OK;
+        if(l->page->image_count){
+            line_end(l,false,0);
+            next(l,&event->position,l->page->count,order);
+            return PN_OK;
+        }
+        return item(l,event,false,order);
+    }
     bool paragraph=l->paragraph;
     if(event->kind==PN_XHTML_BLOCK_OPEN || event->kind==PN_XHTML_BREAK)l->paragraph=true;
     // 标题内的前导小图标不应吞掉后续标题首字的 heading_start。/ A leading icon inside a heading must not consume heading_start from the title text that follows.

@@ -1247,7 +1247,7 @@ static pn_status_t toolbar_show_ex(library_t *s,const char *notice,bool bookmark
         bool has_pct=s->epub.impl?(pn_epub_app_percent(&s->epub,&basis,&sec,&cnt)==PN_OK):(pn_reader_app_percent(&s->reader,&basis)==PN_OK);
         char ble_label[64];
         pn_bt_toolbar_label(&s->ble.sm,ble_label,sizeof ble_label);
-        pn_toolbar_top_t top={.title=title_buf,.basis=has_pct?(int)basis:-1,.bookmarked=bookmarked,
+        pn_toolbar_top_t top={.comic=pn_epub_app_comic_action(&s->epub),.title=title_buf,.basis=has_pct?(int)basis:-1,.bookmarked=bookmarked,
                               .quick_bookmark=true,.ble_status=s->ble.dev_count?ble_label:NULL,
                               .shake_status=pn_reader_toolbar_shake_status(&s->gestures)};
         s->toolbar=true;
@@ -2764,7 +2764,11 @@ static int library_worker(void *ctx){
             if(event.type==SDL_QUIT){s->toolbar=false;if(reading(s)){status=return_to_shelf(s,now);if(status!=PN_OK){pn_sdl_async_title(&s->async,PN_BRAND_NAME " - 保存失败，按退出键重试");}}if(!reading(s))running=false;continue;}
             if(event.type==SDL_KEYDOWN && !event.key.repeat && event.key.keysym.sym==SDLK_ESCAPE)tool=PN_TOOL_CLOSE;
             else if(event.type==SDL_MOUSEBUTTONUP && event.button.button==SDL_BUTTON_LEFT)tool=pn_reader_toolbar_hit_ex(event.button.x,event.button.y,toolbar_unavailable(s),s->ble.dev_count!=0,true);
-            if(tool==PN_TOOL_CLOSE)status=toolbar_close(s,false);
+            if(tool==PN_TOOL_COMIC && pn_epub_app_comic_action(&s->epub)){
+                s->toolbar=false;
+                status=pn_epub_app_toggle_comic(&s->epub,now,present,s);
+                if(status!=PN_OK)status=toolbar_close(s,false);
+            }else if(tool==PN_TOOL_CLOSE || tool==PN_TOOL_COMIC)status=toolbar_close(s,false);
             else if(tool==PN_TOOL_QUICK_BOOKMARK){
                 uint64_t bid=0;pn_status_t bs=s->epub.impl?pn_epub_app_bookmark_add(&s->epub,"书签",&bid):pn_reader_app_bookmark_add(&s->reader,"书签",&bid);
                 status=toolbar_show_ex(s,bs==PN_OK?"已添加书签":bs==PN_LIMIT?"书签已满":"书签保存失败",bs==PN_OK);

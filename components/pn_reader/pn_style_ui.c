@@ -86,7 +86,7 @@ static pn_status_t paint_main(pn_style_ui_t *u,pn_font_t *font,pn_frame_t *frame
     if(u->selected==12)focus=PN_SETUI_GSTYLE_IMAGES;
     if(u->selected>=6 && u->selected<=8)focus=PN_SETUI_GSTYLE_GUIDE;
     pn_typeset_panel_t panel={
-        .book_scope=style_is_inherited(u)?"本书预览 · 跟随全局":"本书预览 · 本书独立",
+        .epub=u->epub!=NULL,.book_scope=style_is_inherited(u)?"本书预览 · 跟随全局":"本书预览 · 本书独立",
         .body=body_font(u),.font_label=pn_brand_label(name),.bar_summary=bar_summary,
         .notice=u->notice,.selected_command=focus,.tab=u->tab
     };
@@ -982,6 +982,12 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
         // Option fields switched with left/right (margin, reading line, shade, weight, sharpness) wrap around instead of sticking at either end; numeric fields still stop at their limits.
         if(field==5){unsigned level=v<=20?0u:v<=32?1u:2u;static const unsigned margins[3]={20,32,48};level=up?(level+1u)%3u:(level+2u)%3u;pn_style_set_margins_lr(&u->draft,(int)margins[level]);}
         else if(field==11){unsigned slot=0;while(slot<PN_READING_BACKGROUND_COUNT && pn_reading_background_id(slot)!=pn_reading_background_resolve(v))slot++;slot=up?(slot+1u)%(PN_READING_BACKGROUND_COUNT+1u):(slot+PN_READING_BACKGROUND_COUNT)%(PN_READING_BACKGROUND_COUNT+1u);field_set(&u->draft,field,pn_reading_background_id(slot));}
+        else if(field==12 && u->epub){
+            unsigned current=u->draft.hide_images?5u:u->draft.comic;
+            unsigned mode=(current+(up?1u:5u))%6u;
+            u->draft.hide_images=mode==5;
+            u->draft.comic=(uint16_t)(mode==5?0:mode);
+        }
         else if(field==6 || field==8 || field==10 || field==12){unsigned span=maximum[field]-minimum[field]+1u,offset=v-minimum[field];offset=up?(offset+1u)%span:(offset+span-1u)%span;field_set(&u->draft,field,minimum[field]+offset);}
         else{
         if(up && v+steps[field]<=maximum[field])v+=steps[field];else if(!up && v>=minimum[field]+steps[field])v-=steps[field];else status=PN_EMPTY;
@@ -1016,7 +1022,9 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
         if(status==PN_OK){u->active=false;return status;}
     }
     else status=PN_INVALID;
-    if(status!=PN_OK && status!=PN_EMPTY)u->notice="操作失败，草稿保留";
+    if(u->epub && u->draft.comic && (command==PN_SUI_PREVIEW || command==PN_SUI_APPLY) && status==PN_EMPTY)
+        u->notice="未找到可显示的图片";
+    else if(status!=PN_OK && status!=PN_EMPTY)u->notice="操作失败，草稿保留";
     pn_status_t drawn=pn_style_ui_present(u,present,ctx);return drawn!=PN_OK?drawn:status;
 }
 int pn_style_ui_hit(const pn_style_ui_t *u,int x,int y){
@@ -1259,7 +1267,7 @@ int pn_style_ui_hit(const pn_style_ui_t *u,int x,int y){
         case PN_SETUI_GSTYLE_QUOTE:return PN_SUI_QUOTE;
         case PN_SETUI_STATUS_BAR:return PN_SUI_STATUS_BAR;
         case PN_SETUI_GSTYLE_BG:return PN_SUI_BACKGROUND;
-        case PN_SETUI_GSTYLE_IMAGES:return PN_SUI_FIELD+24;
+        case PN_SETUI_GSTYLE_IMAGES:return PN_SUI_FIELD+(u->epub?25:24);
         case PN_SETUI_DIRECTION:return PN_SUI_DIRECTION;
         case PN_SETUI_DIRECTION_H:return PN_SUI_DIRECTION_H;
         case PN_SETUI_DIRECTION_V:return PN_SUI_DIRECTION_V;

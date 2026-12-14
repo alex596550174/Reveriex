@@ -34,13 +34,14 @@ pn_status_t pn_epub_image_job_step(pn_epub_image_job_t *job){
     if(s!=PN_BUSY)pn_epub_image_job_close(job);
     return s;
 }
-static pn_status_t run(pn_pool_t *pool,pn_epub_t *epub,const char *path,pn_frame_t *frame,pn_image_rect_t rect,pn_image_info_t *out){
+static pn_status_t run(bool comic,pn_pool_t *pool,pn_epub_t *epub,const char *path,pn_frame_t *frame,pn_image_rect_t rect,pn_image_info_t *out){
     if(!pool || !epub || !path || !out)return PN_INVALID;
     pn_zip_stream_t stream={0};pn_status_t status=pn_epub_resource_open(epub,path,&stream);pn_image_info_t info;
     if(status==PN_EMPTY)status=PN_CORRUPT;
-    if(status==PN_OK){pn_image_input_t input={&stream,read_image};status=frame?pn_image_draw(pool,&input,frame,rect,&info):pn_image_probe(pool,&input,&info);}
+    if(status==PN_OK){pn_image_input_t input={&stream,read_image};status=frame?(comic?pn_image_draw_comic:pn_image_draw)(pool,&input,frame,rect,&info):pn_image_probe(pool,&input,&info);}
     if(status==PN_OK && frame && !pn_zip_stream_verified(&stream))status=PN_CORRUPT;
     pn_zip_stream_close(&stream);if(status==PN_OK)*out=info;return status;
 }
-pn_status_t pn_epub_image_probe(pn_pool_t *pool,pn_epub_t *epub,const char *path,pn_image_info_t *info){return run(pool,epub,path,NULL,(pn_image_rect_t){0},info);}
-pn_status_t pn_epub_image_draw(pn_pool_t *pool,pn_epub_t *epub,const char *path,pn_frame_t *frame,pn_image_rect_t rect,pn_image_info_t *info){if(!frame)return PN_INVALID;return run(pool,epub,path,frame,rect,info);}
+pn_status_t pn_epub_image_probe(pn_pool_t *pool,pn_epub_t *epub,const char *path,pn_image_info_t *info){return run(false,pool,epub,path,NULL,(pn_image_rect_t){0},info);}
+pn_status_t pn_epub_image_draw(pn_pool_t *pool,pn_epub_t *epub,const char *path,pn_frame_t *frame,pn_image_rect_t rect,pn_image_info_t *info){if(!frame)return PN_INVALID;return run(false,pool,epub,path,frame,rect,info);}
+pn_status_t pn_epub_image_draw_comic(pn_pool_t *pool,pn_epub_t *epub,const char *path,pn_frame_t *frame,pn_image_rect_t rect,pn_image_info_t *info){if(!frame)return PN_INVALID;return run(true,pool,epub,path,frame,rect,info);}

@@ -47,6 +47,7 @@ typedef struct {
     uint8_t chapter_gap; ///< 章节标题段后间距：0默认、1紧凑、2宽松、3宽敞 / Chapter heading trailing gap: 0 default, 1 compact, 2 loose, 3 wide
     bool chapter_style_txt; ///< 是否启用TXT独立章节行识别与标题排版 / Enable TXT standalone chapter-line detection and heading layout
     uint8_t chapter_style; ///< 章节装饰及留白 / Chapter design and insets
+    bool comic; ///< 仅图片 / Images only
 } pn_layout_t;
 typedef struct {
     pn_text_char_t source; ///< 字符与原文件范围 / Character and original range
