@@ -41,6 +41,11 @@
 #include "pn_viewport.h"
 #include "pn_wallpaper.h"
 #include "pn_chapter_art.h"
+#include "pn_book_actions.h"
+#include "pn_dict_ui.h"
+#include "pn_excerpts_ui.h"
+#include "pn_file_manager.h"
+#include "pn_highlights.h"
 #include "pn_online_ui.h"
 #include "pn_reading_rails.h"
 #include "pn_status_bar_ui.h"
@@ -1087,6 +1092,182 @@ static void test_v141_batch1_fixes(pn_pool_t *pool, pn_font_t *font) {
     printf("  [OK] v1.4.1 Batch 1 fixes (2x2 Home 2+4 styles, focus right-half, idle settle clamp, Recent ghost hit, Import buttons)\n");
 }
 
+static void test_v141_batch2_popups(pn_pool_t *pool, pn_font_t *font, const char *tmp) {
+    pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
+    uint8_t *px = pn_alloc_tagged(pool, PN_MEM_FRAME, 608u * 684u);
+    assert(px != NULL);
+    pn_frame_t frame;
+    assert(pn_frame_bind(&frame, px, 608u * 684u, 1216, 684));
+
+    // P0-2: pn_book_actions landscape 1216x684 sheet & delete confirmation
+    pn_book_actions_t ba = {
+        .item = {.name = "QingYuNian.epub", .path = "/sdcard/piconano/books/QingYuNian.epub", .size = 4u * 1024u * 1024u, .format = PN_BOOK_EPUB, .identified = true, .progress = 3400u},
+        .title = "庆余年", .author = "猫腻",
+        .favorites_known = true, .favorite = false,
+        .read_marks_known = true, .read_done = false,
+    };
+    assert(pn_book_actions_render(&ba, font, &frame) == PN_OK);
+    assert(pn_book_actions_hit(&ba, 50, 50) == PN_BA_CANCEL);
+    assert(pn_book_actions_hit(&ba, 1150, 340) == PN_BA_CANCEL);
+    assert(pn_book_actions_hit(&ba, 600, 320) == PN_BA_OPEN);
+    assert(pn_book_actions_hit(&ba, 400, 410) == PN_BA_FAVORITE);
+    assert(pn_book_actions_hit(&ba, 760, 410) == PN_BA_MARK_READ);
+    assert(pn_book_actions_hit(&ba, 400, 496) == PN_BA_DELETE);
+    assert(pn_book_actions_hit(&ba, 760, 496) == PN_BA_HISTORY);
+    ba.confirming = true;
+    assert(pn_book_actions_render(&ba, font, &frame) == PN_OK);
+    assert(pn_book_actions_hit(&ba, 400, 560) == PN_BA_CANCEL);
+    assert(pn_book_actions_hit(&ba, 760, 560) == PN_BA_CONFIRM);
+    assert(pn_book_actions_hit(&ba, 80, 90) == PN_BA_CANCEL);
+    ba.deleting = true;
+    assert(pn_book_actions_render(&ba, font, &frame) == PN_OK);
+    assert(pn_book_actions_hit(&ba, 400, 560) == -1);
+
+    // P0-3: pn_excerpts_ui landscape 1216x684 (LIST, SEARCH, DETAIL, DELETE)
+    char ex_state[320];
+    snprintf(ex_state, sizeof ex_state, "%s/excerpts_state", tmp);
+    assert(mkdir(ex_state, 0700) == 0);
+    pn_media_t media;
+    pn_media_init(&media);
+    assert(pn_media_attach(&media, 1) == PN_OK);
+    pn_media_lease_t wlease = {0};
+    assert(pn_media_acquire(&media, PN_MEDIA_WRITE, &wlease) == PN_OK);
+    pn_book_id_t book_id = {0};
+    book_id.sha256[0] = 0xAB;
+    pn_highlights_t store = {0};
+    assert(pn_highlights_init(&store, &media, &wlease, ex_state, &book_id) == PN_OK);
+    pn_highlight_t hl = {.book = book_id, .is_epub = true, .start = 1, .end = 20, .path = "Text/ch1.xhtml", .text = "世界很大，庆余年横屏摘录测试句子。"};
+    hl.text_hash = pn_highlight_text_hash(hl.text);
+    bool added = false;
+    uint64_t hl_id = 0;
+    assert(pn_highlights_toggle(&store, &hl, &added, &hl_id) == PN_OK && added);
+    assert(pn_media_release(&media, &wlease) == PN_OK);
+
+    pn_recent_snapshot_t *recent = calloc(1, sizeof *recent);
+    assert(recent != NULL);
+    recent->count = 1;
+    recent->items[0].book = book_id;
+    snprintf(recent->items[0].path, sizeof recent->items[0].path, "/sdcard/piconano/books/庆余年.epub");
+
+    pn_excerpts_ui_t exui = {0};
+    assert(pn_excerpts_ui_open(&exui, pool, &media, ex_state, recent) == PN_OK);
+    assert(exui.mode == PN_EXUI_LIST && pn_excerpts_ui_total_count(&exui) == 1u);
+    assert(pn_excerpts_ui_render(&exui, font, &frame) == PN_OK);
+    assert(pn_excerpts_ui_hit(&exui, 1100, 90) == PN_EXUI_OPEN_SEARCH);
+    assert(pn_excerpts_ui_hit(&exui, 200, 220) == PN_EXUI_ROW_BASE);
+
+    assert(pn_excerpts_ui_event(&exui, PN_EXUI_OPEN_SEARCH) == PN_OK && exui.mode == PN_EXUI_SEARCH);
+    assert(pn_excerpts_ui_render(&exui, font, &frame) == PN_OK);
+    assert(pn_excerpts_ui_hit(&exui, 860, 210) == PN_EXUI_SEARCH_CLEAR);
+    assert(pn_excerpts_ui_hit(&exui, 1080, 210) == PN_EXUI_SEARCH_GO);
+    assert(pn_excerpts_ui_hit(&exui, 100, 420) >= PN_EXUI_KB_BASE);
+    assert(pn_excerpts_ui_event(&exui, PN_EXUI_BACK) == PN_OK && exui.mode == PN_EXUI_LIST);
+
+    assert(pn_excerpts_ui_event(&exui, PN_EXUI_ROW_BASE) == PN_OK && exui.mode == PN_EXUI_DETAIL);
+    assert(pn_excerpts_ui_render(&exui, font, &frame) == PN_OK);
+    assert(pn_excerpts_ui_hit(&exui, 950, 220) == PN_EXUI_JUMP);
+    assert(pn_excerpts_ui_hit(&exui, 950, 330) == PN_EXUI_SET_MOTTO);
+    assert(pn_excerpts_ui_hit(&exui, 950, 430) == PN_EXUI_REMOVE);
+
+    assert(pn_excerpts_ui_event(&exui, PN_EXUI_REMOVE) == PN_OK && exui.mode == PN_EXUI_DELETE);
+    assert(pn_excerpts_ui_render(&exui, font, &frame) == PN_OK);
+    assert(pn_excerpts_ui_hit(&exui, 400, 550) == PN_EXUI_CANCEL);
+    assert(pn_excerpts_ui_hit(&exui, 800, 550) == PN_EXUI_CONFIRM);
+    pn_excerpts_ui_close(&exui);
+    free(recent);
+
+    // P0-4: pn_file_manager landscape 1216x684 (all 8 views)
+    pn_file_manager_t *fm = calloc(1, sizeof *fm);
+    assert(fm != NULL);
+    pn_file_manager_init(fm, tmp, "存储卡 32 GB");
+    fm->root_counts[0] = 5;
+    fm->view = PN_FM_VIEW_ROOT;
+    assert(pn_file_manager_render(fm, font, &frame) == PN_OK);
+    assert(pn_file_manager_hit(fm, 200, 210) == PN_FM_CAT_BASE + 0);
+    assert(pn_file_manager_hit(fm, 800, 210) == PN_FM_CAT_BASE + 4);
+    assert(pn_file_manager_hit(fm, 800, 176 + 3 * 98 + 40) == PN_FM_EXT_OPEN);
+
+    fm->category = PN_FM_CAT_BOOKS;
+    fm->count = 7; fm->total = 12; fm->page = 0;
+    for (size_t i = 0; i < fm->count; i++) {
+        snprintf(fm->items[i].name, sizeof fm->items[i].name, "book_%zu.epub", i);
+        fm->items[i].size = 2048u; fm->items[i].readable_book = true;
+    }
+    fm->view = PN_FM_VIEW_LIST;
+    assert(pn_file_manager_render(fm, font, &frame) == PN_OK);
+    assert(pn_file_manager_hit(fm, 200, 200) == PN_FM_ITEM_BASE + 0);
+    assert(pn_file_manager_hit(fm, 800, 200) == PN_FM_ITEM_BASE + 5);
+    assert(pn_file_manager_hit(fm, 1080, 620) == PN_FM_NEXT);
+
+    fm->selected = fm->items[0];
+    fm->view = PN_FM_VIEW_ACTIONS;
+    assert(pn_file_manager_render(fm, font, &frame) == PN_OK);
+    assert(pn_file_manager_hit(fm, 50, 50) == PN_FM_ACT_CANCEL);
+    assert(pn_file_manager_hit(fm, 600, 280) == PN_FM_ACT_OPEN);
+    assert(pn_file_manager_hit(fm, 400, 370) == PN_FM_ACT_MOVE);
+    assert(pn_file_manager_hit(fm, 760, 370) == PN_FM_ACT_RENAME);
+    assert(pn_file_manager_hit(fm, 400, 460) == PN_FM_ACT_DELETE);
+    assert(pn_file_manager_hit(fm, 760, 460) == PN_FM_ACT_CANCEL);
+
+    fm->move_count = 3; fm->move_total = 3;
+    strcpy(fm->move_targets[0], ""); strcpy(fm->move_targets[1], "小说"); strcpy(fm->move_targets[2], "历史");
+    fm->view = PN_FM_VIEW_MOVE;
+    assert(pn_file_manager_render(fm, font, &frame) == PN_OK);
+    assert(pn_file_manager_hit(fm, 200, 174 + 78 + 30) == PN_FM_MOVE_BASE + 1);
+
+    fm->view = PN_FM_VIEW_MKDIR;
+    strcpy(fm->input, "科幻");
+    assert(pn_file_manager_render(fm, font, &frame) == PN_OK);
+    assert(pn_file_manager_hit(fm, 860, 180) == PN_FM_MKDIR_CLEAR);
+    assert(pn_file_manager_hit(fm, 1080, 180) == PN_FM_MKDIR_COMMIT);
+    assert(pn_file_manager_hit(fm, 100, 260) == PN_FM_PRESET_BASE + 0);
+    assert(pn_file_manager_hit(fm, 100, 420) >= PN_FM_KB_BASE || pn_file_manager_hit(fm, 100, 420) == PN_FM_KB_SHIFT);
+
+    fm->view = PN_FM_VIEW_CONFIRM;
+    assert(pn_file_manager_render(fm, font, &frame) == PN_OK);
+    assert(pn_file_manager_hit(fm, 400, 560) == PN_FM_CONFIRM_CANCEL);
+    assert(pn_file_manager_hit(fm, 760, 560) == PN_FM_CONFIRM_DELETE);
+
+    fm->view = PN_FM_VIEW_EXT_LIST;
+    assert(pn_file_manager_render(fm, font, &frame) == PN_OK);
+    assert(pn_file_manager_hit(fm, 100, 168) == PN_FM_EXT_CAT_BASE + 0);
+    assert(pn_file_manager_hit(fm, 1080, 168) == PN_FM_EXT_CAT_BASE + 5);
+    assert(pn_file_manager_hit(fm, 980, 400) == PN_FM_EXT_BROWSE);
+
+    fm->browse_count = 2; fm->browse_total = 2;
+    strcpy(fm->browse_items[0], "BooksExtra"); strcpy(fm->browse_items[1], "FontsExtra");
+    strcpy(fm->browse_rel, "BooksExtra");
+    fm->view = PN_FM_VIEW_EXT_BROWSE;
+    assert(pn_file_manager_render(fm, font, &frame) == PN_OK);
+    assert(pn_file_manager_hit(fm, 200, 200) == PN_FM_BROWSE_BASE + 0);
+    assert(pn_file_manager_hit(fm, 600, 536) == PN_FM_EXT_PICK);
+    free(fm);
+
+    // P0-5: pn_dict_ui landscape 1216x684 (RESULT, SEARCH, PICKER)
+    pn_dict_ui_t dui = {0};
+    const char cands[2][PN_DICT_WORD_MAX] = {"world", "hello"};
+    pn_dict_ui_options_t dopt = {.page_frame = &frame};
+    assert(pn_dict_ui_open_ex(&dui, pool, NULL, NULL, NULL, cands, 2, false, &dopt, NULL, NULL) == PN_OK);
+    assert(dui.mode == PN_DUI_RESULT);
+    assert(pn_dict_ui_render(&dui, font, NULL, &frame) == PN_OK);
+    assert(pn_dict_ui_hit(&dui, 40, 40) == PN_DUI_DISMISS);
+    assert(pn_dict_ui_hit(&dui, 168 + 880 - 38, 72 + 34) == PN_DUI_BACK);
+    assert(pn_dict_ui_hit(&dui, 168 + 880 - 92, 72 + 34) == PN_DUI_OPEN_SEARCH);
+    assert(pn_dict_ui_hit(&dui, 168 + 100, 72 + 92) == PN_DUI_CAND_BASE + 0);
+    assert(pn_dict_ui_hit(&dui, 168 + 600, 72 + 92) == PN_DUI_CAND_BASE + 1);
+
+    assert(pn_dict_ui_event(&dui, PN_DUI_OPEN_SEARCH, 10, NULL, NULL) == PN_OK && dui.mode == PN_DUI_SEARCH);
+    assert(pn_dict_ui_render(&dui, font, NULL, &frame) == PN_OK);
+    assert(pn_dict_ui_hit(&dui, 860, 210) == PN_DUI_SEARCH_CLEAR);
+    assert(pn_dict_ui_hit(&dui, 1080, 210) == PN_DUI_SEARCH_GO);
+    assert(pn_dict_ui_hit(&dui, 100, 420) >= PN_DUI_KB_BASE);
+    pn_dict_ui_close(&dui);
+
+    assert(pn_media_detach(&media) == PN_OK);
+    pn_free(px);
+    printf("  [OK] v1.4.1 Batch 2 popups in 1216x684 (book_actions, excerpts_ui, file_manager, dict_ui)\n");
+}
+
 int main(void) {
     char tmp[] = "/tmp/pn_land_p2_XXXXXX";
     assert(mkdtemp(tmp) != NULL);
@@ -1107,6 +1288,7 @@ int main(void) {
     test_landscape_phase2_polish_and_bg(&pool, &font);
     test_landscape_gestures_topbar_and_all_settings(&pool, &font, tmp);
     test_v141_batch1_fixes(&pool, &font);
+    test_v141_batch2_popups(&pool, &font, tmp);
 
     pn_w_font_scope_end(&scope);
     pn_font_close(&font);
