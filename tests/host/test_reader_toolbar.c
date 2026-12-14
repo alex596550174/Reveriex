@@ -131,10 +131,14 @@ int main(void){
      assert(pn_reader_toolbar_present_ex(&pool,&font,&frame,1,NULL,&top,show,&top)==PN_IO);
      assert(!memcmp(pixels,copy,PN_HW_FRAME_BYTES));
     }
+    char title[128],long_name[180]={0};
+    for(int i=0;i<50;i++)strcat(long_name,"书");
+    pn_reader_toolbar_title(title,long_name);
+    assert(strlen(title)==126 && !strcmp(title+123,"..."));
     for(int left=0;left<2;left++){
         pn_ui_set_orientation(left?PN_ORIENT_LANDSCAPE_L:PN_ORIENT_LANDSCAPE_R);
         assert(pn_frame_bind(&frame,pixels,PN_HW_FRAME_BYTES,1216,684));
-        pn_toolbar_top_t bar={.ble_status="已连接",.shake_status="灵敏度极高",.comic=1,.quick_bookmark=true};
+        pn_toolbar_top_t bar={.title=title,.ble_status="已连接",.shake_status="灵敏度极高",.comic=1,.quick_bookmark=true};
         assert(pn_reader_toolbar_present_ex(&pool,&font,&frame,0,"已切换",&bar,show,&bar)==PN_IO);
         assert(!memcmp(pixels,copy,PN_HW_FRAME_BYTES));
         assert(pn_reader_toolbar_switch_hit(23,462,0,true,true,true)==PN_TOOL_BLE_TOGGLE);

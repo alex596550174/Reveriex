@@ -21,6 +21,8 @@
 /// 横屏工具栏绘制、触控与快照共用坐标 / Shared landscape paint, touch and snapshot geometry
 enum { PN_LAND_SHEET=518, PN_LAND_QUICK=438, PN_LAND_SWITCH_Y=462, PN_LAND_SWITCH_H=64,
        PN_LAND_ROW=540, PN_LAND_KEY_H=94, PN_LAND_HINT=644 };
+/// 按 UTF-8 字符边界截断书名 / Clip a title at a complete UTF-8 boundary
+void pn_reader_toolbar_title(char out[128],const char *src);
 #define PN_TOOLBAR_TOP_H 112 ///< 阅读工具栏顶部信息条高度 / Height of the toolbar top info bar
 /// 目录、进度与书签跳转共用的纯绘制等待回调；ctx/metadata不使用。/ Paint-only busy callback shared by TOC, progress and bookmark jumps; ctx/metadata are unused.
 pn_status_t pn_reader_jump_loading_render(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_t *frame);

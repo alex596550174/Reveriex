@@ -1249,7 +1249,7 @@ static pn_status_t toolbar_show_ex(library_t *s,const char *notice,bool bookmark
     if(status==PN_OK){
         char title_buf[128]={0};const char *src=s->last_read_known?s->last_read.name:"";
         if(s->covers && s->covers->has_last && s->last_read_known && !strcmp(s->covers->last.path,s->last_read.path) && *s->covers->display[PN_COVER_SLOT_LAST].title)src=s->covers->display[PN_COVER_SLOT_LAST].title;
-        snprintf(title_buf,sizeof title_buf,"%.127s",src);
+        pn_reader_toolbar_title(title_buf,src);
         char *dot=strrchr(title_buf,'.');if(dot && (!strcasecmp(dot,".txt") || !strcasecmp(dot,".epub")))*dot=0;
         unsigned basis=0;size_t sec=0,cnt=0;
         bool has_pct=s->epub.impl?(pn_epub_app_percent(&s->epub,&basis,&sec,&cnt)==PN_OK):(pn_reader_app_percent(&s->reader,&basis)==PN_OK);

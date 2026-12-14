@@ -290,6 +290,14 @@ int pn_reader_bar_hit_style(int x,int y,const pn_style_t *style,bool can_return)
     if(right_in>0 && x>=lw-right_in)return 14;
     return -1;
 }
+void pn_reader_toolbar_title(char out[128],const char *src){
+    size_t n=strlen(src);
+    if(n<128){memcpy(out,src,n+1);return;}
+    n=124;
+    while(n && ((unsigned char)src[n]&0xc0u)==0x80u)n--;
+    memcpy(out,src,n);
+    memcpy(out+n,"...",4);
+}
 pn_status_t pn_reader_toolbar_top_render(pn_font_t *ui,pn_frame_t *frame,const pn_toolbar_top_t *top){
     if(!ui || !ui->impl || !frame || !frame->pixels || !top)return PN_INVALID;
     bool land=(frame->width==1216 && frame->height==684);

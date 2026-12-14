@@ -1147,6 +1147,14 @@ static pn_status_t active_step(pn_reader_action_t action,uint64_t now){
     if((action==PN_APP_NEXT || action==PN_APP_PREVIOUS) && (epub.impl?pn_epub_app_last_confirmed(&epub):pn_reader_app_last_confirmed(&reader)))reading_stats_turn();
     ESP_LOGI(TAG,"Reader action=%u status=%d elapsed=%llu ms",(unsigned)action,(int)status,(unsigned long long)(now_ms()-started));
 #if PN_DEVICE_TEST_CONSOLE
+    // 记录已提交的文档位置，供跨章节连续性核验。/ Log committed document positions for chapter continuity checks.
+    if(epub.impl){
+        pn_epub_progress_t at;
+        if(pn_epub_app_progress(&epub,&at)==PN_OK)
+            ESP_LOGI(TAG,"EPUB position path=%s element=%llu run=%u offset=%llu used=%zu peak=%zu",
+                at.location.path,(unsigned long long)at.location.position.element,(unsigned)at.location.position.run,
+                (unsigned long long)at.location.position.offset,pool.used,pool.peak);
+    }
     // 诊断：下一页预渲染位图是否命中/被拒，定位翻页光栅耗时。/ Diagnostic: whether the next-page bitmap hit or was denied, locating turn raster cost.
     {pn_page_bitmap_stats_t b=epub.impl?pn_epub_app_prerender_stats(&epub):pn_reader_app_prerender_stats(&reader);
      ESP_LOGI(TAG,"Prerender bytes=%zu hits=%zu steps=%zu completed=%zu denied=%zu cache_limit=%zu",b.bytes,b.hits,b.steps,b.completed,b.denied,pool.cache_limit);}
@@ -4005,7 +4013,7 @@ static void toolbar_top_info(pn_toolbar_top_t *out,char title_buf[128]){
     const char *src=selected_path;
     if(shelf_covers && shelf_covers->has_last && !strcmp(shelf_covers->last.path,selected_path) && *shelf_covers->display[PN_COVER_SLOT_LAST].title)src=shelf_covers->display[PN_COVER_SLOT_LAST].title;
     else{const char *slash=strrchr(selected_path,'/');if(slash)src=slash+1;}
-    snprintf(title_buf,128,"%.127s",src);
+    pn_reader_toolbar_title(title_buf,src);
     char *dot=strrchr(title_buf,'.');
     if(dot && (!strcmp(dot,".txt") || !strcmp(dot,".TXT") || !strcmp(dot,".epub") || !strcmp(dot,".EPUB") || pn_cbz_path(dot)))*dot=0;
     unsigned basis=0;size_t sec=0,cnt=0;
