@@ -5,6 +5,12 @@
 #include "pn_epub_app.h"
 #include "pn_reader_chrome.h"
 #include "../../components/pn_reader/pn_chapter_pages.h"
+#include "pn_jump_ui.h"
+#include "pn_landscape_prefs.h"
+#include "pn_orientation.h"
+#include "pn_resume.h"
+#include <stdlib.h>
+
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -29,7 +35,7 @@ static pn_status_t present(void *ctx,const pn_frame_t *f,pn_refresh_t profile){
     (void)ctx;(void)profile;
     if(reject_frame)return PN_IO;
     body_hash=2166136261u;
-    for(int y=100;y<1100;y++)for(size_t x=0;x<(size_t)f->stride;x++)
+    for(int y=100;y<f->height-100;y++)for(size_t x=0;x<(size_t)f->stride;x++)
         body_hash=(body_hash^f->pixels[y*f->stride+x])*16777619u;
     return PN_OK;
 }
@@ -83,10 +89,83 @@ static void to_end(void){
     }
     assert(0);
 }
+// 逐屏顺读记录真实锚点和正文，独立于跳转的页索引。/ Record sequential anchors and pixels independently of the seek index.
+static unsigned jump_basis(void){
+    unsigned basis;size_t section,count;
+    assert(pn_epub_app_percent(&epub,&basis,&section,&count)==PN_OK);
+    return basis;
+}
+static void check_jumps(int mode){
+    pn_style_t original;
+    if(mode==1 || mode==2){
+        pn_style_t style;assert(pn_epub_app_style_get(&epub,&style)==PN_OK);
+        style.pixels=52;style.margin=60;style.vertical=mode==2;style.simple_epub=false;original=style;
+        // 竖排跳转时返回条会缩短正文，基准顺读预留相同高度。/ Match the return strip inset during vertical baseline turns.
+        if(mode==2)style.margin_bottom=pn_style_margin_bottom(&style)+PN_RETURN_BAR_HEIGHT;
+        assert(pn_epub_app_style_apply(&epub,&style,now++,present,NULL)==PN_OK);
+    }
+    static pn_epub_location_t starts[128];
+    unsigned ends[128],hashes[128],pages[128],counts[128],n=0;
+    pn_epub_progress_t at;
+    for(;;){
+        if(mode!=2)settle();
+        assert(n<128 && pn_epub_app_progress(&epub,&at)==PN_OK);
+        starts[n]=at.location;ends[n]=jump_basis();hashes[n]=body_hash;
+        pages[n]=bar.chapter_page;counts[n]=bar.chapter_pages;
+        assert(!n || ends[n]>ends[n-1]);n++;
+        pn_status_t s=step(PN_APP_NEXT);if(s==PN_EMPTY)break;
+        assert(s==PN_OK);
+    }
+    assert(n>8 && ends[n-1]==10000);
+    if(mode==2)assert(pn_epub_app_style_apply(&epub,&original,now++,present,NULL)==PN_OK);
+    const unsigned targets[]={25,75,50,49,51,0,100,100,25,75};
+    for(size_t i=0;i<sizeof targets/sizeof *targets;i++){
+        unsigned v=targets[i],page=0;
+        while(page+1<n && ends[page]<=v*100)page++;
+        pn_jump_ui_t ui;
+        assert(pn_jump_ui_open_epub(&ui,&epub,present,NULL)==PN_OK);
+        int y=mode>=3?328:520,x=32+(pn_ui_width()-64)*(int)v/100;
+        pn_jump_ui_pointer(&ui,PN_JUI_POINTER_START,130,y,true);
+        pn_jump_ui_pointer(&ui,PN_JUI_POINTER_MOVE,250,y,true);
+        pn_jump_ui_pointer(&ui,PN_JUI_POINTER_END,x,y,true);
+        assert(ui.draft==v);
+        x=mode>=3?780:300;y=mode>=3?580:850;
+        pn_jump_ui_pointer(&ui,PN_JUI_POINTER_START,x,y,true);
+        int cmd=pn_jump_ui_pointer(&ui,PN_JUI_POINTER_END,x,y,true);
+        assert(cmd==PN_JUI_CONFIRM && pn_jump_ui_event(&ui,cmd,now++,present,NULL)==PN_OK && !ui.active);
+        for(int pass=0;pass<2;pass++){
+            if(pass)assert(pn_epub_app_jump_percent(&epub,v*100,now++,present,NULL)==PN_OK);
+            if(mode!=2)settle();
+            assert(pn_epub_app_progress(&epub,&at)==PN_OK);
+            assert(pn_resume_location_equal(&starts[page],&at.location));
+            if(mode==0)assert(pages[page]==bar.chapter_page && counts[page]==bar.chapter_pages);
+            assert(ends[page]==jump_basis() && (mode==2 || hashes[page]==body_hash));
+        }
+        if(v==25 || v==75 || (v==50 && mode==4)){
+            assert(step(PN_APP_PREVIOUS)==PN_OK);if(mode!=2){settle();}
+            assert(pn_epub_app_progress(&epub,&at)==PN_OK && (mode==2 || pn_resume_location_equal(&starts[page-1],&at.location)));
+            assert(step(PN_APP_NEXT)==PN_OK);if(mode!=2){settle();}
+            assert(pn_epub_app_progress(&epub,&at)==PN_OK && pn_resume_location_equal(&starts[page],&at.location));
+        }
+    }
+    for(unsigned b=4999;b<=5001;b++){
+        unsigned page=0;
+        while(page+1<n && ends[page]<=b)page++;
+        assert(pn_epub_app_jump_percent(&epub,b,now++,present,NULL)==PN_OK);
+        assert(pn_epub_app_progress(&epub,&at)==PN_OK && pn_resume_location_equal(&starts[page],&at.location));
+    }
+}
 int main(int argc,char **argv){
     assert(argc==2 || argc==3);
     assert(reading_fraction(UINT64_MAX-1,UINT64_MAX,10000)==9999);
     assert(reading_fraction(UINT64_MAX/2,UINT64_MAX,UINT64_MAX)==UINT64_MAX/2);
+    int mode=argc==3 && argv[2][0]=='j'?atoi(argv[2]+1):-1;
+    if(mode>=3){
+        pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
+        pn_landscape_prefs_t landscape=pn_landscape_prefs_active();
+        landscape.columns=mode==4?PN_LAND_COL_DUAL:PN_LAND_COL_SINGLE;
+        pn_landscape_prefs_set_active(&landscape);
+    }
     pn_pool_t pool;assert(pn_pool_init(&pool,6u*1024u*1024u,NULL,NULL,NULL)==0);
     bool is_epub=strstr(argv[1],".epub")!=NULL;
     separate_spines=strstr(argv[1],"/split.epub")!=NULL;
@@ -104,6 +183,11 @@ int main(int argc,char **argv){
     prefs.enabled=true;prefs.slots[1]=PN_SBAR_SLOT_CHAPTER_PERCENT;prefs.bottom_slots[2]=PN_SBAR_SLOT_CHAPTER_PAGES;
     pn_status_bar_set_active(&prefs);
     assert(step(PN_APP_OPEN)==PN_OK);settle();
+    if(mode>=0){
+        check_jumps(mode);
+        assert(pn_epub_app_close(&epub,now)==PN_OK && !pool.live);
+        return 0;
+    }
     if(argc==3){
         assert(bar.chapter_page==1 && bar.chapter_pages==1 && bar.chapter_basis==10000 && bar.book_basis==10000);
         assert(step(PN_APP_PREVIOUS)==PN_EMPTY && step(PN_APP_NEXT)==PN_EMPTY);

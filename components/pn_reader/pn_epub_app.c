@@ -93,6 +93,7 @@ typedef struct {
     pn_recent_observer_fn recent_observer;void *recent_observer_ctx; ///< 借用已保存快照的同步接收者 / Synchronous receiver of a borrowed saved snapshot
     bool recent_pending;uint64_t recent_due; ///< 首屏与换章只置待写标记，空闲或安全出口写近期记录 / First display and section changes only mark pending recents, written at idle or safe exits
     
+    bool percent_navigation; ///< 百分比跳转沿顺读页边界定位 / Percentage seek follows sequential page boundaries
     pn_epub_progress_t bookmark_origin;bool has_bookmark_origin,footnote_origin,highlight_preview,bookmark_navigation,bookmark_returning;
     char footer_path[PN_ZIP_PATH_MAX]; ///< 当前页所属章节资源，供页脚显示 / Chapter resource of the displayed page, for the footer
     char footer_chapter_path[PN_ZIP_PATH_MAX]; ///< 已解析章节名的资源路径缓存 / Cached chapter path for footer chapter title
@@ -728,14 +729,14 @@ static pn_status_t paint_epub_full_opener(app_t *a,pn_frame_t *frame,const pn_vi
 }
 /// 准备横屏双栏 EPUB 摊开页（通栏章头 / 宽图跨栏独占 Spread-Solo / 同章第二栏）。
 /// Prepare landscape dual-column EPUB spread (full-width opener / Spread-Solo wide image / same-chapter pane 2).
-static pn_status_t epub_prepare_spread(app_t *a,const pn_viewport_plan_t *plan,const pn_epub_reader_receipt_t *receipt){
-    pn_epub_page_release(&a->pane2);
-    a->spread_solo=false;a->spread_full_opener=false;a->spread_opener_h=0;a->spread_opener_title[0]=0;
-    if(!plan->dual || !a->page.valid)return PN_OK;
+static pn_status_t epub_prepare_spread(app_t *a,const pn_viewport_plan_t *plan,const pn_epub_location_t *start,pn_epub_page_t *first,pn_epub_page_t *second,bool publish){
+    pn_epub_page_release(second);
+    if(publish){a->spread_solo=false;a->spread_full_opener=false;a->spread_opener_h=0;a->spread_opener_title[0]=0;}
+    if(!plan->dual || !first->valid)return PN_OK;
     // 1. 封面或宽幅独占插图（w/h > 1.35）触发跨栏独占居中（Spread-Solo），跳过第二栏。
     // 1. Cover or wide standalone image (w/h > 1.35) triggers Spread-Solo centered across plan.body, skipping pane 2.
-    if(a->page.count==1 && a->page.image_count==1 && !a->style.hide_images){
-        const char *ipath=a->page.images[0].path;
+    if(first->count==1 && first->image_count==1 && !a->style.hide_images){
+        const char *ipath=first->images[0].path;
         bool is_cover=!strcmp(ipath,a->info.cover_path);
         bool is_wide=false;
         if(!is_cover){
@@ -743,33 +744,33 @@ static pn_status_t epub_prepare_spread(app_t *a,const pn_viewport_plan_t *plan,c
             pn_status_t ps=pn_epub_svg_spine(&a->epub,ipath)?pn_epub_svg_page(a->pool,&a->epub,ipath,a->salt,NULL,(pn_image_rect_t){0},&info):pn_epub_image_probe(a->pool,&a->epub,ipath,&info);
             if(ps==PN_OK && info.height>0 && (uint64_t)info.width*100u>(uint64_t)info.height*135u)is_wide=true;
         }
-        if(is_cover || is_wide){a->spread_solo=true;return PN_OK;}
+        if(is_cover || is_wide){if(publish)a->spread_solo=true;return PN_OK;}
     }
     pn_layout_t lay=a->layout;
     pn_epub_measure_t measure={a,glyph,image_size,heading_match};
     // 2. 横排双栏且命中章首标题时启用全宽通栏章头，下方双栏按剩余高度同步起排。
     // 2. Horizontal dual-column chapter start with heading: use full-width opener across plan.body, both panes below aligned.
-    if(!a->style.vertical && receipt->anchor.begin.chapter_start && a->page.count>0 && a->page.nodes[0].style.heading && a->page.nodes[0].image_index==UINT_MAX){
+    if(!a->style.vertical && start->chapter_start && first->count>0 && first->nodes[0].style.heading && first->nodes[0].image_index==UINT_MAX){
         size_t hend=0;
-        while(hend<a->page.count && a->page.nodes[hend].style.heading && a->page.nodes[hend].image_index==UINT_MAX)hend++;
+        while(hend<first->count && first->nodes[hend].style.heading && first->nodes[hend].image_index==UINT_MAX)hend++;
         char title[sizeof a->spread_opener_title]="";size_t tlen=0;
         for(size_t k=0;k<hend && tlen+5<sizeof title;k++){
-            uint32_t cp=a->page.nodes[k].codepoint;if(!cp || cp==10 || cp==9)continue;
+            uint32_t cp=first->nodes[k].codepoint;if(!cp || cp==10 || cp==9)continue;
             char u[4];size_t un=encode_utf8_cp(cp,u);if(tlen+un>=sizeof title)break;
             memcpy(title+tlen,u,un);tlen+=un;
         }
         title[tlen]=0;
-        bool has_body=(hend<a->page.count) || a->page.has_next;
+        bool has_body=(hend<first->count) || first->has_next;
         if(tlen>0 && has_body){
-            pn_xhtml_position_t body_pos=(hend<a->page.count)?a->page.nodes[hend].position:a->page.next;
+            pn_xhtml_position_t body_pos=(hend<first->count)?first->nodes[hend].position:first->next;
             int hpx=(a->style.pixels*pn_style_chapter_scale(&a->style)+50)/100;
             int oh=hpx+68;if(oh<96)oh=96;if(oh>120)oh=120;oh=(oh+1)&~1;
             if(plan->body.h-oh>=lay.line_height*3){
                 pn_layout_t sub=lay;sub.height=plan->body.h-oh;
-                pn_status_t rs=pn_epub_page_prepare(a->pool,&a->epub,receipt->anchor.begin.path,a->salt,&body_pos,&sub,&measure,&a->page);
-                if(rs==PN_OK && a->page.valid){
-                    a->spread_full_opener=true;a->spread_opener_h=oh;
-                    strcpy(a->spread_opener_title,title);
+                pn_status_t rs=pn_epub_page_prepare(a->pool,&a->epub,start->path,a->salt,&body_pos,&sub,&measure,first);
+                if(rs==PN_OK && first->valid){
+                    if(publish){a->spread_full_opener=true;a->spread_opener_h=oh;
+                        strcpy(a->spread_opener_title,title);}
                     lay=sub;
                 }
             }
@@ -777,10 +778,10 @@ static pn_status_t epub_prepare_spread(app_t *a,const pn_viewport_plan_t *plan,c
     }
     // 3. 准备同章第二栏；若本页已到章末（!has_next），第二栏留空，确保下一章起于新屏 slot[0]。
     // 3. Prepare same-chapter pane 2; at end of chapter (!has_next), leave pane 2 empty so the next chapter starts on slot[0].
-    if(!a->page.has_next)return PN_OK;
-    pn_status_t s2=pn_epub_page_reserve(&a->pane2,a->pool,64,0);
-    if(s2==PN_OK)s2=pn_epub_page_prepare(a->pool,&a->epub,receipt->anchor.begin.path,a->salt,&a->page.next,&lay,&measure,&a->pane2);
-    if(s2!=PN_OK)pn_epub_page_release(&a->pane2);
+    if(!first->has_next)return PN_OK;
+    pn_status_t s2=pn_epub_page_reserve(second,a->pool,64,0);
+    if(s2==PN_OK)s2=pn_epub_page_prepare(a->pool,&a->epub,start->path,a->salt,&first->next,&lay,&measure,second);
+    if(s2!=PN_OK)pn_epub_page_release(second);
     return s2==PN_EMPTY?PN_OK:s2;
 }
 static pn_status_t paint_single_page_rect(app_t *a,pn_frame_t *frame,pn_pane_rect_t pane,const pn_epub_page_t *pg,unsigned *missing,unsigned *missing_images,size_t retry_image){
@@ -888,6 +889,16 @@ static int epub_section_basis(app_t *a,bool forward){
         chapter_pages_observe(c,a->token.generation,(uint32_t)spine,begin,end,a->page.begin_order,
                               a->page.has_next?a->page.next_order:end,forward);
         c->at_visible=a->page.begin;c->after_visible=a->page.next;
+        // 同一资源内跨章的页归前章。跳转已顺排过章界，起算点沿用跨章页的后继。
+        // A page straddling a TOC boundary belongs to the earlier chapter. Count from its successor.
+        if(a->percent_navigation && begin && !pn_landscape_dual_active()){
+            pn_page_index_entry_t crossing;
+            if(pn_page_index_near(&a->page_index,(uint32_t)spine,begin,true,&crossing) &&
+               (crossing.flags&1) && crossing.end>begin && crossing.end<=c->visible && c->first!=crossing.end){
+                c->first=crossing.end;c->first_position=crossing.next;c->first_resolved=true;
+                c->next=crossing.next;c->count=0;c->pending=true;
+            }
+        }
         uint64_t cursor=chapter_cursor(c);
         if(!c->first_resolved){
             c->first_position=(pn_xhtml_position_t){0};
@@ -903,8 +914,9 @@ static int epub_section_basis(app_t *a,bool forward){
         if(cursor==c->visible)(void)chapter_append_visible(c,a->pool);
         a->chapter_page=chapter_page_at(c,c->visible);
     }
-    if(!a->page.has_next || (end && a->page.next_order>=end))return 10000;
-    return end>begin && a->page.next_order>=begin?(int)reading_fraction(a->page.next_order-begin,end-begin,10000):-1;
+    const pn_epub_page_t *last=a->pane2.valid?&a->pane2:&a->page;
+    if(!last->has_next || (end && last->next_order>=end))return 10000;
+    return end>begin && last->next_order>=begin?(int)reading_fraction(last->next_order-begin,end-begin,10000):-1;
 }
 static PN_NOINLINE const char *epub_chapter_label(app_t *a,size_t spine_index){
     size_t index;uint64_t begin,end;
@@ -936,8 +948,10 @@ static PN_NOINLINE const char *epub_chapter_label(app_t *a,size_t spine_index){
 }
 static bool displayed_book_progress(app_t *a,bool at_end,size_t *index,unsigned *basis){
     if(!section_progress(a,a->footer_path,at_end,index,basis))return false;
-    uint64_t events=a->page.valid?a->page.chapter_events:a->resume_events;
-    uint64_t order=a->page.valid?(a->page.has_next?a->page.next_order:events):a->resume_end_order;
+    const pn_epub_page_t *last=a->page.valid && a->pane2.valid?&a->pane2:&a->page;
+    if(last==&a->pane2 && !last->has_next && *index+1==a->info.spine_count){*basis=10000;return true;}
+    uint64_t events=last->valid?last->chapter_events:a->resume_events;
+    uint64_t order=last->valid?(last->has_next?last->next_order:events):a->resume_end_order;
     if(!at_end && a->chapter_starts && events && order<=events){
         uint64_t total=a->chapter_starts[a->info.spine_count],before=a->chapter_starts[*index];
         uint64_t size=a->chapter_starts[*index+1]-before;
@@ -1820,36 +1834,40 @@ static bool sync_return_bar(app_t *a,bool want){
     a->first_paint.ready=false;a->resume_good=false;a->resume_pixels_ready=false;a->force_full=true;
     return true;
 }
-/* 双栏冷回翻独立堆化：避免 3 个按值 pn_epub_location_t 与 pn_epub_page_t probe 膨胀 navigate() 栈帧。
- * Heap-allocated cold dual-column back-turn: keeps 3 by-value pn_epub_location_t and pn_epub_page_t probe out of navigate()'s stack frame. */
-static PN_NOINLINE pn_status_t epub_dual_cold_prev(app_t *a,pn_epub_location_t *out){
-    struct { pn_epub_location_t prev2,prev1,cur; pn_epub_page_t probe; } *w=pn_alloc_tagged(a->pool,PN_MEM_LAYOUT,sizeof *w);
+/* 双栏定位与冷回翻都沿真实跨页前进，章首通栏和独占插图不能按两张普通单页计算。
+ * Replay actual spreads for seeking and cold reverse turns, including full openers and solo images. */
+static PN_NOINLINE pn_status_t locate_spread(app_t *a,pn_epub_location_t *at,uint64_t target,
+                                             uint64_t part,uint64_t size,bool previous){
+    struct {pn_epub_page_t first,second;pn_epub_location_t start;} *w=pn_alloc_tagged(a->pool,PN_MEM_LAYOUT,sizeof *w);
     if(!w)return PN_NO_MEMORY;
     memset(w,0,sizeof *w);
-    w->prev2.version=PN_XHTML_LOCATOR_VERSION;w->prev2.chapter_start=true;
-    strcpy(w->prev2.path,a->visible.location.path);
-    w->prev1=w->prev2;w->cur=w->prev2;
-    uint64_t ord=0,target_ord=a->page.begin_order;
+    w->start.version=PN_XHTML_LOCATOR_VERSION;w->start.chapter_start=true;
+    strcpy(w->start.path,at->path);
+    pn_viewport_plan_t plan;pn_viewport_plan_build(&a->style,&plan);
     pn_epub_measure_t measure={a,glyph,image_size,heading_match};
-    size_t spine=0;pn_status_t bs=pn_epub_spine_find(&a->epub,w->cur.path,&spine);
-    if(bs==PN_OK)bs=index_layout(a);
-    while(bs==PN_OK && ord<target_ord){
-        pn_page_index_entry_t entry;
-        if(!pn_page_index_near(&a->page_index,(uint32_t)spine,ord,false,&entry) || entry.begin!=ord){
-            if(!w->probe.nodes)bs=pn_epub_page_reserve(&w->probe,a->pool,64,0);
-            if(bs==PN_OK)bs=pn_epub_page_prepare(a->pool,&a->epub,w->cur.path,a->salt,w->cur.chapter_start?NULL:&w->cur.position,&a->layout,&measure,&w->probe);
-            if(bs!=PN_OK)break;
-            entry=(pn_page_index_entry_t){.section=(uint32_t)spine,.begin=w->probe.begin_order,.first=w->probe.begin,.end=w->probe.has_next?w->probe.next_order:UINT64_MAX,.next=w->probe.next,.flags=w->probe.has_next?1u:0u};
-            pn_page_index_add(&a->page_index,&entry);
+    pn_status_t s=pn_epub_page_reserve(&w->first,a->pool,64,0);
+    uint64_t begin=0;
+    while(s==PN_OK){
+        s=pn_cancel_checkpoint();
+        if(s==PN_OK)s=pn_epub_page_prepare(a->pool,&a->epub,w->start.path,a->salt,
+            w->start.chapter_start?NULL:&w->start.position,&a->layout,&measure,&w->first);
+        if(s!=PN_OK)break;
+        if(size){target=reading_fraction(part,size,w->first.chapter_events);size=0;}
+        // 与 anchor_page 一致，绘制回执使用实际首字而非请求的节首哨兵。
+        // Match anchor_page: spread preparation sees the actual first glyph, not a section-start request.
+        if(previous && !begin && target<=w->first.begin_order){s=PN_EMPTY;break;}
+        w->start.chapter_start=false;w->start.position=w->first.begin;
+        s=epub_prepare_spread(a,&plan,&w->start,&w->first,&w->second,false);
+        if(s!=PN_OK)break;
+        const pn_epub_page_t *last=w->second.valid?&w->second:&w->first;
+        if(!last->has_next || last->next_order>target || (previous && last->next_order==target)){
+            *at=w->start;break;
         }
-        if(!(entry.flags&1) || entry.end<=ord)break;
-        w->prev2=w->prev1;w->prev1=w->cur;
-        ord=entry.end;w->cur.position=entry.next;w->cur.chapter_start=false;
+        if(last->next_order<=begin){s=PN_CORRUPT;break;}
+        begin=last->next_order;w->start.position=last->next;w->start.chapter_start=false;
     }
-    pn_epub_page_release(&w->probe);
-    if(bs==PN_OK)*out=w->prev2;
-    pn_free(w);
-    return bs;
+    pn_epub_page_release(&w->second);pn_epub_page_release(&w->first);pn_free(w);
+    return s;
 }
 static pn_status_t navigate(pn_epub_app_t *app,pn_reader_action_t action,const pn_epub_location_t *jump,uint64_t now,pn_reader_present_fn present,void *ctx,bool yielding){
     if(app && app->impl)((app_t *)app->impl)->last_confirmed=false;
@@ -1898,7 +1916,13 @@ static pn_status_t navigate(pn_epub_app_t *app,pn_reader_action_t action,const p
                 a->nav_target=a->spread_prev[a->spread_prev_count-1];
                 jump=&a->nav_target;intent=PN_READ_JUMP;dual_prev=true;
             }else if(!a->visible.location.chapter_start && a->page.valid && a->page.begin_order>0){
-                if(epub_dual_cold_prev(a,&a->nav_target)==PN_OK){jump=&a->nav_target;intent=PN_READ_JUMP;dual_prev=true;}
+                a->nav_target=a->visible.location;
+                pn_status_t back=locate_spread(a,&a->nav_target,a->page.begin_order,0,0,true);
+                if(back==PN_EMPTY){
+                    back=pn_epub_reader_adjacent_chapter(&a->reader,false,&a->nav_target);
+                    if(back==PN_OK)back=locate_spread(a,&a->nav_target,UINT64_MAX,0,0,false);
+                }
+                if(back==PN_OK){jump=&a->nav_target;intent=PN_READ_JUMP;dual_prev=true;}
             }
         }
     }
@@ -1928,7 +1952,7 @@ static pn_status_t navigate(pn_epub_app_t *app,pn_reader_action_t action,const p
         }
     }
     if(status==PN_OK && !a->resume_pixels_ready){
-        status=epub_prepare_spread(a,&plan,receipt);
+        status=epub_prepare_spread(a,&plan,&receipt->anchor.begin,&a->page,&a->pane2,true);
         if(status!=PN_OK)(void)pn_epub_reader_complete(&a->reader,receipt,false,now);
     }
     if(status!=PN_OK){if(return_resized && status!=PN_BUSY)(void)sync_return_bar(a,prev_return_bar);return status;}
@@ -2523,21 +2547,25 @@ pn_status_t pn_epub_app_style_global_get(const pn_epub_app_t *app,pn_style_t *ou
     *out=global;return PN_OK;
 }
 bool pn_epub_app_bars_hidden(const pn_epub_app_t *app){return app && app->impl && ((const app_t *)app->impl)->style.hide_bars!=0;}
-static PN_NOINLINE pn_status_t page_containing_order(app_t *a,pn_epub_location_t *location,uint64_t begin,uint64_t target){
+static PN_NOINLINE pn_status_t page_containing_order(app_t *a,pn_epub_location_t *location,uint64_t begin,uint64_t target,
+                                                 uint64_t part,uint64_t size){
+    if(!single_pane(a))return locate_spread(a,location,target,part,size,false);
     a->reflow_at=*location;pn_status_t s;
     pn_epub_page_t page={0};
     pn_epub_measure_t measure={a,glyph,image_size,heading_match};
     size_t spine;
     s=pn_epub_spine_find(&a->epub,a->reflow_at.path,&spine);
     if(s==PN_OK)s=index_layout(a);
-    while(s==PN_OK && begin<target){
+    while(s==PN_OK && (size || begin<target)){
         s=pn_cancel_checkpoint();
         if(s!=PN_OK)break;
         pn_page_index_entry_t entry;
-        if(!pn_page_index_near(&a->page_index,(uint32_t)spine,begin,false,&entry) || entry.begin!=begin){
+        if(size || !pn_page_index_near(&a->page_index,(uint32_t)spine,begin,false,&entry) || entry.begin!=begin){
             if(!page.nodes)s=pn_epub_page_reserve(&page,a->pool,64,0);
             if(s==PN_OK)s=pn_epub_page_prepare(a->pool,&a->epub,a->reflow_at.path,a->salt,a->reflow_at.chapter_start?NULL:&a->reflow_at.position,&a->layout,&measure,&page);
             if(s!=PN_OK)break;
+            // 从目标资源的首张排版页取得事件总数。/ Use the target resource's own event count.
+            if(size){target=reading_fraction(part,size,page.chapter_events);size=0;}
             entry=(pn_page_index_entry_t){.section=(uint32_t)spine,.begin=page.begin_order,.first=page.begin,
                 .end=page.has_next?page.next_order:UINT64_MAX,.next=page.next,.flags=page.has_next?1u:0u};
             pn_page_index_add(&a->page_index,&entry);
@@ -2569,7 +2597,7 @@ static PN_NOINLINE pn_status_t resolve_reflow_location(app_t *a,const pn_epub_lo
         if(s!=PN_OK)return s;
         out->chapter_start=false;
     }
-    return page_containing_order(a,out,begin,target);
+    return page_containing_order(a,out,begin,target,0,0);
 }
 /// 使用真实 XHTML 锚点重排到包含原位置的页；同一资源内的目录锚点也可作为章首。
 /// Repaginate from the actual XHTML chapter anchor to the page containing the former position.
@@ -2850,19 +2878,35 @@ pn_status_t pn_epub_app_jump_percent(pn_epub_app_t *app,unsigned basis,uint64_t 
     size_t index=0;pn_status_t status=pn_epub_app_percent_section(app,basis,&index);
     pn_profile_end(&lookup,status);if(status!=PN_OK)return status;
     app_t *a=app->impl;
-    if(a->info.spine_count!=1 || !basis)return pn_epub_app_section_jump(app,index,now,present,ctx);
+    uint64_t before_bytes=a->chapter_starts[index],size=a->chapter_starts[index+1]-before_bytes;
+    uint64_t offset=reading_fraction(basis,10000,a->chapter_starts[a->info.spine_count]);
+    if(!size || offset<=before_bytes || a->info.cbz)return pn_epub_app_section_jump(app,index,now,present,ctx);
+    pn_epub_item_t item;
+    status=pn_epub_spine(&a->epub,index,&item);
+    if(status!=PN_OK)return status;
+    if(item.media!=PN_EPUB_XHTML)return pn_epub_app_section_jump(app,index,now,present,ctx);
     pn_epub_progress_t before=a->visible;
-    pn_epub_location_t at=before.location;
-    at.chapter_start=true;at.position=(pn_xhtml_position_t){0};
+    pn_epub_location_t *at=&a->reflow_target;
+    *at=(pn_epub_location_t){.version=PN_XHTML_LOCATOR_VERSION,.chapter_start=true};
+    if(strlen(item.path)>=sizeof at->path)return PN_LIMIT;
+    strcpy(at->path,item.path);
     bool old_bar=pn_status_bar_return_bar(),prev_preview=a->highlight_preview;
     (void)sync_return_bar(a,true);
-    uint64_t target=basis==10000?UINT64_MAX:reading_fraction(basis,10000,a->confirmed_events);
+    // 反算全书资源权重，节内再按正文事件定位。/ Invert book weights, then map the remainder to reading events.
+    uint64_t part=offset-before_bytes,target=0;
+    if(basis==10000){target=UINT64_MAX;size=0;}
+    else if(a->info.spine_count==1){part=basis;size=10000;}
+    if(size && !strcmp(at->path,before.location.path) && a->confirmed_events){
+        target=reading_fraction(part,size,a->confirmed_events);size=0;
+    }
     pn_profile_span_t span;pn_profile_begin(&span,a->pool,"epub.jump-in-section");
-    status=page_containing_order(a,&at,0,target);
+    status=page_containing_order(a,at,0,target,part,size);
     pn_profile_end(&span,status);
     if(status==PN_OK){
         a->highlight_preview=false;a->bookmark_navigation=true;
-        status=pn_epub_app_jump(app,&at,now,present,ctx);a->bookmark_navigation=false;
+        a->percent_navigation=true;
+        status=pn_epub_app_jump(app,at,now,present,ctx);
+        a->percent_navigation=false;a->bookmark_navigation=false;
     }
     if(a->last_confirmed){a->bookmark_origin=before;a->has_bookmark_origin=true;a->footnote_origin=false;}
     else{a->highlight_preview=prev_preview;(void)sync_return_bar(a,old_bar);}

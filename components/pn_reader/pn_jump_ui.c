@@ -30,8 +30,8 @@ static pn_status_t overlay(pn_jump_ui_t *u,pn_reader_overlay_fn paint,pn_reader_
 static void value_text(const pn_jump_ui_t *u,unsigned value,char *out,size_t cap){
     (void)u;snprintf(out,cap,"%u%%",value);
 }
-static bool endpoint_at(const pn_jump_ui_t *u,unsigned draft){
-    return (u->reader || u->sections==1) && (draft==0 || draft==100);
+static bool explicit_at(const pn_jump_ui_t *u,unsigned draft){
+    return u->epub || draft==0 || draft==100;
 }
 static pn_status_t paint_band(pn_jump_ui_t *u,pn_font_t *font,pn_frame_t *frame,unsigned draft,bool endpoint){
     char text[96];
@@ -58,7 +58,7 @@ static pn_status_t paint_band(pn_jump_ui_t *u,pn_font_t *font,pn_frame_t *frame,
     if(s==PN_OK)s=pn_font_size(font,26);
     if((draft==u->current && !endpoint))snprintf(text,sizeof text,"与现在相同，不会移动");
     else if(u->epub && u->sections==1)snprintf(text,sizeof text,"按章内正文位置定位到所在页");
-    else if(u->epub){size_t section=0;if(pn_epub_app_percent_section(u->epub,draft*100u,&section)!=PN_OK)section=0;snprintf(text,sizeof text,"约在第 %zu/%u 节开头（按章节定位）",section+1,u->sections);}
+    else if(u->epub){size_t section=0;if(pn_epub_app_percent_section(u->epub,draft*100u,&section)!=PN_OK)section=0;snprintf(text,sizeof text,"按全书进度定位到第 %zu/%u 节内",section+1,u->sections);}
     else if(u->reader && draft==100)snprintf(text,sizeof text,"跳到最后一页正文");
     else snprintf(text,sizeof text,"%s %u%%，翻页前可返回原位置",draft>u->current?"向后":"向前",draft>u->current?draft-u->current:u->current-draft);
     if(s==PN_OK)s=pn_w_text(font,frame,text,PN_UI_MARGIN,bar_y+(land?66:80),cw,PN_ALIGN_LEFT);
@@ -67,7 +67,7 @@ static pn_status_t paint_band(pn_jump_ui_t *u,pn_font_t *font,pn_frame_t *frame,
 static pn_status_t paint_preview(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_t *frame){
     (void)metadata;pn_jump_ui_t *u=ctx;int original=font->pixels;
     unsigned draft=u->dragging?u->preview:u->draft;
-    pn_status_t status=paint_band(u,font,frame,draft,u->dragging?endpoint_at(u,draft):u->endpoint_selected);
+    pn_status_t status=paint_band(u,font,frame,draft,u->dragging?explicit_at(u,draft):u->explicit_target);
     pn_status_t restored=pn_font_size(font,original);return status==PN_OK?restored:status;
 }
 static pn_status_t paint(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_t *frame){
@@ -80,7 +80,7 @@ static pn_status_t paint(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_
     if(s==PN_OK)s=pn_font_size(font,28);
     snprintf(text,sizeof text,"现在在 %s",now);
     if(s==PN_OK)s=pn_w_text(font,frame,text,PN_UI_MARGIN,land?166:200,cw,PN_ALIGN_LEFT);
-    if(s==PN_OK)s=paint_band(u,font,frame,u->draft,u->endpoint_selected);
+    if(s==PN_OK)s=paint_band(u,font,frame,u->draft,u->explicit_target);
     // 四个步进键。/ Four step keys.
     char big[4][8];snprintf(big[0],sizeof big[0],"-%u",u->large);strcpy(big[1],"-1");strcpy(big[2],"+1");snprintf(big[3],sizeof big[3],"+%u",u->large);
     if(s==PN_OK)s=pn_font_size(font,land?32:36);
@@ -92,9 +92,9 @@ static pn_status_t paint(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_
     if(s==PN_OK)s=pn_font_size(font,land?32:36);
     if(land){
         if(s==PN_OK)s=pn_w_button(font,frame,"取消",PN_UI_MARGIN,548,564,84,0u);
-        if(s==PN_OK)s=pn_w_button(font,frame,"跳转",620,548,564,84,(u->draft==u->current && !u->endpoint_selected)?PN_W_DISABLED:PN_W_SELECTED);
+        if(s==PN_OK)s=pn_w_button(font,frame,"跳转",620,548,564,84,(u->draft==u->current && !u->explicit_target)?PN_W_DISABLED:PN_W_SELECTED);
     }else{
-        if(s==PN_OK)s=pn_w_button(font,frame,"跳转",PN_UI_MARGIN,CONFIRM_Y,620,BUTTON_H,(u->draft==u->current && !u->endpoint_selected)?PN_W_DISABLED:PN_W_SELECTED);
+        if(s==PN_OK)s=pn_w_button(font,frame,"跳转",PN_UI_MARGIN,CONFIRM_Y,620,BUTTON_H,(u->draft==u->current && !u->explicit_target)?PN_W_DISABLED:PN_W_SELECTED);
         if(s==PN_OK)s=pn_w_button(font,frame,"取消",PN_UI_MARGIN,CANCEL_Y,620,BUTTON_H,0u);
     }
     if(s==PN_OK && u->notice){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_text(font,frame,u->notice,PN_UI_MARGIN,land?662:1100,cw,PN_ALIGN_CENTER);}
@@ -103,7 +103,7 @@ static pn_status_t paint(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_
 pn_status_t pn_jump_ui_present(pn_jump_ui_t *u,pn_reader_present_fn present,void *ctx){
     if(!u || !u->active || !live(u))return PN_INVALID;
     u->presented=false;pn_status_t status=overlay(u,paint,present,ctx);u->presented=status==PN_OK;
-    if(status==PN_OK){u->shown=u->draft;u->shown_endpoint=u->endpoint_selected;u->paint_buttons=false;}
+    if(status==PN_OK){u->shown=u->draft;u->shown_endpoint=u->explicit_target;u->paint_buttons=false;}
     return status;
 }
 pn_status_t pn_jump_ui_open(pn_jump_ui_t *u,pn_reader_app_t *reader,pn_reader_present_fn present,void *ctx){
@@ -143,7 +143,7 @@ pn_status_t pn_jump_ui_event(pn_jump_ui_t *u,int command,uint64_t now,pn_reader_
         return status;
     }
     if(command==PN_JUI_CONFIRM){
-        if((u->draft==u->current && !u->endpoint_selected)){u->notice="与现在相同，不会移动";return pn_jump_ui_present(u,present,ctx);}
+        if((u->draft==u->current && !u->explicit_target)){u->notice="与现在相同，不会移动";return pn_jump_ui_present(u,present,ctx);}
         u->presented=false;pn_status_t loading=overlay(u,pn_reader_jump_loading_render,present,ctx);
         if(loading!=PN_OK){(void)pn_jump_ui_present(u,present,ctx);return loading;}
         pn_profile_observe(NULL,"jump.locate.begin",PN_OK,0,NULL);
@@ -157,11 +157,11 @@ pn_status_t pn_jump_ui_event(pn_jump_ui_t *u,int command,uint64_t now,pn_reader_
     }
     if(command>=PN_JUI_PERCENT && command<=PN_JUI_PERCENT+(int)u->maximum){
         u->draft=(unsigned)(command-PN_JUI_PERCENT);
-        u->endpoint_selected=endpoint_at(u,u->draft);
+        u->explicit_target=explicit_at(u,u->draft);
         return pn_jump_ui_present(u,present,ctx);
     }
     if(command>=PN_JUI_STEP && command<PN_JUI_STEP+4){
-        u->endpoint_selected=false;
+        u->explicit_target=false;
         unsigned step=(command==PN_JUI_STEP || command==PN_JUI_STEP+3)?u->large:1u;
         if(command<PN_JUI_STEP+2)u->draft=u->draft>=step?u->draft-step:0u;
         else u->draft=u->draft+step>u->maximum?u->maximum:u->draft+step;
@@ -214,19 +214,19 @@ int pn_jump_ui_pointer(pn_jump_ui_t *u,pn_jui_pointer_t phase,int x,int y,bool e
     u->dragging=false;
     if(pn_tap_track(selected)){
         unsigned draft=(unsigned)(selected-PN_JUI_PERCENT);
-        bool end=endpoint_at(u,draft);
-        bool old_same=u->draft==u->current && !u->endpoint_selected;
+        bool end=explicit_at(u,draft);
+        bool old_same=u->draft==u->current && !u->explicit_target;
         bool same=draft==u->current && !end;
         u->paint_buttons|=old_same!=same || (u->draft==0)!=(draft==0) ||
             (u->draft==u->maximum)!=(draft==u->maximum) || u->notice!=NULL;
-        u->draft=draft;u->endpoint_selected=end;u->notice=NULL;
+        u->draft=draft;u->explicit_target=end;u->notice=NULL;
     }
     return selected;
 }
 pn_status_t pn_jump_ui_preview_tick(pn_jump_ui_t *u,uint64_t now,pn_reader_present_fn partial,pn_reader_present_fn normal,void *ctx){
     if(!u || !u->active || !u->presented)return PN_EMPTY;
     unsigned draft=u->dragging?u->preview:u->draft;
-    bool endpoint=u->dragging?endpoint_at(u,draft):u->endpoint_selected;
+    bool endpoint=u->dragging?explicit_at(u,draft):u->explicit_target;
     if(u->dragging && now<u->preview_due)return PN_BUSY;
     if(!u->dragging && u->paint_buttons)return pn_jump_ui_present(u,normal,ctx);
     if(draft==u->shown && endpoint==u->shown_endpoint)return PN_EMPTY;
