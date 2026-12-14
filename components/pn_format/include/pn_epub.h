@@ -46,6 +46,8 @@ typedef struct {
 pn_status_t pn_cbz_open(pn_epub_t *,pn_pool_t *,pn_zip_t *);
 /// 检查漫画扩展名 / Check comic extension
 bool pn_cbz_path(const char *);
+/// 大 CBZ 使用目录采样身份，不得与整书 SHA 混用。/ Large CBZs use a sampled identity distinct from whole-file SHA.
+static inline bool pn_cbz_sampled(const char *path,uint64_t size){return size>=64u*1024u*1024u && pn_cbz_path(path);}
 /// 借用有效ZIP；salt须来自可信随机源；错误epub仍为空，必须先close再关ZIP和源。
 /// Borrow a valid ZIP with trusted random salt; errors leave epub empty; close before ZIP and source.
 pn_status_t pn_epub_open(pn_epub_t *epub,pn_pool_t *pool,pn_zip_t *zip,const uint8_t salt[16]);

@@ -41,6 +41,10 @@ pn_status_t pn_image_draw_comic(pn_pool_t *pool,const pn_image_input_t *input,pn
 typedef struct {
     pn_pool_t *pool;pn_image_input_t input;replay_t replay;pn_png_job_t png;pn_jpeg_job_t jpeg;pn_image_kind_t kind;
 } image_job_t;
+void pn_image_job_tone(pn_image_job_t *job,const pn_tone_t *tone){
+    image_job_t *j=job?job->impl:NULL;
+    if(j){pn_png_job_tone(&j->png,tone);pn_jpeg_job_tone(&j->jpeg,tone);}
+}
 void pn_image_job_comic(pn_image_job_t *job,bool enhance){
     image_job_t *j=job?job->impl:NULL;
     if(j){

@@ -9,9 +9,16 @@ typedef struct {
     struct spng_ihdr header;struct spng_row_info row;uint8_t *rgba;
     uint64_t y,end_y;unsigned x;png_job_phase_t phase;
     uint32_t *sums; ///< 面积缩放行 / Area resampling row
+    unsigned channels; ///< 解码通道数 / Decoded channel count
     bool filter; ///< 漫画缩放 / Comic filtering
+    const pn_tone_t *tone; ///< 调用方持有 / Borrowed tone map
     bool comic; ///< 漫画增强 / Comic enhancement
 } png_job_t;
+void pn_png_job_tone(pn_png_job_t *job,const pn_tone_t *tone){
+    if(!job || !job->impl)return;
+    png_job_t *j=job->impl;
+    j->tone=tone;j->filter=!(tone && tone->capture_only);
+}
 void pn_png_job_comic(pn_png_job_t *job,bool enhance){
     if(!job || !job->impl)return;
     png_job_t *j=job->impl;
@@ -36,7 +43,7 @@ static void png_job_paint(png_job_t *j){
     while(j->y<j->end_y && budget){
         unsigned count=(unsigned)j->rect.width-j->x;
         if(count>budget)count=budget;
-        paint_span(j->comic,&j->frame,j->has_alpha?&j->alpha:NULL,j->rect,&j->header,&j->row,j->rgba,(unsigned)j->y,j->x,j->x+count);
+        paint_span(j->tone && !j->tone->capture_only?j->tone:NULL,j->comic,&j->frame,j->has_alpha?&j->alpha:NULL,j->rect,&j->header,&j->row,j->rgba,(unsigned)j->y,j->x,j->x+count);
         budget-=count;j->x+=count;
         if(j->x==(unsigned)j->rect.width){j->x=0;j->y++;}
     }
@@ -57,9 +64,26 @@ pn_status_t pn_png_job_step(pn_png_job_t *job,pn_png_info_t *info){
     case PNG_JOB_INIT:{
         if(j->filter && !j->header.interlace_method && !j->has_alpha)
             j->sums=comic_sums(j->pool,&j->frame,j->rect,j->header.width,j->header.height);
-        size_t n=0;rc=spng_decoded_image_size(j->decoder,SPNG_FMT_RGBA8,&n);s=error(&j->reader,rc);
-        if(s==PN_OK && n!=(uint64_t)j->header.width*j->header.height*4)s=PN_CORRUPT;
-        if(s==PN_OK){rc=spng_decode_image(j->decoder,NULL,0,SPNG_FMT_RGBA8,SPNG_DECODE_PROGRESSIVE|SPNG_DECODE_TRNS);s=error(&j->reader,rc);if(s==PN_OK)j->phase=PNG_JOB_ROW;}break;
+        // 面积缩小且无透明色时沿用原通道，透明色仍由库展开。/ Preserve native opaque channels on downsampling, retaining library transparency expansion.
+        struct spng_trns trns;
+        j->channels=4;
+        if(j->sums && j->header.bit_depth==8 && spng_get_trns(j->decoder,&trns)==SPNG_ECHUNKAVAIL){
+            if(j->header.color_type==SPNG_COLOR_TYPE_GRAYSCALE)j->channels=1;
+            if(j->header.color_type==SPNG_COLOR_TYPE_TRUECOLOR)j->channels=3;
+        }
+        if(j->tone && j->tone->opaque_area){
+            if(j->tone->capture_only && j->tone->raw && !j->header.interlace_method && j->header.bit_depth==8 &&
+               (j->header.color_type==SPNG_COLOR_TYPE_GRAYSCALE || j->header.color_type==SPNG_COLOR_TYPE_TRUECOLOR) &&
+               spng_get_trns(j->decoder,&trns)==SPNG_ECHUNKAVAIL){
+                pn_frame_t size={.width=(int)j->tone->width,.height=(int)j->tone->height};
+                j->sums=comic_sums(j->pool,&size,(pn_image_rect_t){0,0,size.width,size.height},j->header.width,j->header.height);
+            }
+            *j->tone->opaque_area=j->sums && (j->channels!=4 || j->tone->capture_only);
+        }
+        int fmt=j->channels==4?SPNG_FMT_RGBA8:SPNG_FMT_PNG;
+        size_t n=0;rc=spng_decoded_image_size(j->decoder,fmt,&n);s=error(&j->reader,rc);
+        if(s==PN_OK && n!=(uint64_t)j->header.width*j->header.height*j->channels)s=PN_CORRUPT;
+        if(s==PN_OK){rc=spng_decode_image(j->decoder,NULL,0,fmt,SPNG_DECODE_PROGRESSIVE|(j->channels==4?SPNG_DECODE_TRNS:0));s=error(&j->reader,rc);if(s==PN_OK)j->phase=PNG_JOB_ROW;}break;
     }
     case PNG_JOB_ROW:
         rc=spng_get_row_info(j->decoder,&j->row);s=error(&j->reader,rc);
@@ -69,7 +93,24 @@ pn_status_t pn_png_job_step(pn_png_job_t *job,pn_png_info_t *info){
         break;
     case PNG_JOB_PAINT:
         if(j->sums){
-            comic_row(j->sums,&j->frame,j->rect,j->rgba,4,j->header.width,j->header.height,j->row.row_num,j->comic);
+            // 每个 RGB 样本只换算一次亮度，多列共享边缘。/ Convert each RGB sample once, sharing edge pixels across columns.
+            unsigned channels=j->channels;
+            pn_image_rect_t rect=j->rect;
+            bool side=j->tone && j->tone->capture_only;
+            if(side)rect=(pn_image_rect_t){0,0,(int)j->tone->width,(int)j->tone->height};
+            if(channels==3 || side){
+                uint8_t *gray=j->rgba;
+                if(side){
+                    png_job_paint(j);
+                    if(j->phase==PNG_JOB_PAINT)break;
+                }
+                for(unsigned i=0;i<j->header.width;i++){
+                    const uint8_t *px=j->rgba+i*channels;
+                    gray[i]=(uint8_t)((77u*px[0]+150u*px[1]+29u*px[2]+128u)>>8);
+                }
+                channels=1;
+            }
+            comic_row(j->tone,j->sums,&j->frame,rect,j->rgba,channels,j->header.width,j->header.height,j->row.row_num,j->comic);
             j->phase=j->last_row?PNG_JOB_TAIL:PNG_JOB_ROW;
         }else png_job_paint(j);
         break;

@@ -310,12 +310,6 @@ pn_status_t pn_reader_toolbar_top_render(pn_font_t *ui,pn_frame_t *frame,const p
         right_limit-=72;
     }
     int title_left=PN_UI_MARGIN;
-    if(s==PN_OK && top->comic){
-        pn_w_round_fill(frame,16,btn_y,104,btn_h,14,PN_UI_INK);
-        s=pn_font_size(ui,23);
-        if(s==PN_OK)s=pn_w_text_ex(ui,frame,top->comic==2?"正文":"漫画",16,btn_y+btn_h/2+10,104,PN_ALIGN_CENTER,PN_UI_PAPER,true);
-        title_left=132;
-    }
     if(s==PN_OK){
         const char *title=(top->title && *top->title)?top->title:"正在阅读";
         s=pn_font_size(ui,land?24:26);
@@ -354,11 +348,11 @@ const char *pn_reader_toolbar_shake_status(const pn_gesture_prefs_t *prefs){
     return labels[sensitivity<PN_SHAKE_SENS_COUNT?sensitivity:PN_SHAKE_SENS_MED];
 }
 static pn_status_t quick_switch(pn_font_t *ui,pn_frame_t *frame,int x,int w,const char *title,const char *label){
-    bool compact=w==QUICK_CARD_W;
+    bool compact=w<=QUICK_CARD_W;
     pn_w_round_fill(frame,x,QUICK_ROW_Y,w,QUICK_ROW_H,14,PN_UI_SURFACE);
     pn_w_round_stroke(frame,x,QUICK_ROW_Y,w,QUICK_ROW_H,14,1.5f,10);
     pn_w_toggle(frame,x+w-83,QUICK_ROW_Y+22,*label!=0);
-    int text_x=x+18,text_w=w-108;
+    int text_x=x+14,text_w=w-102;
     pn_status_t s=pn_font_size(ui,23);
     if(s==PN_OK)s=pn_w_text_ex(ui,frame,title,text_x,QUICK_ROW_Y+(compact?33:48),compact?text_w:143,PN_ALIGN_LEFT,PN_UI_INK,true);
     if(s==PN_OK && compact){
@@ -376,6 +370,16 @@ pn_status_t pn_reader_toolbar_render(pn_font_t *ui,pn_frame_t *frame,unsigned un
     return pn_reader_toolbar_render_ex(ui,frame,unavailable,ble_status,NULL);
 }
 pn_status_t pn_reader_toolbar_render_ex(pn_font_t *ui,pn_frame_t *frame,unsigned unavailable,const char *ble_status,const char *shake_status){
+    return pn_reader_toolbar_switches(ui,frame,unavailable,ble_status,shake_status,0);
+}
+// 绘图与命中使用相同的分栏宽度。/ Share switch geometry between painting and input.
+static int switch_width(bool land,int count){
+    int gap=land?16:QUICK_CARD_GAP;
+    return ((land?1172:QUICK_ROW_W)-gap*(count-1))/count;
+}
+pn_status_t pn_reader_toolbar_switches(pn_font_t *ui,pn_frame_t *frame,unsigned unavailable,const char *ble_status,const char *shake_status,int comic){
+    const char *qval[]={ble_status,shake_status,comic?(comic==2?"已开启":""):NULL};
+    int count=(ble_status!=NULL)+(shake_status!=NULL)+(comic!=0);
     if(!ui || !ui->impl || !frame || !frame->pixels)return PN_INVALID;
     bool land=(frame->width==1216 && frame->height==684);
     if(!land && (frame->width!=PN_UI_WIDTH || frame->height!=PN_UI_HEIGHT))return PN_INVALID;
@@ -383,7 +387,7 @@ pn_status_t pn_reader_toolbar_render_ex(pn_font_t *ui,pn_frame_t *frame,unsigned
     if(land){
         // 横屏紧凑单行8键工具栏：总高 <= 200 px（无快捷行134 px，含快捷行200 px）。
         // Landscape compact single-row 8-key bottom sheet: height <= 200 px (134 px base, 200 px with quick toggles).
-        bool has_quick=(ble_status || shake_status);
+        bool has_quick=count>0;
         int top=has_quick?484:550;
         pn_w_round_fill(frame,-2,top-4,1220,684-top+44,PN_UI_CHIP_RADIUS,PN_UI_SELECT);
         pn_w_round_fill(frame,0,top,1216,684-top+40,PN_UI_CHIP_RADIUS,PN_UI_PAPER);
@@ -391,14 +395,12 @@ pn_status_t pn_reader_toolbar_render_ex(pn_font_t *ui,pn_frame_t *frame,unsigned
         pn_w_round_fill(frame,(1216-56)/2,top+10,56,4,2,10);
         pn_status_t status=PN_OK;
         if(has_quick){
-            bool split=ble_status && shake_status;
-            int qx=22,qw=split?578:1172,qy=498,qh=48;
-            const char *qtitle[2]={"蓝牙翻页器","晃动翻页"};
-            const char *qval[2]={ble_status,shake_status};
+            int qw=switch_width(true,count),qy=498,qh=48;
+            const char *qtitle[]={"蓝牙翻页器","晃动翻页","漫画模式"};
             int drawn=0;
-            for(int q=0;q<2 && status==PN_OK;q++){
+            for(int q=0;q<3 && status==PN_OK;q++){
                 if(!qval[q])continue;
-                int x=qx+(split && drawn?594:0);
+                int x=22+drawn*(qw+16);
                 pn_w_round_fill(frame,x,qy,qw,qh,12,PN_UI_SURFACE);
                 pn_w_round_stroke(frame,x,qy,qw,qh,12,1.5f,10);
                 pn_w_toggle(frame,x+qw-78,qy+6,*qval[q]!=0);
@@ -423,15 +425,19 @@ pn_status_t pn_reader_toolbar_render_ex(pn_font_t *ui,pn_frame_t *frame,unsigned
     }
     // 底部面板：柔和圆角顶边、细描边与抓手；每个入口采用柔和浅雾底块，减少墨水屏残影与厚重边框感。
     // Bottom sheet: soft rounded top edge, hairline and grab handle; soft fog tiles reduce ghosting and visual heaviness.
-    int top=(ble_status || shake_status)?PN_TOOLBAR_QUICK_Y:PN_TOOLBAR_Y;
+    int top=count?PN_TOOLBAR_QUICK_Y:PN_TOOLBAR_Y;
     pn_w_round_fill(frame,-2,top-4,PN_UI_WIDTH+4,PN_UI_HEIGHT-top+44,PN_UI_CHIP_RADIUS,PN_UI_SELECT);
     pn_w_round_fill(frame,0,top,PN_UI_WIDTH,PN_UI_HEIGHT-top+40,PN_UI_CHIP_RADIUS,PN_UI_PAPER);
     pn_w_round_stroke(frame,-2,top,PN_UI_WIDTH+4,PN_UI_HEIGHT-top+40,PN_UI_CHIP_RADIUS,1.5f,9);
     pn_w_round_fill(frame,(PN_UI_WIDTH-56)/2,top+14,56,5,3,10);
-    bool split=ble_status && shake_status;
-    int w=split?QUICK_CARD_W:QUICK_ROW_W;
-    pn_status_t status=ble_status?quick_switch(ui,frame,QUICK_ROW_X,w,split?"蓝牙翻页":"蓝牙翻页器",ble_status):PN_OK;
-    if(status==PN_OK && shake_status)status=quick_switch(ui,frame,split?QUICK_RIGHT_X:QUICK_ROW_X,w,"晃动翻页",shake_status);
+    pn_status_t status=PN_OK;
+    const char *titles[]={count>1?"蓝牙翻页":"蓝牙翻页器","晃动翻页","漫画模式"};
+    int x0=QUICK_ROW_X;
+    for(int i=0;i<3 && status==PN_OK;i++)if(qval[i]){
+        int w=switch_width(false,count);
+        status=quick_switch(ui,frame,x0,w,titles[i],qval[i]);
+        x0+=w+QUICK_CARD_GAP;
+    }
     if(status==PN_OK)status=pn_font_size(ui,23);
     for(unsigned i=0;i<TOOL_COUNT && status==PN_OK;i++){
         int x=SHEET_PADDING+(int)(i%4)*COLUMN_PITCH,y=ROW_Y0+(int)(i/4)*ROW_PITCH;bool off=(unavailable&(1u<<tool_bits[i]))!=0;
@@ -444,21 +450,29 @@ pn_status_t pn_reader_toolbar_render_ex(pn_font_t *ui,pn_frame_t *frame,unsigned
     pn_status_t restored=pn_font_size(ui,original);return status==PN_OK?restored:status;
 }
 int pn_reader_toolbar_hit_ex(int x,int y,unsigned unavailable,bool ble_available,bool shake_available){
+    return pn_reader_toolbar_switch_hit(x,y,unavailable,ble_available,shake_available,false);
+}
+int pn_reader_toolbar_switch_hit(int x,int y,unsigned unavailable,bool ble_available,bool shake_available,bool comic){
     int lw=pn_ui_width(),lh=pn_ui_height();
     if(x<0 || x>=lw || y<0 || y>=lh)return -1;
-    bool shortcuts=ble_available || shake_available;
-    if(x>=16 && x<120 && y>=(pn_ui_landscape()?38:48) && y<(pn_ui_landscape()?80:98))return PN_TOOL_COMIC;
+    int shortcuts=ble_available+shake_available+comic;
+    bool land=pn_ui_landscape();
+    int qy=land?498:QUICK_ROW_Y;
+    if(shortcuts && y>=qy && y<qy+(land?48:QUICK_ROW_H)){
+        int left=land?22:QUICK_ROW_X,w=switch_width(land,shortcuts);
+        const bool present[]={ble_available,shake_available,comic};
+        const int actions[]={PN_TOOL_BLE_TOGGLE,PN_TOOL_SHAKE_TOGGLE,PN_TOOL_COMIC};
+        for(int i=0;i<3;i++)if(present[i]){
+            if(x>=left && x<left+w)return actions[i];
+            left+=w+(land?16:QUICK_CARD_GAP);
+        }
+        return -1;
+    }
     if(pn_ui_landscape()){
         if(y>=32 && y<86 && x>=lw-152 && x<lw-20)return PN_TOOL_QUICK_BOOKMARK;
         if(y>=32 && y<86 && x>=lw-260 && x<lw-152)return PN_TOOL_DICT;
         int top=shortcuts?484:550;
         if(y<top)return PN_TOOL_CLOSE;
-        if(shortcuts && y>=498 && y<546 && x>=22 && x<1194){
-            if(!shake_available)return PN_TOOL_BLE_TOGGLE;
-            if(!ble_available || x>=616)return PN_TOOL_SHAKE_TOGGLE;
-            if(x<600)return PN_TOOL_BLE_TOGGLE;
-            return -1;
-        }
         int row_y=shortcuts?554:568;
         if(y>=row_y && y<row_y+84 && x>=22 && x<1194){
             unsigned i=(unsigned)(x-22)/148u;
@@ -470,12 +484,6 @@ int pn_reader_toolbar_hit_ex(int x,int y,unsigned unavailable,bool ble_available
     if(y>=40 && y<PN_TOOLBAR_TOP_H && x>=532 && x<664)return PN_TOOL_QUICK_BOOKMARK;
     if(y>=40 && y<PN_TOOLBAR_TOP_H && x>=424 && x<532)return PN_TOOL_DICT;
     if(y<(shortcuts?PN_TOOLBAR_QUICK_Y:PN_TOOLBAR_Y))return PN_TOOL_CLOSE;
-    if(shortcuts && y>=QUICK_ROW_Y && y<QUICK_ROW_Y+QUICK_ROW_H && x>=QUICK_ROW_X && x<QUICK_ROW_X+QUICK_ROW_W){
-        if(!shake_available)return PN_TOOL_BLE_TOGGLE;
-        if(!ble_available || x>=QUICK_RIGHT_X)return PN_TOOL_SHAKE_TOGGLE;
-        if(x<QUICK_ROW_X+QUICK_CARD_W)return PN_TOOL_BLE_TOGGLE;
-        return -1;
-    }
     for(unsigned i=0;i<TOOL_COUNT;i++){
         int bx=SHEET_PADDING+(int)(i%4)*COLUMN_PITCH,by=ROW_Y0+(int)(i/4)*ROW_PITCH;
         if(x>=bx && x<bx+BUTTON_W && y>=by && y<by+BUTTON_H)return (unavailable&(1u<<tool_bits[i]))?-1:(int)tool_ids[i];

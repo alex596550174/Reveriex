@@ -62,7 +62,7 @@ int pn_reader_bar_hit_style(int x,int y,const pn_style_t *style,bool can_return)
 typedef struct {
     const char *title; ///< 书名 / Book title
     int basis; ///< 阅读进度0..10000，负值未知 / Progress 0..10000, negative when unknown
-    int comic; ///< 0 隐藏，1 进入，2 返回 / Hidden, enter, return
+    int comic; ///< 0 隐藏，1 关闭，2 开启 / Hidden, off, on
     bool bookmarked; ///< 当前页已标记书签 / Whether the current page is bookmarked
     bool quick_bookmark; ///< 是否显示右侧一键书签按钮 / Show one-tap bookmark button on the right
     const char *ble_status; ///< NULL 时隐藏蓝牙卡片，空串表示关闭 / NULL hides the Bluetooth card, empty means off
@@ -85,6 +85,10 @@ pn_status_t pn_reader_status_render(pn_font_t *ui,pn_frame_t *frame,unsigned bac
 pn_status_t pn_reader_toolbar_render(pn_font_t *ui,pn_frame_t *frame,unsigned unavailable,const char *ble_status);
 /// 绘制最多两个同排快捷开关的工具栏。/ Draw the toolbar with up to two quick switches on one row.
 pn_status_t pn_reader_toolbar_render_ex(pn_font_t *ui,pn_frame_t *frame,unsigned unavailable,const char *ble_status,const char *shake_status);
+/// 共享快捷开关行，漫画为 0 隐藏、1 关闭、2 开启。/ Shared switches with comic hidden, off or on.
+pn_status_t pn_reader_toolbar_switches(pn_font_t *,pn_frame_t *,unsigned,const char *,const char *,int);
+/// 与实际开关布局一致的命中检测。/ Hit-test the visible switch layout.
+int pn_reader_toolbar_switch_hit(int,int,unsigned,bool,bool,bool);
 /// 从手势偏好读取晃动开关文案与灵敏度。/ Read the shake switch label and sensitivity from gesture preferences.
 const char *pn_reader_toolbar_shake_status(const pn_gesture_prefs_t *prefs);
 /// 在frame顶部画工具栏信息条（实时状态带、书名、进度百分比与可选一键书签）。/ Draw the toolbar top info bar (status band, title, progress percentage and optional quick bookmark).

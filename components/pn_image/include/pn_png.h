@@ -18,6 +18,23 @@ static inline unsigned pn_image_shade(unsigned gray,unsigned x,unsigned y,bool c
     if(gray>=243)return 15;
     return ((gray-12u)*255u/231u+matrix[(y%4)*4+x%4])/17u;
 }
+/// 漫画灰阶映射和可选预览采样 / Comic tone map and optional preview tap
+typedef struct {
+    uint8_t lut[256]; ///< 量化前映射 / Pre-quantization map
+    uint8_t *raw; ///< 原灰度预览缓冲 / Untouched gray preview
+    unsigned width,height; ///< 采样范围 / Capture bounds
+    bool capture_only; ///< 正文版面不变，旁路采集漫画灰度 / Collect comic gray alongside normal layout
+    bool *opaque_area; ///< 解码器确认无透明面积缩放 / Decoder confirmed opaque area resampling
+    bool original; ///< 原图不增强 / Unenhanced original
+} pn_tone_t;
+/// 量化前保存原灰度，可反复预览 / Capture original gray before mapping for repeatable previews
+static inline unsigned pn_tone_shade(const pn_tone_t *t,unsigned v,unsigned x,unsigned y,bool comic){
+    if(!t)return pn_image_shade(v,x,y,comic);
+    if(t->raw && x<t->width && y<t->height)t->raw[y*t->width+x]=(uint8_t)v;
+    if(t->original)return (v+8u)/17u;
+    static const uint8_t matrix[16]={0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5};
+    return (t->lut[v]+matrix[(y%4)*4+x%4])/17u;
+}
 typedef struct {
     void *ctx; ///< 流owner / Stream owner
     pn_status_t (*read)(void *,uint8_t *,size_t,size_t *); ///< EOF须完成源完整性校验后返回EMPTY / Return EMPTY at EOF only after source integrity verification
@@ -48,6 +65,8 @@ pn_status_t pn_png_job_begin(pn_png_job_t *,pn_pool_t *,const pn_image_input_t *
 /// Advance one header/scanline/up-to-4096-target-pixels/tail-validation stage; continue on BUSY, updating info only on success.
 pn_status_t pn_png_job_step(pn_png_job_t *,pn_png_info_t *);
 /// 在首步前启用漫画增强 / Enable comic enhancement before the first step
+/// 首步前绑定灰阶表，表须存活到任务结束 / Bind a tone map retained by the caller until completion
+void pn_png_job_tone(pn_png_job_t *,const pn_tone_t *);
 void pn_png_job_comic(pn_png_job_t *,bool enhance);
 /// 释放所有解码分配，不关闭借用源；幂等。/ Free all decoding allocations without closing the borrowed source, idempotently.
 void pn_png_job_close(pn_png_job_t *);

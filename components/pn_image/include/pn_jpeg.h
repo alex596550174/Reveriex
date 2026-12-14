@@ -27,6 +27,8 @@ pn_status_t pn_jpeg_job_begin(pn_jpeg_job_t *,pn_pool_t *,const pn_image_input_t
 /// Advance one library stage, iMCU row, output row, up to 4096 pixels or 4 KiB trailing padding; continue on BUSY and update info only on OK.
 pn_status_t pn_jpeg_job_step(pn_jpeg_job_t *,pn_jpeg_info_t *);
 /// 在首步前启用漫画增强 / Enable comic enhancement before the first step
+/// 首步前绑定灰阶表，表须存活到任务结束 / Bind a tone map retained by the caller until completion
+void pn_jpeg_job_tone(pn_jpeg_job_t *,const pn_tone_t *);
 void pn_jpeg_job_comic(pn_jpeg_job_t *,bool enhance);
 /// 释放暂定解码，源由调用方关闭。/ Release provisional decoding; the caller closes the source.
 void pn_jpeg_job_close(pn_jpeg_job_t *);

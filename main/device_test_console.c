@@ -122,14 +122,13 @@ static void status(uint32_t seq){
     reply("PNT %lu status t=%llu view=%08x body=%d paused=%d events=%u touch_reads=%u touch_errors=%u gesture=%u dropped=%u",(unsigned long)seq,(unsigned long long)now_ms(),
         (unsigned)atomic_load(&p->input.view),(int)atomic_load(&p->body),(int)atomic_load(&p->paused),atomic_load(&p->events_sent),atomic_load(&p->touch_reads),atomic_load(&p->touch_errors),atomic_load(&console.gesture_state),atomic_load(&console.dropped));
 }
-// 显示任务两job之间执行：遍历堆持自旋锁并屏蔽中断，扫描中执行会饿死行DMA造成欠载（真机已复现）。
-// Runs between display jobs on the display task: heap walks hold a spinlock with interrupts masked, which starved line DMA into underruns when done mid-scan (reproduced on hardware).
+// 只取计数器，避免诊断请求触发 TLSF 全堆遍历。/ Read counters only, avoiding a full TLSF walk on diagnostic requests.
 static void heap_report(unsigned seq){
     pn_device_async_t *p=console.port;
-    reply("PNT %u heap internal=%u internal_largest=%u internal_min=%u dma=%u dma_largest=%u dma_min=%u psram=%u psram_largest=%u psram_min=%u",seq,
-        (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),(unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),(unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
-        (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA|MALLOC_CAP_8BIT),(unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA|MALLOC_CAP_8BIT),(unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_DMA|MALLOC_CAP_8BIT),
-        (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),(unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),(unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
+    reply("PNT %u heap internal=%u internal_min=%u dma=%u dma_min=%u psram=%u psram_min=%u",seq,
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),(unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA|MALLOC_CAP_8BIT),(unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_DMA|MALLOC_CAP_8BIT),
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),(unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
     if(p->input_task_handle && p->display_task_handle){
         pn_device_ble_diag_t bdiag;pn_device_ble_diag_snapshot(&bdiag);
         reply("PNT %u stack input=%u display=%u ble_host=%u",seq,(unsigned)uxTaskGetStackHighWaterMark(p->input_task_handle),(unsigned)uxTaskGetStackHighWaterMark(p->display_task_handle),(unsigned)bdiag.host_stack_hwm);

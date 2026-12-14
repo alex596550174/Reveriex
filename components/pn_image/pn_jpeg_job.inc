@@ -9,8 +9,14 @@ typedef struct {
     uint64_t y,end_y;unsigned x;
     uint32_t *sums; ///< 面积缩放行 / Area resampling row
     bool filter; ///< 漫画缩放 / Comic filtering
+    const pn_tone_t *tone; ///< 调用方持有 / Borrowed tone map
     bool comic; ///< 漫画增强 / Comic enhancement
 } jpeg_job_t;
+void pn_jpeg_job_tone(pn_jpeg_job_t *job,const pn_tone_t *tone){
+    if(!job || !job->impl)return;
+    jpeg_job_t *j=job->impl;
+    j->tone=tone;j->filter=true;
+}
 void pn_jpeg_job_comic(pn_jpeg_job_t *job,bool enhance){
     if(!job || !job->impl)return;
     jpeg_job_t *j=job->impl;
@@ -40,7 +46,7 @@ static void jpeg_job_paint(jpeg_job_t *j){
         int64_t tx=(int64_t)j->rect.x+j->x,ty=(int64_t)j->rect.y+(int64_t)j->y;
         if(tx>=0 && ty>=0 && tx<j->frame.width && ty<j->frame.height){
             size_t sx=j->x*width/(unsigned)j->rect.width;const uint8_t *rgb=j->d.row+sx*3;
-            unsigned gray=(77u*rgb[0]+150u*rgb[1]+29u*rgb[2]+128u)/256u,shade=pn_image_shade(gray,(unsigned)tx,(unsigned)ty,j->comic);pn_frame_pixel(&j->frame,(int)tx,(int)ty,(uint8_t)(shade>15?15:shade));
+            unsigned gray=(77u*rgb[0]+150u*rgb[1]+29u*rgb[2]+128u)/256u,shade=pn_tone_shade(j->tone,gray,(unsigned)tx,(unsigned)ty,j->comic);pn_frame_pixel(&j->frame,(int)tx,(int)ty,(uint8_t)(shade>15?15:shade));
         }
         count++;if(++j->x==(unsigned)j->rect.width){j->x=0;j->y++;}
     }
@@ -65,6 +71,7 @@ pn_status_t pn_jpeg_job_step(pn_jpeg_job_t *job,pn_jpeg_info_t *info){
         if(!jpeg_start_decompress(&d->jpeg) || !d->jpeg.output_width || !d->jpeg.output_height || d->jpeg.output_components!=3)stop(d,PN_CORRUPT);
         d->row=pn_alloc_tagged(j->pool,PN_MEM_IMAGE,(size_t)d->jpeg.output_width*3);if(!d->row)stop(d,PN_NO_MEMORY);
         if(j->filter)j->sums=comic_sums(j->pool,&j->frame,j->rect,d->jpeg.output_width,d->jpeg.output_height);
+        if(j->tone && j->tone->opaque_area)*j->tone->opaque_area=j->sums!=NULL;
         j->phase=j->buffered?JPEG_JOB_INPUT:JPEG_JOB_ROW;break;
     case JPEG_JOB_INPUT:{
         progress((j_common_ptr)&d->jpeg);int r=jpeg_consume_input(&d->jpeg);progress((j_common_ptr)&d->jpeg);
@@ -79,7 +86,7 @@ pn_status_t pn_jpeg_job_step(pn_jpeg_job_t *job,pn_jpeg_info_t *info){
          j->x=0;j->y=((uint64_t)y*j->rect.height+h-1)/h;j->end_y=((uint64_t)(y+1)*j->rect.height+h-1)/h;j->phase=JPEG_JOB_PAINT;}break;
     case JPEG_JOB_PAINT:
         if(j->sums){
-            comic_row(j->sums,&j->frame,j->rect,d->row,3,d->jpeg.output_width,d->jpeg.output_height,d->jpeg.output_scanline-1,j->comic);
+            comic_row(j->tone,j->sums,&j->frame,j->rect,d->row,3,d->jpeg.output_width,d->jpeg.output_height,d->jpeg.output_scanline-1,j->comic);
             j->phase=JPEG_JOB_ROW;
         }else jpeg_job_paint(j);
         break;

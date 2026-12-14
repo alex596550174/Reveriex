@@ -98,7 +98,7 @@ static pn_status_t error(reader_t *reader,int value){
 }
 /// 一次裁切一段目标行，整数余数推进与逐像素 floor(x * width / target) 相同。
 /// Clip a destination span once and step the exact nearest-neighbor coordinates by integer remainder.
-static void paint_span(bool comic,pn_frame_t *frame,pn_frame_t *alpha,pn_image_rect_t rect,const struct spng_ihdr *header,const struct spng_row_info *row,const uint8_t *rgba,unsigned y,unsigned begin,unsigned end){
+static void paint_span(const pn_tone_t *tone,bool comic,pn_frame_t *frame,pn_frame_t *alpha,pn_image_rect_t rect,const struct spng_ihdr *header,const struct spng_row_info *row,const uint8_t *rgba,unsigned y,unsigned begin,unsigned end){
     int64_t ty=(int64_t)rect.y+y,left=-(int64_t)rect.x,right=(int64_t)frame->width-rect.x;
     if(ty<0 || ty>=frame->height || left>=(int64_t)end || right<=(int64_t)begin)return;
     if(left>(int64_t)begin)begin=(unsigned)left;
@@ -122,7 +122,7 @@ static void paint_span(bool comic,pn_frame_t *frame,pn_frame_t *alpha,pn_image_r
                     unsigned background=((old>>shift)&15u)*17u;
                     gray=(gray*p[3]+background*(255u-p[3])+127u)/255u;
                 }
-                uint8_t next=(uint8_t)((old&~mask)|(pn_image_shade(gray,tx,(unsigned)ty,comic)<<shift));
+                uint8_t next=(uint8_t)((old&~mask)|(pn_tone_shade(tone,gray,tx,(unsigned)ty,comic)<<shift));
                 if(old!=next)gray_row[tx/2u]=next;
                 if(alpha_row)alpha_row[tx/2u]=(uint8_t)((alpha_row[tx/2u]&~mask)|(((p[3]+8u)/17u)<<shift));
             }
@@ -134,7 +134,7 @@ static void paint_span(bool comic,pn_frame_t *frame,pn_frame_t *alpha,pn_image_r
 static void write_row(bool comic,pn_frame_t *frame,pn_frame_t *alpha,pn_image_rect_t rect,const struct spng_ihdr *header,const struct spng_row_info *row,const uint8_t *rgba){
     unsigned y0=(row->row_num*(unsigned)rect.height+header->height-1u)/header->height;
     unsigned y1=((row->row_num+1u)*(unsigned)rect.height+header->height-1u)/header->height;
-    for(unsigned y=y0;y<y1;y++)paint_span(comic,frame,alpha,rect,header,row,rgba,y,0,(unsigned)rect.width);
+    for(unsigned y=y0;y<y1;y++)paint_span(NULL,comic,frame,alpha,rect,header,row,rgba,y,0,(unsigned)rect.width);
 }
 static pn_status_t draw(bool comic,pn_pool_t *pool,const pn_image_input_t *input,pn_frame_t *frame,pn_frame_t *alpha,pn_image_rect_t rect,pn_png_info_t *info){
     if(!pool || !input || !input->read || !frame || !frame->pixels || frame->width<1 || frame->height<1 || frame->width>4096 || frame->height>4096 || frame->stride<(size_t)(frame->width+1)/2 || frame->stride>SIZE_MAX/(size_t)frame->height || rect.width<1 || rect.height<1 || rect.width>4096 || rect.height>4096 || !info)return PN_INVALID;

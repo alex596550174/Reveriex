@@ -12,7 +12,8 @@ pn_status_t pn_reader_toolbar_present_ex(pn_pool_t *pool,pn_font_t *font,pn_fram
     // Landscape bottom sheet stays <=200 px tall (single 8-key row) so its backup snapshot stays <=128 KiB.
     const char *ble_status=top_info?top_info->ble_status:NULL;
     const char *shake_status=top_info?top_info->shake_status:NULL;
-    bool has_quick=(ble_status || shake_status);
+    int comic=top_info?top_info->comic:0;
+    bool has_quick=(ble_status || shake_status || comic);
     const unsigned stride=land?608u:342u;
     const unsigned top=land?(has_quick?484u:550u)-8u:((has_quick?PN_TOOLBAR_QUICK_Y:PN_TOOLBAR_Y)-8u);
     const unsigned rows=(unsigned)frame->height-top;
@@ -21,7 +22,7 @@ pn_status_t pn_reader_toolbar_present_ex(pn_pool_t *pool,pn_font_t *font,pn_fram
     uint8_t *saved=pn_alloc_tagged(pool,PN_MEM_FRAME,bytes);if(!saved)return PN_NO_MEMORY;
     for(unsigned y=0;y<rows;y++)memcpy(saved+(size_t)y*stride,frame->pixels+(size_t)(top+y)*frame->stride,stride);
     for(unsigned y=0;y<head_rows;y++)memcpy(saved+(size_t)(rows+y)*stride,frame->pixels+(size_t)y*frame->stride,stride);
-    pn_status_t status=pn_reader_toolbar_render_ex(font,frame,unavailable,ble_status,shake_status);
+    pn_status_t status=pn_reader_toolbar_switches(font,frame,unavailable,ble_status,shake_status,comic);
     if(status==PN_OK && top_info)status=pn_reader_toolbar_top_render(font,frame,top_info);
     if(status==PN_OK && notice && *notice){
         int original=font->pixels;status=pn_font_size(font,land?21:24);

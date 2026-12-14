@@ -43,3 +43,35 @@ with tempfile.TemporaryDirectory() as folder:
       for i in range(2):z.writestr(f'{i}.png',png)
     if mode=='replace':pathlib.Path(str(sample)+'.new').write_bytes(sample.read_bytes())
     subprocess.run([sys.argv[1],str(sample),str(state),sys.argv[2],mode],check=True,timeout=30)
+
+  # 大 EPUB 在普通模式先使用目录采样，换页仍检测同长度改写。/ Large prose opens use sampling and still detect equal-length writes.
+  sample=root/'large.epub'
+  with zipfile.ZipFile(sample,'w') as z:
+   z.comment=b'unmodified'
+   for name,data in fixtures.items():z.writestr(name,data)
+   with z.open('padding.bin','w') as out:
+    for i in range(64):out.write(bytes(1024*1024))
+  for mode in ('clean','inplace'):
+   subprocess.run([sys.argv[1],str(sample),str(state),sys.argv[2],mode],check=True,timeout=45)
+
+  # 四种路径必须生成相同正文，且损坏缓存只影响派生数据。/ Gray storage paths must agree on pixels and tolerate corrupt derived data.
+  import os,struct,zlib
+  def chunk(tag,data):
+   return struct.pack('>I',len(data))+tag+data+struct.pack('>I',zlib.crc32(tag+data))
+  def gray_book(value):
+   data=bytes([value])*900
+   blob=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',900,1280,8,0,0,0,0))+chunk(b'IDAT',zlib.compress((bytes([0])+data)*1280))+chunk(b'IEND',b'')
+   with zipfile.ZipFile(root/'gray.cbz','w') as z:z.writestr('0001.png',blob)
+  cache=root/'derived'
+  def invoke(mode):
+   return subprocess.check_output([sys.argv[1],str(root/'gray.cbz'),str(state),sys.argv[2],'gray-'+mode],
+      env=dict(os.environ,PN_READING_CACHE=str(cache)),timeout=45)
+  gray_book(90)
+  expected=invoke('new')
+  assert invoke('hit')==expected and invoke('small')==expected
+  entry=next(cache.rglob('*.pgy'))
+  data=bytearray(entry.read_bytes());data[len(data)//2]^=127;entry.write_bytes(data)
+  assert invoke('bad')==expected
+  data[len(data)//2]^=127;entry.write_bytes(data)
+  gray_book(140)
+  assert invoke('changed')!=expected

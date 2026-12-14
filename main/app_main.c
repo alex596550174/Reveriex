@@ -349,6 +349,9 @@ static bool recent_loaded;static uint64_t recent_epoch;
 static pn_catalog_page_t *shelf_page;
 static pn_recent_snapshot_t *recent_snapshot;
 static bool recent_mode,selected_identified;
+#if PN_DEVICE_TEST_CONSOLE
+static bool fresh_next,fresh_active; ///< 仅下一次归档诊断跳过状态目录 / Omit persistent state for one diagnostic archive open
+#endif
 static uint64_t selected_size; ///< 最近记录中的原书大小，快开门槛 / Source size from the recent record, gating fast opening
 static char trust_failed_path[PN_CATALOG_PATH_MAX] PN_EXT_BSS; ///< 后台复核失败过的书，下次走完整打开 / A book whose background verification failed opens fully next time
 static size_t recent_start;
@@ -504,6 +507,11 @@ static void profile_emit(void *ctx,const pn_profile_event_t *e){
         return;}
     if(e->resource){const char *name=strrchr(e->resource,'/');ESP_LOGI(TAG,"Cache file phase=%s status=%d name=%s",e->phase,(int)e->status,name?name+1:e->resource);return;}
     if(profile_io_collect(e))return;
+    // 预取小步的开销计入批次，避免逐行日志占用串口。/ Batch profiles include bitmap slices without per-slice serial traffic.
+    if(e->status==PN_OK && !strcmp(e->phase,"epub.bitmap.step"))return;
+    // 保留分段总计，避免数万行串口小步日志拖慢大书。/ Retain aggregate I/O and final spans without per-slice serial flooding.
+    if(e->status==PN_BUSY && (!strcmp(e->phase,"content.sha-step") || !strcmp(e->phase,"epub.open.identity") ||
+       !strcmp(e->phase,"image.png-step") || !strcmp(e->phase,"epub.bitmap.image")))return;
     // 前台短批次的外层scope保留耗时/池峰，避免每小步重复串口日志拖慢NEXT。/ The foreground batch scope retains timing/pool peaks without duplicate per-step serial traffic delaying NEXT.
     if(e->status==PN_BUSY && ((!strcmp(e->phase,"epub.next") && atomic_load(&reading_presentation)) || (!strcmp(e->phase,"epub.prefetch") && (atomic_load(&reading_presentation) || reader_prefetch_batch))))return;
     // 空轮次不输出；完整计数仍在独立heap命令中，避免诊断自身主导响应。/ Skip empty ticks; explicit heap commands retain snapshots without diagnostics dominating responsiveness.
@@ -1316,6 +1324,9 @@ static bool stop_reader_impl(bool retain){
     // 所有前台交接不为旧册新做可丢缓存；必要保存仍由release_retained强制完成。/ No foreground handoff builds disposable caches for the old book; release_retained still forces mandatory saving.
     if(pn_hot_session_drop_for_switch(&hot_session)!=PN_OK)return false;
     if(!reader_active()){pn_toc_ui_close(&toc);pn_bookmark_ui_cancel(&bookmarks);pn_dict_ui_close(&dict_ui);pn_footnote_ui_close(&footnote_ui);lp_menu.active=false;pn_style_ui_close(&styles);pn_jump_ui_close(&jump_ui);pn_font_ui_close(&fonts);return true;}
+#if PN_DEVICE_TEST_CONSOLE
+    if(fresh_active)retain=false;
+#endif
     reader_recent_observe();
     pn_book_id_t id;bool identified=(epub.impl?pn_epub_app_identity(&epub,&id):pn_reader_app_identity(&reader,&id))==PN_OK;
     pn_recent_item_t preview;bool has_preview=retain && recent_loaded && recent_snapshot && recent_epoch==sd_media.epoch && (epub.impl?pn_epub_app_recent_item(&epub,&preview):pn_reader_app_recent_item(&reader,&preview))==PN_OK;
@@ -1327,6 +1338,9 @@ static bool stop_reader_impl(bool retain){
     if(status!=PN_OK)recent_loaded=false; // 保存未确认则沿原读取路径。/ Reload when saving was not confirmed.
     // 只提前更新展示，不能将RAM合并当作日志已提交。/ Update display only; a RAM merge never means the journal committed.
     if(status==PN_OK && has_preview && pn_recent_preview(recent_snapshot,&preview,NULL)==PN_OK){recent_epoch=sd_media.epoch;recent_loaded=true;}
+#if PN_DEVICE_TEST_CONSOLE
+    if(fresh_active){identified=false;fresh_active=false;}
+#endif
     if(status==PN_OK && identified){memset(&last_read_book,0,sizeof last_read_book);last_read_book.format=selected_format;last_read_book.expected=id;last_read_book.identified=true;
         snprintf(last_read_book.path,sizeof last_read_book.path,"%s",selected_path);const char *name=strrchr(selected_path,'/');name=name?name+1:selected_path;
         size_t length=strlen(name);if(length<sizeof last_read_book.name)memcpy(last_read_book.name,name,length+1); // 超长名保留完整路径/身份，不切断UTF8。/ Keep full path/identity for overlong names without splitting UTF-8.
@@ -2195,7 +2209,8 @@ static void identity_trust_selected(void){
     if(selected_identified || !*selected_path)return;
     identity_cache_ready();if(!identity_cache_loaded)return;
     uint64_t size;int64_t mtime;pn_book_id_t id;
-    if(pn_identity_cache_stat(selected_path,&size,&mtime) && pn_identity_cache_find(&identity_cache,selected_path,size,mtime,&id)){
+    if(pn_identity_cache_stat(selected_path,&size,&mtime) && !pn_cbz_sampled(selected_path,size) && pn_identity_cache_find(&identity_cache,selected_path,size,mtime,&id)){
+        if(selected_format==PN_BOOK_EPUB && size>=64u*1024u*1024u && !pn_epub_saved_identity("/data/progress",&id))return;
         selected_identified=true;selected_expected=id;selected_size=size;ESP_LOGI(TAG,"Precomputed identity used for first open");
     }
 }
@@ -2205,7 +2220,8 @@ static bool identity_precompute_start(const char *path,pn_book_format_t format){
     if(!path || !*path || (format!=PN_BOOK_TXT && !pn_book_is_archive(format)))return false;
     if(!pn_identity_idle_probe(&identity_idle_probe,&sd_media,path,last_input,false))return false;
     uint64_t size;int64_t mtime;pn_book_id_t id;
-    if(!identity_probe_stat(path,&size,&mtime) || pn_identity_cache_find(&identity_cache,path,size,mtime,&id))return false;
+    // 大归档首开应同步捕获块证明，不预先单独扫描整包。/ Capture block proofs on first open instead of a separate large-archive pass.
+    if(!identity_probe_stat(path,&size,&mtime) || (pn_book_is_archive(format) && size>=64u*1024u*1024u) || pn_identity_cache_find(&identity_cache,path,size,mtime,&id))return false;
     pn_status_t s=pn_identity_cache_job_begin(&identity_job,&pool,&sd_media,path);
     if(s!=PN_OK){if(s==PN_BUSY || s==PN_CANCELLED)pn_identity_idle_probe_retry(&identity_idle_probe,path,false);return false;}
     pn_device_power_busy(PN_POWER_PRODUCT,true);return true;
@@ -2217,13 +2233,14 @@ static bool deep_txt_preview(const pn_catalog_item_t *item){
 }
 /// 不被磁盘身份缓存挡住的整书预验证；来源证明仍由完整SHA产生。/ Preverify whole books even when disk metadata exists; only a complete SHA creates source proof.
 static bool identity_warm_start(const char *path,pn_book_format_t format){
-    if(format!=PN_BOOK_TXT && !pn_book_is_archive(format))return false;
+    if(format==PN_BOOK_CBZ || (format!=PN_BOOK_TXT && !pn_book_is_archive(format)))return false;
     if(shelf_covers && shelf_covers->has_last && deep_txt_preview(&shelf_covers->last) && !strcmp(path,shelf_covers->last.path))return false;
     if(!pn_identity_idle_probe(&identity_idle_probe,&sd_media,path,last_input,true))return false;
     if(pn_book_is_archive(format)){
         uint64_t size;int64_t mtime;pn_book_id_t id;
         // 仅选择调度入口；点击后仍完整验证表及实际依赖块，坏提示沿原整书扫描。/ Choose only the scheduling entry; opening still authenticates the table and all used blocks, with full-scan fallback for bad hints.
-        if(identity_probe_stat(path,&size,&mtime) && pn_identity_cache_find(&identity_cache,path,size,mtime,&id) && identity_probe_hint(pn_page_index_tf_directory(),"/data/progress",&id))return false;
+        if(identity_probe_stat(path,&size,&mtime) && (size>=64u*1024u*1024u ||
+           (pn_identity_cache_find(&identity_cache,path,size,mtime,&id) && identity_probe_hint(pn_page_index_tf_directory(),"/data/progress",&id))))return false;
     }
     pn_status_t s=pn_identity_cache_warm_begin(&identity_warm,&identity_job,&pool,&sd_media,path,last_input);
     if(s==PN_OK){pn_device_power_busy(PN_POWER_PRODUCT,true);ESP_LOGI(TAG,"Recent book full verification started");return true;}
@@ -2344,7 +2361,11 @@ static void start_reader_impl(void){
     {const char *name=strrchr(selected_path,'/');ESP_LOGI(TAG,"Reader selected format=%u name=%s",(unsigned)selected_format,name?name+1:selected_path);}
 #endif
     if(transfer.impl || usb.open)return;
-    if(!reader_active() && *selected_path){
+    bool isolated=false;
+#if PN_DEVICE_TEST_CONSOLE
+    isolated=fresh_next && pn_book_is_archive(selected_format);
+#endif
+    if(!isolated && !reader_active() && *selected_path){
         if(pn_hot_session_source_selected(&hot_session,&sd_media,selected_path,selected_format,selected_identified?&selected_expected:NULL,1,now_ms())){
             pn_status_t loading=show_loading(selected_path);if(loading==PN_CANCELLED)return;
             if(loading==PN_OK)loading_shown=true;
@@ -2415,8 +2436,15 @@ static void start_reader_impl(void){
         // 先建开书任务再显示加载页，扫描期间即推进；完成结果由tick_opening消费。/ Create the opening job before the loading page so it advances during the scan; tick_opening consumes a finished result.
         // 读过的EPUB同样跳过首屏前整书摘要，阅读空闲时后台复核。/ Previously read EPUBs also skip the pre-screen whole-book hash and verify in the background while idle.
         bool fast=selected_identified && selected_size && strcmp(trust_failed_path,selected_path);
+        const char *archive_state="/data/progress";
+#if PN_DEVICE_TEST_CONSOLE
+        if(isolated){
+            fresh_next=false;fresh_active=true;fast=false;selected_identified=false;archive_state=NULL;
+            ESP_LOGI(TAG,"Isolated archive open without persistent state");
+        }
+#endif
         pn_status_t status=fast?pn_epub_app_open_job_begin_trusted(&foreground_open,&pool,&sd_media,selected_path,font,"/data/progress",PN_STYLE_DEFAULT_PIXELS,now_ms(),&selected_expected,selected_size)
-            :pn_epub_app_open_job_begin(&foreground_open,&pool,&sd_media,selected_path,font,"/data/progress",PN_STYLE_DEFAULT_PIXELS,now_ms());if(status!=PN_OK){reader_open_result(status);return;}
+            :pn_epub_app_open_job_begin(&foreground_open,&pool,&sd_media,selected_path,font,archive_state,PN_STYLE_DEFAULT_PIXELS,now_ms());if(status!=PN_OK){reader_open_result(status);return;}
         opening_overlap_result=PN_BUSY;loading_layout_ready=false;
         // 第一轮耗时步骤之前提交反馈；字体已就绪时复用完整扫描重叠，否则只推进来源。/ Submit feedback before expensive steps; reuse full scan overlap when fonts are ready, otherwise advance sources only.
         if(need_loading){
@@ -4494,7 +4522,7 @@ static int active_hit(int x,int y){
     else if(lp_menu.active)hit=pn_lp_menu_hit(&lp_menu,x,y);
     else if(actions_mode)hit=pn_book_actions_hit(&actions,x,y);
     else if(shelf_mode && shelf_page){pn_shelf_options_t options=shelf_options();hit=pn_shelf_hit_ex(shelf_page,x,y,&options);}
-    else if(toolbar_open)hit=pn_reader_toolbar_hit_ex(x,y,tool_unavailable(),pn_device_ble_is_compiled(),true);
+    else if(toolbar_open)hit=pn_reader_toolbar_switch_hit(x,y,tool_unavailable(),pn_device_ble_is_compiled(),true,pn_epub_app_comic_action(&epub)!=0);
     else if(reader_active() && !status_page){
         bool can_ret=epub.impl?pn_epub_app_bookmark_can_return(&epub):pn_reader_app_bookmark_can_return(&reader);
         pn_style_t st={0};
@@ -4721,7 +4749,7 @@ static void apply_selection_inner(int selection){
     else if(toolbar_open){
         if(selection==PN_TOOL_COMIC && pn_epub_app_comic_action(&epub)){
             toolbar_open=false;
-            if(pn_epub_app_toggle_comic(&epub,now_ms(),present,NULL)!=PN_OK)toolbar_close(PN_REFRESH_GL16);
+            if(pn_epub_app_toggle_comic(&epub,now_ms(),present,NULL)!=PN_OK)toolbar_show_notice("漫画模式切换失败");
         }else if(selection==PN_TOOL_CLOSE || selection==PN_TOOL_COMIC)toolbar_close(PN_REFRESH_GL16);
         else if(selection==PN_TOOL_QUICK_BOOKMARK){
             uint64_t bid=0;pn_status_t bs=epub.impl?pn_epub_app_bookmark_add(&epub,"书签",&bid):pn_reader_app_bookmark_add(&reader,"书签",&bid);
@@ -5145,7 +5173,8 @@ static void device_task(void *arg){
         #if PN_DEVICE_TEST_CONSOLE
         {unsigned mode;if(pn_device_test_console_take_cache(&mode)){
             if(locked || opening || reader_active())ESP_LOGW(TAG,"Bootstrap test rejected: return to idle home first");
-            else{pn_bootstrap_diag_fault(mode);ESP_LOGI(TAG,"Bootstrap test fault=%u (read-only injection)",mode);}
+            else if(mode==3){fresh_next=true;ESP_LOGI(TAG,"Isolated archive open armed");}
+            else{fresh_next=false;pn_bootstrap_diag_fault(mode);ESP_LOGI(TAG,"Bootstrap test fault=%u (read-only injection)",mode);}
         }}
         if(locked)loading_preview_active=false;
         {unsigned pose;

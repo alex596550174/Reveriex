@@ -1161,7 +1161,9 @@ static pn_status_t open_item_impl(library_t *s,const pn_catalog_item_t *book,uin
     if(pn_book_is_archive(book->format)){
         s->opening_book=pn_alloc_tagged(s->pool,PN_MEM_DOCUMENT,sizeof *s->opening_book);if(!s->opening_book)return PN_NO_MEMORY;*s->opening_book=*book;
         pn_font_close(&s->font);pn_free(s->frame.pixels);s->frame.pixels=NULL;
-        status=pn_epub_app_open_job_begin(&s->foreground_open,s->pool,&s->media,book->path,s->font_path,s->state_dir,PN_STYLE_DEFAULT_PIXELS,now);
+        status=book->identified && book->size>=64u*1024u*1024u && pn_epub_saved_identity(s->state_dir,&book->expected)?
+            pn_epub_app_open_job_begin_trusted(&s->foreground_open,s->pool,&s->media,book->path,s->font_path,s->state_dir,PN_STYLE_DEFAULT_PIXELS,now,&book->expected,book->size):
+            pn_epub_app_open_job_begin(&s->foreground_open,s->pool,&s->media,book->path,s->font_path,s->state_dir,PN_STYLE_DEFAULT_PIXELS,now);
         if(status==PN_OK){if(pn_epub_app_open_job_feedback_due(&s->foreground_open)){s->opening_feedback_shown=true;opening_loading(s,s->opening_book);}return PN_BUSY;}
         (void)opening_abort(s);
     }
@@ -1423,7 +1425,7 @@ static int management_hit(void *ctx,int x,int y){
     if(s->hub){pn_transfer_hub_info_t info=hub_info(s);return pn_transfer_hub_hit(&info,x,y);}
     if(s->search_open)return pn_search_ui_hit(x,y);
     if(s->index){char letter=pn_shelf_index_hit(x,y);return letter?(unsigned char)letter:-1;}
-    if(s->toolbar)return pn_reader_toolbar_hit_ex(x,y,toolbar_unavailable(s),s->ble.dev_count!=0,true);
+    if(s->toolbar)return pn_reader_toolbar_switch_hit(x,y,toolbar_unavailable(s),s->ble.dev_count!=0,true,pn_epub_app_comic_action(&s->epub)!=0);
     return -1;
 }
 /// 只把一级页真实底栏交给按下路由，内容区、子页与模态保留原点击语义。/ Route only real root navigation on press; content, subpages and modals retain their click semantics.
@@ -2769,11 +2771,11 @@ static int library_worker(void *ctx){
             int tool=-1;
             if(event.type==SDL_QUIT){s->toolbar=false;if(reading(s)){status=return_to_shelf(s,now);if(status!=PN_OK){pn_sdl_async_title(&s->async,PN_BRAND_NAME " - 保存失败，按退出键重试");}}if(!reading(s))running=false;continue;}
             if(event.type==SDL_KEYDOWN && !event.key.repeat && event.key.keysym.sym==SDLK_ESCAPE)tool=PN_TOOL_CLOSE;
-            else if(event.type==SDL_MOUSEBUTTONUP && event.button.button==SDL_BUTTON_LEFT)tool=pn_reader_toolbar_hit_ex(event.button.x,event.button.y,toolbar_unavailable(s),s->ble.dev_count!=0,true);
+            else if(event.type==SDL_MOUSEBUTTONUP && event.button.button==SDL_BUTTON_LEFT)tool=pn_reader_toolbar_switch_hit(event.button.x,event.button.y,toolbar_unavailable(s),s->ble.dev_count!=0,true,pn_epub_app_comic_action(&s->epub)!=0);
             if(tool==PN_TOOL_COMIC && pn_epub_app_comic_action(&s->epub)){
                 s->toolbar=false;
                 status=pn_epub_app_toggle_comic(&s->epub,now,present,s);
-                if(status!=PN_OK)status=toolbar_close(s,false);
+                if(status!=PN_OK)status=toolbar_show_ex(s,"漫画模式切换失败",false);
             }else if(tool==PN_TOOL_CLOSE || tool==PN_TOOL_COMIC)status=toolbar_close(s,false);
             else if(tool==PN_TOOL_QUICK_BOOKMARK){
                 uint64_t bid=0;pn_status_t bs=s->epub.impl?pn_epub_app_bookmark_add(&s->epub,"书签",&bid):pn_reader_app_bookmark_add(&s->reader,"书签",&bid);

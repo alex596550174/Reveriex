@@ -49,6 +49,9 @@ static pn_status_t capacity(const char *dir,bool state,uint64_t *n){
     struct statvfs fs;if(statvfs(dir,&fs))return PN_IO;*n=(uint64_t)fs.f_bavail*fs.f_frsize;return PN_OK;
 #endif
 }
+pn_status_t pn_reading_tf_space(const char *directory,uint64_t *available){
+    return directory && available?capacity(directory,false,available):PN_INVALID;
+}
 static bool owned(const char *name,bool state){
     size_t n=strlen(name);if(n<69)return false;
     for(unsigned i=0;i<64;i++)if(!strchr("0123456789abcdef",name[i]))return false;

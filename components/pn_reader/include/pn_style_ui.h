@@ -30,6 +30,8 @@
 #define PN_SUI_BACKGROUND_EXTERNAL 96 ///< 96..101为当前六张外部背景 / 96..101 select the six current external papers
 #define PN_SUI_INDENT 14 ///< 切换首行缩进（0或2字）/ Toggle the first-line indent (0 or 2 characters)
 #define PN_SUI_FIELD 16
+#define PN_SUI_TONE_PRESET 650 ///< 五个画质档位 / Five tone presets
+#define PN_SUI_TONE_ADJUST 655 ///< 三对减加键 / Three minus-plus pairs
 #define PN_SUI_COMIC_OPTIONS 640 ///< 漫画选项页 / Comic options
 #define PN_SUI_COMIC_ROW 641 ///< 五个独立选项 / Five independent choices
 #define PN_SUI_FIELDS 13 ///< 0字号…11背景、12书内图片 / 0 size ... 11 paper, 12 book images
@@ -70,6 +72,10 @@ typedef struct {
     pn_reader_app_t *reader; ///< 借用会话 / Borrowed session
     pn_layout_picker_t profiles; ///< 本书与全局共用的方案选择器 / Shared layout picker
     bool profile_reload; ///< 已提交新布局，控制层按原位置重开 / Reopen at the saved position after a committed layout switch
+    uint8_t *comic_gray; ///< 本次设置页独占的原始缩图 / Original gray thumbnail owned by this sheet
+    unsigned comic_w,comic_h; ///< 缩图尺寸 / Thumbnail dimensions
+    uint16_t old_comic,old_tone; ///< 进入设置时的草稿 / Draft on entry
+    bool old_hide,comic_dirty; ///< 原正文图片状态与待合并刷新 / Previous image visibility and queued redraw
     pn_style_t draft; ///< 未保存配置 / Uncommitted configuration
     bool request_fonts,did_preview,application_failed; ///< 字体请求及预览/失败应用状态 / Font request, preview and failed-apply states
     bool active,preview,presented; ///< 活动、正文预览与呈现确认 / Active, body preview and presentation confirmation

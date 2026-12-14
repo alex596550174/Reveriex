@@ -80,6 +80,24 @@ with tempfile.TemporaryDirectory() as folder:
     palette=bytes([255,0,0,0,255,0]);data=b'\0'+bytes([0,1,0,1,0,1,0])
     indexed=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',header)+chunk(b'PLTE',palette)+chunk(b'tRNS',bytes([255,0]))+chunk(b'IDAT',zlib.compress(data))+chunk(b'IEND',b'')
     path.write_bytes(indexed);assert run(7,1).stdout.split(b'\n',3)[3]==bytes([85,255,85,255,85,255,85])
+    # 灰度直读与 RGBA 路径必须像素相同，透明色保留背景。/ Direct grayscale must match RGBA, including transparent samples.
+    gray=bytes((i*17)%256 for i in range(35))
+    for transparent in [None,34]:
+        header=struct.pack('>IIBBBBB',7,5,8,0,0,0,0)
+        rows=b''.join(bytes(1)+gray[i:i+7] for i in range(0,35,7))
+        trns=b'' if transparent is None else chunk(b'tRNS',struct.pack('>H',transparent))
+        path.write_bytes(valid[:8]+chunk(b'IHDR',header)+trns+chunk(b'IDAT',zlib.compress(rows))+chunk(b'IEND',b''))
+        options={'PN_IMAGE_JOB':'1','PN_COMIC_TEST':'original'}
+        direct=run(3,2,env=options).stdout
+        path.write_bytes(png(7,5,[(v,v,v,0 if v==transparent else 255) for v in gray]))
+        assert direct==run(3,2,env=options).stdout
+    # RGB 封面与等价 RGBA 封面应逐像素相同。/ Native RGB covers must match equivalent RGBA pixels.
+    rows=b''.join(bytes(1)+bytes(c for px in pixels[i:i+7] for c in px[:3]) for i in range(0,35,7))
+    header=struct.pack('>IIBBBBB',7,5,8,2,0,0,0)
+    path.write_bytes(valid[:8]+chunk(b'IHDR',header)+chunk(b'IDAT',zlib.compress(rows))+chunk(b'IEND',b''))
+    rgb=run(3,2,env=options).stdout
+    path.write_bytes(png(7,5,[(*px[:3],255) for px in pixels]))
+    assert rgb==run(3,2,env=options).stdout
     gray16=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',3,1,16,0,0,0,0))+chunk(b'IDAT',zlib.compress(b'\0\0\0\x80\0\xff\xff'))+chunk(b'IEND',b'')
     path.write_bytes(gray16);assert run(3,1).stdout.split(b'\n',3)[3]==bytes([0,136,255])
     excess=valid[:-12]+b''.join(chunk(b'tEXt',b'key\0value') for _ in range(130))+valid[-12:]

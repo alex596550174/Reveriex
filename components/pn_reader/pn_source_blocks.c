@@ -33,6 +33,7 @@ typedef struct {
     pn_identity_digest_t capture_digest; ///< 同一完整块SHA的可选硬件端口，状态计入原池 / Optional hardware port for the same complete-block SHA, charged to the existing pool
     bool capture_hardware; ///< 当前块使用硬件上下文 / Current block uses the hardware context
     uint64_t fed;
+    unsigned block; ///< 大书扩大块长，摘要表上限不变 / Larger blocks for big files, same digest table cap
     unsigned count,filled,root_count,phase;
     size_t written;
     bool ready,partial,dirty,failed,immutable,owned,root_owned;
@@ -49,10 +50,12 @@ static pn_status_t valid(void *ctx){
     return s==PN_OK && b->raw.validate?b->raw.validate(b->raw.ctx):s;
 }
 static blocks_t *create(pn_pool_t *pool,pn_media_t *media,const pn_media_lease_t *guard,const pn_text_source_t *raw){
-    if(!raw->size || raw->size>(uint64_t)BLOCK*MAX_BLOCKS)return NULL;
-    unsigned count=(unsigned)((raw->size+BLOCK-1)/BLOCK);
+    if(!raw->size || raw->size>512ull*1024*1024)return NULL;
+    unsigned block=BLOCK;
+    while(raw->size>(uint64_t)block*MAX_BLOCKS)block*=2;
+    unsigned count=(unsigned)((raw->size+block-1)/block);
     blocks_t *b=pn_alloc_optional(pool,PN_MEM_INDEX,sizeof *b);if(!b)return NULL;
-    *b=(blocks_t){.pool=pool,.media=media,.guard=*guard,.raw=*raw,.count=count,.immutable=pn_text_file_immutable(raw)};
+    *b=(blocks_t){.pool=pool,.media=media,.guard=*guard,.raw=*raw,.block=block,.count=count,.immutable=pn_text_file_immutable(raw)};
     b->hashes=pn_alloc_optional(pool,PN_MEM_INDEX,(size_t)count*32);
     if(!b->hashes){pn_free(b);return NULL;}return b;
 }
@@ -68,7 +71,7 @@ static bool paths(blocks_t *b,const char *tf,const char *state){
 }
 static void header(const blocks_t *b,uint8_t h[HEAD]){
     memset(h,0,HEAD);memcpy(h,"PNSBLK1",7);memcpy(h+8,b->book.sha256,32);
-    put(h+40,b->raw.size,8);put(h+48,BLOCK,4);put(h+52,b->count,4);put(h+60,pn_crc32_update(0,h,60),4);
+    put(h+40,b->raw.size,8);put(h+48,b->block,4);put(h+52,b->count,4);put(h+60,pn_crc32_update(0,h,60),4);
 }
 static bool root_read(const char *path,pn_book_id_t ids[2]){
     return pn_reading_root_load(path,"PNSR",ids,NULL,NULL)==PN_OK;
@@ -110,10 +113,10 @@ pn_status_t pn_source_blocks_check(pn_source_blocks_t *h,uint64_t offset,uint64_
     pn_status_t s=valid(b);if(s!=PN_OK)return s;
     if(offset>b->raw.size || size>b->raw.size-offset)return PN_INVALID;
     if(!size)return PN_OK;
-    unsigned end=(unsigned)((offset+size-1)/BLOCK);
-    for(unsigned i=(unsigned)(offset/BLOCK);i<=end;i++){
+    unsigned end=(unsigned)((offset+size-1)/b->block);
+    for(unsigned i=(unsigned)(offset/b->block);i<=end;i++){
         if(b->immutable && (b->checked[i/8]&(1u<<(i%8))))continue;
-        range_t range={b,(uint64_t)i*BLOCK,BLOCK};if(range.size>b->raw.size-range.offset)range.size=b->raw.size-range.offset;
+        range_t range={b,(uint64_t)i*b->block,b->block};if(range.size>b->raw.size-range.offset)range.size=b->raw.size-range.offset;
         pn_book_id_t hash;pn_profile_span_t timing;pn_profile_begin(&timing,b->pool,"source.blocks.verify");
         s=pn_identity_stream_pooled(b->pool,&range,range.size,range_read,&hash);
         if(s==PN_OK && memcmp(hash.sha256,b->hashes+32u*i,32)){b->failed=true;s=PN_STALE_JOB;}
@@ -148,13 +151,13 @@ pn_status_t pn_source_blocks_capture(pn_source_blocks_t *h,pn_pool_t *pool,pn_me
 void pn_source_blocks_feed(pn_source_blocks_t *h,uint64_t offset,const uint8_t *data,size_t size){
     blocks_t *b=h?h->impl:NULL;if(!b || b->ready || b->failed)return;
     if(offset!=b->fed || size>b->raw.size-b->fed){b->failed=true;return;}
-    while(size){size_t n=BLOCK-(size_t)(b->fed%BLOCK);if(n>size)n=size;
-        if(!(b->fed%BLOCK))b->capture_hardware=pn_identity_digest_begin(&b->capture_digest,b->pool)==PN_OK;
+    while(size){size_t n=b->block-(size_t)(b->fed%b->block);if(n>size)n=size;
+        if(!(b->fed%b->block))b->capture_hardware=pn_identity_digest_begin(&b->capture_digest,b->pool)==PN_OK;
         pn_profile_span_t span;pn_profile_begin(&span,b->pool,"source.blocks.capture-hash");
         pn_status_t s=PN_OK;if(b->capture_hardware)s=pn_identity_digest_update(&b->capture_digest,data,n);else pn_identity_accumulator_update(&b->capture,data,n);
         if(s!=PN_OK){b->failed=true;pn_profile_end(&span,s);return;}
         b->fed+=n;data+=n;size-=n;
-        if(!(b->fed%BLOCK) || b->fed==b->raw.size){pn_book_id_t id;
+        if(!(b->fed%b->block) || b->fed==b->raw.size){pn_book_id_t id;
             if(b->capture_hardware)s=pn_identity_digest_finish(&b->capture_digest,&id);else pn_identity_accumulator_finish(&b->capture,&id);
             if(s==PN_OK){memcpy(b->hashes+32u*b->filled++,id.sha256,32);pn_identity_accumulator_init(&b->capture);}else b->failed=true;
         }

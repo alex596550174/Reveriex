@@ -145,8 +145,12 @@ pn_status_t pn_epub_app_media_lost(pn_epub_app_t *);
 bool pn_epub_app_last_confirmed(const pn_epub_app_t *);
 /// 是否为原生漫画归档 / Native comic archive
 bool pn_epub_app_is_cbz(const pn_epub_app_t *);
-/// 工具栏操作，0 隐藏、1 漫画、2 正文。/ Toolbar action, 0 hidden, 1 comic, 2 prose.
+/// 查询给定身份是否已有旧进度，结果不能充当校验。/ Check for saved progress, never as proof of identity.
+bool pn_epub_saved_identity(const char *directory,const pn_book_id_t *id);
+/// 工具栏漫画开关，0 隐藏、1 关闭、2 开启。/ Comic switch, 0 hidden, 1 off, 2 on.
 int pn_epub_app_comic_action(const pn_epub_app_t *);
+/// 当前页灰度缩图，由调用方 pn_free 释放 / Current grayscale thumbnail, freed by caller with pn_free
+pn_status_t pn_epub_app_comic_preview(pn_epub_app_t *,uint8_t **gray,unsigned *width,unsigned *height);
 /// 在当前位置切换本书漫画模式 / Toggle comic mode at current book location
 pn_status_t pn_epub_app_toggle_comic(pn_epub_app_t *,uint64_t,pn_reader_present_fn,void *);
 /// 获取当前样式 / Get current style

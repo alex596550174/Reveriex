@@ -3,6 +3,7 @@
  * English: regional snapshots retain the original body after display/allocation failure; success presents once. */
 #include "pn_reader_toolbar.h"
 #include "pn_hardware.h"
+#include "pn_orientation.h"
 #include "pn_widgets.h"
 #include "pn_builtin_art.h"
 #include <assert.h>
@@ -66,6 +67,17 @@ int main(void){
      assert(pn_reader_toolbar_top_render(&font,&frame,&top)==PN_OK);
      memcpy(pixels,copy,PN_HW_FRAME_BYTES);
      top.ble_status="";
+     pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
+     assert(pn_reader_toolbar_switch_hit(1050,521,0,true,true,true)==PN_TOOL_COMIC);
+     assert(pn_reader_toolbar_switch_hit(605,521,0,true,true,true)==PN_TOOL_SHAKE_TOGGLE);
+     assert(pn_reader_toolbar_switch_hit(120,521,0,true,true,true)==PN_TOOL_BLE_TOGGLE);
+     pn_ui_set_orientation(PN_ORIENT_PORTRAIT);
+     assert(pn_reader_toolbar_switch_hit(65,73,0,true,true,true)==PN_TOOL_CLOSE);
+     assert(pn_reader_toolbar_switch_hit(100,875,0,true,true,true)==PN_TOOL_BLE_TOGGLE);
+     assert(pn_reader_toolbar_switch_hit(333,875,0,true,true,true)==PN_TOOL_SHAKE_TOGGLE);
+     assert(pn_reader_toolbar_switch_hit(584,875,0,true,true,true)==PN_TOOL_COMIC);
+     assert(pn_reader_toolbar_switch_hit(584,875,0,false,true,true)==PN_TOOL_COMIC);
+     assert(pn_reader_toolbar_switch_hit(584,875,0,true,true,false)==PN_TOOL_SHAKE_TOGGLE);
      assert(pn_reader_toolbar_hit_ex(600,880,0,true,false)==PN_TOOL_BLE_TOGGLE);
      assert(pn_reader_toolbar_hit_ex(600,880,0,false,false)==PN_TOOL_CLOSE);
      assert(pn_reader_toolbar_present_ex(&pool,&font,&frame,1,NULL,&top,show,&top)==PN_OK);
