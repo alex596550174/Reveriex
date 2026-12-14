@@ -24,9 +24,16 @@ typedef struct {
     pn_xhtml_length_t width,height,max_width,max_height; ///< 非继承图片几何约束 / Noninherited image geometry constraints
     pn_xhtml_align_t align; ///< 继承行对齐 / Inherited row alignment
     bool bold,italic,pre,hidden,sup; ///< 基础继承样式；hidden不发正文，sup为上标 / Basic inherited styles; hidden emits no body text, sup marks superscript
+    uint8_t component; ///< 继承的书籍结构角色 / Inherited book component role
+    bool component_start; ///< 排版时标记独立消息首字 / First glyph of a distinct message during layout
     bool quote; ///< 内容位于书籍标注的引用中 / Text inside a source-marked quotation
     unsigned heading; ///< 0普通，1至6标题 / Zero for normal text, one through six for headings
 } pn_xhtml_style_t;
+/// 组件上下文及可见行，左右角色成对。/ Component contexts and visible rows, paired by side.
+enum {
+    PN_BC_NONE, PN_BC_CHAT, PN_BC_LEFT, PN_BC_RIGHT, PN_BC_LIVE, PN_BC_NESTED,
+    PN_BC_NAME, PN_BC_NAME_R, PN_BC_BUBBLE, PN_BC_BUBBLE_R, PN_BC_NOTICE, PN_BC_HEADER, PN_BC_PILL
+};
 typedef struct {
     pn_xhtml_event_kind_t kind; ///< 事件类型 / Event kind
     pn_xhtml_position_t position; ///< 与字号无关的资源内语义位置 / Resource-local semantic position independent of font size
@@ -77,8 +84,8 @@ void pn_xhtml_cache_close(pn_epub_t *);
 /// 显示确认后提升同路径/盐的完整已验证备用模型；只交换槽位，保留两份记录，忙时稍后重试，无IO。/ After display confirmation promote a fully verified alternate matching path/salt; swap slots retaining both models, retry when busy, without IO.
 pn_status_t pn_xhtml_cache_select(pn_epub_t *,const char *,const uint8_t[16]);
 #define PN_XHTML_SNAPSHOT_MAX (384u*1024u) ///< 含头的可重建序列化上限 / Rebuildable serialized size including header
-#define PN_XHTML_SNAPSHOT_STRICT_VERSION 9u ///< 含完整事件计数的严格模型 / Strict model with full event counts
-#define PN_XHTML_SNAPSHOT_COMPAT_VERSION 10u ///< 含完整事件计数的兼容模型 / Compatibility model with full event counts
+#define PN_XHTML_SNAPSHOT_STRICT_VERSION 11u ///< 含完整事件计数的严格模型 / Strict model with full event counts
+#define PN_XHTML_SNAPSHOT_COMPAT_VERSION 12u ///< 含完整事件计数的兼容模型 / Compatibility model with full event counts
 #define PN_XHTML_SNAPSHOT_HEADER_BYTES 152u ///< 固定小端包头长度 / Fixed little-endian packet header size
 /// 只筛选包头的版本/书/章节/长度/头CRC，不证明载荷或模型有效；命中仍须完整解码校验。
 /// Filter only header version/book/chapter/size/header CRC; a match still requires full payload/model validation.

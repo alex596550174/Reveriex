@@ -244,12 +244,21 @@ int main(int argc,char **argv){
     assert(pn_epub_app_progress(&app,&after)==PN_OK && same(&current,&after));
     assert(pn_epub_app_font_apply(&app,&before_view,now++,present,&screen)==PN_OK);
     pn_style_t style;assert(pn_epub_app_style_get(&app,&style)==PN_OK);style.pixels=46;style.line_percent=155;style.gap_percent=50;style.indent_em=2;style.tracking_percent=10;style.margin=40;style.reading_line=1;style.reading_line_offset=-2;
-    assert(pn_epub_app_style_apply(&app,&style,now++,present,&screen)==PN_OK && pn_epub_app_progress(&app,&after)==PN_OK && same(&current,&after));
+    pn_style_ui_t ui={0};
+    assert(!style.simple_epub && pn_style_ui_open_epub(&ui,&app,present,&screen)==PN_OK);
+    ui.draft=style;
+    assert(!pn_style_ui_event(&ui,PN_SUI_SOURCE_LAYOUT,now++,present,&screen));
+    assert(!pn_style_ui_event(&ui,PN_SUI_APPLY,now++,present,&screen));
+    style.simple_epub=1;
+    assert(!pn_epub_app_progress(&app,&after) && same(&current,&after));
     pn_style_t draft=style;draft.tracking_percent=20;assert(pn_epub_app_style_preview(&app,&draft,now++,present,&screen)==PN_OK && pn_epub_app_progress(&app,&after)==PN_OK && same(&current,&after));
     assert(pn_epub_app_style_cancel(&app,now++,present,&screen)==PN_OK && pn_epub_app_style_get(&app,&draft)==PN_OK && draft.tracking_percent==style.tracking_percent);
-    pn_style_ui_t ui={0};screen.fail=true;assert(pn_style_ui_open_epub(&ui,&app,present,&screen)==PN_IO && !ui.presented && pn_style_ui_event(&ui,PN_SUI_APPLY,now++,present,&screen)==PN_BUSY);
+    screen.fail=true;assert(pn_style_ui_open_epub(&ui,&app,present,&screen)==PN_IO && !ui.presented && pn_style_ui_event(&ui,PN_SUI_APPLY,now++,present,&screen)==PN_BUSY);
     screen.fail=false;assert(pn_style_ui_event(&ui,PN_SUI_RETRY,now++,present,&screen)==PN_OK);
     assert(pn_style_ui_event(&ui,PN_SUI_FIELD+7,now++,present,&screen)==PN_EMPTY && ui.draft.indent_em==2);
+    assert(ui.draft.simple_epub && pn_style_ui_event(&ui,PN_SUI_TAB+1,now++,present,&screen)==PN_OK);
+    assert(pn_style_ui_hit(&ui,610,776)==PN_SUI_SOURCE_LAYOUT);
+    assert(pn_style_ui_event(&ui,PN_SUI_SOURCE_LAYOUT,now++,present,&screen)==PN_OK && !ui.draft.simple_epub);
     // 正文预览测试走隐藏图片方向，避免切换到另一个图片位置。/ Preview text with hidden images, avoiding navigation into comic mode.
     assert(pn_style_ui_event(&ui,PN_SUI_FIELD+25,now++,present,&screen)==PN_OK && ui.draft.comic==1);
     assert(pn_style_ui_event(&ui,PN_SUI_FIELD+24,now++,present,&screen)==PN_OK && !ui.draft.comic);

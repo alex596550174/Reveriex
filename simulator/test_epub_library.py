@@ -38,8 +38,8 @@ with tempfile.TemporaryDirectory() as folder:
  entries['OPS/a.png']=(pathlib.Path(__file__).resolve().parents[1]/'tests/fixtures/image-black.png').read_bytes()
  with zipfile.ZipFile(book,'w') as z:
   for name,data in entries.items():z.writestr(name,data)
- out=run('enter,tools,tap:65:65,tools,tap:570:988,tap:500:418,tap:420:985,tap:420:380,tap:430:520,tap:420:665,tap:58:53,tap:490:1150,window-close').stdout
- for command in [640,642,643,644,2]:
+ out=run('enter,tools,tap:65:65,tools,tap:570:988,tap:500:418,tap:610:776,tap:420:985,tap:245:1030,tap:410:1030,tap:540:1030,tap:85:665,tap:490:1150,window-close').stdout
+ for command in [649,640,642,644,645,650,2]:
   assert f'style_ui command={command} status=0' in out,out
  assert out.count('toolbar open status=0')==2,out
  print('Comic controls: toolbar, no-image notice and independent options passed')

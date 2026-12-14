@@ -218,7 +218,7 @@ static pn_status_t image_size(void *ctx,const char *path,int maxw,int maxh,int *
     uint64_t w=a->style.vertical?info.height:info.width,h=a->style.vertical?info.width:info.height;if(w>(unsigned)maxw){h=h*maxw/w;w=maxw;}if(h>(unsigned)maxh){w=w*maxh/h;h=maxh;}
     *outw=w?(int)w:1;*outh=h?(int)h:1;return PN_OK;
 }
-static pn_layout_t layout(const pn_style_t *s){return (pn_layout_t){.comic=(s->comic&PN_COMIC_ON)!=0,.width=pn_flow_inline(s),.height=pn_flow_block(s),.line_height=(s->pixels*s->line_percent+99)/100,.indent=s->pixels*s->indent_em,.paragraph_gap=s->pixels*s->gap_percent/100,.letter_spacing_64=s->pixels*64*s->tracking_percent/100,.chapter_align=s->chapter_align,.chapter_gap=s->chapter_gap,.chapter_style_txt=pn_style_has_chapter_body(s),.chapter_style=s->chapter_style};}
+static pn_layout_t layout(const pn_style_t *s){return (pn_layout_t){.components=!s->simple_epub && !s->vertical && !(s->comic&PN_COMIC_ON),.comic=(s->comic&PN_COMIC_ON)!=0,.width=pn_flow_inline(s),.height=pn_flow_block(s),.line_height=(s->pixels*s->line_percent+99)/100,.indent=s->pixels*s->indent_em,.paragraph_gap=s->pixels*s->gap_percent/100,.letter_spacing_64=s->pixels*64*s->tracking_percent/100,.chapter_align=s->chapter_align,.chapter_gap=s->chapter_gap,.chapter_style_txt=pn_style_has_chapter_body(s),.chapter_style=s->chapter_style};}
 static bool visible_at_end(const app_t *a){
     pn_epub_reader_anchor_t anchor;
     return a && a->has_visible && pn_epub_reader_visible(&a->reader,&anchor)==PN_OK && !anchor.has_next;
@@ -438,6 +438,12 @@ static void paint_highlights_epub(const app_t *a,pn_frame_t *viewport,const pn_e
         }
         bool is_sp=(nd->codepoint==' ' || nd->codepoint==0x3000);
         bool hl=!is_sp && epub_node_highlighted(a,path,nd);
+        // 深底摘录用亮下划线，保持白字对比度。/ Underline excerpts on dark cards to preserve white text contrast.
+        if(hl && nd->style.component>=PN_BC_HEADER){
+            pn_frame_rect(viewport,nd->x_64/64,nd->baseline+nd->metrics.descent-5,
+                          (nd->metrics.advance_64+63)/64,2,14);
+            hl=false;
+        }
         if(hl){
             int px=nd->metrics.pixels>0?nd->metrics.pixels:a->style.pixels;
             int hx0=nd->x_64/64,hw=(nd->metrics.advance_64+63)/64+2;if(hw<px/2)hw=px/2;
@@ -457,9 +463,45 @@ static void paint_highlights_epub(const app_t *a,pn_frame_t *viewport,const pn_e
     }
     if(in_span)pn_reader_flow_highlight(viewport,a->style.vertical,sp_x0,sp_x1,sp_bl,sp_px,a->style.background!=0,mask);
 }
+// 按本页实际字框合并消息，跨页只绘当前片段。/ Merge actual glyph bounds on this page only, including partial messages.
+static void paint_components(pn_frame_t *v,const pn_epub_page_t *page){
+    const pn_epub_page_node_t *nodes=page->nodes;
+    int live_bottom=0;
+    for(size_t i=0;i<page->count;){
+        unsigned role=nodes[i].style.component;
+        if(role<PN_BC_BUBBLE){i++;continue;}
+        size_t j=i;
+        int x0=v->width,x1=0,y0=v->height,y1=0;
+        while(j<page->count && nodes[j].style.component==role && (j==i || !nodes[j].style.component_start)){
+            const pn_epub_page_node_t *n=&nodes[j++];
+            int left=n->x_64/64,right=(n->x_64+n->metrics.advance_64+63)/64;
+            int top=n->baseline-n->metrics.ascent,bottom=n->baseline+n->metrics.descent;
+            if(left<x0)x0=left;
+            if(right>x1)x1=right;
+            if(top<y0)y0=top;
+            if(bottom>y1)y1=bottom;
+        }
+        int h=y1-y0;
+        if(role>=PN_BC_HEADER){
+            bool before=i && nodes[i-1].style.component>=PN_BC_HEADER && role!=PN_BC_HEADER;
+            bool after=j<page->count && nodes[j].style.component==PN_BC_PILL;
+            pn_w_round_fill(v,0,y0,v->width,h,12,2);
+            if(before)pn_frame_rect(v,0,live_bottom,v->width,y0-live_bottom+12,2);
+            live_bottom=y1;
+            if(after)pn_frame_rect(v,0,y1-12,v->width,12,2);
+            if(role==PN_BC_HEADER)pn_frame_rect(v,16,y1-2,v->width-32,2,9);
+            else pn_w_round_fill(v,10,y0+2,x1+5,h-4,15,5);
+        }else if(role==PN_BC_NOTICE){
+            pn_w_round_fill(v,2,y0,v->width-4,h,12,14);
+            pn_w_round_stroke(v,2,y0,v->width-4,h,12,1.5f,8);
+        }else pn_w_round_fill(v,x0-16,y0,x1-x0+32,h,14,role==PN_BC_BUBBLE?13:11);
+        i=j;
+    }
+}
 static void paint_guides_rect(app_t *a,pn_frame_t *frame,pn_pane_rect_t pane,int inline_px,const pn_epub_page_t *page){
     pn_frame_t viewport=pn_flow_view_rect(frame,pane);
 
+    paint_components(&viewport,page);
     if(!a->style.reading_line){
         paint_highlights_epub(a,&viewport,page,0,page->count,NULL);
         paint_footnote_cues(&viewport,a->style.vertical,page,0,page->count);
@@ -561,7 +603,9 @@ static pn_status_t paint_text_node(app_t *a,pn_frame_t *viewport,const pn_epub_p
         status=pn_font_weight(body(a),w);
     }
     int bl=node_draw_baseline(a,n);
-    uint8_t ink=0;int reverse=0;
+    uint8_t ink=n->style.component>=PN_BC_HEADER?15:
+        (n->style.component==PN_BC_NAME || n->style.component==PN_BC_NAME_R)?5:0;
+    int reverse=0;
     if(n->style.heading)reverse=pn_chapter_reverse_width(a->style.chapter_style,pn_flow_inline(&a->style));
     if(reverse==pn_flow_inline(&a->style)){ink=15;reverse=0;}
     if(status==PN_OK)status=a->style.vertical?pn_vertical_glyph(a->pool,&a->special_fonts,text_role(a,&n->style),chain(a),text_face(a,&n->style),viewport,n->codepoint,
@@ -1090,7 +1134,7 @@ static pn_status_t state_open(app_t *a,const char *directory,uint64_t now){
             pn_journal_files_t gf;pn_journal_io_t gio;pn_book_id_t gid=pn_style_global_id();
             if(pn_layout_open_part(&a->global_bank,&gf,&a->state,&a->state_lease,directory,NULL,PN_LAYOUT_STYLE,&gio)==PN_OK && pn_style_load(&gio,&gid,&style)==PN_OK)status=PN_OK;
         }
-        if(status==PN_OK){if(a->style_inherited){style.comic=0;style.comic_tone=0;}a->style=style;}else if(status==PN_EMPTY)status=PN_OK;}
+        if(status==PN_OK){if(a->style_inherited){style.comic=0;style.comic_tone=0;style.simple_epub=0;}a->style=style;}else if(status==PN_EMPTY)status=PN_OK;}
     if(status==PN_OK){
         status=pn_layout_open_part(&a->book_bank,&a->sbar_files,&a->state,&a->state_lease,directory,&a->book,PN_LAYOUT_BARS,&a->sbar_io);
         if(status==PN_OK){
@@ -1730,10 +1774,9 @@ static pn_status_t resume_layout(app_t *a){
     pn_epub_reader_index(&a->reader,NULL);pn_page_index_close(&a->page_index);a->index_attempted=false;a->build_flushed=0;a->build_flushing=a->build_failed=a->build_complete=a->build_metrics=false;
     pn_text_source_t source=a->font_source;pn_book_id_t key;pn_status_t s=PN_OK;
     if(font_set(a))s=pn_font_set_source(font_set(a),&source);
-    // 0x101u 对应含脚注链接事件(PNSM v3/v4)与上标缩放的 EPUB 排版代次，避免复用旧版页表/续读包导致 source_order 错位。
-    // 0x101u marks the EPUB layout generation with footnote link events (PNSM v3/v4) and superscript scaling so stale pre-footnote page indexes/resume packets cannot mismatch source_order.
+    // 组件间距改变页界，简洁排版仍使用旧代次。/ Component spacing changes page boundaries. Plain layouts retain their generation.
     pn_style_t effective=a->style;pn_style_fonts_effective(&a->special_fonts,&effective);
-    if(s==PN_OK)s=pn_page_index_key_known(&a->book,&effective,&source,chain(a),0x101u,a->verify_font?&a->font_expected:NULL,&key);
+    if(s==PN_OK)s=pn_page_index_key_known(&a->book,&effective,&source,chain(a),a->layout.components?0x102u:0x101u,a->verify_font?&a->font_expected:NULL,&key);
     if(s==PN_OK){a->resume_key=key;a->resume_key_valid=true;}
     if(s==PN_CANCELLED || s==PN_STALE_MEDIA)return s;
     a->index_generation=a->token.generation;return PN_OK;
@@ -2613,7 +2656,7 @@ pn_status_t pn_epub_app_style_save_global(pn_epub_app_t *app,const pn_style_t *s
     pn_journal_files_t gf;pn_journal_io_t gio;pn_book_id_t gid=pn_style_global_id();
     pn_status_t status=pn_style_global_files(&gf,&a->state,&a->state_lease,a->state_directory,&gio);
     pn_style_t global=*style;
-    global.comic=0;global.comic_tone=0;
+    global.comic=0;global.comic_tone=0;global.simple_epub=0;
     return status==PN_OK?pn_style_save(&gio,&gid,&global):status;
 }
 pn_status_t pn_epub_app_style_use_global(pn_epub_app_t *app,uint64_t now,pn_reader_present_fn present,void *ctx){

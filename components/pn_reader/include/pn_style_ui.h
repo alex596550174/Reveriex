@@ -32,6 +32,7 @@
 #define PN_SUI_FIELD 16
 #define PN_SUI_TONE_PRESET 650 ///< 五个画质档位 / Five tone presets
 #define PN_SUI_TONE_ADJUST 655 ///< 三对减加键 / Three minus-plus pairs
+#define PN_SUI_SOURCE_LAYOUT 649 ///< 还原书籍排版 / Restore book layout
 #define PN_SUI_COMIC_OPTIONS 640 ///< 漫画选项页 / Comic options
 #define PN_SUI_COMIC_ROW 641 ///< 五个独立选项 / Five independent choices
 #define PN_SUI_FIELDS 13 ///< 0字号…11背景、12书内图片 / 0 size ... 11 paper, 12 book images

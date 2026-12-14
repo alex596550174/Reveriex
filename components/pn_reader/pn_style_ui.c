@@ -91,7 +91,14 @@ static pn_status_t paint_main(pn_style_ui_t *u,pn_font_t *font,pn_frame_t *frame
         .body=body_font(u),.font_label=pn_brand_label(name),.bar_summary=bar_summary,
         .notice=u->notice,.selected_command=focus,.tab=u->tab
     };
-    return pn_typeset_panel_draw(font,frame,&u->draft,&panel);
+    pn_status_t result=pn_typeset_panel_draw(font,frame,&u->draft,&panel);
+    if(result==PN_OK && u->tab==PN_TYPESET_TAB_STYLE && u->epub && !pn_epub_app_is_cbz(u->epub)){
+        int x=frame->width-288,y=frame->width==1216?354:759;
+        result=pn_font_size(font,23);
+        if(result==PN_OK)result=pn_w_text_ex(font,frame,"还原书籍排版",x,y+28,168,PN_ALIGN_RIGHT,PN_UI_INK,true);
+        pn_w_toggle(frame,x+184,y,!u->draft.simple_epub);
+    }
+    return result;
 }
 #define MCELL_H 108
 #define MBTN_W 96
@@ -1093,6 +1100,8 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
         else{
         if(up && v+steps[field]<=maximum[field])v+=steps[field];else if(!up && v>=minimum[field]+steps[field])v-=steps[field];else status=PN_EMPTY;
         field_set(&u->draft,field,v);}
+    }else if(command==PN_SUI_SOURCE_LAYOUT && u->epub && !pn_epub_app_is_cbz(u->epub)){
+        u->draft.simple_epub^=1;
     }else if(command==PN_SUI_INDENT){u->draft.indent_em=u->draft.indent_em?0:2;u->selected=3;
     }else if(command==PN_SUI_MORE){u->more=false;u->selected=4;
     }else if(command==PN_SUI_BACK_MAIN){u->more=false;u->selected=0;
@@ -1364,6 +1373,8 @@ int pn_style_ui_hit(const pn_style_ui_t *u,int x,int y){
     if(pn_ui_landscape()){
         if(y>=592 && y<664){if(x>=32 && x<244)return PN_SUI_USE_GLOBAL;if(x>=256 && x<472)return PN_SUI_APPLY;}
     }else if(y>=APPLY_Y && y<APPLY_Y+APPLY_H){if(x>=32 && x<280)return PN_SUI_USE_GLOBAL;if(x>=288 && x<652)return PN_SUI_APPLY;return -1;}
+    if(u->tab==PN_TYPESET_TAB_STYLE && u->epub && !pn_epub_app_is_cbz(u->epub) && x>=lw-288 &&
+       (lw==1216?(y>=354 && y<396):(y>=754 && y<808)))return PN_SUI_SOURCE_LAYOUT;
     int hit=pn_typeset_panel_hit(u->tab,x,y);
     if(hit==PN_SETUI_COLUMN_SINGLE || hit==PN_SETUI_COLUMN_DUAL || hit==PN_SETUI_GUTTER_DEC || hit==PN_SETUI_GUTTER_INC || (hit>=PN_SETUI_DIVIDER && hit<=PN_SETUI_DIVIDER+2))return hit;
     if(hit>=PN_SETUI_GSTYLE_ADJ && hit<PN_SETUI_GSTYLE_ADJ+16){

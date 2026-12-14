@@ -27,12 +27,14 @@ static bool snap_string(const uint8_t *p,size_t n){
 }
 static void snap_style_put(uint8_t *p,const pn_xhtml_style_t *s){
     const pn_xhtml_length_t values[]={s->width,s->height,s->max_width,s->max_height};for(unsigned i=0;i<4;i++){snap_put(p+5*i,values[i].value,4);p[5*i+4]=values[i].percent;}
-    p[20]=(uint8_t)s->align;p[21]=(uint8_t)((s->bold?1u:0u)|(s->italic?2u:0u)|(s->pre?4u:0u)|(s->hidden?8u:0u)|(s->sup?16u:0u)|(s->quote?32u:0u));p[22]=(uint8_t)s->heading;
+    p[20]=(uint8_t)s->align;p[21]=(uint8_t)((s->bold?1u:0u)|(s->italic?2u:0u)|(s->pre?4u:0u)|(s->hidden?8u:0u)|(s->sup?16u:0u)|(s->quote?32u:0u));p[22]=(uint8_t)s->heading;p[23]=s->component;
 }
 static bool snap_style_get(const uint8_t *p,pn_xhtml_style_t *s){
     *s=(pn_xhtml_style_t){0};pn_xhtml_length_t *values[]={&s->width,&s->height,&s->max_width,&s->max_height};for(unsigned i=0;i<4;i++){if(p[5*i+4]>1 || snap_get(p+5*i,4)>10000999u)return false;*values[i]=(pn_xhtml_length_t){(uint32_t)snap_get(p+5*i,4),p[5*i+4]!=0};}
     if(p[20]>PN_XHTML_ALIGN_RIGHT || p[21]>63 || p[22]>6)return false;
-    for(unsigned i=23;i<SNAP_STYLE;i++)if(p[i])return false;
+    if(p[23]>PN_BC_PILL)return false;
+    s->component=p[23];
+    for(unsigned i=24;i<SNAP_STYLE;i++)if(p[i])return false;
     s->align=(pn_xhtml_align_t)p[20];s->bold=(p[21]&1)!=0;s->italic=(p[21]&2)!=0;s->pre=(p[21]&4)!=0;s->hidden=(p[21]&8)!=0;s->sup=(p[21]&16)!=0;s->quote=(p[21]&32)!=0;s->heading=p[22];return true;
 }
 static size_t snap_extra(const model_record_t *r){return r->kind==PN_XHTML_TEXT?model_text_bytes(r):(size_t)r->value_size+r->alt_size;}

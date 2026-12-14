@@ -346,6 +346,27 @@ static bool ci_contains(const char *haystack,const char *needle){
     }
     return false;
 }
+// 仅匹配完整类名，嵌套组件沿用普通流。/ Match whole class tokens and flatten nested components.
+static uint8_t component_role(uint8_t parent,const char *classes){
+#define HAS(name) token_has(classes,name,sizeof(name)-1)
+    if(HAS("bc-chat"))return parent?PN_BC_NESTED:PN_BC_CHAT;
+    if(HAS("bc-scene-liveMessages"))return parent?PN_BC_NESTED:PN_BC_LIVE;
+    if(HAS("bc-notice"))return parent?PN_BC_NESTED:PN_BC_NOTICE;
+    if(parent==PN_BC_CHAT){
+        if(HAS("bc-chat-leading"))return PN_BC_LEFT;
+        if(HAS("bc-chat-trailing"))return PN_BC_RIGHT;
+    }
+    if(parent==PN_BC_LEFT || parent==PN_BC_RIGHT){
+        if(HAS("bc-chat-speaker"))return PN_BC_NAME+(parent==PN_BC_RIGHT);
+        if(HAS("bc-chat-bubble"))return PN_BC_BUBBLE+(parent==PN_BC_RIGHT);
+    }
+    if(parent==PN_BC_LIVE){
+        if(HAS("bc-scene-live-header"))return PN_BC_HEADER;
+        if(HAS("bc-scene-live-row"))return PN_BC_PILL;
+    }
+#undef HAS
+    return parent;
+}
 static bool ci_token_has(const char *list,const char *wanted){
     if(!list || !wanted)return false;
     size_t wlen=strlen(wanted);
@@ -413,6 +434,7 @@ static pn_status_t start(void *ctx,const char *name,const char *const *attrs){
     f->block=block(local);
     if(f->block==PN_XHTML_HEADING){f->style.heading=(unsigned)(local[1]-'0');f->style.bold=true;}
     const char *css_id=attr(attrs,"id"),*classes=attr(attrs,"class"),*declarations=attr(attrs,"style");
+    if(html && classes)f->style.component=component_role(parent->style.component,classes);
     bool memo=html && !css_id && !classes && !declarations && strlen(local)<sizeof p->style_memo.tag;
     size_t rules=p->sheet?p->sheet->count:0;
     if(memo && p->style_memo.valid && p->style_memo.rules==rules && !strcmp(p->style_memo.tag,local) && !memcmp(&p->style_memo.before,&f->style,sizeof f->style))f->style=p->style_memo.after;

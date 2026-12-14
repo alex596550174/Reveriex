@@ -87,7 +87,7 @@ pn_status_t pn_style_validate(const pn_style_t *s){
        !bg_margin_valid(s->bg_margin_left,PN_STYLE_BG_HORIZONTAL_MIN,160) ||
        !bg_margin_valid(s->bg_margin_right,PN_STYLE_BG_HORIZONTAL_MIN,160))return PN_INVALID;
     if(684-(int)s->bg_margin_left-(int)s->bg_margin_right<120 || 1216-(int)s->bg_margin_top-(int)s->bg_margin_bottom<200)return PN_INVALID;
-    if(s->comic_tone>=1334 || (s->comic_tone && (s->comic&PN_COMIC_ORIGINAL)) || s->comic>PN_COMIC_MASK || s->gl_before_clear>30 || s->tracking_percent<-20 || s->tracking_percent>50 || s->reading_line>3 || s->reading_line_offset<-8 || s->reading_line_offset>8 || s->reading_line_offset%2 || s->reading_line_shade>3 || s->weight<PN_WEIGHT_MIN || s->weight>PN_WEIGHT_MAX || s->clarity>3 || (s->background>PN_READING_BACKGROUND_LEGACY_MAX && s->background!=PN_READING_BACKGROUND_EXTERNAL) || !reference_valid(s))return PN_INVALID;
+    if(s->simple_epub>1 || s->comic_tone>=1334 || (s->comic_tone && (s->comic&PN_COMIC_ORIGINAL)) || s->comic>PN_COMIC_MASK || s->gl_before_clear>30 || s->tracking_percent<-20 || s->tracking_percent>50 || s->reading_line>3 || s->reading_line_offset<-8 || s->reading_line_offset>8 || s->reading_line_offset%2 || s->reading_line_shade>3 || s->weight<PN_WEIGHT_MIN || s->weight>PN_WEIGHT_MAX || s->clarity>3 || (s->background>PN_READING_BACKGROUND_LEGACY_MAX && s->background!=PN_READING_BACKGROUND_EXTERNAL) || !reference_valid(s))return PN_INVALID;
     if(s->reading_line_thickness_extra>2 || s->reading_line_follow>1 || (s->chapter_scale_percent && (s->chapter_scale_percent<100 || s->chapter_scale_percent>180 || (s->chapter_scale_percent%5))) || s->chapter_align>3 || s->chapter_bold>1 || s->chapter_gap>3 || s->footer_title_mode>3 || (s->footer_font_pixels && (s->footer_font_pixels<20 || s->footer_font_pixels>30 || (s->footer_font_pixels&1))))return PN_INVALID;
     if((s->reading_line_dash && (s->reading_line_dash<4 || s->reading_line_dash>40 || (s->reading_line_dash&1))) || (s->reading_line_gap && (s->reading_line_gap<4 || s->reading_line_gap>40 || (s->reading_line_gap&1))))return PN_INVALID;
     return PN_OK;
@@ -137,7 +137,8 @@ pn_status_t pn_style_save(const pn_journal_io_t *io,const pn_book_id_t *book,con
         else put(bytes+6,s->background|(s->hide_images?0x100u:0u));
     }
     memcpy(bytes+8,book->sha256,32);
-    put(bytes+40,s->pixels);put(bytes+42,s->line_percent);put(bytes+44,s->gap_percent);put(bytes+46,s->indent_em);put(bytes+48,s->margin);put(bytes+50,s->gl_before_clear|(s->comic<<8));put(bytes+52,(uint16_t)s->tracking_percent);
+    // 第 51 字节最高位独立于漫画低四位，旧记录为零即默认还原。/ Bit 7 of byte 51 is separate from the low comic nibble. Legacy zero restores by default.
+    put(bytes+40,s->pixels);put(bytes+42,s->line_percent);put(bytes+44,s->gap_percent);put(bytes+46,s->indent_em);put(bytes+48,s->margin);put(bytes+50,s->gl_before_clear|(s->comic<<8)|(s->simple_epub<<15));put(bytes+52,(uint16_t)s->tracking_percent);
     // 带标记时借用阅读线的高 14 位，旧版记录仍按原格式解析。/ Only tagged records pack tone above the two guide bits.
 
     put(bytes+54,s->reading_line|(s->comic_tone<<2));put(bytes+56,(uint16_t)s->reading_line_offset);put(bytes+58,s->reading_line_shade);if(s->weight){
@@ -229,7 +230,7 @@ pn_status_t pn_style_load(const pn_journal_io_t *io,const pn_book_id_t *book,pn_
     if(weight>=-1 && weight<=3)weight*=PN_WEIGHT_COARSE_STEP;
     else if(weight>=0x100+PN_WEIGHT_MIN && weight<=0x100+PN_WEIGHT_MAX)weight-=0x100;
     else return PN_CORRUPT;
-    pn_style_t value={.vertical=vertical,.pixels=(uint16_t)get(p+40),.line_percent=(uint16_t)get(p+42),.gap_percent=(uint16_t)get(p+44),.indent_em=(uint16_t)get(p+46),.margin=(uint16_t)get(p+48),.gl_before_clear=p[50],.comic_tone=tone?get(p+54)>>2:0,.comic=p[51],.tracking_percent=(int16_t)tracking,.reading_line=(uint16_t)(version>=3?(tone?get(p+54)&3u:get(p+54)):0),.reading_line_offset=(int16_t)offset,.reading_line_shade=(uint16_t)(version>=4?(decorated?p[58]:get(p+58)):0),.weight=(int16_t)weight,.clarity=(uint16_t)(version>=6?get(p+62):0),.background=background,.hide_images=hide_images,.hide_bars=hide_bars};
+    pn_style_t value={.vertical=vertical,.pixels=(uint16_t)get(p+40),.line_percent=(uint16_t)get(p+42),.gap_percent=(uint16_t)get(p+44),.indent_em=(uint16_t)get(p+46),.margin=(uint16_t)get(p+48),.gl_before_clear=p[50],.comic_tone=tone?get(p+54)>>2:0,.comic=p[51]&127u,.simple_epub=p[51]>>7,.tracking_percent=(int16_t)tracking,.reading_line=(uint16_t)(version>=3?(tone?get(p+54)&3u:get(p+54)):0),.reading_line_offset=(int16_t)offset,.reading_line_shade=(uint16_t)(version>=4?(decorated?p[58]:get(p+58)):0),.weight=(int16_t)weight,.clarity=(uint16_t)(version>=6?get(p+62):0),.background=background,.hide_images=hide_images,.hide_bars=hide_bars};
     if(version==8 || version==10){if(value.background!=PN_READING_BACKGROUND_EXTERNAL)return PN_CORRUPT;memcpy(value.background_identity.sha256,p+64,32);memcpy(value.background_name,p+96,PN_BACKGROUND_NAME_MAX);}
     else if(version==9 && value.background==PN_READING_BACKGROUND_EXTERNAL)return PN_CORRUPT;
     else if(version==11 || version==13 || version==15){

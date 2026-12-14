@@ -54,7 +54,8 @@ with tempfile.TemporaryDirectory() as folder:
             assert len(positions) == 2 and positions[0] != positions[1], result.stdout
         aggregate = 0
         # 文件块也计入同一总额，不能只核对原四类缓存。/ File blocks share the aggregate cap; verify beyond the original four classes.
-        caps_kib = [512, 768, 384, 384, 132, 416, 832]
+        # 2 MiB 池禁用菜单与漫画灰度缓存。/ A 2 MiB pool disables menu and comic gray caches.
+        caps_kib = [512, 768, 384, 384, 132, 416, 0, 0]
         for line in result.stderr.splitlines():
             if line.startswith("cache "):
                 fields = dict(re.findall(r"(\w+)=([^\s]+)", line))
