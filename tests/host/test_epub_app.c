@@ -7,7 +7,9 @@
 #include "pn_font_ui.h"
 #include "pn_widgets.h"
 #include "pn_page_index.h"
+#include "pn_profile.h"
 #include <assert.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -61,7 +63,47 @@ static void comic_session(const char *path,const char *font,const char *state){
     assert(pn_epub_app_style_get(&app,&st)==PN_OK && st.comic==PN_COMIC_MASK);
     assert(pn_epub_app_close(&app,11)==PN_OK && !pool.live);
 }
+static uint64_t probe_time(void *ctx){(void)ctx;return 1;}
+static void probe_hit(void *ctx,const pn_profile_event_t *event){
+    if(!strcmp(event->phase,"epub.bitmap.use-ready"))*(bool *)ctx=true;
+}
+// 预取成功后，修改归档末尾的注释而不改动图片或长度。/ After prefetch change only a ZIP comment without touching the image or size.
+static void changed_archive(const char *path,const char *font,const char *mode){
+    pn_pool_t pool;
+    pn_pool_init(&pool,3*1024*1024,NULL,NULL,NULL);
+    pn_epub_app_t app={0};screen_t screen={0};
+    assert(pn_epub_app_open(&app,&pool,path,font,NULL,44,0)==PN_OK);
+    assert(pn_epub_app_step(&app,PN_APP_OPEN,1,present,&screen)==PN_OK);
+    if(!pn_epub_app_is_cbz(&app))assert(pn_epub_app_toggle_comic(&app,2,present,&screen)==PN_OK);
+    assert(pn_epub_app_prerender(&app,true)==PN_OK);
+    for(int i=0;i<25000 && pn_epub_app_prefetch_pending(&app);i++)pn_epub_app_prefetch(&app);
+    pn_epub_progress_t before,after;
+    assert(pn_epub_app_progress(&app,&before)==PN_OK);
+    unsigned calls=screen.calls;
+    bool clean=!strcmp(mode,"clean");
+    if(!clean){
+        struct stat st;assert(!stat(path,&st));
+        struct timespec times[2]={st.st_atim,st.st_mtim};
+        bool replace=!strcmp(mode,"replace");
+        char alternate[1024];assert(strlen(path)+5<sizeof alternate);
+        snprintf(alternate,sizeof alternate,"%s.new",path);
+        const char *target=replace?alternate:path;
+        FILE *f=fopen(target,"r+b");assert(f && !fseek(f,-1,SEEK_END));
+        assert(fputc('X',f)!=EOF && !fclose(f));
+        assert(!utimensat(AT_FDCWD,target,times,0));
+        if(replace)assert(!rename(alternate,path));
+    }
+    bool hit=false;
+    pn_profile_port(probe_time,probe_hit,&hit);
+    pn_status_t s=pn_epub_app_step(&app,PN_APP_NEXT,3,present,&screen);
+    pn_profile_port(NULL,NULL,NULL);
+    assert(hit && pn_epub_app_progress(&app,&after)==PN_OK);
+    if(clean)assert(s==PN_OK && screen.calls==calls+1 && !same(&before,&after));
+    else assert(s==PN_STALE_JOB && screen.calls==calls && same(&before,&after));
+    assert(pn_epub_app_close(&app,4)==PN_OK && !pool.live);
+}
 int main(int argc,char **argv){
+    if(argc==5){changed_archive(argv[1],argv[3],argv[4]);return 0;}
     pn_epub_app_t app={0};assert(pn_epub_app_close(&app,0)==PN_OK && !pn_epub_app_last_confirmed(&app));if(argc==1)return 0;assert(argc==4);
     if(pn_cbz_path(argv[1])){comic_session(argv[1],argv[3],argv[2]);return 0;}
     pn_pool_t pool;assert(!pn_pool_init(&pool,2*1024*1024,NULL,NULL,NULL));screen_t screen={.fail=true};pn_epub_progress_t first,current,after;uint64_t now=1;

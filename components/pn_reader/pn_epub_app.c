@@ -16,6 +16,7 @@
 #include "pn_brand.h"
 #include "pn_sd_layout.h"
 #include "pn_epub_app.h"
+#include "pn_archive_watch.h"
 #include "pn_layout_profiles.h"
 #include "pn_semantic_file.h"
 #include "pn_refresh_policy.h"
@@ -65,6 +66,9 @@ typedef struct {
     pn_page_index_t page_index;uint32_t index_generation;uint32_t build_flushed;bool build_flushing,build_failed,build_complete,build_metrics; ///< 分批编译收口及本代失败退避 / Batched compiler draining and per-layout failure backoff
     pn_pool_t *pool;pn_media_t local,state;pn_media_t *media;pn_media_lease_t book_lease,font_lease,fallback_lease,state_lease;
     pn_text_file_t book_file,font_file,fallback_file;pn_text_source_t font_source,fallback_source;pn_book_id_t book;pn_zip_t zip;pn_epub_t epub;pn_toc_t toc;pn_epub_info_t info;
+#ifdef PN_ARCHIVE_WATCH
+    pn_archive_watch_t watch; ///< 主机打开代监视 / Host open-generation watch
+#endif
     bool sampled; ///< 大归档采样身份，不发布整书证明 / Sampled archive ID, never a full digest proof
     pn_text_file_verify_t verify;bool verify_book;pn_text_source_t book_source; ///< 快开后的整书SHA后台复核 / Background whole-book SHA verification after fast opening
     bool verify_font;void *verify_font_handle;pn_book_id_t font_expected; ///< 外置正文字体只核对大小，完整SHA在首屏后复核 / External body font checks size only; full SHA is verified after the first frame
@@ -935,6 +939,13 @@ static pn_status_t bitmap_copy(app_t *a,pn_frame_t *frame,const pn_epub_reader_r
     pn_profile_span_t checked;
     if(a->page.image_count && !a->style.hide_images){
         pn_profile_begin(&checked,a->pool,"epub.bitmap.source-check");
+#ifdef PN_ARCHIVE_WATCH
+        if((a->style.comic&PN_COMIC_ON) && a->watch.active && a->book_file.identity_known &&
+           a->book_file.lease.access==PN_MEDIA_READ && !pn_source_blocks_partial(&a->blocks)){
+            s=a->raw_book_source.validate(a->raw_book_source.ctx);
+            if(s==PN_OK)s=archive_watch_check(&a->watch,&a->book_file);
+        }else
+#endif
         if(!a->sampled && !pn_source_blocks_partial(&a->blocks))s=pn_text_file_verify_handle(a->pool,&a->book_file);
         for(size_t i=0;s==PN_OK && i<a->page.image_count;i++)s=source_guard(a,a->page.images[i].path);
         pn_profile_end(&checked,s);
@@ -1054,6 +1065,9 @@ static pn_status_t release(app_t *a){
     pn_page_index_close(&a->page_index);
     pn_style_fonts_close(&a->special_fonts);pn_epub_reader_close(&a->reader);pn_font_set_close(&a->font_draft);pn_font_set_close(&a->font_live);pn_font_chain_clear(&a->chain);pn_font_close(&a->body);pn_font_close(&a->ui);pn_toc_close(&a->toc);pn_epub_close(&a->epub);pn_status_t status=pn_zip_close(&a->zip);
     pn_source_blocks_close(&a->blocks);
+#ifdef PN_ARCHIVE_WATCH
+    if(a->watch.active)close(a->watch.fd);
+#endif
     pn_status_t s=pn_text_file_close(&a->book_file);if(status==PN_OK)status=s;s=pn_text_file_close(&a->font_file);if(status==PN_OK)status=s;s=pn_text_file_close(&a->fallback_file);if(status==PN_OK)status=s;
     if(a->book_lease.ticket)(void)pn_media_release(a->media,&a->book_lease);
     if(a->font_lease.ticket)(void)pn_media_release(a->media,&a->font_lease);
@@ -1110,6 +1124,9 @@ static pn_status_t open_start(app_t **result,pn_pool_t *pool,pn_media_t *media,c
     if(status==PN_OK)status=pn_text_file_open(&a->book_file,a->media,&a->book_lease,book,source);
     // 出版物小读与字体共用既有可回收块预算；完整摘要的大读仍直通，不增加缓存上限。
     // Share the existing reclaimable block budget between publication small reads and fonts; full-hash large reads still bypass it without raising the cache limit.
+#ifdef PN_ARCHIVE_WATCH
+    if(status==PN_OK && !pn_text_file_immutable(source))archive_watch_open(&a->watch,&a->book_file);
+#endif
     if(status==PN_OK)status=pn_text_file_cache_bind(source,pool);
     if(status==PN_OK)a->book_source=a->raw_book_source=*source;
     return status;
@@ -1810,6 +1827,11 @@ static pn_status_t navigate(pn_epub_app_t *app,pn_reader_action_t action,const p
     pn_refresh_policy_t policy=a->refresh;
     if(a->style.comic&PN_COMIC_ON)policy.period=(a->style.comic&PN_COMIC_QUALITY)?1:4;
     pn_refresh_t profile=a->sheet_paint?PN_REFRESH_GL16:pn_refresh_policy_next(&policy,!a->has_visible || a->force_full,turn);
+#ifdef PN_ARCHIVE_WATCH
+    // 覆盖补绘或前台解码期间发生的修改。/ Catch changes during partial completion or foreground decoding.
+    if(status==PN_OK && (a->style.comic&PN_COMIC_ON) && a->watch.active)
+        status=archive_watch_check(&a->watch,&a->book_file);
+#endif
     if(status==PN_OK)status=pn_display_publish(&a->display,&lease,receipt->ticket,profile);
     if(status!=PN_OK){if(lease.ticket)(void)pn_display_discard(&a->display,&lease);(void)pn_epub_reader_complete(&a->reader,receipt,false,now);if(return_resized)(void)sync_return_bar(a,prev_return_bar);a->force_full=true;return status;}
     pn_display_job_t job;status=pn_display_start(&a->display,&job);if(status!=PN_OK){(void)pn_epub_reader_complete(&a->reader,receipt,false,now);if(return_resized)(void)sync_return_bar(a,prev_return_bar);a->force_full=true;return status;}

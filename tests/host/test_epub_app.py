@@ -28,3 +28,18 @@ with tempfile.TemporaryDirectory() as folder:
    data[z.start_dir+2*(46+len('0.png'))+16]^=1
   cbz.write_bytes(data)
   subprocess.run([sys.argv[1],str(cbz),str(state),sys.argv[2]],check=True,timeout=60)
+  # 预取后保持大小和 mtime 不变，分别替换路径与原地修改。/ Exercise replacement and in-place writes with the same size and mtime.
+  with zipfile.ZipFile(book) as z:
+   fixtures={k:z.read(k) for k in z.namelist()}
+  fixtures['OPS/a.xhtml']=b'<html xmlns="http://www.w3.org/1999/xhtml"><body><img src="a.png"/><img src="a.png"/></body></html>'
+  for ext in ['epub','cbz']:
+   for mode in ['clean','replace','inplace']:
+    sample=root/f'{mode}.{ext}'
+    with zipfile.ZipFile(sample,'w') as z:
+     z.comment=b'unmodified'
+     if ext=='epub':
+      for name,data in fixtures.items():z.writestr(name,data)
+     else:
+      for i in range(2):z.writestr(f'{i}.png',png)
+    if mode=='replace':pathlib.Path(str(sample)+'.new').write_bytes(sample.read_bytes())
+    subprocess.run([sys.argv[1],str(sample),str(state),sys.argv[2],mode],check=True,timeout=30)
