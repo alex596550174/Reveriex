@@ -57,10 +57,10 @@ pn_status_t pn_shelf_render_mode(const pn_catalog_page_t *page,pn_font_t *font,p
 #define PN_SHELF_MORE 96 ///< 加书籍序号打开操作菜单 / Add the book index for long-press actions
 #define PN_SHELF_IMPORT 72 ///< 点“导入图书”（进入传书）/ Tap "import books" (opens transfer)
 #define PN_SHELF_LAYOUT 71 ///< 点网格/列表切换 / Tap the grid/list toggle
-#define PN_SHELF_QUICK_FONT 75 ///< 横屏首页快捷设置：字号（直达全局排版）/ Landscape Home quick setting: Font size (Global Typeset)
+#define PN_SHELF_QUICK_TYPESET 75 ///< 首页全局排版 / Home global typesetting
 #define PN_SHELF_QUICK_BLE 76 ///< 横屏首页快捷设置：蓝牙（替换亮度，展示开关状态并一键进出/切换）/ Landscape Home quick setting: Bluetooth (replaces brightness)
 #define PN_SHELF_QUICK_THEME 77 ///< 横屏首页快捷设置：主题（直达界面与书架外观）/ Landscape Home quick setting: Theme (Appearance & Shelf)
-#define PN_SHELF_QUICK_TOC 78 ///< 横屏首页快捷设置：目录（直达当前书目录或书架）/ Landscape Home quick setting: TOC (current book TOC or library)
+#define PN_SHELF_QUICK_FILES 78 ///< 首页文件管理 / Home file manager
 #define PN_SHELF_QUICK_REFRESH 80 ///< 刷新与方向 / Refresh and orientation
 #define PN_SHELF_QUICK_LOCK 81 ///< 锁屏设置 / Lock settings
 #define PN_SHELF_COL_TOGGLE 79 ///< 横屏书架网格列数切换（5列/6列）/ Landscape bookshelf grid column toggle (5 or 6 cols)
@@ -130,6 +130,11 @@ pn_status_t pn_shelf_render_ex(const pn_catalog_page_t *page,pn_font_t *font,pn_
 /// 仅焦点改变时更新已确认底图；页面/封面/选项须保持相同，EMPTY免呈现，叠层返回UNSUPPORTED。不打开文件。
 /// Update a confirmed base when only focus changes; page/covers/options must match, EMPTY skips presentation, and overlays return UNSUPPORTED. Never opens files.
 pn_status_t pn_shelf_render_focus(const pn_catalog_page_t *,pn_font_t *,pn_frame_t *,int,int,const pn_shelf_covers_t *,const pn_shelf_options_t *);
+#define PN_HOME_QUICK_BASE ((int)PN_CATALOG_PAGE_MAX) ///< 书目索引之后的四个快捷位 / Four shortcuts following book indices
+/// 仅横屏包含快捷位，-1 表示到达页边界。/ Include shortcuts only in landscape and return -1 at a page boundary.
+int pn_home_focus_move(const pn_catalog_page_t *page,int before,bool previous,bool paged);
+/// 触控和按键共享同一快捷位映射。/ Touch and keys share the same shortcut mapping.
+int pn_home_command(uint16_t shortcuts,unsigned slot);
 int pn_shelf_hit_ex(const pn_catalog_page_t *page,int x,int y,const pn_shelf_options_t *options);
 /// 字母跳转页：A–Z、#与返回，纯绘制。/ Letter-index page with A–Z, # and Back, paint only.
 pn_status_t pn_shelf_index_render(pn_font_t *font,pn_frame_t *frame);

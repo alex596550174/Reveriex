@@ -240,6 +240,7 @@ typedef struct {
     bool has_home;pn_home_prefs_t home;
     bool has_global_style;pn_style_t global_style;
     bool has_about;pn_settings_about_t about;
+    bool global_from_home; ///< 从首页直达全局排版 / Global typesetting opened from Home
     bool has_initial_screen;int initial_screen;uint8_t initial_tab; ///< 可选直达子页命令与分页，避免跨页签切换时闪现主页 / Optional direct-entry screen command and tab to avoid flashing root
 } pn_settings_snapshot_t;
 /// 可选设置主屏整页帧缓存适配器（由控制层挂接到 pn_menu_cache，不引入跨组件依赖）。

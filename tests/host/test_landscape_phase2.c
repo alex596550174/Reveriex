@@ -176,13 +176,21 @@ static void test_landscape_home_2x2(pn_pool_t *pool, pn_font_t *font) {
     assert(memcmp(px, px2, 608u * 684u) != 0);
     pn_free(px2);
 
+    // 空书库也能用按键进入，两种输入都遵循保存的排序。/ Empty libraries support keys and both inputs use the saved order.
+    size_t saved_count=page->count;page->count=0;
+    assert(pn_home_focus_move(page,-1,false,true)==PN_HOME_QUICK_BASE);
+    assert(pn_home_focus_move(page,-1,true,true)==PN_HOME_QUICK_BASE+3);
+    opt.shortcuts=0x0213;
+    assert(pn_shelf_hit_ex(page,110,520,&opt)==PN_SHELF_QUICK_FILES);
+    assert(pn_shelf_hit_ex(page,515,520,&opt)==PN_SHELF_QUICK_TYPESET);
+    opt.shortcuts=0;page->count=saved_count;
     // Verify 2x2 Home hit targets
     opt.home_banner_hide_text = false;
     assert(pn_shelf_hit_ex(page, 250, 260, &opt) == PN_SHELF_CONTINUE);       // Top-left Currently Reading
-    assert(pn_shelf_hit_ex(page, 110, 520, &opt) == PN_SHELF_QUICK_FONT);     // Quick Settings: Font
+    assert(pn_shelf_hit_ex(page, 110, 520, &opt) == PN_SHELF_QUICK_TYPESET);     // 全局排版 / Global typesetting
     assert(pn_shelf_hit_ex(page, 245, 520, &opt) == PN_SHELF_QUICK_BLE);      // Quick Settings: Bluetooth (replaces Brightness)
     assert(pn_shelf_hit_ex(page, 380, 520, &opt) == PN_SHELF_QUICK_THEME);    // Quick Settings: Theme
-    assert(pn_shelf_hit_ex(page, 515, 520, &opt) == PN_SHELF_QUICK_TOC);      // Quick Settings: TOC
+    assert(pn_shelf_hit_ex(page, 515, 520, &opt) == PN_SHELF_QUICK_FILES);      // 文件管理 / File manager
     assert(pn_shelf_hit_ex(page, 900, 220, &opt) == PN_SHELF_READING_STATS);  // Top-right Reading Rhythm
     // Bottom-right single-tier spine shelf hits: face-out cover & spines + next page arrow
     int first_hit = pn_shelf_hit_ex(page, 700, 460, &opt);

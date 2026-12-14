@@ -2920,7 +2920,7 @@ static void begin_settings_at(int initial_screen,uint8_t initial_tab){
         if(home_prefs_loaded){snap.has_home=true;snap.home=home_prefs;}
         if(global_style_loaded){snap.has_global_style=true;snap.global_style=global_style_cache;}
     }
-    if(initial_screen){snap.has_initial_screen=true;snap.initial_screen=initial_screen;snap.initial_tab=initial_tab;}
+    if(initial_screen){snap.global_from_home=home_mode && initial_screen==PN_SETUI_GLOBAL_STYLE;snap.has_initial_screen=true;snap.initial_screen=initial_screen;snap.initial_tab=initial_tab;}
     {const esp_app_desc_t *app=esp_app_get_description();if(app){char version[24];memcpy(version,app->version,sizeof version-1);version[sizeof version-1]=0;snprintf(snap.about.version,sizeof snap.about.version,"版本 %.20s",version);}
      storage_note(snap.about.storage,sizeof snap.about.storage);snprintf(snap.about.internal,sizeof snap.about.internal,"%s",data_ready?"可用（阅读记录、书签与设置）":"不可用");
      snprintf(snap.about.screen,sizeof snap.about.screen,"%s",pn_ui_landscape()?"4.7 英寸 · 1216×684（横屏）· 16 级灰阶":"4.7 英寸 · 684×1216 · 16 级灰阶");snap.has_about=true;}
@@ -3659,7 +3659,7 @@ static void file_manager_apply(int selection){
     if(!file_manager)return;
     file_manager->notice[0]=0;
     if(file_manager->view==PN_FM_VIEW_ROOT){
-        if(selection==PN_FM_BACK){file_manager_close();show_hub();return;}
+        if(selection==PN_FM_BACK){bool home=file_manager->return_home;file_manager_close();if(home){home_mode=true;show_shelf("",false);}else show_hub();return;}
         if(selection==PN_FM_EXT_OPEN){
             scan_dirs_ensure();
             file_manager->scan_dirs=scan_dirs;
@@ -4421,13 +4421,14 @@ static void handle_key(int key,pn_key_event_t event){
             bool spines=home_prefs.recent_style==PN_HOME_RECENT_SPINES;
             bool paged=spines || pn_ui_landscape();
             if(key==PN_KEY_2){
-                if(!shelf_page->count){home_mode=false;show_shelf("",false);}
+                if(pn_ui_landscape() && shelf_focus>=PN_HOME_QUICK_BASE){int cmd=pn_home_command(home_prefs.shortcuts,(unsigned)(shelf_focus-PN_HOME_QUICK_BASE));shelf_focus=-1;apply_selection(cmd);}
+                else if(!shelf_page->count){home_mode=false;show_shelf("",false);}
                 else if(paged && shelf_focus<0 && shelf_page->index)apply_selection(PN_SHELF_CONTINUE);
                 else open_shelf_item(shelf_focus<0?0:shelf_focus);
-            }else if(shelf_page->count){
+            }else{
                 bool previous=key==PN_KEY_1;
-                int next=shelf_focus<0?(previous?(int)shelf_page->count-1:0):shelf_focus+(previous?-1:1);
-                if(next>=0 && next<(int)shelf_page->count){int before=shelf_focus;shelf_focus=next;(void)draw_shelf_focus(before);}
+                int next=pn_home_focus_move(shelf_page,shelf_focus,previous,paged);
+                if(next>=0){int before=shelf_focus;shelf_focus=next;(void)draw_shelf_focus(before);}
                 else if(paged && (previous?shelf_page->index>0:shelf_page->more)){
                     pending_shelf_focus=previous?-3:0;turn_shelf(previous);
                 }
@@ -4806,16 +4807,10 @@ static void apply_selection_inner(int selection){
     }
     else if(shelf_mode && selection==PN_SHELF_QUICK_REFRESH){begin_settings_at(PN_SETUI_REFRESH,0);}
     else if(shelf_mode && selection==PN_SHELF_QUICK_LOCK){begin_settings_at(PN_SETUI_LOCK,0);}
-    else if(shelf_mode && selection==PN_SHELF_QUICK_FONT){begin_settings_at(PN_SETUI_GLOBAL_STYLE,0);}
+    else if(shelf_mode && selection==PN_SHELF_QUICK_TYPESET){begin_settings_at(PN_SETUI_GLOBAL_STYLE,0);}
     else if(shelf_mode && selection==PN_SHELF_QUICK_BLE){begin_settings_at(PN_SETUI_WIFI,1);}
     else if(shelf_mode && selection==PN_SHELF_QUICK_THEME){begin_settings_at(PN_SETUI_APPEARANCE,0);}
-    else if(shelf_mode && selection==PN_SHELF_QUICK_TOC){
-        if(shelf_covers && shelf_covers->has_last && pn_book_is_archive(shelf_covers->last.format)){
-            const pn_catalog_item_t *last=&shelf_covers->last;
-            selected_format=last->format;strcpy(selected_path,last->path);selected_identified=last->identified;selected_expected=last->expected;selected_size=last->identified?last->size:0;
-            start_reader();if(epub.impl)(void)begin_toc();
-        }else{home_mode=false;entertainment=0;show_shelf("",false);}
-    }
+    else if(shelf_mode && selection==PN_SHELF_QUICK_FILES){file_manager_open();if(file_manager)file_manager->return_home=true;}
     else if(shelf_mode && selection==PN_SHELF_SORT && !home_mode && !entertainment && !recent_mode && !fav_mode && !*search_query){shelf_sort=(pn_shelf_sort_t)((shelf_sort+1)%PN_SHELF_SORT_COUNT);shelf_sort_save();shelf_focus=-1;show_shelf("",false);}
     else if(shelf_mode && selection==PN_SHELF_DELETE_FOLDER && shelf_folder_index && shelf_folder_index<=shelf_folder_count && !shelf_folders[shelf_folder_index-1].is_external){
         file_manager_open();

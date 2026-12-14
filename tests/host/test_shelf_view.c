@@ -382,6 +382,17 @@ int main(void){
     home.reading=(pn_reading_summary_t){0};home.home_date[0]=0;
     p->count=0;pn_shelf_covers_set_last(covers,NULL);
     assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&home)==PN_OK);
+    assert(!strcmp(pn_home_quick_label(0),"全局排版") && !strcmp(pn_home_quick_label(3),"文件管理"));
+    assert(pn_home_focus_move(p,-1,false,false)==-1);
+    assert(pn_home_focus_move(p,-1,true,false)==-1);
+    assert(pn_shelf_hit_ex(p,190,785,&home)==-1);
+    assert(pn_shelf_hit_ex(p,490,785,&home)==-1);
+    home.shortcuts=pn_home_assign(0,0,3);
+    assert(home.shortcuts==0x0213 && pn_home_command(home.shortcuts,0)==PN_SHELF_QUICK_FILES);
+    memcpy(before,bytes,684*1216/2);
+    assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&home)==PN_OK && !memcmp(before,bytes,684*1216/2));
+    for(int x=160;x<528;x++)assert(pn_shelf_hit_ex(p,x,785,&home)==-1);
+    assert(pn_home_assign(home.shortcuts,0,0)==0);home.shortcuts=0;
     assert(pn_shelf_hit_ex(p,300,340,&home)==PN_SHELF_HOME && pn_shelf_hit_ex(p,300,930,&home)==PN_SHELF_TRANSFER);
     assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&list)==PN_OK);
     /* 书库目录选择弹窗：2 列 × 4 行卡片、选中项打勾高亮、长目录名省略与固定上一页/下一页翻页边界。

@@ -41,7 +41,7 @@ uint16_t pn_home_assign(uint16_t packed,unsigned slot,unsigned action){
     return result==DEFAULT_KEYS?0:(uint16_t)result;
 }
 const char *pn_home_quick_label(unsigned id){
-    static const char *const labels[PN_QUICK_COUNT]={"字号","蓝牙","主题","目录","搜索","最近","收藏","摘录","传书","刷新方向","锁屏设置","统计"};
+    static const char *const labels[PN_QUICK_COUNT]={"全局排版","蓝牙","主题","文件管理","搜索","最近","收藏","摘录","传书","刷新方向","锁屏设置","统计"};
     return id<PN_QUICK_COUNT?labels[id]:"";
 }
 static bool valid_keys(uint16_t keys){

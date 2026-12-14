@@ -44,7 +44,7 @@ const char *pn_home_banner_depth_label(uint8_t depth);
 /// 默认全空（显示PicoNano与默认山水）。/ Default empty preferences (PicoNano + default mountains).
 pn_home_prefs_t pn_home_prefs_default(void);
 /// 持久化顺序，只能追加 / Append-only persisted order
-enum { PN_QUICK_FONT, PN_QUICK_BLE, PN_QUICK_THEME, PN_QUICK_TOC, PN_QUICK_SEARCH, PN_QUICK_RECENT,
+enum { PN_QUICK_TYPESET, PN_QUICK_BLE, PN_QUICK_THEME, PN_QUICK_FILES, PN_QUICK_SEARCH, PN_QUICK_RECENT,
        PN_QUICK_FAVORITES, PN_QUICK_EXCERPTS, PN_QUICK_TRANSFER, PN_QUICK_REFRESH, PN_QUICK_LOCK, PN_QUICK_STATS, PN_QUICK_COUNT };
 /// 读取位置 / Resolve a slot
 unsigned pn_home_quick(uint16_t packed,unsigned slot);

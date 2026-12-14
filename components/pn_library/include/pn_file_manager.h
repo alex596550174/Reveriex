@@ -111,6 +111,7 @@ typedef struct {
     size_t count; ///< 当前页有效条目数 / Entries loaded on current page
     pn_fm_entry_t items[PN_FM_PAGE_SIZE]; ///< 当前页条目 / Current page entries
     pn_fm_entry_t selected; ///< 当前选中操作的文件或空目录 / Currently selected file or empty folder
+    bool return_home; ///< 从首页快捷位进入根页 / Root entered from Home shortcuts
     bool return_to_shelf; ///< 从书库进入目录确认 / Return to the library after folder confirmation
     bool delete_current_dir; ///< 确认页针对当前空子文件夹 / Confirmation targets current empty subfolder
     bool deleting; ///< 正在执行删除/移动，显示 loading 遮罩并屏蔽点击 / Busy state showing loading overlay and blocking taps

@@ -466,13 +466,31 @@ static pn_status_t home_row(const pn_catalog_page_t *page,pn_font_t *font,pn_fra
 }
 static pn_status_t home_recent(const pn_catalog_page_t *,pn_font_t *,pn_frame_t *,const pn_shelf_covers_t *,unsigned,int);
 static pn_status_t home_spine_row(const pn_catalog_page_t *,pn_font_t *,pn_frame_t *,const pn_shelf_covers_t *,const pn_shelf_options_t *,int);
-static const int quick_icons[PN_QUICK_COUNT]={PN_ICON_FONT,PN_ICON_BLUETOOTH,PN_ICON_THEME,PN_ICON_TOC,
+static const int quick_icons[PN_QUICK_COUNT]={PN_ICON_TYPESET,PN_ICON_BLUETOOTH,PN_ICON_THEME,PN_ICON_FOLDER,
     PN_ICON_SEARCH,PN_ICON_PROGRESS,PN_ICON_BOOKMARK,PN_ICON_LIST,PN_ICON_TRANSFER,PN_ICON_REFRESH,PN_ICON_LOCK,PN_ICON_GRID};
-static int quick_command(const pn_shelf_options_t *o,unsigned slot){
-    static const int commands[PN_QUICK_COUNT]={PN_SHELF_QUICK_FONT,PN_SHELF_QUICK_BLE,PN_SHELF_QUICK_THEME,PN_SHELF_QUICK_TOC,
+int pn_home_focus_move(const pn_catalog_page_t *page,int before,bool previous,bool paged){
+    int count=(int)page->count,base=PN_HOME_QUICK_BASE;
+    if(!pn_ui_landscape()){
+        int next=before<0?(previous?count-1:0):before+(previous?-1:1);
+        return next>=0 && next<count?next:-1;
+    }
+    if(before>=base){
+        int slot=before-base+(previous?-1:1);
+        if(slot>=0 && slot<4)return base+slot;
+        return count?(previous?count-1:0):base+(previous?3:0);
+    }
+    if(!count)return base+(previous?3:0);
+    if(before<0)return previous?count-1:0;
+    int next=before+(previous?-1:1);
+    if(next>=0 && next<count)return next;
+    if(paged && (previous?page->index>0:page->more))return -1;
+    return base+(previous?3:0);
+}
+int pn_home_command(uint16_t shortcuts,unsigned slot){
+    static const int commands[PN_QUICK_COUNT]={PN_SHELF_QUICK_TYPESET,PN_SHELF_QUICK_BLE,PN_SHELF_QUICK_THEME,PN_SHELF_QUICK_FILES,
         PN_SHELF_SEARCH,PN_SHELF_TAB_RECENT,PN_SHELF_TAB_FAVORITES,PN_SHELF_EXCERPTS,PN_SHELF_TRANSFER,
         PN_SHELF_QUICK_REFRESH,PN_SHELF_QUICK_LOCK,PN_SHELF_READING_STATS};
-    return commands[pn_home_quick(o->shortcuts,slot)];
+    return slot<4?commands[pn_home_quick(shortcuts,slot)]:-1;
 }
 static pn_status_t home_render(const pn_catalog_page_t *page,pn_font_t *font,pn_frame_t *frame,const pn_shelf_covers_t *covers,const pn_shelf_options_t *options,int selected){
     int original=font->pixels;pn_frame_clear(frame,PN_UI_PAPER);if(options->home_banner && options->home_banner->pixels && options->home_banner->width==684 && options->home_banner->height==146)blit_banner(frame,options->home_banner,0,50,options->home_banner_depth);else home_ornament(frame,options->home_banner_depth);pn_status_t s=pn_w_status_named(font,frame,options->home_header);
@@ -487,12 +505,6 @@ static pn_status_t home_render(const pn_catalog_page_t *page,pn_font_t *font,pn_
         home_reading_month(&options->reading_month,font,frame):home_reading_week(options,font,frame);
     if(s==PN_OK)s=pn_font_size(font,27);
     if(s==PN_OK)s=pn_w_text_ex(font,frame,"最近阅读",32,HOME_RECENT_BASE,380,PN_ALIGN_LEFT,PN_UI_INK,true);
-    for(unsigned i=0;i<4 && s==PN_OK;i++){
-        unsigned id=pn_home_quick(options->shortcuts,i);
-        s=pn_font_size(font,18);
-        const char *label=id==PN_QUICK_REFRESH?"方向":id==PN_QUICK_LOCK?"锁屏":pn_home_quick_label(id);
-        if(s==PN_OK)s=pn_w_button(font,frame,label,160+92*(int)i,762,86,44,0);
-    }
     if(s==PN_OK)s=home_spines(options)?home_spine_row(page,font,frame,covers,options,selected):
         home_recent(page,font,frame,covers,options->home_recent_style,selected);
     if(s==PN_OK && (!page->count || (page->count==1 && !home_spines(options)))){s=pn_font_size(font,26);if(s==PN_OK)s=pn_w_text_ex(font,frame,"下一本，从书库里挑选。",32,HOME_BOOKS_Y+48,620,PN_ALIGN_LEFT,PN_UI_MUTED,false);}
@@ -906,10 +918,8 @@ static pn_status_t home_render_landscape(const pn_catalog_page_t *page,pn_font_t
             unsigned id=pn_home_quick(options->shortcuts,i);
             int cx=44+(int)i*135,cw=135;
             int mid=cx+cw/2;
-            if(id==PN_QUICK_FONT){
-                s=pn_font_size(font,36);
-                if(s==PN_OK)s=pn_w_text_ex(font,frame,"Aa",cx,532,cw,PN_ALIGN_CENTER,PN_UI_INK,false);
-            }else if(id==PN_QUICK_BLE){
+            if(selected==PN_HOME_QUICK_BASE+(int)i)pn_w_round_stroke(frame,cx+3,477,cw-6,106,14,2.5f,PN_UI_INK);
+            if(id==PN_QUICK_BLE){
                 bool ble_on=options->ble_enabled || options->ble_connected;
                 if(ble_on){
                     pn_w_round_fill(frame,mid-24,490,48,48,14,PN_UI_SURFACE);
@@ -1472,7 +1482,7 @@ int pn_shelf_hit_ex(const pn_catalog_page_t *page,int x,int y,const pn_shelf_opt
             // 左下「快捷设置」4 等宽键 / Bottom-left Quick Settings 4 equal-width buttons
             if(x>=44 && x<584 && y>=470 && y<596){
                 int qi=(x-44)/135;
-                return (qi>=0 && qi<4)?quick_command(options,(unsigned)qi):-1;
+                return (qi>=0 && qi<4)?pn_home_command(options->shortcuts,(unsigned)qi):-1;
             }
             // 右上「阅读节奏」卡 / Top-right Reading Rhythm card
             if(x>=620 && x<1184 && y>=126 && y<326)return PN_SHELF_READING_STATS;
@@ -1568,7 +1578,6 @@ int pn_shelf_hit_ex(const pn_catalog_page_t *page,int x,int y,const pn_shelf_opt
         return -1;
     }
     if(options->home){
-        if(y>=762 && y<806 && x>=160 && x<528 && (x-160)%92<86)return quick_command(options,(unsigned)(x-160)/92);
         if(x>=32 && x<652 && y>=HOME_CARD_Y && y<HOME_CARD_Y+HOME_CARD_H)return page->count?PN_SHELF_CONTINUE:PN_SHELF_HOME;
         if(y>=HOME_RHYTHM_TOP && y<HOME_RHYTHM_SEP && x>=32 && x<652)return PN_SHELF_READING_STATS;
         if(y>=HOME_BOOKS_Y+82 && y<HOME_BOOKS_Y+170 && x>=32 && x<652 && !page->count)return PN_SHELF_TRANSFER;
