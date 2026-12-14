@@ -29,7 +29,12 @@ size_t __wrap_fread(void *p,size_t size,size_t count,FILE *f){size_t n=__real_fr
 static size_t free_bytes=200u*1024u;
 static void *probe;static unsigned probes,refusals;
 size_t heap_caps_get_free_size(uint32_t caps){assert(caps&MALLOC_CAP_INTERNAL);return free_bytes-(internal_end-internal_begin);}
-void *heap_caps_aligned_alloc(size_t alignment,size_t size,uint32_t caps){assert(alignment==16 && (caps&MALLOC_CAP_DMA) && (size==48u*1024u || size==32u*1024u || size==16u*1024u || size==8u*1024u || size==4096));if(fail_internal)return NULL;void *p=aligned_alloc(alignment,size);assert(p);borrowed++;internal_begin=(uintptr_t)p;internal_end=internal_begin+size;return p;}
+static size_t contiguous=SIZE_MAX;
+void *heap_caps_aligned_alloc(size_t alignment,size_t size,uint32_t caps){
+    assert(alignment==16 && (caps&MALLOC_CAP_DMA) && (size==48u*1024u || size==32u*1024u || size==16u*1024u || size==8u*1024u || size==4096 || size==2048 || size==1024 || size==512));
+    if(fail_internal || size>contiguous)return NULL;
+    void *p=aligned_alloc(alignment,size);assert(p);borrowed++;internal_begin=(uintptr_t)p;internal_end=internal_begin+size;return p;
+}
 void *heap_caps_malloc(size_t size,uint32_t caps){
     if(caps&MALLOC_CAP_INTERNAL){
         assert((caps&MALLOC_CAP_DMA) && size==32768 && borrowed==1 && !probe);
@@ -132,6 +137,22 @@ int main(int argc,char **argv){
     assert(checked==probes && !probe && !borrowed);
     largest=0;
     external_stack=true;calls=0;maximum=0;assert(pn_identity_stream_pooled(&pool,NULL,sizeof bytes,source,&actual)==PN_OK && calls==17 && maximum==4096 && !borrowed && !operations && !memcmp(&actual,&expected,sizeof actual));
+    // 复现无线就绪时的剩余量和碎片，逐档核对实际读长与完整摘要。
+    // Model measured post-Wi-Fi headroom and fragmentation. Check read sizes and full digests at every tier.
+    free_bytes=3663;
+    for(contiguous=2048;contiguous>=512;contiguous/=2){
+        calls=0;maximum=0;
+        assert(pn_identity_stream_pooled(&pool,NULL,sizeof bytes,source,&actual)==PN_OK);
+        assert(maximum==contiguous && !memcmp(&actual,&expected,sizeof actual) && !borrowed && !operations);
+        pn_identity_job_t low={0};assert(pn_identity_job_begin(&low,&pool,NULL,sizeof bytes,source)==PN_OK);
+        maximum=0;calls=0;pn_status_t result;
+        do{result=pn_identity_job_step(&low,&actual);assert(!borrowed);}while(result==PN_BUSY);
+        assert(result==PN_OK && maximum==contiguous && !memcmp(&actual,&expected,sizeof actual) && !operations);
+        pn_identity_job_close(&low);
+    }
+    contiguous=SIZE_MAX;free_bytes=1535;calls=0;
+    assert(pn_identity_stream_pooled(&pool,NULL,sizeof bytes,source,&actual)==PN_NO_MEMORY && !calls && !borrowed);
+    free_bytes=200u*1024u;
     fail_internal=true;actual=expected;assert(pn_identity_stream_pooled(&pool,NULL,sizeof bytes,source,&actual)==PN_NO_MEMORY && !memcmp(&actual,&expected,sizeof actual) && !pool.used && !pool.live);fail_internal=false;external_stack=false;
     fail_hash=true;actual=expected;assert(pn_identity_stream_pooled(&pool,NULL,sizeof bytes,source,&actual)==PN_IO && !memcmp(&actual,&expected,sizeof actual));
     assert(!pool.used && !pool.live && !operations);
