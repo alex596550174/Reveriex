@@ -26,6 +26,12 @@ python tools/agent_workbench.py report codex trial close
 
 开发预览可运行 `python tools/dev.py sdl-run` 后使用 `tools/run_sim.ps1 -Demo`，进入同一入口。要在可见模拟器接收本机事件，将桥接命令改为 `python tools/agent_workbench.py bridge --snapshot-file build-dev/workbench.pnw`。模拟器用文件替换 USB 端口。退出AI看板或锁屏会结束设备接收；刷机、诊断或 USB 传书前先在电脑用 Ctrl+C 结束桥接。
 
+## 1.4.2 正式构建（2026-12-14）
+
+固件源码 `5f5786622dffadbff6aae5355be80e258acbcda6`。ESP-IDF v6.1 板级应用启用 NimBLE 与蓝牙翻页，PSRAM 为 120 MHz，大小 5,566,320 字节，SHA-256 为 `5699198bb771365bd3afbf5cf27c8d375450eea151df451eff8f886a40230bbf`。6 MiB 槽剩余 725,136 字节，距旧设备签名 OTA 上限 5,662,310 字节还有 95,990 字节。独立 CI 关闭蓝牙，PSRAM 为 80 MHz，应用为 5,324,400 字节，SHA-256 为 `73116115fa47f613a420443cfa19039b0b45fd3e0a29a7426554e9d08bbb89dd`。
+
+两种构建均关闭诊断。升级包、完整安装包、离线网页安装器与签名 OTA 共用板级应用，沿用 1.4.1 的引导与 P-256 公钥。正式镜像未做真机验收，`hardware_acceptance` 和 `verifiedOnHardware` 均为 false。
+
 ## 1.4.1 正式构建（2026-12-14）
 
 固件源码 `f4bc8a4fcaa6986cf12674c25113548d307b9631`。锁定 ESP-IDF v6.1 的正式板级应用为 5,534,464 字节，SHA-256 为 `6c8d91178dd0aaddbea01395f5d8a41b2b7e389e8ee16a1849d4690a0761b96c`。6 MiB 槽剩余 756,992 字节（12.03%），旧设备签名 OTA 上限 5,662,310 字节，余量 127,846 字节。独立 CI 应用为 5,293,120 字节（SHA-256 `2c60b306afd3d4071f24b339b3e5ee30eb89b3dc990bced1329e101ba948ffa6`）。
