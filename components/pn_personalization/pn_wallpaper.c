@@ -26,6 +26,7 @@
 #include <strings.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include "pn_home_prefs.h"
 #define SCRATCH_MAX (2u*1024u*1024u)
 #define HEADER 38
 #define VERSION_PORTRAIT 3u
@@ -112,7 +113,7 @@ static pn_status_t prepare_file(pn_pool_t *pool,pn_media_t *media,const pn_media
 }
 pn_status_t pn_wallpaper_prepare(pn_pool_t *pool,pn_media_t *media,const pn_media_lease_t *lease,const char *path,pn_wallpaper_transform_t transform,size_t budget,pn_frame_t *out){return prepare_file(pool,media,lease,path,transform,budget,out,NULL);}
 pn_status_t pn_wallpaper_prepare_banner(pn_pool_t *pool,pn_media_t *media,const pn_media_lease_t *lease,const char *path,size_t budget,pn_frame_t *out){
-    if(!pool || !media || !lease || !path || !*path || !budget || !out || !out->pixels || (out->width!=PN_HOME_BANNER_WIDTH && out->width!=1216) || out->height!=PN_HOME_BANNER_HEIGHT || out->stride<(size_t)out->width/2u)return PN_INVALID;
+    if(!pool || !media || !lease || !path || !*path || !budget || !out || !out->pixels || !((out->width==PN_HOME_BANNER_WIDTH && out->height==PN_HOME_BANNER_HEIGHT) || (out->width==PN_HOME_BANNER_LAND_WIDTH && out->height==PN_HOME_BANNER_LAND_HEIGHT)) || out->stride<(size_t)out->width/2u)return PN_INVALID;
     pn_status_t status=pn_media_validate(media,lease);if(status!=PN_OK)return status;
     if(lease->access==PN_MEDIA_USB)return PN_INVALID;
     pn_pool_t sub;if(pn_pool_init(&sub,budget,sub_alloc,sub_free,pool)!=0)return PN_INVALID;
@@ -122,7 +123,11 @@ pn_status_t pn_wallpaper_prepare_banner(pn_pool_t *pool,pn_media_t *media,const 
     if(status==PN_OK && (!info.width || !info.height))status=PN_CORRUPT;
     if(status==PN_OK){
         uint64_t bw=(uint64_t)out->width,bh=(uint64_t)out->height,dw=bw,dh=bh;
-        if((uint64_t)info.width*bh>(uint64_t)info.height*bw){dh=bh;dw=(uint64_t)info.width*bh/info.height;}
+        if(bw==PN_HOME_BANNER_LAND_WIDTH){
+            dw=info.width<bw?info.width:bw;
+            dh=((uint64_t)info.height*dw+info.width/2)/info.width;
+            if(dh>4096)status=PN_LIMIT;
+        }else if((uint64_t)info.width*bh>(uint64_t)info.height*bw){dh=bh;dw=(uint64_t)info.width*bh/info.height;}
         else{dw=bw;dh=(uint64_t)info.height*bw/info.width;}
         if(dw>4096){dh=dh*4096/dw;dw=4096;}
         if(dh>4096){dw=dw*4096/dh;dh=4096;}
@@ -133,10 +138,26 @@ pn_status_t pn_wallpaper_prepare_banner(pn_pool_t *pool,pn_media_t *media,const 
         pn_image_rect_t rect={(int)ox,(int)oy,(int)dw,(int)dh};
         // 输出原始 4bpp 灰阶供缓存，渲染时按用户选择的横幅深浅档位统一混白。
         // Output raw 4bpp grayscale for caching; rendering applies the chosen banner shade uniformly.
-        status=pn_image_draw(&sub,&input,out,rect,&info);
+        if(status==PN_OK)status=pn_image_draw(&sub,&input,out,rect,&info);
     }
     pn_status_t closed=pn_text_file_close(&file);
     return status==PN_OK?closed:status;
+}
+pn_status_t pn_wallpaper_banner_cached(pn_pool_t *pool,pn_media_t *media,const pn_media_lease_t *lease,const char *path,pn_frame_t *out,pn_media_t *state,const char *dir){
+    if(!out || !path || !out->pixels || !out->stride || out->height<=0)return PN_INVALID;
+    pn_status_t st=pn_media_validate(media,lease);if(st!=PN_OK)return st;
+    // 同一缓存槽由文件与目标尺寸共同标识。/ Key the single cache slot by file and target size.
+    struct stat info;char key[112];size_t bytes=out->stride*(size_t)out->height;
+    bool cache=state && dir && stat(path,&info)==0;
+    if(cache){
+        unsigned hash=2166136261u;
+        for(const unsigned char *p=(const unsigned char *)path;*p;p++)hash=(hash^*p)*16777619u;
+        snprintf(key,sizeof key,"v3-%dx%d-%08x-%lld-%lld",out->width,out->height,hash,(long long)info.st_size,(long long)info.st_mtime);
+        if(pn_home_banner_cache_load(state,dir,key,out->pixels,bytes)==PN_OK)return PN_OK;
+    }
+    st=pn_wallpaper_prepare_banner(pool,media,lease,path,1024u*1024u,out);
+    if(st==PN_OK && cache)(void)pn_home_banner_cache_save(state,dir,key,out->pixels,bytes);
+    return st;
 }
 pn_status_t pn_wallpaper_mask_prepare(pn_pool_t *pool,pn_media_t *media,const pn_media_lease_t *lease,const char *path,pn_wallpaper_transform_t transform,size_t budget,pn_frame_t *gray,pn_frame_t *alpha){
     if(!full_frame(alpha) || !full_frame(gray) || alpha->width!=gray->width || alpha->height!=gray->height || alpha->pixels==gray->pixels)return PN_INVALID;

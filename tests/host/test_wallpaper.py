@@ -25,6 +25,16 @@ def run(image,fit,rotation,shift,out,expected=0):
 
 with tempfile.TemporaryDirectory() as folder:
     root=pathlib.Path(folder)
+    # 横幅保留两端，中央裁高，窄图补白。/ Preserve both ends, crop height centrally and pad narrow banners.
+    for w,h in [(1216,72),(1216,146),(1216,260),(1216,400),(684,40),(2432,144)]:
+        src,dst=root/'banner.png',root/'banner.pgm'
+        src.write_bytes(png(w,h,lambda x,y:0 if x<8 or x>=w-8 or abs(y-h//2)<4 else 85))
+        subprocess.run([binary,'banner',str(src),str(dst)],check=True)
+        data=dst.read_bytes().split(b'\n',3)[3]
+        left=max(0,(1216-w)//2)
+        assert data[36*1216+left]==data[36*1216+1215-left]==data[36*1216+608]==0
+        assert data[20*1216+608]==5 and data[20*1216+left]==data[20*1216+1215-left]==0
+        if left: assert data[36*1216+left-1]==data[36*1216+1216-left]==data[608]==15
     # 四象限：左上0、右上85、左下170、右下255 → 4bpp 0/5/10/15。/ Quadrants map to 4bpp 0/5/10/15.
     quad=root/'quad.png';quad.write_bytes(png(200,100,lambda x,y:(0 if x<100 else 85) if y<50 else (170 if x<100 else 255)))
     at=lambda p,x,y:p[y*W+x]

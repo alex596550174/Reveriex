@@ -21,7 +21,7 @@
 | `/piconano/books/` | 已校验TXT/EPUB | 书架固定扫描根，未实现格式不因扩展名通过而安装成功 |
 | `/piconano/fonts/` | 已校验TTF，最多32MiB/文件 | 字体管理/选择；上传不自动替换当前字体 |
 | `/piconano/covers/` | 封面JPEG/PNG资源（网页上传为184×256、16灰阶PNG） | 通过书名主体关联 |
-| `/piconano/banners/` | 首页顶部横幅JPEG/PNG资源（网页上传为684×146、16灰阶4位PNG，最多147B UTF8文件名） | 在设置→书架与主页选择，兼容只读回退旧wallpapers已选项 |
+| `/piconano/banners/` | 首页顶部横幅JPEG/PNG资源（网页等比只缩不放，宽最多1216，高限4096，16灰阶4位PNG，最多147B UTF8文件名） | 在设置→书架与主页选择，兼容只读回退旧wallpapers已选项 |
 | `/piconano/wallpapers/` | 锁屏壁纸JPEG/PNG资源（网页上传均为原生边界内16灰阶PNG） | 用户预览/裁切/旋转并应用 |
 | `/piconano/masks/` | 阅读遮罩JPEG/PNG资源（网页上传保留16级透明度，8位索引PNG） | 在锁屏壁纸→遮罩独立选择与预览 |
 | `/piconano/backgrounds/` | 阅读背景JPEG/PNG资源（网页上传为684×1216、16灰阶4位PNG，最多159B UTF8文件名） | 等比居中裁切铺满，可在全局或本书排版中选用，上传不自动应用 |

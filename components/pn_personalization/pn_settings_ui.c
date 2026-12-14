@@ -79,7 +79,7 @@ typedef struct {pn_pool_t *pool;pn_media_t *state;char dir[PN_JOURNAL_PATH_MAX];
     char banner_names[5][PN_HOME_BANNER_MAX]; ///< 当前页最多5张可选背景文件名 / Up to 5 banner image basenames on current page
     size_t banner_count; ///< 当前页图片数 / Banner image count on current page
     bool banner_more,banner_has_prev; ///< 是否有下一页/上一页 / Whether next/previous banner pages exist
-    uint8_t *banner_preview_px; ///< 正在阅读上方背景页的实时预览缓冲（684×146）/ Live banner preview buffer for Home banner picker
+    uint8_t *banner_preview_px; ///< 正在阅读上方背景页的实时预览缓冲（684×146 / 1216×72）/ Live banner preview buffer for Home banner picker
     pn_frame_t banner_preview; ///< 预览画布视图 / Preview frame view
     char banner_preview_name[PN_HOME_BANNER_MAX]; ///< 当前预览缓冲对应的文件名 / Filename currently loaded in preview buffer
     pn_highlight_t *motto_excerpts; ///< 按需加载的摘录候选数组（离开子页即释放）/ On-demand excerpt candidates for top-left motto
@@ -1906,16 +1906,17 @@ static const char *banner_active_dir(const su_t *u){
 }
 static void banner_preview_load(su_t *u,const char *name){
     if(!name || !*name){banner_preview_release(u);return;}
+    int width=pn_ui_landscape()?PN_HOME_BANNER_LAND_WIDTH:PN_HOME_BANNER_WIDTH;
+    int height=pn_ui_landscape()?PN_HOME_BANNER_LAND_HEIGHT:PN_HOME_BANNER_HEIGHT;
+    size_t bytes=(size_t)width/2u*(size_t)height;
+    if(u->banner_preview.width!=width)banner_preview_release(u);
     if(u->banner_preview_px && !strcmp(u->banner_preview_name,name))return;
     if(!u->banner_preview_px){
-        u->banner_preview_px=pn_alloc_optional(u->pool,PN_MEM_UI,PN_HOME_BANNER_BYTES);
+        u->banner_preview_px=pn_alloc_optional(u->pool,PN_MEM_UI,bytes);
         if(!u->banner_preview_px)return;
-        if(!pn_frame_bind(&u->banner_preview,u->banner_preview_px,PN_HOME_BANNER_BYTES,PN_HOME_BANNER_WIDTH,PN_HOME_BANNER_HEIGHT)){banner_preview_release(u);return;}
+        if(!pn_frame_bind(&u->banner_preview,u->banner_preview_px,bytes,width,height)){banner_preview_release(u);return;}
     }
     u->banner_preview_name[0]=0;
-    if(u->state && pn_home_banner_cache_load(u->state,u->dir,name,u->banner_preview_px,PN_HOME_BANNER_BYTES)==PN_OK){
-        strcpy(u->banner_preview_name,name);return;
-    }
     const char *bdir=banner_active_dir(u);
     if(!u->wallpaper_media || !u->wallpaper_media->available || !*bdir){banner_preview_release(u);return;}
     char path[PN_WALLPAPER_PATH_MAX];
@@ -1931,10 +1932,9 @@ static void banner_preview_load(su_t *u,const char *name){
     }
     if(!found){banner_preview_release(u);return;}
     pn_media_lease_t lease={0};pn_status_t st=pn_media_acquire(u->wallpaper_media,PN_MEDIA_READ,&lease);
-    if(st==PN_OK){st=pn_wallpaper_prepare_banner(u->pool,u->wallpaper_media,&lease,path,1024u*1024u,&u->banner_preview);(void)pn_media_release(u->wallpaper_media,&lease);}
+    if(st==PN_OK){st=pn_wallpaper_banner_cached(u->pool,u->wallpaper_media,&lease,path,&u->banner_preview,u->state,u->dir);(void)pn_media_release(u->wallpaper_media,&lease);}
     if(st==PN_OK){
         strcpy(u->banner_preview_name,name);
-        if(u->state)(void)pn_home_banner_cache_save(u->state,u->dir,name,u->banner_preview_px,PN_HOME_BANNER_BYTES);
     }else banner_preview_release(u);
 }
 enum {
@@ -1963,9 +1963,10 @@ static pn_status_t draw_home_banner(pn_settings_ui_t *ui,su_t *u){
     if(*ui->home.banner && u->banner_preview_px && !strcmp(u->banner_preview_name,ui->home.banner)){
         uint8_t lut[16];
         for(unsigned i=0;i<16u;i++)lut[i]=pn_home_banner_shade((uint8_t)i,depth);
-        for(int y=0;y<ph;y++){
-            int sy=y*PN_HOME_BANNER_HEIGHT/ph;
-            for(int x=0;x<pw;x++){int sx=x*PN_HOME_BANNER_WIDTH/pw;pn_frame_pixel(f,px+x,py+y,lut[pn_frame_get(&u->banner_preview,sx,sy)&15u]);}
+        int h=land?pw*u->banner_preview.height/u->banner_preview.width:ph;
+        for(int y=0;y<h;y++){
+            int sy=y*u->banner_preview.height/h;
+            for(int x=0;x<pw;x++){int sx=x*u->banner_preview.width/pw;pn_frame_pixel(f,px+x,py+(ph-h)/2+y,lut[pn_frame_get(&u->banner_preview,sx,sy)&15u]);}
         }
         pn_w_mask_corners(f,px,py,pw,ph,16,PN_UI_PAPER);
     }else{

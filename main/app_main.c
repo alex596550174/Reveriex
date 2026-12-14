@@ -215,7 +215,7 @@ static bool folder_picker;
 static size_t folder_focus;
 static size_t folder_page;
 static size_t shelf_folder_index; ///< 0表示全部目录，1..N对应shelf_folders[i-1] / 0=All, 1..N=filtered folder
-static uint8_t *home_banner_pixels; ///< 主页顶部自定义背景缓冲（684×146，仅主页按需加载）/ Home custom top banner buffer (684x146, loaded on demand)
+static uint8_t *home_banner_pixels; ///< 主页顶部自定义背景缓冲（684×146 / 1216×72，仅主页按需加载）/ Home custom top banner buffer (684x146 / 1216x72, loaded on demand)
 static pn_frame_t home_banner_frame;
 static char home_banner_loaded[PN_HOME_BANNER_MAX] PN_EXT_BSS; ///< 当前已解码到缓冲的文件名 / Basename currently decoded in the banner buffer
 static uint64_t home_banner_epoch; ///< 介质代次 / Media epoch when banner was decoded
@@ -1462,13 +1462,15 @@ static void home_banner_ensure(void){
     if(!*home_prefs.banner || !sd_media.available || usb.open || transfer.impl){home_banner_release();return;}
     // 不在离开首页时立即释放 49KiB 横幅缓存，避免在书库/设置往返时重复读取和解码。/ Keep the 49 KiB banner buffer warm across Home/Library/Settings switches to avoid repeated I/O and decoding.
     if(!home_mode)return;
-    if(home_banner_pixels && !strcmp(home_banner_loaded,home_prefs.banner) && home_banner_epoch==sd_media.epoch)return;
+    int width=pn_ui_landscape()?PN_HOME_BANNER_LAND_WIDTH:PN_HOME_BANNER_WIDTH;
+    int height=pn_ui_landscape()?PN_HOME_BANNER_LAND_HEIGHT:PN_HOME_BANNER_HEIGHT;
+    size_t bytes=(size_t)width/2u*(size_t)height;
+    if(home_banner_pixels && home_banner_frame.width==width && !strcmp(home_banner_loaded,home_prefs.banner) && home_banner_epoch==sd_media.epoch)return;
     home_banner_release();
-    uint8_t *px=pn_alloc_optional(&pool,PN_MEM_UI,PN_HOME_BANNER_BYTES);if(!px)return;
-    pn_frame_t f;if(!pn_frame_bind(&f,px,PN_HOME_BANNER_BYTES,PN_HOME_BANNER_WIDTH,PN_HOME_BANNER_HEIGHT)){pn_free(px);return;}
-    // 优先读取内部闪存预解码缓存，未命中时再从存储卡解码并回写缓存。/ Read the pre-decoded internal cache first; fall back to TF decode and populate the cache on miss.
-    pn_status_t st=data_ready?pn_home_banner_cache_load(&data_media,"/data/progress",home_prefs.banner,px,PN_HOME_BANNER_BYTES):PN_EMPTY;
-    if(st!=PN_OK){
+    uint8_t *px=pn_alloc_optional(&pool,PN_MEM_UI,bytes);if(!px)return;
+    pn_frame_t f;if(!pn_frame_bind(&f,px,bytes,width,height)){pn_free(px);return;}
+    pn_status_t st=PN_EMPTY;
+    {
         char path[PN_WALLPAPER_PATH_MAX];
         // 优先从独立横幅目录及已配置横幅外部扫描目录读取，兼顾旧版保存在wallpapers目录的已选横幅（只读回退，不迁移用户文件）。
         // Prefer dedicated banners directory and its external scan dirs, with read-only fallback to wallpapers for previously saved legacy selections.
@@ -1478,8 +1480,7 @@ static void home_banner_ensure(void){
         if(!found)found=(size_t)snprintf(path,sizeof path,"%s/%s",PN_SD_MOUNT "/" PN_SD_WALLPAPERS,home_prefs.banner)<sizeof path;
         if(found){
             pn_media_lease_t lease={0};st=pn_media_acquire(&sd_media,PN_MEDIA_READ,&lease);
-            if(st==PN_OK){st=pn_wallpaper_prepare_banner(&pool,&sd_media,&lease,path,1024u*1024u,&f);(void)pn_media_release(&sd_media,&lease);}
-            if(st==PN_OK && data_ready)(void)pn_home_banner_cache_save(&data_media,"/data/progress",home_prefs.banner,px,PN_HOME_BANNER_BYTES);
+            if(st==PN_OK){st=pn_wallpaper_banner_cached(&pool,&sd_media,&lease,path,&f,data_ready?&data_media:NULL,"/data/progress");(void)pn_media_release(&sd_media,&lease);}
         }
     }
     if(st==PN_OK){home_banner_pixels=px;home_banner_frame=f;strcpy(home_banner_loaded,home_prefs.banner);home_banner_epoch=sd_media.epoch;}
@@ -1491,7 +1492,7 @@ static pn_shelf_options_t shelf_options(void){
     scan_dirs_ensure();
     bool query=!recent_mode && !fav_mode && *search_query;
     const char *folder_lbl=(!home_mode && !recent_mode && !fav_mode && !query && shelf_folder_count>0)?(shelf_folder_index==0?"全部":shelf_folders[shelf_folder_index-1u].label):NULL;
-    pn_shelf_options_t o={.home=home_mode,.shortcuts=home_prefs.shortcuts,.home_header=home_prefs.header,.home_banner=(home_mode && home_banner_pixels)?&home_banner_frame:NULL,.home_banner_depth=home_prefs.banner_depth,.home_banner_hide_text=home_prefs.banner_hide_text,.entertainment_tab=true,.entertainment=home_mode?0:entertainment,.battery_percent=-1,.tools_hidden=shelf_prefs.tools_hidden,.columns=shelf_prefs.columns,.style=shelf_prefs.style,.sort=(uint8_t)shelf_sort,.folder_label=folder_lbl,.folder_choices=folder_picker?shelf_folders:NULL,.folder_count=shelf_folder_count,.folder_selected=shelf_folder_index,.folder_focus=folder_focus,.folder_page=folder_page,.actions=actions_mode?&actions:NULL,.search=true,.import_tile=true,.layout_toggle=true,.favorites_tab=true,.favorites=fav_mode,.recent=recent_mode,.list_mode=list_mode || query,.query=query};
+    pn_shelf_options_t o={.home=home_mode,.shortcuts=home_prefs.shortcuts,.home_header=home_prefs.header,.home_banner=(home_mode && home_banner_pixels)?&home_banner_frame:NULL,.home_banner_depth=home_prefs.banner_depth,.home_banner_hide_text=home_prefs.banner_hide_text,.entertainment_tab=!pn_ui_landscape(),.entertainment=home_mode?0:entertainment,.battery_percent=-1,.tools_hidden=shelf_prefs.tools_hidden,.columns=shelf_prefs.columns,.style=shelf_prefs.style,.sort=(uint8_t)shelf_sort,.folder_label=folder_lbl,.folder_choices=folder_picker?shelf_folders:NULL,.folder_count=shelf_folder_count,.folder_selected=shelf_folder_index,.folder_focus=folder_focus,.folder_page=folder_page,.actions=actions_mode?&actions:NULL,.search=true,.import_tile=true,.layout_toggle=true,.favorites_tab=true,.favorites=fav_mode,.recent=recent_mode,.list_mode=list_mode || query,.query=query};
     if(o.home){uint64_t utc=0;bool dated=reading_stats_clock(now_ms(),&utc);o.reading=pn_reading_stats_summary(&reading_stats,dated,utc);
         o.home_recent_style=home_prefs.recent_style;o.home_rhythm=home_prefs.rhythm;
         const char *bt_msg=pn_device_ble_toolbar_status();
@@ -1763,6 +1764,7 @@ static void show_shelf_profile(const char *cursor,bool previous,pn_refresh_t pro
     pn_wallpaper_mask_close(&lock_mask);
     if(!shelf_page){shelf_page=pn_alloc_tagged(&pool,PN_MEM_UI,sizeof *shelf_page);if(!shelf_page){message("内存不足","稍后重试");return;}}
     if(home_mode){home_prefs_ensure();entertainment=0;}
+    if(pn_ui_landscape() && entertainment){entertainment=0;fav_mode=false;recent_mode=false;search_query[0]=0;shelf_focus=-1;cursor="";previous=false;}
     if(entertainment){
         covers_dirty=false;covers_inactive=true;shelf_focus=-1;
         pn_status_t shown=draw_shelf(panel_known?profile:PN_REFRESH_GC16);

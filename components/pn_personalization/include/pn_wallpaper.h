@@ -16,6 +16,8 @@
 #define PN_WALLPAPER_BYTES (PN_WALLPAPER_WIDTH/2*PN_WALLPAPER_HEIGHT)
 #define PN_WALLPAPER_PATH_MAX 1024
 #define PN_WALLPAPER_SHIFT_MAX 4
+#define PN_HOME_BANNER_LAND_WIDTH 1216
+#define PN_HOME_BANNER_LAND_HEIGHT 72
 #define PN_HOME_BANNER_WIDTH 684
 #define PN_HOME_BANNER_HEIGHT 146
 #define PN_HOME_BANNER_BYTES (PN_HOME_BANNER_WIDTH/2*PN_HOME_BANNER_HEIGHT)
@@ -63,8 +65,9 @@ typedef struct {
 /// 超宽/超高图在铺满时缩放后单边超过4096返回LIMIT。/ Cover scaling past 4096 on one side returns LIMIT.
 pn_status_t pn_wallpaper_prepare(pn_pool_t *pool,pn_media_t *media,const pn_media_lease_t *lease,const char *path,
     pn_wallpaper_transform_t transform,size_t budget,pn_frame_t *out);
-/// 解码JPEG/PNG原图并居中裁剪为主页顶部横幅（684×146 原始4bpp灰阶；深浅在绘制阶段按设置实时混白）。
-/// Decode a JPEG/PNG image center-cropped into the Home top banner (684x146 raw 4bpp grayscale; shading is applied live when rendering).
+/// 按源文件和画布尺寸缓存横幅。/ Cache the banner by source file and canvas dimensions.
+pn_status_t pn_wallpaper_banner_cached(pn_pool_t *pool,pn_media_t *media,const pn_media_lease_t *lease,const char *path,pn_frame_t *out,pn_media_t *state,const char *dir);
+/// 竖屏铺满，横屏仅按宽度缩小。/ Fill portrait or shrink to landscape width.
 pn_status_t pn_wallpaper_prepare_banner(pn_pool_t *pool,pn_media_t *media,const pn_media_lease_t *lease,const char *path,size_t budget,pn_frame_t *out);
 /// 保留PNG灰度与透明度，错误不修改两个输出；不支持JPEG遮罩。
 /// Preserve PNG gray and alpha, leaving both outputs unchanged on errors; JPEG masks are unsupported.

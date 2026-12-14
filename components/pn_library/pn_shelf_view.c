@@ -818,17 +818,6 @@ static grid_box_t land_list_box(size_t i){
     return (grid_box_t){32+(int)(i%2u)*588,132+(int)(i/2u)*136,564,124};
 }
 /// 横屏首页横幅插画：支持用户自定义横幅按横屏比例柔和渲染，以及无额外大位图的默认淡墨山水枝叶点缀；完整响应 4 档深浅。
-/// Landscape Home banner art: renders custom user banners softly at landscape aspect or lightweight procedural hills/branches, honoring all 4 shade depths.
-static void blit_banner_landscape(pn_frame_t *frame,const pn_frame_t *banner,int dx0,int dy0,int dw,int dh,uint8_t depth){
-    uint8_t lut[16];
-    for(unsigned i=0;i<16u;i++)lut[i]=pn_home_banner_shade((uint8_t)i,depth);
-    int sw=banner->width,sh=banner->height;
-    if(sw<2 || sh<2 || dw<2 || dh<2)return;
-    // 按实际画框居中等比裁切。/ Cover the actual band with a centered aspect crop.
-    int w=sw*dh>sh*dw?sh*dw/dh:sw,h=sw*dh>sh*dw?sh:sw*dh/dw;
-    for(int y=0;y<dh;y++)for(int x=0;x<dw;x++)
-        pn_frame_pixel(frame,dx0+x,dy0+y,lut[pn_frame_get(banner,(sw-w)/2+x*w/dw,(sh-h)/2+y*h/dh)&15u]);
-}
 static void home_ornament_landscape(pn_frame_t *frame,uint8_t depth){
     static const int far[][2]={{0,122},{98,86},{184,105},{276,68},{362,88},{440,56},{502,78},{572,66},{700,82},{758,98},{820,56},{884,92},{952,72},{1038,108},{1116,86},{1184,112}};
     static const int near[][2]={{0,118},{190,116},{282,90},{385,110},{468,88},{540,98},{624,76},{716,106},{796,94},{862,108},{926,88},{1004,114},{1088,96},{1184,118}};
@@ -854,8 +843,8 @@ static pn_status_t home_render_landscape(const pn_catalog_page_t *page,pn_font_t
     int original=font->pixels;
     pn_frame_clear(frame,PN_UI_PAPER);
     // 1. 顶部横幅插画带（y=50..122）与状态/名言行（y=0..50）/ Top banner band (y=50..122) & status/motto row (y=0..50)
-    if(options->home_banner && options->home_banner->pixels)
-        blit_banner_landscape(frame,options->home_banner,0,50,1216,72,options->home_banner_depth);
+    if(options->home_banner && options->home_banner->pixels && options->home_banner->width==1216 && options->home_banner->height==72)
+        blit_banner(frame,options->home_banner,0,50,options->home_banner_depth);
     else{
         home_ornament_landscape(frame,options->home_banner_depth);
         pn_frame_rect(frame,0,0,frame->width,50,PN_UI_PAPER);
@@ -1131,7 +1120,7 @@ static pn_status_t shelf_render_landscape(const pn_catalog_page_t *page,pn_font_
     {
         static const char *const chips[]={"全部","最近","收藏","娱乐"};
         unsigned books=options->favorites_tab?3u:2u;int active=options->entertainment?(int)books:options->favorites?2:recent?1:0;
-        unsigned count=books+(options->entertainment_tab?1u:0u);
+        unsigned count=books;
         if(!options->entertainment)for(int k=0;k<7;k++)
             pn_frame_rect(frame,116+k,options->tools_hidden?80+k:86-k,14-2*k,1,4);
         int cw=104,cx0=162,cy=58,ch=50;
@@ -1528,10 +1517,10 @@ int pn_shelf_hit_ex(const pn_catalog_page_t *page,int x,int y,const pn_shelf_opt
             return -1;
         }
         if(y>=50 && y<118){
-            unsigned books=options->favorites_tab?3u:2u,count=books+(options->entertainment_tab?1u:0u);
+            unsigned books=options->favorites_tab?3u:2u,count=books;
             if(x>=162 && x<167+(int)count*104){
                 int chip=(x-167)/104;
-                if(chip>=0 && chip<(int)count)return chip==(int)books?PN_SHELF_TAB_ENTERTAINMENT:chip==0?PN_SHELF_TAB_ALL:chip==1?PN_SHELF_TAB_RECENT:PN_SHELF_TAB_FAVORITES;
+                if(chip>=0 && chip<(int)count)return chip==0?PN_SHELF_TAB_ALL:chip==1?PN_SHELF_TAB_RECENT:PN_SHELF_TAB_FAVORITES;
             }
             if(!options->entertainment){
                 if(x>=24 && x<156)return PN_SHELF_TOOLS;

@@ -1097,6 +1097,8 @@ static void test_v141_batch1_fixes(pn_pool_t *pool, pn_font_t *font) {
     // P1-7: Landscape library Recent tab has NO ghost hotzone at A-Z / Sort / Folder
     pn_shelf_options_t rec = {.home = false, .recent = true, .folder_label = "全部", .favorites_tab = true, .entertainment_tab = true, .search = true, .layout_toggle = true};
     make_catalog_page(page, 4, 0, 4);
+    assert(pn_shelf_hit_ex(page, 418, 82, &rec) == PN_SHELF_TAB_FAVORITES);
+    assert(pn_shelf_hit_ex(page, 524, 82, &rec) == -1);
     assert(pn_shelf_hit_ex(page, 620, 82, &rec) == -1);
     assert(pn_shelf_hit_ex(page, 710, 82, &rec) == -1);
     assert(pn_shelf_hit_ex(page, 820, 82, &rec) == -1);

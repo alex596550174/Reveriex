@@ -90,7 +90,7 @@ typedef struct {
     size_t folder_focus;
     size_t folder_page;
     size_t shelf_folder_index;
-    uint8_t *home_banner_pixels; ///< 主页顶部自定义背景缓冲（684×146）/ Home custom top banner buffer (684x146)
+    uint8_t *home_banner_pixels; ///< 主页顶部自定义背景缓冲（684×146 / 1216×72）/ Home custom top banner buffer (684x146 / 1216x72)
     pn_frame_t home_banner_frame;
     char home_banner_loaded[PN_HOME_BANNER_MAX];
     pn_scoundrel_t scoundrel; ///< 同源地牢纸牌 / Shared Scoundrel
@@ -216,7 +216,7 @@ static pn_shelf_options_t shelf_options(const library_t *s){
     const char *charging=getenv("PN_SIM_CHARGING");pn_w_set_charging(charging && !strcmp(charging,"1"));
     pn_w_set_battery(sim_battery());bool query=!s->recent_mode && !s->fav_mode && *s->query;
     const char *folder_lbl=(!s->home && !s->recent_mode && !s->fav_mode && !query && s->shelf_folder_count>0)?(s->shelf_folder_index==0?"全部":s->shelf_folders[s->shelf_folder_index-1u].label):NULL;
-    pn_shelf_options_t o={.home=s->home,.shortcuts=s->home_prefs.shortcuts,.home_header=s->home_prefs.header,.home_banner=(s->home && s->home_banner_pixels)?&s->home_banner_frame:NULL,.home_banner_depth=s->home_prefs.banner_depth,.home_banner_hide_text=s->home_prefs.banner_hide_text,.entertainment_tab=true,.entertainment=s->home?0:s->entertainment,.battery_percent=-1,.tools_hidden=s->shelf_prefs.tools_hidden,.columns=s->shelf_prefs.columns,.style=s->shelf_prefs.style,.sort=(uint8_t)s->shelf_sort,.folder_label=folder_lbl,.folder_choices=s->folder_picker?s->shelf_folders:NULL,.folder_count=s->shelf_folder_count,.folder_selected=s->shelf_folder_index,.folder_focus=s->folder_focus,.folder_page=s->folder_page,.actions=s->actions_mode?&s->actions:NULL,.search=true,.layout_toggle=true,.favorites_tab=true,.favorites=s->fav_mode,.recent=s->recent_mode,.list_mode=s->list_mode || query,.query=query};
+    pn_shelf_options_t o={.home=s->home,.shortcuts=s->home_prefs.shortcuts,.home_header=s->home_prefs.header,.home_banner=(s->home && s->home_banner_pixels)?&s->home_banner_frame:NULL,.home_banner_depth=s->home_prefs.banner_depth,.home_banner_hide_text=s->home_prefs.banner_hide_text,.entertainment_tab=!pn_ui_landscape(),.entertainment=s->home?0:s->entertainment,.battery_percent=-1,.tools_hidden=s->shelf_prefs.tools_hidden,.columns=s->shelf_prefs.columns,.style=s->shelf_prefs.style,.sort=(uint8_t)s->shelf_sort,.folder_label=folder_lbl,.folder_choices=s->folder_picker?s->shelf_folders:NULL,.folder_count=s->shelf_folder_count,.folder_selected=s->shelf_folder_index,.folder_focus=s->folder_focus,.folder_page=s->folder_page,.actions=s->actions_mode?&s->actions:NULL,.search=true,.layout_toggle=true,.favorites_tab=true,.favorites=s->fav_mode,.recent=s->recent_mode,.list_mode=s->list_mode || query,.query=query};
     if(o.home){uint64_t utc=0;bool dated=stats_clock(&utc);o.reading=pn_reading_stats_summary(&s->reading_stats,dated,utc);
         o.home_recent_style=s->home_prefs.recent_style;o.home_rhythm=s->home_prefs.rhythm;
         char bt_msg[48]="";pn_bt_toolbar_label(&s->ble.sm,bt_msg,sizeof bt_msg);
@@ -528,12 +528,15 @@ static bool sibling_image_dir(const char *wallpaper_dir,const char *leaf,char *o
 static void home_banner_ensure(library_t *s){
     if(!*s->home_prefs.banner || !s->wallpaper_dir || !*s->wallpaper_dir){home_banner_release(s);return;}
     if(!s->home)return;
-    if(s->home_banner_pixels && !strcmp(s->home_banner_loaded,s->home_prefs.banner))return;
+    int width=pn_ui_landscape()?PN_HOME_BANNER_LAND_WIDTH:PN_HOME_BANNER_WIDTH;
+    int height=pn_ui_landscape()?PN_HOME_BANNER_LAND_HEIGHT:PN_HOME_BANNER_HEIGHT;
+    size_t bytes=(size_t)width/2u*(size_t)height;
+    if(s->home_banner_pixels && s->home_banner_frame.width==width && !strcmp(s->home_banner_loaded,s->home_prefs.banner))return;
     home_banner_release(s);
-    uint8_t *px=pn_alloc_optional(s->pool,PN_MEM_UI,PN_HOME_BANNER_BYTES);if(!px)return;
-    pn_frame_t f;if(!pn_frame_bind(&f,px,PN_HOME_BANNER_BYTES,PN_HOME_BANNER_WIDTH,PN_HOME_BANNER_HEIGHT)){pn_free(px);return;}
-    pn_status_t st=s->state_dir?pn_home_banner_cache_load(&s->state_media,s->state_dir,s->home_prefs.banner,px,PN_HOME_BANNER_BYTES):PN_EMPTY;
-    if(st!=PN_OK){
+    uint8_t *px=pn_alloc_optional(s->pool,PN_MEM_UI,bytes);if(!px)return;
+    pn_frame_t f;if(!pn_frame_bind(&f,px,bytes,width,height)){pn_free(px);return;}
+    pn_status_t st=PN_EMPTY;
+    {
         char path[PN_WALLPAPER_PATH_MAX],bdir[PN_WALLPAPER_PATH_MAX];
         bool ok=false;
         if(sibling_image_dir(s->wallpaper_dir,"banners",bdir,sizeof bdir)){
@@ -546,8 +549,7 @@ static void home_banner_ensure(library_t *s){
         if(!ok)ok=(size_t)snprintf(path,sizeof path,"%s/%s",s->wallpaper_dir,s->home_prefs.banner)<sizeof path;
         if(ok){
             pn_media_lease_t lease={0};st=pn_media_acquire(&s->media,PN_MEDIA_READ,&lease);
-            if(st==PN_OK){st=pn_wallpaper_prepare_banner(s->pool,&s->media,&lease,path,1024u*1024u,&f);(void)pn_media_release(&s->media,&lease);}
-            if(st==PN_OK && s->state_dir)(void)pn_home_banner_cache_save(&s->state_media,s->state_dir,s->home_prefs.banner,px,PN_HOME_BANNER_BYTES);
+            if(st==PN_OK){st=pn_wallpaper_banner_cached(s->pool,&s->media,&lease,path,&f,s->state_dir?&s->state_media:NULL,s->state_dir);(void)pn_media_release(&s->media,&lease);}
         }
     }
     if(st==PN_OK){s->home_banner_pixels=px;s->home_banner_frame=f;strcpy(s->home_banner_loaded,s->home_prefs.banner);}
@@ -1030,6 +1032,7 @@ static pn_status_t page(library_t *s,bool previous,bool first){
     s->open_failed=false;
     s->spine_seed=(uint32_t)SDL_GetPerformanceCounter();
     if(s->home)s->entertainment=0;
+    if(pn_ui_landscape() && s->entertainment){s->entertainment=0;s->fav_mode=false;s->recent_mode=false;*s->query=0;s->selected=-1;first=true;}
     if(s->entertainment){
         pn_cover_work_abort(&s->cover_work);s->covers_dirty=false;s->covers_inactive=true;s->selected=-1;
         pn_status_t status=draw(s);printf("entertainment page=%u status=%d used=%zu peak=%zu\n",s->entertainment,(int)status,s->pool->used,s->pool->peak);return status;

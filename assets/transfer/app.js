@@ -1,6 +1,6 @@
 // 中文传输队列，原文只读；名称使用textContent。/ Chinese transfer queue, read-only originals and textContent names.
 import {SHA256} from './sha256.mjs';
-const $=id=>document.getElementById(id),kinds={book:{label:'书籍',accept:'.txt,.epub',hint:'TXT、EPUB 电子书，支持多本添加',limit:512*1024*1024},font:{label:'字体',accept:'.ttf,.otf',hint:'TTF、OTF 字体，最大 32 MiB',limit:32*1024*1024},cover:{label:'封面',accept:'.png,.jpg,.jpeg',hint:'PNG/JPEG → 184×256、16灰阶 PNG；居中裁切，与书籍同名关联',limit:8*1024*1024},banner:{label:'首页横幅',accept:'.png,.jpg,.jpeg',hint:'PNG/JPEG → 684×146、16灰阶 PNG；居中裁切，上传后在设置→书架与主页选择',limit:8*1024*1024},wallpaper:{label:'锁屏壁纸',accept:'.png,.jpg,.jpeg',hint:'PNG/JPEG → 原生尺寸内的16灰阶 PNG；上传后在锁屏壁纸→壁纸预览并应用',limit:8*1024*1024},mask:{label:'阅读遮罩',accept:'.png,.jpg,.jpeg',hint:'PNG/JPEG → 原生尺寸内的16灰阶 PNG，保留16级透明度；上传后在锁屏壁纸→遮罩选择',limit:8*1024*1024}};
+const $=id=>document.getElementById(id),kinds={book:{label:'书籍',accept:'.txt,.epub',hint:'TXT、EPUB 电子书，支持多本添加',limit:512*1024*1024},font:{label:'字体',accept:'.ttf,.otf',hint:'TTF、OTF 字体，最大 32 MiB',limit:32*1024*1024},cover:{label:'封面',accept:'.png,.jpg,.jpeg',hint:'PNG/JPEG → 184×256、16灰阶 PNG；居中裁切，与书籍同名关联',limit:8*1024*1024},banner:{label:'首页横幅',accept:'.png,.jpg,.jpeg',hint:'PNG/JPEG → 宽最多 1216 px、16灰阶 PNG，等比只缩不放，上传后在设置→书架与主页选择',limit:8*1024*1024},wallpaper:{label:'锁屏壁纸',accept:'.png,.jpg,.jpeg',hint:'PNG/JPEG → 原生尺寸内的16灰阶 PNG；上传后在锁屏壁纸→壁纸预览并应用',limit:8*1024*1024},mask:{label:'阅读遮罩',accept:'.png,.jpg,.jpeg',hint:'PNG/JPEG → 原生尺寸内的16灰阶 PNG，保留16级透明度；上传后在锁屏壁纸→遮罩选择',limit:8*1024*1024}};
 kinds.background={label:'阅读背景',accept:'.png,.jpg,.jpeg',hint:'PNG/JPEG → 684×1216、16灰阶 PNG；铺满居中裁切，上传后在排版设置选择',limit:8*1024*1024};
 kinds.dict={label:'词典',accept:'.zip,.ifo,.idx,.dict,.dz,.gz',hint:'支持直接拖入 StarDict .zip 词典包，或选择同名 .ifo/.idx/.dict(.dz)；明文 .dict 自动压缩为 DictZip',limit:256*1024*1024};
 let kind='book',token=null,running=false,entries=[],resourceGeneration=0,installedDictItems=[],installedByKind={};
@@ -66,7 +66,7 @@ function selectKind(nextKind){
 }
 for(const button of document.querySelectorAll('[data-kind]'))button.onclick=()=>selectKind(button.dataset.kind);
 // 资源原图管理：切换类别丢弃旧列表回复；删除前现取身份，内部锁屏缓存保留。/ Resource management: discard old-category replies and fetch identity before deletion; retain the internal lock cache.
-const resourceTypes={font:{route:'fonts',title:'已安装字体',note:'删除后，使用它的书会暂用默认字体，阅读位置不变。'},cover:{route:'covers',title:'已上传封面',note:'封面与书籍文件同名关联，独立保存，不进入壁纸列表；旧 JPEG 可能优先匹配，替换后仍显示旧图时请删除旧封面。删除封面不删除书籍。'},banner:{route:'banners',title:'已上传首页横幅',note:'首页横幅独立保存（684×146），在设置 → 书架与主页 → 正在阅读上方背景中选用。删除后自动回退默认山水背景。'},wallpaper:{route:'wallpapers',title:'已上传锁屏壁纸',note:'上传前按原生边界优化为16灰阶PNG。删除图片文件会保留已应用的内部锁屏缓存；上传后仍需在设备预览并应用。'},mask:{route:'masks',title:'已上传阅读遮罩',note:'阅读遮罩独立保存并保留16级透明度，请在锁屏壁纸 → 遮罩中预览并应用。'}};
+const resourceTypes={font:{route:'fonts',title:'已安装字体',note:'删除后，使用它的书会暂用默认字体，阅读位置不变。'},cover:{route:'covers',title:'已上传封面',note:'封面与书籍文件同名关联，独立保存，不进入壁纸列表；旧 JPEG 可能优先匹配，替换后仍显示旧图时请删除旧封面。删除封面不删除书籍。'},banner:{route:'banners',title:'已上传首页横幅',note:'首页横幅独立保存（横屏居中截高或补白，竖屏铺满裁切），在设置 → 书架与主页 → 正在阅读上方背景中选用。删除后自动回退默认山水背景。'},wallpaper:{route:'wallpapers',title:'已上传锁屏壁纸',note:'上传前按原生边界优化为16灰阶PNG。删除图片文件会保留已应用的内部锁屏缓存；上传后仍需在设备预览并应用。'},mask:{route:'masks',title:'已上传阅读遮罩',note:'阅读遮罩独立保存并保留16级透明度，请在锁屏壁纸 → 遮罩中预览并应用。'}};
 resourceTypes.background={route:'backgrounds',title:'已上传阅读背景',note:'背景独立保存；请在阅读器排版设置中选择并应用。删除后暂用无背景，字体和排版保留。'};
 resourceTypes.dict={route:'dicts',title:'已安装词典',note:'支持直接拖入 StarDict .zip 压缩包或同名 .ifo/.idx/.dict(.dz)；在阅读正文长按词语或点工具栏“查词”即可离线查询。'};
 function dictPartOf(name){
@@ -164,7 +164,7 @@ const accepts=(k,suffix)=>kinds[k].accept.split(',').includes(suffix);
 async function fontHeader(file){try{const b=new Uint8Array(await file.slice(0,4).arrayBuffer());const tag=String.fromCharCode(...b);return tag==='OTTO'?'.otf':tag==='\0\x01\0\0'||tag==='true'?'.ttf':'';}catch(error){return '';}}
 // 原图只在浏览器解码；封面固定184×256，锁屏图按原生边界等比缩小，始终重新编码16灰阶普通PNG。
 // Decode originals only in the browser; covers are 184×256, lock images fit native bounds, and every image becomes a non-interlaced 16-gray PNG.
-const IMAGE_PANEL={width:684,height:1216},IMAGE_COVER={width:184,height:256},IMAGE_BANNER={width:684,height:146};
+const IMAGE_PANEL={width:684,height:1216},IMAGE_COVER={width:184,height:256},IMAGE_BANNER={width:1216,height:4096};
 const pngCrcTable=Uint32Array.from({length:256},(_,i)=>{for(let n=0;n<8;n++)i=i&1?0xedb88320^(i>>>1):i>>>1;return i>>>0;});
 function crc32Bytes(bytes){let crc=0xffffffff;for(let i=0;i<bytes.length;i++)crc=pngCrcTable[(crc^bytes[i])&255]^(crc>>>8);return (crc^0xffffffff)>>>0;}
 function pngChunk(tag,data){const out=new Uint8Array(data.length+12),view=new DataView(out.buffer);view.setUint32(0,data.length);out.set(new TextEncoder().encode(tag),4);out.set(data,8);let crc=0xffffffff;for(let i=4;i<out.length-4;i++)crc=pngCrcTable[(crc^out[i])&255]^(crc>>>8);view.setUint32(out.length-4,(crc^0xffffffff)>>>0);return out;}
@@ -200,8 +200,9 @@ async function prepareImage(file,name,target){
  let bitmap;try{bitmap=await createImageBitmap(file,{imageOrientation:'from-image'});}catch{throw Error('图片无法解码，请重新选择 PNG/JPEG；未上传原图');}
  try{
   if(!bitmap.width||!bitmap.height||bitmap.width*bitmap.height>64*1024*1024)throw Error('图片尺寸过大或无效，请先缩小；未上传原图');
-  const cover=target==='cover',banner=target==='banner',paper=target==='background',fixed=cover||banner||paper,landscape=bitmap.width>bitmap.height,bounds=landscape?{width:IMAGE_PANEL.height,height:IMAGE_PANEL.width}:IMAGE_PANEL;
-  const scale=Math.min(1,bounds.width/bitmap.width,bounds.height/bitmap.height),w=cover?IMAGE_COVER.width:banner?IMAGE_BANNER.width:paper?IMAGE_PANEL.width:Math.max(1,Math.round(bitmap.width*scale)),h=cover?IMAGE_COVER.height:banner?IMAGE_BANNER.height:paper?IMAGE_PANEL.height:Math.max(1,Math.round(bitmap.height*scale));
+  const cover=target==='cover',banner=target==='banner',paper=target==='background',fixed=cover||paper,landscape=bitmap.width>bitmap.height,bounds=banner?IMAGE_BANNER:landscape?{width:IMAGE_PANEL.height,height:IMAGE_PANEL.width}:IMAGE_PANEL;
+  const scale=Math.min(1,bounds.width/bitmap.width,bounds.height/bitmap.height),w=cover?IMAGE_COVER.width:paper?IMAGE_PANEL.width:Math.max(1,Math.round(bitmap.width*scale)),h=cover?IMAGE_COVER.height:paper?IMAGE_PANEL.height:Math.max(1,Math.round(bitmap.height*scale));
+  if(banner&&bitmap.height*Math.min(1,1216/bitmap.width)>4096)throw Error("横幅过高，请先裁短");
   const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;const g=canvas.getContext('2d',{willReadFrequently:true});if(!g)throw Error('无法准备图片画布；未上传原图');
   g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';if(fixed){g.fillStyle='#fff';g.fillRect(0,0,w,h);const fit=Math.max(w/bitmap.width,h/bitmap.height),sw=w/fit,sh=h/fit;g.drawImage(bitmap,(bitmap.width-sw)/2,(bitmap.height-sh)/2,sw,sh,0,0,w,h);}else g.drawImage(bitmap,0,0,w,h);
   const outputName=name.replace(/\.[^.]+$/, '')+'.png';

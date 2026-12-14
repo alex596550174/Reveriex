@@ -157,9 +157,14 @@ test('reading backgrounds always fill the portrait panel and use opaque native 4
  const item=imageHarness(100,200);item.h.choose('background');await item.h.context.qa.add([new File(['original'],'paper.jpg')]);assert.equal(item.h.context.qa.entries()[0].kind,'background');
 });
 
-test('home banners crop to 684x146 opaque grayscale and masks keep native bounds and routes',async()=>{
+test('home banners scale down to 1216 wide opaque grayscale and masks keep native bounds and routes',async()=>{
+ for(const [w,h] of [[1216,72],[1216,146],[1216,260],[1216,400],[684,146],[500,40]]){
+  const item=imageHarness(w,h),result=await item.h.context.qa.prepare(new File(['b'],'a.png'),'a.png','banner');
+  const png=await decode(result.file);
+  assert.deepEqual([png.width,png.height],[w,h]);assert.deepEqual(item.draws[0],[0,0,w,h]);
+ }
  const bannerItem=imageHarness(1600,900),bannerRes=await bannerItem.h.context.qa.prepare(new File(['b'],'山水.jpg'),'山水.jpg','banner'),bpng=await decode(bannerRes.file);
- assert.equal(bpng.width,684);assert.equal(bpng.height,146);assert.equal(bpng.depth,4);assert.equal(bannerItem.draws[0].length,8);assert.ok(bpng.pixels.every(p=>p[1]===255));
+ assert.equal(bpng.width,1216);assert.equal(bpng.height,684);assert.equal(bpng.depth,4);assert.equal(bannerItem.draws[0].length,4);assert.ok(bpng.pixels.every(p=>p[1]===255));
  const maskItem=imageHarness(2000,3000),maskRes=await maskItem.h.context.qa.prepare(new File(['m'],'遮罩.png'),'遮罩.png','mask'),mpng=await decode(maskRes.file);
  assert.equal(mpng.width,684);assert.equal(mpng.height,1026);assert.equal(maskItem.draws[0].length,4);
  const routes=[];const h=harness(url=>{routes.push(url);return Promise.resolve(reply({items:[],more:false}));});
