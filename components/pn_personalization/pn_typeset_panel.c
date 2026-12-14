@@ -248,7 +248,7 @@ static pn_status_t draw_margins_detail_cell(pn_font_t *font,pn_frame_t *f,const 
 
 /// 绘制样式与显示页的统一导航卡或开关卡。/ Draw a unified navigation or toggle card on the style-and-display tab.
 static pn_status_t draw_style_cell(pn_font_t *font,pn_frame_t *f,unsigned index,const char *value,const char *subtitle,bool on,int x,int y,bool selected){
-    const char *label=style_cells[index].label;
+    const char *label=style_cells[index].command==PN_SETUI_GSTYLE_IMAGES && value?value:style_cells[index].label;
     pn_w_round_fill(f,x+2,y+2,STYLE_CELL_W-4,STYLE_CELL_H,14,PN_UI_SELECT);
     pn_w_round_fill(f,x,y,STYLE_CELL_W,STYLE_CELL_H,14,PN_UI_PAPER);
     pn_w_round_stroke(f,x,y,STYLE_CELL_W,STYLE_CELL_H,14,selected?2.5f:1.5f,selected?PN_UI_INK:9);
@@ -418,7 +418,7 @@ static pn_status_t draw_land_margins(pn_font_t *font,pn_frame_t *f,const pn_styl
 }
 
 static pn_status_t draw_land_style_cell(pn_font_t *font,pn_frame_t *f,unsigned index,const char *value,const char *subtitle,bool on,int x,int y,bool selected){
-    const char *label=style_cells[index].label;
+    const char *label=style_cells[index].command==PN_SETUI_GSTYLE_IMAGES && value?value:style_cells[index].label;
     pn_w_round_fill(f,x+2,y+2,LP_ST_CELL_W-4,LP_ST_CELL_H,14,PN_UI_SELECT);
     pn_w_round_fill(f,x,y,LP_ST_CELL_W,LP_ST_CELL_H,14,PN_UI_PAPER);
     pn_w_round_stroke(f,x,y,LP_ST_CELL_W,LP_ST_CELL_H,14,selected?2.5f:1.5f,selected?PN_UI_INK:9);
@@ -522,8 +522,9 @@ static pn_status_t draw_landscape_panel(pn_font_t *font,pn_frame_t *f,const pn_s
             case PN_SETUI_STATUS_BAR:value=st->hide_bars?"已隐藏":panel->bar_summary;break;
             case PN_SETUI_GSTYLE_BARS:subtitle="状态栏与页脚";on=!st->hide_bars;break;
             case PN_SETUI_GSTYLE_IMAGES:
-                subtitle=panel->epub?(st->comic==1?"漫画清晰":st->comic==2?"漫画原图":st->comic==3?"漫画黑边":st->comic==4?"漫画每页全刷":st->hide_images?"隐藏图片":"正文 · 点按进入漫画"):"关闭后保留占位";
-                on=!st->hide_images;break;
+                value=panel->epub?"漫画模式":NULL;
+                subtitle=panel->epub?"留白 · 色阶 · 刷新 >":"关闭后保留占位";
+                on=panel->epub?(st->comic&PN_COMIC_ON)!=0:!st->hide_images;break;
             default:break;
         }
         s=draw_land_style_cell(font,f,i,value,subtitle,on,gx,gy,style_cells[i].command==panel->selected_command);
@@ -668,8 +669,9 @@ pn_status_t pn_typeset_panel_draw(pn_font_t *font,pn_frame_t *f,const pn_style_t
             case PN_SETUI_STATUS_BAR:value=st->hide_bars?"已隐藏":panel->bar_summary;break;
             case PN_SETUI_GSTYLE_BARS:subtitle=st->vertical?"竖排左右侧栏":"状态栏与页脚";on=!st->hide_bars;break;
             case PN_SETUI_GSTYLE_IMAGES:
-                subtitle=panel->epub?(st->comic==1?"漫画清晰":st->comic==2?"漫画原图":st->comic==3?"漫画黑边":st->comic==4?"漫画每页全刷":st->hide_images?"隐藏图片":"正文 · 点按进入漫画"):"关闭后保留占位";
-                on=!st->hide_images;break;
+                value=panel->epub?"漫画模式":NULL;
+                subtitle=panel->epub?"留白 · 色阶 · 刷新 >":"关闭后保留占位";
+                on=panel->epub?(st->comic&PN_COMIC_ON)!=0:!st->hide_images;break;
             default:break;
         }
         s=draw_style_cell(font,f,i,value,subtitle,on,x,y,style_cells[i].command==panel->selected_command);

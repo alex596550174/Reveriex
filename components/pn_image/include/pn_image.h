@@ -33,6 +33,6 @@ pn_status_t pn_image_job_begin(pn_image_job_t *,pn_pool_t *,const pn_image_input
 /// Cancellation before the call can pause; errors/cancellation inside the library terminate the job; headers/library calls have no fixed millisecond bound.
 pn_status_t pn_image_job_step(pn_image_job_t *,pn_image_info_t *);
 /// 在首步前启用漫画增强 / Enable comic enhancement before the first step
-void pn_image_job_comic(pn_image_job_t *);
+void pn_image_job_comic(pn_image_job_t *,bool enhance);
 /// 取消并释放，不读取剩余源、不提交像素；幂等。/ Cancel and release without draining the source or presenting pixels, idempotently.
 void pn_image_job_close(pn_image_job_t *);

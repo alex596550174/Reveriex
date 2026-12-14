@@ -1,20 +1,26 @@
 /* SPDX-License-Identifier: Apache-2.0
  * 中文：保留PNG上下文的扫描线任务；TLS只在单次库调用期间绑定。
  * English: PNG scanline jobs retaining decoder context, with TLS scoped to each library call. */
+#include "pn_comic_filter.h"
 typedef enum {PNG_JOB_HEADER,PNG_JOB_INIT,PNG_JOB_ROW,PNG_JOB_PAINT,PNG_JOB_TAIL,PNG_JOB_EOF} png_job_phase_t;
 typedef struct {
     pn_pool_t *pool;spng_ctx *decoder;pn_image_input_t input;reader_t reader;
     pn_frame_t frame,alpha;bool has_alpha,last_row;pn_image_rect_t rect;
     struct spng_ihdr header;struct spng_row_info row;uint8_t *rgba;
     uint64_t y,end_y;unsigned x;png_job_phase_t phase;
+    uint32_t *sums; ///< 面积缩放行 / Area resampling row
+    bool filter; ///< 漫画缩放 / Comic filtering
     bool comic; ///< 漫画增强 / Comic enhancement
 } png_job_t;
-void pn_png_job_comic(pn_png_job_t *job){
-    if(job && job->impl)((png_job_t *)job->impl)->comic=true;
+void pn_png_job_comic(pn_png_job_t *job,bool enhance){
+    if(!job || !job->impl)return;
+    png_job_t *j=job->impl;
+    j->comic=enhance;
+    j->filter=true;
 }
 void pn_png_job_close(pn_png_job_t *job){
     if(!job || !job->impl)return;
-    png_job_t *j=job->impl;job->impl=NULL;spng_ctx_free(j->decoder);pn_free(j->rgba);pn_free(j);
+    png_job_t *j=job->impl;job->impl=NULL;spng_ctx_free(j->decoder);pn_free(j->rgba);pn_free(j->sums);pn_free(j);
 }
 pn_status_t pn_png_job_begin(pn_png_job_t *job,pn_pool_t *pool,const pn_image_input_t *input,pn_frame_t *frame,pn_frame_t *alpha,pn_image_rect_t rect){
     if(!job || job->impl || !pool || !input || !input->read || !frame || !frame->pixels || frame->width<1 || frame->height<1 || frame->width>4096 || frame->height>4096 || frame->stride<(size_t)(frame->width+1)/2 || frame->stride>SIZE_MAX/(size_t)frame->height || rect.width<1 || rect.height<1 || rect.width>4096 || rect.height>4096)return PN_INVALID;
@@ -49,6 +55,8 @@ pn_status_t pn_png_job_step(pn_png_job_t *job,pn_png_info_t *info){
         s=error(&j->reader,rc);if(s==PN_OK)s=dimensions(j->header.width,j->header.height);
         if(s==PN_OK){j->rgba=pn_alloc_tagged(j->pool,PN_MEM_IMAGE,(size_t)j->header.width*4);if(!j->rgba)s=PN_NO_MEMORY;else j->phase=PNG_JOB_INIT;}break;
     case PNG_JOB_INIT:{
+        if(j->filter && !j->header.interlace_method && !j->has_alpha)
+            j->sums=comic_sums(j->pool,&j->frame,j->rect,j->header.width,j->header.height);
         size_t n=0;rc=spng_decoded_image_size(j->decoder,SPNG_FMT_RGBA8,&n);s=error(&j->reader,rc);
         if(s==PN_OK && n!=(uint64_t)j->header.width*j->header.height*4)s=PN_CORRUPT;
         if(s==PN_OK){rc=spng_decode_image(j->decoder,NULL,0,SPNG_FMT_RGBA8,SPNG_DECODE_PROGRESSIVE|SPNG_DECODE_TRNS);s=error(&j->reader,rc);if(s==PN_OK)j->phase=PNG_JOB_ROW;}break;
@@ -59,7 +67,12 @@ pn_status_t pn_png_job_step(pn_png_job_t *job,pn_png_info_t *info){
         if(s==PN_OK){rc=spng_decode_scanline(j->decoder,j->rgba,(size_t)j->header.width*4);s=rc==SPNG_EOI?PN_OK:error(&j->reader,rc);
             if(s==PN_OK){j->last_row=rc==SPNG_EOI;j->x=0;j->y=((uint64_t)j->row.row_num*j->rect.height+j->header.height-1)/j->header.height;j->end_y=((uint64_t)(j->row.row_num+1)*j->rect.height+j->header.height-1)/j->header.height;j->phase=PNG_JOB_PAINT;}}
         break;
-    case PNG_JOB_PAINT:png_job_paint(j);break;
+    case PNG_JOB_PAINT:
+        if(j->sums){
+            comic_row(j->sums,&j->frame,j->rect,j->rgba,4,j->header.width,j->header.height,j->row.row_num,j->comic);
+            j->phase=j->last_row?PNG_JOB_TAIL:PNG_JOB_ROW;
+        }else png_job_paint(j);
+        break;
     case PNG_JOB_TAIL:rc=spng_decode_chunks(j->decoder);s=error(&j->reader,rc);if(s==PN_OK)j->phase=PNG_JOB_EOF;break;
     case PNG_JOB_EOF:{uint8_t byte;size_t n=0;s=j->input.read(j->input.ctx,&byte,1,&n);if(s==PN_EMPTY && !n){s=PN_OK;done=true;}else if(s==PN_OK || s==PN_EMPTY)s=PN_CORRUPT;break;}
     }

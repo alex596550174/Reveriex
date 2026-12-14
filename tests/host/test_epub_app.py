@@ -15,3 +15,16 @@ with tempfile.TemporaryDirectory() as folder:
  r=subprocess.run([sys.argv[1],str(book),str(state),sys.argv[2]],capture_output=True,timeout=60)
  assert r.returncode==0,(r.stdout,r.stderr)
  print(r.stdout.decode())
+
+ if pathlib.Path(sys.argv[1]).stem=='test_epub_app':
+  # 只改第 3 页两处 CRC，保留合法图片数据。/ Change both CRC fields for page 3 while retaining valid pixels.
+  cbz=root/'页序.CBZ'
+  with zipfile.ZipFile(cbz,'w') as z:
+   for i in range(8):
+    z.writestr(f'{i}.png',png)
+  data=bytearray(cbz.read_bytes())
+  with zipfile.ZipFile(cbz) as z:
+   data[z.filelist[2].header_offset+14]^=1
+   data[z.start_dir+2*(46+len('0.png'))+16]^=1
+  cbz.write_bytes(data)
+  subprocess.run([sys.argv[1],str(cbz),str(state),sys.argv[2]],check=True,timeout=60)

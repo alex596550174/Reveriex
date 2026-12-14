@@ -30,6 +30,8 @@
 #define PN_SUI_BACKGROUND_EXTERNAL 96 ///< 96..101为当前六张外部背景 / 96..101 select the six current external papers
 #define PN_SUI_INDENT 14 ///< 切换首行缩进（0或2字）/ Toggle the first-line indent (0 or 2 characters)
 #define PN_SUI_FIELD 16
+#define PN_SUI_COMIC_OPTIONS 640 ///< 漫画选项页 / Comic options
+#define PN_SUI_COMIC_ROW 641 ///< 五个独立选项 / Five independent choices
 #define PN_SUI_FIELDS 13 ///< 0字号…11背景、12书内图片 / 0 size ... 11 paper, 12 book images
 #define PN_SUI_DIRECTION 850 ///< 切换阅读方向 / Toggle reading direction
 #define PN_SUI_DIRECTION_H 851 ///< 设为横排阅读 / Set horizontal reading direction
@@ -63,6 +65,7 @@
 #define PN_SUI_FONT_PICK 260 ///< 字体选择页命令 / Font picker commands
 #define PN_SUI_TYPE_ADJ 210 ///< 210..225：章节与引号新控件减加 / 210..225: chapter and quote control steppers
 typedef struct {
+    bool comic_options; ///< 漫画选项页 / Comic options panel
     pn_epub_app_t *epub; ///< 可选EPUB会话，与reader互斥 / Optional EPUB session, exclusive with reader
     pn_reader_app_t *reader; ///< 借用会话 / Borrowed session
     pn_layout_picker_t profiles; ///< 本书与全局共用的方案选择器 / Shared layout picker

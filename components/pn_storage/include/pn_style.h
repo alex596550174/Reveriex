@@ -29,6 +29,13 @@ static inline int pn_style_bold_weight(int base){
     return base+PN_WEIGHT_COARSE_STEP>PN_WEIGHT_MAX?PN_WEIGHT_MAX:base+PN_WEIGHT_COARSE_STEP;
 }
 #define PN_STYLE_MIN_BODY_HEIGHT 200 ///< 阅读区最小高度 / Minimum reading viewport height
+enum {
+    PN_COMIC_ON=1, ///< 漫画开启 / Comic enabled
+    PN_COMIC_ORIGINAL=2, ///< 原始色阶 / Original tones
+    PN_COMIC_BLACK=4, ///< 黑色留白 / Black margins
+    PN_COMIC_QUALITY=8, ///< 每页清屏 / Full refresh per page
+    PN_COMIC_MASK=15 ///< 有效位 / Valid flags
+};
 typedef struct {
     uint16_t pixels; ///< 正文28..128px / Body 28..128 px
     uint16_t line_percent; ///< 行距100..220百分比 / Line spacing 100..220 percent
@@ -46,7 +53,7 @@ typedef struct {
     uint16_t background; ///< 持久背景ID：0无、4竹影、7纯色中；旧1..8读取时仅移除款回退无，不改变分页 / Persistent paper ID: None 0, bamboo 4, texture 7; retired legacy IDs 1..8 load as None without changing pagination
     char background_name[PN_BACKGROUND_NAME_MAX]; ///< 外部背景单文件名，内置时全零 / External paper basename, all zero for built-ins
     pn_book_id_t background_identity; ///< 外部背景完整源摘要，内置时全零 / Full external-source digest, all zero for built-ins
-    uint16_t comic; ///< 漫画显示方案 / Comic display preset
+    uint16_t comic; ///< 漫画开关与显示选项 / Comic enable and display flags
     uint16_t hide_images; ///< 0默认显示书内图片，1仅保留占位，不解码图片 / Zero shows book images by default; one keeps placeholders without image decoding
     uint16_t hide_bars; ///< 0默认显示上下栏，1隐藏状态栏与页脚 / Zero shows top/bottom bars by default; one hides status bar and footer
     uint16_t margin_top; ///< 正文上边距0..400偶数像素 / Even body top margin 0..400 px

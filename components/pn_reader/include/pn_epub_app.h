@@ -143,6 +143,8 @@ void pn_epub_app_jump_audit(const pn_epub_app_t *,const char *stage);
 pn_status_t pn_epub_app_media_lost(pn_epub_app_t *);
 /// 是否本次导航实际确认，保存错误不回滚屏幕。/ Whether navigation actually confirmed; save errors never roll back the screen.
 bool pn_epub_app_last_confirmed(const pn_epub_app_t *);
+/// 是否为原生漫画归档 / Native comic archive
+bool pn_epub_app_is_cbz(const pn_epub_app_t *);
 /// 工具栏操作，0 隐藏、1 漫画、2 正文。/ Toolbar action, 0 hidden, 1 comic, 2 prose.
 int pn_epub_app_comic_action(const pn_epub_app_t *);
 /// 在当前位置切换本书漫画模式 / Toggle comic mode at current book location

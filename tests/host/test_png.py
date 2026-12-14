@@ -94,3 +94,13 @@ with tempfile.TemporaryDirectory() as folder:
     path.write_bytes(png(2048,1024,[(40,80,120,255)]*(2048*1024)))
     run(32,16,env={'PN_PNG_BUDGET':'262144'})
     print('png: independent RGBA scaling/alpha oracle, CRC/tail and allocation faults passed')
+
+if os.getenv('PN_IMAGE_JOB'):
+    # 交错黑白像素降到一半，丢弃所有奇数行列会得到全黑。/ Halving a checkerboard by discarding odd rows/columns yields black.
+    with tempfile.TemporaryDirectory() as folder:
+        page=pathlib.Path(folder)/'checker.png'
+        page.write_bytes(png(16,16,[((x+y)%2*255,)*3+(255,) for y in range(16) for x in range(16)]))
+        for mode,levels in [('original',{136}),('enhance',{119,136}),('fallback',{0})]:
+            result=subprocess.run([binary,str(page),'8','8'],capture_output=True,check=True,
+                                  env=dict(os.environ,PN_COMIC_TEST=mode))
+            assert set(result.stdout.split(b'255\n',1)[1])==levels,(mode,result.stdout)

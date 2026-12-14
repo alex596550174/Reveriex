@@ -1104,6 +1104,11 @@ static pn_status_t active_step(pn_reader_action_t action,uint64_t now){
     pn_epub_app_refresh_period(&epub,pn_settings_refresh_pages(input_flags));
     if(atomic_exchange(&full_clean_completed,false)){pn_reader_app_refresh_reset(&reader);pn_epub_app_refresh_reset(&epub);}
     pn_frame_t before;pn_turn_t effect={.pool=&pool,.style=(pn_turn_style_t)((input_flags&PN_INPUT_TURN_MASK)>>6),.reverse=action==PN_APP_PREVIOUS,.present=action==PN_APP_OPEN?first_reader_present:present};
+    // 漫画保留原始 GL16/GC16 请求，禁用正文极速 DU 和水波纹。/ Preserve GL16/GC16 in comics without prose DU or ripple effects.
+    if(effect.style!=PN_TURN_NONE){
+        pn_style_t current_style;
+        if(pn_epub_app_style_get(&epub,&current_style)==PN_OK && (current_style.comic&PN_COMIC_ON))effect.style=PN_TURN_NONE;
+    }
 #if defined(ESP_PLATFORM)
     // 片内LUT不足时水波纹自动退成直接显示。/ Ripple falls back to direct presentation when internal LUT memory is unavailable.
     if(effect.style==PN_TURN_RIPPLE && (!ripple_memory.rows[0] || !ripple_memory.rows[1]))ripple_memory_ensure();
@@ -2197,7 +2202,7 @@ static void identity_trust_selected(void){
 /// 启动一个可回收身份任务；缓存命中、格式不支持或失败路径返回false。
 /// Start one reclaimable identity job; cache hits, unsupported formats and the failed path return false.
 static bool identity_precompute_start(const char *path,pn_book_format_t format){
-    if(!path || !*path || (format!=PN_BOOK_TXT && format!=PN_BOOK_EPUB))return false;
+    if(!path || !*path || (format!=PN_BOOK_TXT && !pn_book_is_archive(format)))return false;
     if(!pn_identity_idle_probe(&identity_idle_probe,&sd_media,path,last_input,false))return false;
     uint64_t size;int64_t mtime;pn_book_id_t id;
     if(!identity_probe_stat(path,&size,&mtime) || pn_identity_cache_find(&identity_cache,path,size,mtime,&id))return false;
@@ -2212,10 +2217,10 @@ static bool deep_txt_preview(const pn_catalog_item_t *item){
 }
 /// 不被磁盘身份缓存挡住的整书预验证；来源证明仍由完整SHA产生。/ Preverify whole books even when disk metadata exists; only a complete SHA creates source proof.
 static bool identity_warm_start(const char *path,pn_book_format_t format){
-    if(format!=PN_BOOK_TXT && format!=PN_BOOK_EPUB)return false;
+    if(format!=PN_BOOK_TXT && !pn_book_is_archive(format))return false;
     if(shelf_covers && shelf_covers->has_last && deep_txt_preview(&shelf_covers->last) && !strcmp(path,shelf_covers->last.path))return false;
     if(!pn_identity_idle_probe(&identity_idle_probe,&sd_media,path,last_input,true))return false;
-    if(format==PN_BOOK_EPUB){
+    if(pn_book_is_archive(format)){
         uint64_t size;int64_t mtime;pn_book_id_t id;
         // 仅选择调度入口；点击后仍完整验证表及实际依赖块，坏提示沿原整书扫描。/ Choose only the scheduling entry; opening still authenticates the table and all used blocks, with full-scan fallback for bad hints.
         if(identity_probe_stat(path,&size,&mtime) && pn_identity_cache_find(&identity_cache,path,size,mtime,&id) && identity_probe_hint(pn_page_index_tf_directory(),"/data/progress",&id))return false;
@@ -2322,7 +2327,7 @@ static void start_reader_impl(void){
     // 点击正在预计算的书：保留任务、先显示加载页，由后台轮次接续；不在此同步读完整书。
     // Clicking a book already being precomputed: keep the job and show the loader; later ticks continue it instead of hashing the whole book synchronously here.
     const char *running_identity=pn_identity_cache_job_path(&identity_job);
-    bool block_candidate=selected_format==PN_BOOK_EPUB && selected_identified && pn_source_blocks_hint(pn_page_index_tf_directory(),"/data/progress",&selected_expected);
+    bool block_candidate=pn_book_is_archive(selected_format) && selected_identified && pn_source_blocks_hint(pn_page_index_tf_directory(),"/data/progress",&selected_expected);
     if(running_identity && *selected_path && !strcmp(running_identity,selected_path) && !block_candidate){
         if(!loading_shown){
             pn_status_t loading=show_loading(selected_path);
@@ -2361,7 +2366,7 @@ static void start_reader_impl(void){
         pn_status_t feedback=show_loading_resident();if(feedback==PN_CANCELLED)return;
     }
     // 另一册保留对象可能需同步收口；先显示新选择的固定封面，不在反馈前释放冻结页。/ Another retained book may need synchronous saving: show the newly selected fixed cover before releasing its frozen page.
-    if(*selected_path && selected_format==PN_BOOK_EPUB && !loading_shown && !hot_session.prepared && (hot_session.epub.impl || hot_session.txt.impl)){
+    if(*selected_path && pn_book_is_archive(selected_format) && !loading_shown && !hot_session.prepared && (hot_session.epub.impl || hot_session.txt.impl)){
         pn_status_t feedback=show_loading(selected_path);if(feedback==PN_CANCELLED)return;if(feedback==PN_OK)loading_shown=true;
     }
     bool had_loading=loading_shown;uint64_t saved_hl=pending_highlight_jump_id;
@@ -2406,7 +2411,7 @@ static void start_reader_impl(void){
     const char *font=NULL;
     covers_inactive=true;
     bool need_loading=!loading_shown && pn_reader_loading_needed(selected_format==PN_BOOK_TXT,(uint64_t)selected_info.st_size);
-    if(selected_format==PN_BOOK_EPUB){
+    if(pn_book_is_archive(selected_format)){
         // 先建开书任务再显示加载页，扫描期间即推进；完成结果由tick_opening消费。/ Create the opening job before the loading page so it advances during the scan; tick_opening consumes a finished result.
         // 读过的EPUB同样跳过首屏前整书摘要，阅读空闲时后台复核。/ Previously read EPUBs also skip the pre-screen whole-book hash and verify in the background while idle.
         bool fast=selected_identified && selected_size && strcmp(trust_failed_path,selected_path);
@@ -2444,7 +2449,7 @@ static void start_reader_impl(void){
 }
 /// 封面/索引之后才准备继续阅读；不显示、不改选书或记录，每次输入安静周期至多一次。/ Prepare Continue only after covers/indexing; no display, selection or record changes, at most once per quiet-input activity.
 static bool tick_prepare_book(uint64_t now){
-    if(!home_mode || !shelf_draw_valid || !panel_known || !shelf_covers || !shelf_covers->has_last || !shelf_covers->last.identified || (shelf_covers->last.format!=PN_BOOK_TXT && shelf_covers->last.format!=PN_BOOK_EPUB) || !data_ready || !sd_media.available || reader_active() || now<last_input || now-last_input<1500 || pn_cover_work_pending(&cover_work) || pn_shelf_covers_pending(shelf_covers,shelf_page))return false;
+    if(!home_mode || !shelf_draw_valid || !panel_known || !shelf_covers || !shelf_covers->has_last || !shelf_covers->last.identified || (shelf_covers->last.format!=PN_BOOK_TXT && !pn_book_is_archive(shelf_covers->last.format)) || !data_ready || !sd_media.available || reader_active() || now<last_input || now-last_input<1500 || pn_cover_work_pending(&cover_work) || pn_shelf_covers_pending(shelf_covers,shelf_page))return false;
     if(deep_txt_preview(&shelf_covers->last))return false;
     if(pn_hot_session_source_pending(&hot_session)){
         pn_device_power_busy(PN_POWER_PRODUCT,true);pn_status_t s=pn_hot_session_source_step(&hot_session,now);(void)s;
@@ -2493,7 +2498,7 @@ static void start_reader(void){
     if(opening)return;
     home_banner_release();
     bool gate=*selected_path!=0 && !transfer.impl && !usb.open;
-    opening_request_timed=gate && (selected_format==PN_BOOK_EPUB || selected_format==PN_BOOK_TXT);opening_requested_us=pn_profile_time();
+    opening_request_timed=gate && (pn_book_is_archive(selected_format) || selected_format==PN_BOOK_TXT);opening_requested_us=pn_profile_time();
     if(gate)opening_controls(true);
     start_reader_impl();
     start_reader_finish();
@@ -3736,7 +3741,7 @@ static void file_manager_apply(int selection){
             char full[PN_FM_PATH_MAX];
             if(pn_file_manager_build_path(file_manager,file_manager->selected.name,full,sizeof full)==PN_OK){
                 const char *dot=strrchr(full,'.');
-                selected_format=(dot && (!strcmp(dot,".epub") || !strcmp(dot,".EPUB") || pn_cbz_path(dot)))?PN_BOOK_EPUB:PN_BOOK_TXT;
+                selected_format=pn_cbz_path(dot)?PN_BOOK_CBZ:(dot && (!strcmp(dot,".epub") || !strcmp(dot,".EPUB")))?PN_BOOK_EPUB:PN_BOOK_TXT;
                 snprintf(selected_path,sizeof selected_path,"%s",full);
                 selected_identified=false;selected_size=0;
                 file_manager_close();start_reader();
@@ -4263,7 +4268,7 @@ static void open_actions(int index){
 static void open_shelf_item(int index){
     if(!shelf_page || index<0 || (size_t)index>=shelf_page->count)return;
     const pn_catalog_item_t *item=&shelf_page->items[index];
-    if(item->format==PN_BOOK_TXT || item->format==PN_BOOK_EPUB){selected_format=item->format;strcpy(selected_path,item->path);selected_identified=item->identified;selected_expected=item->expected;selected_size=item->identified?item->size:0;start_reader();}
+    if(item->format==PN_BOOK_TXT || pn_book_is_archive(item->format)){selected_format=item->format;strcpy(selected_path,item->path);selected_identified=item->identified;selected_expected=item->expected;selected_size=item->identified?item->size:0;start_reader();}
     else message("格式尚未接入","书籍仍保留，选择TXT或EPUB");
 }
 static void open_reading_style(void);
@@ -4574,7 +4579,7 @@ static void apply_selection_inner(int selection){
     else if(actions_mode){
         if(selection==PN_BA_CANCEL){if(actions.confirming){actions.confirming=false;actions.notice=NULL;(void)draw_shelf(PN_REFRESH_GL16);}else{actions_mode=false;(void)draw_shelf(PN_REFRESH_GL16);}}
         else if(selection==PN_BA_OPEN){actions_mode=false;
-            if(actions.item.format==PN_BOOK_TXT || actions.item.format==PN_BOOK_EPUB){selected_format=actions.item.format;strcpy(selected_path,actions.item.path);selected_identified=false;selected_size=0;start_reader();}
+            if(actions.item.format==PN_BOOK_TXT || pn_book_is_archive(actions.item.format)){selected_format=actions.item.format;strcpy(selected_path,actions.item.path);selected_identified=false;selected_size=0;start_reader();}
             else message("格式尚未接入","书籍仍保留，选择TXT或EPUB");}
         else if(selection==PN_BA_FAVORITE){
             pn_media_lease_t lease={0};pn_status_t status=data_ready?pn_media_acquire(&data_media,PN_MEDIA_WRITE,&lease):PN_UNSUPPORTED;pn_journal_files_t files;pn_journal_io_t io;bool now=actions.favorite;
@@ -4605,7 +4610,7 @@ static void apply_selection_inner(int selection){
             if(st==PN_OK)st=pn_identity_file_pooled(&pool,&sd_media,&lease,actions.item.path,UINT64_MAX,&id);
             if(lease.ticket)(void)pn_media_release(&sd_media,&lease);
             if(st==PN_OK && !reading_stats.media)st=pn_reading_stats_init(&reading_stats,&data_media,"/data/progress");
-            if(st==PN_OK)st=pn_reading_history_clear(&reading_stats,&pool,&id,actions.item.path,actions.item.format==PN_BOOK_EPUB,now_ms());
+            if(st==PN_OK)st=pn_reading_history_clear(&reading_stats,&pool,&id,actions.item.path,pn_book_is_archive(actions.item.format),now_ms());
             recent_loaded=read_marks_valid=false;
             if(st==PN_OK){
                 if(last_read_known && !memcmp(&last_read_book.expected,&id,sizeof id))last_read_known=false;
@@ -4659,7 +4664,7 @@ static void apply_selection_inner(int selection){
             uint64_t hl_id=excerpts_ui.open_highlight_id;bool is_epub=excerpts_ui.open_is_epub;
             pn_book_id_t book_id=excerpts_ui.open_book;
             pn_excerpts_ui_close(&excerpts_ui);
-            selected_format=is_epub?PN_BOOK_EPUB:PN_BOOK_TXT;
+            selected_format=pn_cbz_path(path)?PN_BOOK_CBZ:is_epub?PN_BOOK_EPUB:PN_BOOK_TXT;
             snprintf(selected_path,sizeof selected_path,"%s",path);
             struct stat st;
             selected_identified=true;selected_expected=book_id;
@@ -4767,7 +4772,7 @@ static void apply_selection_inner(int selection){
     else if(shelf_mode && selection==PN_SHELF_QUICK_BLE){begin_settings_at(PN_SETUI_WIFI,1);}
     else if(shelf_mode && selection==PN_SHELF_QUICK_THEME){begin_settings_at(PN_SETUI_APPEARANCE,0);}
     else if(shelf_mode && selection==PN_SHELF_QUICK_TOC){
-        if(shelf_covers && shelf_covers->has_last && shelf_covers->last.format==PN_BOOK_EPUB){
+        if(shelf_covers && shelf_covers->has_last && pn_book_is_archive(shelf_covers->last.format)){
             const pn_catalog_item_t *last=&shelf_covers->last;
             selected_format=last->format;strcpy(selected_path,last->path);selected_identified=last->identified;selected_expected=last->expected;selected_size=last->identified?last->size:0;
             start_reader();if(epub.impl)(void)begin_toc();
@@ -4814,7 +4819,7 @@ static void apply_selection_inner(int selection){
     else if(shelf_mode && selection==PN_SHELF_CONTINUE){
         // 继续阅读卡直接打开最近一本，不改变当前书架模式。/ The continue card opens the latest book directly without changing the shelf mode.
         if(shelf_covers && shelf_covers->has_last){const pn_catalog_item_t *last=&shelf_covers->last;
-            if(last->format!=PN_BOOK_TXT && last->format!=PN_BOOK_EPUB)message("格式尚未接入","历史记录仍保留");
+            if(last->format!=PN_BOOK_TXT && !pn_book_is_archive(last->format))message("格式尚未接入","历史记录仍保留");
             else{selected_format=last->format;strcpy(selected_path,last->path);selected_identified=last->identified;selected_expected=last->expected;selected_size=last->identified?last->size:0;start_reader();}}
     }
     else if(shelf_mode && !entertainment && selection>=0 && selection<PN_CATALOG_PAGE_MAX && shelf_page)open_shelf_item(selection);else if(shelf_mode && !entertainment && shelf_page && shelf_page->count && (selection==PN_SHELF_NEXT || selection==PN_SHELF_PREVIOUS)){

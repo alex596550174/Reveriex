@@ -31,7 +31,7 @@ pn_status_t pn_hot_session_drop(pn_hot_session_t *h){return drop(h,true);}
 pn_status_t pn_hot_session_drop_for_switch(pn_hot_session_t *h){return drop(h,false);}
 static pn_status_t prepare(pn_hot_session_t *h,pn_pool_t *pool,pn_media_t *media,const pn_catalog_item_t *item,const char *font,const char *state,int pixels,uint64_t policy,uint64_t now,uint64_t activity,bool sources){
     if(!h || !pool || !media || !item || !policy || !*item->path)return PN_INVALID;
-    if(!item->identified || (item->format!=PN_BOOK_TXT && item->format!=PN_BOOK_EPUB))return PN_EMPTY;
+    if(!item->identified || (item->format!=PN_BOOK_TXT && !pn_book_is_archive(item->format)))return PN_EMPTY;
     if(strlen(item->path)>=sizeof h->path)return PN_LIMIT;
     if(h->tried && h->activity==activity && h->attempt_epoch==media->epoch && h->attempt_policy==policy)return PN_EMPTY;
     h->tried=true;h->activity=activity;h->attempt_epoch=media->epoch;h->attempt_policy=policy;
@@ -43,7 +43,7 @@ static pn_status_t prepare(pn_hot_session_t *h,pn_pool_t *pool,pn_media_t *media
     // Pin the old chain in the single owner; new objects register at its head and cannot reclaim or transfer existing menu caches.
     pn_cache_owner_t *held=pool->caches;for(pn_cache_owner_t *p=held;p;p=p->next)pn_cache_pin(p);
     h->prepared=true;
-    s=item->format==PN_BOOK_EPUB?pn_epub_app_open_on_media(&h->epub,pool,media,item->path,font,state,pixels,now):pn_reader_app_open_on_media(&h->txt,pool,media,item->path,font,state,pixels,now);
+    s=pn_book_is_archive(item->format)?pn_epub_app_open_on_media(&h->epub,pool,media,item->path,font,state,pixels,now):pn_reader_app_open_on_media(&h->txt,pool,media,item->path,font,state,pixels,now);
     pn_book_id_t id;if(s==PN_OK)s=h->epub.impl?pn_epub_app_identity(&h->epub,&id):pn_reader_app_identity(&h->txt,&id);
     if(s==PN_OK && memcmp(id.sha256,item->expected.sha256,32))s=PN_STALE_JOB;
     if(s==PN_OK)s=sources?(h->epub.impl?pn_epub_app_prepare_unshown_sources(&h->epub):pn_reader_app_prepare_unshown_sources(&h->txt)):(h->epub.impl?pn_epub_app_prepare_unshown(&h->epub):pn_reader_app_prepare_unshown(&h->txt));
@@ -58,7 +58,7 @@ pn_status_t pn_hot_session_prepare(pn_hot_session_t *h,pn_pool_t *pool,pn_media_
 pn_status_t pn_hot_session_prepare_sources(pn_hot_session_t *h,pn_pool_t *pool,pn_media_t *media,const pn_catalog_item_t *item,const char *font,const char *state,int pixels,uint64_t policy,uint64_t now,uint64_t activity){return prepare(h,pool,media,item,font,state,pixels,policy,now,activity,true);}
 pn_status_t pn_hot_session_prepare_step(pn_hot_session_t *h,pn_pool_t *pool,pn_media_t *media,const pn_catalog_item_t *item,const char *font,const char *state,int pixels,uint64_t policy,uint64_t now,uint64_t activity){
     if(!h || !pool || !media || !item || !policy || !*item->path)return PN_INVALID;
-    if(item->format!=PN_BOOK_EPUB)return pn_hot_session_prepare_sources(h,pool,media,item,font,state,pixels,policy,now,activity);
+    if(!pn_book_is_archive(item->format))return pn_hot_session_prepare_sources(h,pool,media,item,font,state,pixels,policy,now,activity);
     if(!item->identified)return PN_EMPTY;
     if(strlen(item->path)>=sizeof h->path)return PN_LIMIT;
     if(h->tried && h->activity==activity && h->attempt_epoch==media->epoch && h->attempt_policy==policy)return PN_EMPTY;
@@ -116,7 +116,7 @@ pn_status_t pn_hot_session_layout(pn_hot_session_t *h,uint64_t now){
     return s;
 }
 static bool matches(const pn_hot_session_t *h,pn_media_t *media,const char *path,pn_book_format_t kind,uint64_t policy,uint64_t now){
-    return h->media && h->media==media && h->epoch==media->epoch && media->available && h->policy==policy && !strcmp(h->path,path) && now>=h->at && now-h->at<PN_HOT_SESSION_MS && (kind==PN_BOOK_EPUB?(h->epub.impl!=NULL || h->opening.impl!=NULL):kind==PN_BOOK_TXT && h->txt.impl!=NULL);
+    return h->media && h->media==media && h->epoch==media->epoch && media->available && h->policy==policy && !strcmp(h->path,path) && now>=h->at && now-h->at<PN_HOT_SESSION_MS && (pn_book_is_archive(kind)?(h->epub.impl!=NULL || h->opening.impl!=NULL):kind==PN_BOOK_TXT && h->txt.impl!=NULL);
 }
 bool pn_hot_session_source_selected(const pn_hot_session_t *h,pn_media_t *media,const char *path,pn_book_format_t kind,const pn_book_id_t *expected,uint64_t policy,uint64_t now){
     return media && path && pn_hot_session_source_pending(h) && matches(h,media,path,kind,policy,now) && (!expected || !memcmp(expected->sha256,h->book.sha256,32));

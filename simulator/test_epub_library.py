@@ -29,3 +29,17 @@ with tempfile.TemporaryDirectory() as folder:
  assert 'recent_identity status=7' in r.stdout and 'library_open name=a.epub' not in r.stdout,r.stdout
  assert before=={p.name:p.read_bytes() for p in state.iterdir() if p.is_file()}
  print('EPUB library: mixed shelf, real reading/continue/process restore, recent identity and changed source rejection passed')
+
+ # 从排版面板和工具栏实际点按。/ Click through the panel and toolbar in SDL.
+ panel='enter,tools,tap:570:988,tap:500:418,'
+ out=run(panel+'tap:606:992,tap:470:1144,window-close').stdout
+ assert 'style_ui command=41 status=0' in out and 'style_ui command=2 status=3 active=1' in out,out
+ entries['OPS/a.xhtml']=b'<html xmlns="http://www.w3.org/1999/xhtml"><body><img src="a.png"/></body></html>'
+ entries['OPS/a.png']=(pathlib.Path(__file__).resolve().parents[1]/'tests/fixtures/image-black.png').read_bytes()
+ with zipfile.ZipFile(book,'w') as z:
+  for name,data in entries.items():z.writestr(name,data)
+ out=run('enter,tools,tap:65:65,tools,tap:570:988,tap:500:418,tap:420:985,tap:420:380,tap:430:520,tap:420:665,tap:58:53,tap:490:1150,window-close').stdout
+ for command in [640,642,643,644,2]:
+  assert f'style_ui command={command} status=0' in out,out
+ assert out.count('toolbar open status=0')==2,out
+ print('Comic controls: toolbar, no-image notice and independent options passed')

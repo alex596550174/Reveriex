@@ -52,7 +52,7 @@ void pn_shelf_prepare_home_spines(pn_catalog_page_t *page){
     page->face_count=page->count?1:0;
     if(page->count){
         page->face_indices[0]=0;
-        page->items[0].prefer_embedded=page->items[0].format==PN_BOOK_EPUB;
+        page->items[0].prefer_embedded=pn_book_is_archive(page->items[0].format);
     }
 }
 
@@ -88,7 +88,7 @@ void pn_shelf_prepare_spines(pn_catalog_page_t *page,const pn_recent_snapshot_t 
             for(unsigned i=first;i<end;i++)if(!(used&(1u<<(i-first))))choices[n++]=i;
             if(n)pick=choices[((uint64_t)seed*n)>>32];
         }
-        page->items[pick].prefer_embedded=page->items[pick].format==PN_BOOK_EPUB;
+        page->items[pick].prefer_embedded=pn_book_is_archive(page->items[pick].format);
         used|=1u<<(pick-first);
         page->face_indices[page->face_count++]=(uint8_t)pick;
     }

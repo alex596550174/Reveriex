@@ -20,6 +20,8 @@
 #define PN_CATALOG_PATH_MAX 1024
 
 typedef enum {PN_BOOK_TXT=1,PN_BOOK_EPUB,PN_BOOK_PDF,PN_BOOK_FB2,PN_BOOK_CBZ,PN_FILE_TTF,PN_FILE_IMAGE} pn_book_format_t;
+/// EPUB 和 CBZ 共用归档阅读器，保留原始格式。/ Preserve the format while sharing the archive reader.
+static inline bool pn_book_is_archive(pn_book_format_t f){return f==PN_BOOK_EPUB || f==PN_BOOK_CBZ;}
 /// PDF值保留给旧索引/失败路径兼容，但书架不再扫描或支持.pdf。/ The PDF value remains for legacy index/failure-path compatibility; the shelf no longer scans or supports .pdf.
 typedef struct {
     char name[PN_CATALOG_NAME_MAX]; ///< 原始UTF8文件名 / Original UTF8 filename

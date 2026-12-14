@@ -48,6 +48,6 @@ pn_status_t pn_png_job_begin(pn_png_job_t *,pn_pool_t *,const pn_image_input_t *
 /// Advance one header/scanline/up-to-4096-target-pixels/tail-validation stage; continue on BUSY, updating info only on success.
 pn_status_t pn_png_job_step(pn_png_job_t *,pn_png_info_t *);
 /// 在首步前启用漫画增强 / Enable comic enhancement before the first step
-void pn_png_job_comic(pn_png_job_t *);
+void pn_png_job_comic(pn_png_job_t *,bool enhance);
 /// 释放所有解码分配，不关闭借用源；幂等。/ Free all decoding allocations without closing the borrowed source, idempotently.
 void pn_png_job_close(pn_png_job_t *);

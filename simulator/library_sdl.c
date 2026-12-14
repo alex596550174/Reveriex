@@ -15,6 +15,7 @@
 #include "pn_builtin_art.h"
 #include "pn_reader_app.h"
 #include "pn_epub_app.h"
+#include "pn_epub.h"
 #include "pn_hot_session.h"
 #include "pn_opening_view.h"
 #include "pn_reader_input.h"
@@ -256,6 +257,11 @@ static pn_status_t active_step(library_t *s,pn_reader_action_t action,uint64_t n
     pn_reader_app_refresh_period(&s->reader,pn_settings_refresh_pages(s->input_flags));
     pn_epub_app_refresh_period(&s->epub,pn_settings_refresh_pages(s->input_flags));
     pn_frame_t before;pn_turn_t effect={.pool=s->pool,.style=(pn_turn_style_t)((s->input_flags&PN_INPUT_TURN_MASK)>>6),.reverse=action==PN_APP_PREVIOUS,.present=present,.ctx=ctx};
+    // 漫画保留原始 GL16/GC16 请求，禁用正文极速 DU 和水波纹。/ Preserve GL16/GC16 in comics without prose DU or ripple effects.
+    if(effect.style!=PN_TURN_NONE){
+        pn_style_t current_style;
+        if(pn_epub_app_style_get(&s->epub,&current_style)==PN_OK && (current_style.comic&PN_COMIC_ON))effect.style=PN_TURN_NONE;
+    }
     if((action==PN_APP_NEXT || action==PN_APP_PREVIOUS) && s->page_px && pn_frame_bind(&before,s->page_px,342u*1216u,pn_ui_width(),pn_ui_height()))effect.before=&before;else effect.style=PN_TURN_NONE;
     // 与设备保持相同步数/软时间预算，不把主机耗时当硬件指标。/ Match the device step/soft-time budget without treating host timings as hardware measurements.
     pn_status_t status;uint64_t batch_started=SDL_GetTicks64();unsigned batch_steps=0;
@@ -1127,7 +1133,7 @@ static pn_status_t finish_open(library_t *s,const pn_catalog_item_t *book,uint64
 }
 static pn_status_t open_item_impl(library_t *s,const pn_catalog_item_t *book,uint64_t now){
     pn_cover_work_abort(&s->cover_work);
-    if(book->format!=PN_BOOK_TXT && book->format!=PN_BOOK_EPUB){pn_sdl_async_title(&s->async,PN_BRAND_NAME " - 此格式尚未接入");return PN_EMPTY;}
+    if(book->format!=PN_BOOK_TXT && !pn_book_is_archive(book->format)){pn_sdl_async_title(&s->async,PN_BRAND_NAME " - 此格式尚未接入");return PN_EMPTY;}
     pn_status_t status;
     // 进入阅读后不再使用书架备份，先释放，给首章图片留出解码预算。/ The shelf backup is unused after entering reading; release it before decoding first-section images.
     s->covers_inactive=true;
@@ -1151,8 +1157,8 @@ static pn_status_t open_item_impl(library_t *s,const pn_catalog_item_t *book,uin
         return PN_OK;}
     if(status==PN_IO || status==PN_CANCELLED)return status;
     status=pn_hot_session_drop_for_switch(&s->hot);if(status!=PN_OK)return status;
-    if(book->format!=PN_BOOK_EPUB && pn_reader_loading_needed(book->format==PN_BOOK_TXT,book->size) && s->font.impl && s->frame.pixels){status=opening_paint(s,&s->font,&s->frame,book,NULL);if(status==PN_OK)status=present(s,&s->frame,PN_REFRESH_GL16);if(status==PN_CANCELLED)return status;}
-    if(book->format==PN_BOOK_EPUB){
+    if(!pn_book_is_archive(book->format) && pn_reader_loading_needed(book->format==PN_BOOK_TXT,book->size) && s->font.impl && s->frame.pixels){status=opening_paint(s,&s->font,&s->frame,book,NULL);if(status==PN_OK)status=present(s,&s->frame,PN_REFRESH_GL16);if(status==PN_CANCELLED)return status;}
+    if(pn_book_is_archive(book->format)){
         s->opening_book=pn_alloc_tagged(s->pool,PN_MEM_DOCUMENT,sizeof *s->opening_book);if(!s->opening_book)return PN_NO_MEMORY;*s->opening_book=*book;
         pn_font_close(&s->font);pn_free(s->frame.pixels);s->frame.pixels=NULL;
         status=pn_epub_app_open_job_begin(&s->foreground_open,s->pool,&s->media,book->path,s->font_path,s->state_dir,PN_STYLE_DEFAULT_PIXELS,now);
@@ -1220,7 +1226,7 @@ static pn_status_t continue_book(library_t *s,uint64_t now){
 }
 /// 原书/字体准备在首页安静且封面全部完成后进行，CLI额外补字仍走原显式配置。/ Prepare book/fonts only on a quiet Home after all covers finish; an extra CLI fallback retains explicit configuration.
 static void prepare_continue(library_t *s,uint64_t now,uint64_t activity){
-    if(!s->home || !s->shelf_draw_valid || !s->covers || !s->covers->has_last || !s->covers->last.identified || (s->covers->last.format!=PN_BOOK_TXT && s->covers->last.format!=PN_BOOK_EPUB) || s->fallback_path || now<activity || now-activity<1500 || pn_cover_work_pending(&s->cover_work) || pn_shelf_covers_pending(s->covers,s->page))return;
+    if(!s->home || !s->shelf_draw_valid || !s->covers || !s->covers->has_last || !s->covers->last.identified || (s->covers->last.format!=PN_BOOK_TXT && !pn_book_is_archive(s->covers->last.format)) || s->fallback_path || now<activity || now-activity<1500 || pn_cover_work_pending(&s->cover_work) || pn_shelf_covers_pending(s->covers,s->page))return;
     if(pn_hot_session_source_pending(&s->hot)){pn_status_t status=pn_hot_session_source_step(&s->hot,now);if(status!=PN_BUSY && status!=PN_EMPTY)printf("book_prepare status=%d ready=%d preparations=%zu\n",(int)status,s->hot.prepared,s->hot.preparations);return;}
     if(pn_hot_session_layout_pending(&s->hot)){pn_status_t laid=pn_hot_session_layout(&s->hot,now);printf("book_layout status=%d\n",(int)laid);return;}
     if(pn_hot_session_paint_pending(&s->hot)){
@@ -2433,7 +2439,7 @@ static int library_worker(void *ctx){
                 if(status==PN_OK)status=pn_identity_file_pooled(s->pool,&s->media,&lease,s->actions.item.path,UINT64_MAX,&id);
                 if(lease.ticket)(void)pn_media_release(&s->media,&lease);
                 if(status==PN_OK && !s->reading_stats.media)status=pn_reading_stats_init(&s->reading_stats,&s->state_media,s->state_dir);
-                if(status==PN_OK)status=pn_reading_history_clear(&s->reading_stats,s->pool,&id,s->actions.item.path,s->actions.item.format==PN_BOOK_EPUB,now);
+                if(status==PN_OK)status=pn_reading_history_clear(&s->reading_stats,s->pool,&id,s->actions.item.path,pn_book_is_archive(s->actions.item.format),now);
                 s->recent_loaded=s->read_marks_valid=false;
                 if(status==PN_OK){
                     if(s->last_read_known && !memcmp(&s->last_read.expected,&id,sizeof id))s->last_read_known=false;
@@ -2484,7 +2490,7 @@ static int library_worker(void *ctx){
                         const char *bname=slash?slash+1:book->path;
                         size_t bnl=strlen(bname);if(bnl>=sizeof book->name)bnl=sizeof book->name-1u;
                         memcpy(book->name,bname,bnl);book->name[bnl]=0;
-                        book->format=s->excerpts_ui.open_is_epub?PN_BOOK_EPUB:PN_BOOK_TXT;
+                        book->format=pn_cbz_path(book->path)?PN_BOOK_CBZ:s->excerpts_ui.open_is_epub?PN_BOOK_EPUB:PN_BOOK_TXT;
                         book->identified=true;book->expected=s->excerpts_ui.open_book;
                         uint64_t hl_id=s->excerpts_ui.open_highlight_id;
                         pn_excerpts_ui_close(&s->excerpts_ui);
@@ -2568,7 +2574,7 @@ static int library_worker(void *ctx){
                                 snprintf(book->name,sizeof book->name,"%s",fm->selected.name);
                                 book->size=fm->selected.size;
                                 const char *dot=strrchr(full,'.');
-                                book->format=(dot && (!strcmp(dot,".epub") || !strcmp(dot,".EPUB")))?PN_BOOK_EPUB:PN_BOOK_TXT;
+                                book->format=pn_cbz_path(dot)?PN_BOOK_CBZ:(dot && (!strcmp(dot,".epub") || !strcmp(dot,".EPUB")))?PN_BOOK_EPUB:PN_BOOK_TXT;
                                 file_manager_close(s);status=open_item(s,book,now);pn_free(book);
                             }
                         }
@@ -2991,7 +2997,7 @@ static int library_worker(void *ctx){
                 else if(hit==PN_SHELF_QUICK_BLE){status=open_settings_at(s,PN_SETUI_WIFI,1);}
                 else if(hit==PN_SHELF_QUICK_THEME){status=open_settings_at(s,PN_SETUI_APPEARANCE,0);}
                 else if(hit==PN_SHELF_QUICK_TOC){
-                    if(s->covers && s->covers->has_last && s->covers->last.format==PN_BOOK_EPUB){
+                    if(s->covers && s->covers->has_last && pn_book_is_archive(s->covers->last.format)){
                         status=continue_book(s,now);if(status==PN_OK && s->epub.impl)status=open_toc(s);
                     }else{s->home=false;s->entertainment=0;status=page(s,false,true);}
                 }

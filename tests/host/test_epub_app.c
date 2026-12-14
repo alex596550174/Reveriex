@@ -30,8 +30,40 @@ static pn_status_t no_index_space(void *ctx,uint64_t *bytes){(void)ctx;*bytes=0;
 static pn_status_t destination(void *ctx,pn_font_t *ui,pn_font_t *body,pn_frame_t *frame){
  (void)ui;if(ctx && *(bool *)ctx)return PN_IO;pn_frame_clear(frame,15);pn_frame_rect(frame,16,16,4,4,9);return pn_font_draw(body,frame,'A',32*64,120,PN_FONT_GRAY);
 }
+// 用相同图片隔离格式、CRC、刷新及逐书存储行为。/ Identical pages isolate format, CRC, refresh and per-book storage.
+static void comic_session(const char *path,const char *font,const char *state){
+    pn_pool_t pool;
+    pn_pool_init(&pool,2*1024*1024,NULL,NULL,NULL);
+    pn_epub_app_t app={0};
+    screen_t screen={0};
+    assert(pn_epub_app_open(&app,&pool,path,font,state,44,0)==PN_OK);
+    assert(pn_epub_app_step(&app,PN_APP_OPEN,1,present,&screen)==PN_OK);
+    assert(pn_epub_app_is_cbz(&app));
+    pn_recent_item_t recent;
+    assert(pn_epub_app_recent_item(&app,&recent)==PN_OK && recent.format==PN_BOOK_CBZ);
+    recent.format=PN_BOOK_EPUB;
+    pn_catalog_item_t item;
+    assert(pn_catalog_recent_item(&recent,&item)==PN_OK && item.format==PN_BOOK_CBZ);
+    uint64_t first=screen.hash;
+    for(unsigned i=1;i<=4;i++){
+        assert(pn_epub_app_step(&app,PN_APP_NEXT,1+i,present,&screen)==PN_OK);
+        assert(screen.profile==(i==4?PN_REFRESH_GC16:PN_REFRESH_GL16));
+        assert((screen.hash!=first)==(i==2));
+    }
+    pn_style_t st;
+    assert(pn_epub_app_style_get(&app,&st)==PN_OK && st.comic==PN_COMIC_ON);
+    st.comic=PN_COMIC_ON|PN_COMIC_BLACK|PN_COMIC_ORIGINAL|PN_COMIC_QUALITY;
+    assert(pn_epub_app_style_apply(&app,&st,6,present,&screen)==PN_OK);
+    assert(pn_epub_app_step(&app,PN_APP_NEXT,7,present,&screen)==PN_OK && screen.profile==PN_REFRESH_GC16);
+    assert(pn_epub_app_close(&app,8)==PN_OK);
+    assert(pn_epub_app_open(&app,&pool,path,font,state,44,9)==PN_OK);
+    assert(pn_epub_app_step(&app,PN_APP_OPEN,10,present,&screen)==PN_OK);
+    assert(pn_epub_app_style_get(&app,&st)==PN_OK && st.comic==PN_COMIC_MASK);
+    assert(pn_epub_app_close(&app,11)==PN_OK && !pool.live);
+}
 int main(int argc,char **argv){
     pn_epub_app_t app={0};assert(pn_epub_app_close(&app,0)==PN_OK && !pn_epub_app_last_confirmed(&app));if(argc==1)return 0;assert(argc==4);
+    if(pn_cbz_path(argv[1])){comic_session(argv[1],argv[3],argv[2]);return 0;}
     pn_pool_t pool;assert(!pn_pool_init(&pool,2*1024*1024,NULL,NULL,NULL));screen_t screen={.fail=true};pn_epub_progress_t first,current,after;uint64_t now=1;
     assert(pn_epub_app_open(&app,&pool,argv[1],argv[3],argv[2],44,0)==PN_OK);
     assert(pn_epub_app_step(&app,PN_APP_OPEN,now++,present,&screen)==PN_IO && !pn_epub_app_last_confirmed(&app) && pn_epub_app_progress(&app,&first)==PN_EMPTY);
