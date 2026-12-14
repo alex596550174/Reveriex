@@ -26,6 +26,12 @@ python tools/agent_workbench.py report codex trial close
 
 开发预览可运行 `python tools/dev.py sdl-run` 后使用 `tools/run_sim.ps1 -Demo`，进入同一入口。要在可见模拟器接收本机事件，将桥接命令改为 `python tools/agent_workbench.py bridge --snapshot-file build-dev/workbench.pnw`。模拟器用文件替换 USB 端口。退出AI看板或锁屏会结束设备接收；刷机、诊断或 USB 传书前先在电脑用 Ctrl+C 结束桥接。
 
+## 1.4.3 正式构建（2026-12-15）
+
+固件源码 `eb31da0a48e87c111f19c1650fb59eefd17fef39`。ESP-IDF v6.1 板级应用启用 NimBLE 和蓝牙翻页，PSRAM 为 120 MHz，普通分配优先使用片内内存的阈值为 512 字节。应用大小 5,568,352 字节，SHA-256 为 `00b27ad946d1406b7c8eb8a6076b2939d41b1886aae7399302bbf35afcebdb46`。6 MiB 槽剩余 723,104 字节，距签名 OTA 上限 5,662,310 字节还有 93,958 字节。独立 CI 关闭蓝牙，PSRAM 为 80 MHz，应用大小 5,326,432 字节，SHA-256 为 `4e22911a14420c09a4f03f01ce4f9d3c3cff4f8450edd670aa5ab444ad9dad3f`。
+
+两种配置均关闭诊断控制台与性能计时。完整安装沿用 1.4.2 已资格引导，签名 OTA 由原 P-256 公钥验签。生产镜像未上板，硬件验收标记保持 false。诊断版小图上传期间 DMA 可用空间最低仅 1772 字节，历史行尾损坏的原因未单独确认。
+
 ## 1.4.2 正式构建（2026-12-14）
 
 固件源码 `5f5786622dffadbff6aae5355be80e258acbcda6`。ESP-IDF v6.1 板级应用启用 NimBLE 与蓝牙翻页，PSRAM 为 120 MHz，大小 5,566,320 字节，SHA-256 为 `5699198bb771365bd3afbf5cf27c8d375450eea151df451eff8f886a40230bbf`。6 MiB 槽剩余 725,136 字节，距旧设备签名 OTA 上限 5,662,310 字节还有 95,990 字节。独立 CI 关闭蓝牙，PSRAM 为 80 MHz，应用为 5,324,400 字节，SHA-256 为 `73116115fa47f613a420443cfa19039b0b45fd3e0a29a7426554e9d08bbb89dd`。
