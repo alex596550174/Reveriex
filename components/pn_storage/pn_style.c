@@ -11,7 +11,7 @@
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
-enum { LEGACY_VERTICAL_MAX=200, PNTS_DOUBLE_MARGIN_UNITS=0x100, PNTS_VERTICAL_RL=0x200, PNTS_TONE=0x400 };
+enum { LEGACY_VERTICAL_MAX=200, PNTS_DOUBLE_MARGIN_UNITS=0x100, PNTS_VERTICAL_RL=0x200, PNTS_TONE=0x400, PNTS_EDGE_SHIFT=11, PNTS_EDGE_MASK=3u<<PNTS_EDGE_SHIFT };
 static bool large_margins(const pn_style_t *s){
     return s->margin_top>LEGACY_VERTICAL_MAX || s->margin_bottom>LEGACY_VERTICAL_MAX ||
            s->bg_margin_top>LEGACY_VERTICAL_MAX || s->bg_margin_bottom>LEGACY_VERTICAL_MAX;
@@ -70,11 +70,36 @@ static bool reference_valid(const pn_style_t *s){
     for(size_t i=strlen(s->background_name)+1;i<sizeof s->background_name;i++)if(s->background_name[i])return false;
     return true;
 }
+bool pn_style_adjust_margin(pn_style_t *s,unsigned item,int delta){
+    if(!s || item>=8 || delta < -20 || delta > 20 || delta%2)return false;
+    bool vertical=(item%4)<2;
+    int low=item<4?0:vertical?PN_STYLE_BG_VERTICAL_MIN:PN_STYLE_BG_HORIZONTAL_MIN;
+    int high=vertical?PN_STYLE_VERTICAL_MARGIN_MAX:160;
+    if(item<2 && pn_ui_landscape())high=PN_LAND_MARGIN_MAX;
+    int values[]={pn_style_margin_top(s),pn_style_margin_bottom(s),pn_style_margin_left(s),pn_style_margin_right(s),
+                  s->bg_margin_top,s->bg_margin_bottom,s->bg_margin_left,s->bg_margin_right};
+    int value=values[item]+delta;
+    if(value<low)value=low;
+    if(value>high)value=high;
+    if(value==values[item])return false;
+    if(item<2)s->explicit_edges|=(uint8_t)(1u<<item);
+    switch(item){
+        case 0:s->margin_top=(uint16_t)value;break;
+        case 1:s->margin_bottom=(uint16_t)value;break;
+        case 2:pn_style_set_margin_left(s,value);break;
+        case 3:pn_style_set_margin_right(s,value);break;
+        case 4:s->bg_margin_top=(int16_t)value;break;
+        case 5:s->bg_margin_bottom=(int16_t)value;break;
+        case 6:s->bg_margin_left=(int16_t)value;break;
+        case 7:s->bg_margin_right=(int16_t)value;break;
+    }
+    return true;
+}
 static bool bg_margin_valid(int px,int lower,int upper){
     return px>=lower && px<=upper && px%2==0;
 }
 pn_status_t pn_style_validate(const pn_style_t *s){
-    if(!s)return PN_INVALID;
+    if(!s || s->explicit_edges>3u)return PN_INVALID;
     if(!pn_chapter_style_available(s->chapter_style) || s->chapter_italic>1 || s->chapter_face>2 || s->quote_flags>7 || s->quote_face>2 ||
         (s->quote_scale_percent && (s->quote_scale_percent<80 || s->quote_scale_percent>140 || s->quote_scale_percent%5)))return PN_INVALID;
     int left=pn_style_margin_left(s),right=pn_style_margin_right(s);
@@ -187,6 +212,7 @@ pn_status_t pn_style_save(const pn_journal_io_t *io,const pn_book_id_t *book,con
     if(s->chapter_style>PN_CHAPTER_RAIL){put(bytes+4,get(bytes+4)+4u);bytes[59]=s->chapter_style;}
     // 大边距版本按双像素编码四个纵向值，保留外部背景文件名及字体摘要容量。/ Flag 2 px units for the four vertical fields without shrinking external names or font references.
     if(s->comic_tone)put(bytes+4,get(bytes+4)|PNTS_TONE);
+    if(s->explicit_edges)put(bytes+4,get(bytes+4)|((unsigned)s->explicit_edges<<PNTS_EDGE_SHIFT));
     if(s->vertical)put(bytes+4,get(bytes+4)|PNTS_VERTICAL_RL);
     if(margin_unit==2)put(bytes+4,get(bytes+4)|PNTS_DOUBLE_MARGIN_UNITS);
     return pn_journal_save(io,bytes,size);
@@ -196,6 +222,7 @@ pn_status_t pn_style_load(const pn_journal_io_t *io,const pn_book_id_t *book,pn_
     pn_record_t record;pn_status_t status=pn_journal_load(io,&record);if(status!=PN_OK)return status;
     const uint8_t *p=record.payload;if(record.size<64 || memcmp(p,"PNTS",4))return PN_CORRUPT;
     unsigned version=get(p+4),header=get(p+6);
+    unsigned edges=(version&PNTS_EDGE_MASK)>>PNTS_EDGE_SHIFT;version&=~PNTS_EDGE_MASK;
     bool tone=(version&PNTS_TONE)!=0;version&=~PNTS_TONE;
     if(tone && (version<3 || !(get(p+54)>>2)))return PN_CORRUPT;
     bool vertical=(version&PNTS_VERTICAL_RL)!=0;version&=~PNTS_VERTICAL_RL;
@@ -230,7 +257,7 @@ pn_status_t pn_style_load(const pn_journal_io_t *io,const pn_book_id_t *book,pn_
     if(weight>=-1 && weight<=3)weight*=PN_WEIGHT_COARSE_STEP;
     else if(weight>=0x100+PN_WEIGHT_MIN && weight<=0x100+PN_WEIGHT_MAX)weight-=0x100;
     else return PN_CORRUPT;
-    pn_style_t value={.vertical=vertical,.pixels=(uint16_t)get(p+40),.line_percent=(uint16_t)get(p+42),.gap_percent=(uint16_t)get(p+44),.indent_em=(uint16_t)get(p+46),.margin=(uint16_t)get(p+48),.gl_before_clear=p[50],.comic_tone=tone?get(p+54)>>2:0,.comic=p[51]&127u,.simple_epub=p[51]>>7,.tracking_percent=(int16_t)tracking,.reading_line=(uint16_t)(version>=3?(tone?get(p+54)&3u:get(p+54)):0),.reading_line_offset=(int16_t)offset,.reading_line_shade=(uint16_t)(version>=4?(decorated?p[58]:get(p+58)):0),.weight=(int16_t)weight,.clarity=(uint16_t)(version>=6?get(p+62):0),.background=background,.hide_images=hide_images,.hide_bars=hide_bars};
+    pn_style_t value={.explicit_edges=(uint8_t)edges,.vertical=vertical,.pixels=(uint16_t)get(p+40),.line_percent=(uint16_t)get(p+42),.gap_percent=(uint16_t)get(p+44),.indent_em=(uint16_t)get(p+46),.margin=(uint16_t)get(p+48),.gl_before_clear=p[50],.comic_tone=tone?get(p+54)>>2:0,.comic=p[51]&127u,.simple_epub=p[51]>>7,.tracking_percent=(int16_t)tracking,.reading_line=(uint16_t)(version>=3?(tone?get(p+54)&3u:get(p+54)):0),.reading_line_offset=(int16_t)offset,.reading_line_shade=(uint16_t)(version>=4?(decorated?p[58]:get(p+58)):0),.weight=(int16_t)weight,.clarity=(uint16_t)(version>=6?get(p+62):0),.background=background,.hide_images=hide_images,.hide_bars=hide_bars};
     if(version==8 || version==10){if(value.background!=PN_READING_BACKGROUND_EXTERNAL)return PN_CORRUPT;memcpy(value.background_identity.sha256,p+64,32);memcpy(value.background_name,p+96,PN_BACKGROUND_NAME_MAX);}
     else if(version==9 && value.background==PN_READING_BACKGROUND_EXTERNAL)return PN_CORRUPT;
     else if(version==11 || version==13 || version==15){

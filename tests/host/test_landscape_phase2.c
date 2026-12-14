@@ -682,7 +682,8 @@ static void test_landscape_phase2_polish_and_bg(pn_pool_t *pool, pn_font_t *font
                 pn_frame_clear(&frame, 15);
                 pn_frame_t vp = pn_flow_view_rect(&frame, plan.panes[0]);
                 int inline_h = pn_flow_inline(&sv);
-                int last_u = ((inline_h / sizes[si]) - 1) * sizes[si];
+                assert(inline_h == vp.height);
+                int last_u = inline_h - sizes[si];
                 assert(last_u >= sizes[si] * 2);
                 int mid_u = sizes[si] * 2;
                 // Measure 第 (0x7b2c) at u=0, mid_u, last_u in three separate columns
@@ -942,6 +943,24 @@ static void test_landscape_gestures_topbar_and_all_settings(pn_pool_t *pool, pn_
     assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
 
     assert(pn_settings_ui_event(&sui, PN_SETUI_GLOBAL_STYLE, noop_present, NULL) == PN_OK);
+    // 模拟全局竖排详调，跨方向读回显式零值。/ Tap global vertical steppers and reload explicit zeros in portrait.
+    assert(pn_settings_ui_event(&sui, PN_SETUI_DIRECTION_V, noop_present, NULL)==PN_OK);
+    assert(pn_settings_ui_event(&sui, PN_SETUI_GSTYLE_MARGINS, noop_present, NULL)==PN_OK);
+    const int taps[][2]={{260,490},{495,260},{710,260},{710,260},{580,260},{580,260},
+                         {580,260},{364,260},{364,400},{364,400},{580,400},{580,400}};
+    for(unsigned i=0;i<sizeof taps/sizeof *taps;i++){
+        int command=pn_settings_ui_hit(&sui,taps[i][0],taps[i][1]);
+        assert(command>=0 && pn_settings_ui_event(&sui,command,noop_present,NULL)==PN_OK);
+    }
+    pn_style_t zero;
+    assert(pn_style_global_load(&state,sdir,&zero)==PN_OK && zero.vertical && zero.explicit_edges==3);
+    pn_ui_set_orientation(PN_ORIENT_PORTRAIT);
+    assert(!pn_style_margin_top(&zero) && !pn_style_margin_bottom(&zero));
+    assert(!pn_style_margin_left(&zero) && !pn_style_margin_right(&zero));
+    pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
+    assert(pn_settings_ui_event(&sui,PN_SETUI_GSTYLE_MARGINS_RESET,noop_present,NULL)==PN_OK);
+    assert(pn_settings_ui_event(&sui,PN_SETUI_BACK,noop_present,NULL)==PN_OK);
+    assert(pn_settings_ui_event(&sui,PN_SETUI_DIRECTION_H,noop_present,NULL)==PN_OK);
     assert(pn_settings_ui_event(&sui, PN_SETUI_GSTYLE_CHAPTER, noop_present, NULL) == PN_OK);
     assert(pn_settings_ui_hit(&sui, 1000, 580) == PN_SETUI_GSTYLE_PREVIEW);
     assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
@@ -1268,7 +1287,64 @@ static void test_v141_batch2_popups(pn_pool_t *pool, pn_font_t *font, const char
     printf("  [OK] v1.4.1 Batch 2 popups in 1216x684 (book_actions, excerpts_ui, file_manager, dict_ui)\n");
 }
 
+// 按真实正文区核对翻页尺寸，零边距不扣减字形缓冲或覆盖状态栏。
+// Check pagination against the usable body without a glyph reserve or overlap with visible bars.
+static void test_zero_body_edges(void) {
+    const pn_orientation_t orientations[]={PN_ORIENT_PORTRAIT,PN_ORIENT_LANDSCAPE_R,PN_ORIENT_LANDSCAPE_L};
+    pn_status_bar_prefs_t saved=pn_status_bar_active();
+    pn_landscape_prefs_t previous=pn_landscape_prefs_active();
+    for(unsigned oi=0;oi<3;oi++){
+        pn_ui_set_orientation(orientations[oi]);
+        for(unsigned columns=0;columns<=(oi!=0);columns++){
+            pn_landscape_prefs_t lp=pn_landscape_prefs_default();
+            lp.columns=columns;
+            lp.margin_top=20;
+            lp.margin_bottom=40;
+            pn_landscape_prefs_set_active(&lp);
+            for(unsigned vertical=0;vertical<2;vertical++){
+                pn_style_t s=pn_style_default(44);
+                s.vertical=vertical;
+                s.margin_top=20;
+                s.margin_bottom=40;
+                s.bg_margin_top=-4;
+                assert(pn_style_adjust_margin(&s,1,-2) && pn_style_margin_bottom(&s)==38);
+                assert(pn_style_adjust_margin(&s,1,-10) && pn_style_margin_bottom(&s)==28);
+                assert(pn_style_adjust_margin(&s,1,-20) && pn_style_margin_bottom(&s)==8);
+                assert(pn_style_adjust_margin(&s,1,-20) && pn_style_margin_bottom(&s)==0);
+                assert(pn_style_margin_top(&s)==20 && pn_style_adjust_margin(&s,0,-20));
+                assert(pn_style_adjust_margin(&s,2,-20) && pn_style_adjust_margin(&s,2,-20));
+                assert(pn_style_margin_right(&s)==32);
+                assert(pn_style_adjust_margin(&s,3,-20) && pn_style_adjust_margin(&s,3,-20));
+                for(unsigned edge=0;edge<4;edge++)assert(!pn_style_adjust_margin(&s,edge,-2));
+                assert(pn_style_validate(&s)==PN_OK && s.bg_margin_top==-4);
+                for(unsigned mode=0;mode<5;mode++){
+                    pn_status_bar_prefs_t sb=pn_status_bar_prefs_default();
+                    sb.enabled=1;
+                    sb.position=mode<4?mode:PN_SBAR_POS_DUAL;
+                    sb.margin_px=sb.bottom_margin_px=0;
+                    pn_status_bar_set_active(&sb);
+                    s.hide_bars=mode==4;
+                    pn_viewport_plan_t p;
+                    pn_viewport_plan_build(&s,&p);
+                    int top,bottom;
+                    pn_status_bar_insets(s.hide_bars || pn_style_uses_side_rails(&s),&top,&bottom);
+                    pn_reading_rails_t rails=pn_reading_rails(&s,sb);
+                    assert(p.pane_count==columns+1 && p.body.y==top && p.body.x==rails.left);
+                    assert(p.body.h==pn_ui_height()-top-bottom && p.body.w==pn_ui_width()-rails.left-rails.right);
+                    if(oi && mode==PN_SBAR_POS_BOTTOM)assert(p.body.h==632 && p.body.y==0);
+                    assert(pn_flow_inline(&s)==(vertical?p.body.h:p.panes[0].w));
+                    assert(pn_flow_block(&s)==(vertical?p.panes[0].w:p.body.h));
+                }
+            }
+        }
+    }
+    pn_ui_set_orientation(PN_ORIENT_PORTRAIT);
+    pn_status_bar_set_active(&saved);
+    pn_landscape_prefs_set_active(&previous);
+}
+
 int main(void) {
+    test_zero_body_edges();
     char tmp[] = "/tmp/pn_land_p2_XXXXXX";
     assert(mkdtemp(tmp) != NULL);
 

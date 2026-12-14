@@ -10,6 +10,7 @@
 #include "pn_chapter_art.h"
 #include "pn_brand.h"
 #include "pn_style_ui.h"
+#include "pn_viewport.h"
 #include "pn_comic_tone.h"
 #include "pn_typeset_panel.h"
 #include "pn_settings_ui.h"
@@ -125,6 +126,19 @@ static pn_status_t margin_stepper_box(pn_font_t *font,pn_frame_t *frame,const ch
 static pn_status_t margin_stepper(pn_font_t *font,pn_frame_t *frame,const char *label,int px,int x,int y){
     return margin_stepper_box(font,frame,label,px,x,y,CELL_W,MCELL_H);
 }
+// 示意图只标示实际占用的栏带。/ Mark only the active bar regions in the diagram.
+static void paint_margin_bars(pn_frame_t *frame,const pn_style_t *style,int x,int y,int w,int h){
+    if(pn_style_uses_side_rails(style)){
+        pn_reading_rails_t r=pn_reading_rails(style,pn_status_bar_active());
+        if(r.left_w)pn_frame_rect(frame,x+r.left_x*w/684,y+4,r.left_w*w/684,h-8,9);
+        if(r.right_w)pn_frame_rect(frame,x+r.right_x*w/684,y+4,r.right_w*w/684,h-8,9);
+    }else{
+        int top,bottom;pn_status_bar_insets(style->hide_bars,&top,&bottom);
+        top=top*h/pn_ui_height();bottom=bottom*h/pn_ui_height();
+        if(top>2)pn_frame_rect(frame,x+4,y+2,w-8,top-2,9);
+        if(bottom>2)pn_frame_rect(frame,x+4,y+h-bottom,w-8,bottom-2,9);
+    }
+}
 static pn_status_t paint_margins_landscape(pn_style_ui_t *u,pn_font_t *font,pn_frame_t *frame){
     pn_status_t s=pn_w_header(font,frame,"< 返回","边距与栏位",NULL);
     if(s==PN_OK){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_text_ex(font,frame,"重置边距",1012,100,172,PN_ALIGN_RIGHT,PN_UI_MUTED,false);}
@@ -133,15 +147,14 @@ static pn_status_t paint_margins_landscape(pn_style_ui_t *u,pn_font_t *font,pn_f
     pn_w_round_fill(frame,px,py,pw,ph,8,PN_UI_PAPER);
     pn_w_round_stroke(frame,px,py,pw,ph,8,2.0f,PN_UI_INK);
     if(u->draft.background)pn_typeset_paper_diagram(frame,&u->draft,px,py,pw,ph);
-    if(!u->draft.hide_bars){
-        pn_frame_rect(frame,px+4,py+4,pw-8,5,9);
-        pn_frame_rect(frame,px+4,py+ph-12,pw-8,8,9);
-    }
-    int tx=px+pn_style_margin_left(&u->draft)*pw/1216,ty=py+pn_style_body_top(&u->draft)*ph/684;
-    int tw=pn_style_body_width(&u->draft)*pw/1216,th=pn_style_body_height(&u->draft)*ph/684;
+    pn_viewport_plan_t plan;
+    pn_viewport_plan_build(&u->draft,&plan);
+    int tx=px+plan.body.x*pw/pn_ui_width(),ty=py+plan.body.y*ph/pn_ui_height();
+    int tw=plan.body.w*pw/pn_ui_width(),th=plan.body.h*ph/pn_ui_height();
+    paint_margin_bars(frame,&u->draft,px,py,pw,ph);
     if(tw>4 && th>4)pn_w_outline(frame,tx,ty,tw,th,1,PN_UI_INK);
     char info[64];
-    snprintf(info,sizeof info,"正文 %d × %d px",pn_style_body_width(&u->draft),pn_style_body_height(&u->draft));
+    snprintf(info,sizeof info,"正文 %d × %d px",plan.body.w,plan.body.h);
     if(s==PN_OK){s=pn_font_size(font,21);if(s==PN_OK)s=pn_w_text_ex(font,frame,info,32,298,276,PN_ALIGN_CENTER,PN_UI_INK,true);}
     if(s==PN_OK)s=draw_scope_pill(font,frame,32,312,116,30,!style_is_inherited(u));
     pn_w_round_stroke(frame,156,312,152,30,8,1.5f,PN_UI_INK);
@@ -193,19 +206,18 @@ static pn_status_t paint_margins(pn_style_ui_t *u,pn_font_t *font,pn_frame_t *fr
     if(u->draft.background){
         pn_typeset_paper_diagram(frame,&u->draft,px,py,pw,ph);
     }
-    if(!u->draft.hide_bars){
-        pn_frame_rect(frame,px+4,py+4,pw-8,5,9);
-        pn_frame_rect(frame,px+4,py+ph-14,pw-8,10,9);
-    }
-    int tx=px+pn_style_margin_left(&u->draft)*pw/684,ty=py+pn_style_body_top(&u->draft)*ph/1216;
-    int tw=pn_style_body_width(&u->draft)*pw/684,th=pn_style_body_height(&u->draft)*ph/1216;
+    pn_viewport_plan_t plan;
+    pn_viewport_plan_build(&u->draft,&plan);
+    int tx=px+plan.body.x*pw/pn_ui_width(),ty=py+plan.body.y*ph/pn_ui_height();
+    int tw=plan.body.w*pw/pn_ui_width(),th=plan.body.h*ph/pn_ui_height();
+    paint_margin_bars(frame,&u->draft,px,py,pw,ph);
     if(tw>4 && th>4){
         pn_w_outline(frame,tx,ty,tw,th,1,PN_UI_INK);
         for(int r=0;r<6;r++){int ly=ty+8+r*(th-16)/6;if(ly<ty+th-5)pn_frame_rect(frame,tx+5,ly,tw>10?tw-10:2,2,4);}
     }
     char info[64];
     if(s==PN_OK)s=pn_font_size(font,26);
-    if(s==PN_OK){snprintf(info,sizeof info,"正文宽 %d × 高 %d px",pn_style_body_width(&u->draft),pn_style_body_height(&u->draft));s=pn_w_text_ex(font,frame,info,204,174,448,PN_ALIGN_LEFT,PN_UI_INK,true);}
+    if(s==PN_OK){snprintf(info,sizeof info,"正文宽 %d × 高 %d px",plan.body.w,plan.body.h);s=pn_w_text_ex(font,frame,info,204,174,448,PN_ALIGN_LEFT,PN_UI_INK,true);}
     if(s==PN_OK)s=pn_font_size(font,22);
     if(s==PN_OK){snprintf(info,sizeof info,"上下栏：%s",u->draft.hide_bars?"已隐藏（全屏正文）":"显示状态栏与页脚");s=pn_w_text_ex(font,frame,info,204,216,448,PN_ALIGN_LEFT,PN_UI_MUTED,false);}
     if(s==PN_OK){snprintf(info,sizeof info,"正文边距：上%d 下%d 左%d 右%d",pn_style_margin_top(&u->draft),pn_style_margin_bottom(&u->draft),pn_style_margin_left(&u->draft),pn_style_margin_right(&u->draft));s=pn_w_text_ex(font,frame,info,204,254,448,PN_ALIGN_LEFT,PN_UI_MUTED,false);}
@@ -935,7 +947,7 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
             return pn_style_ui_present(u,present,ctx);
         }
         if(command==PN_SUI_MARGINS_RESET){
-            u->draft.hide_bars=0;u->draft.margin_top=0;u->draft.margin_bottom=0;pn_style_set_margins_lr(&u->draft,32);
+            u->draft.hide_bars=0;u->draft.explicit_edges=0;u->draft.margin_top=0;u->draft.margin_bottom=0;pn_style_set_margins_lr(&u->draft,32);
             u->draft.bg_margin_top=0;u->draft.bg_margin_bottom=0;u->draft.bg_margin_left=0;u->draft.bg_margin_right=0;
             return pn_style_ui_present(u,present,ctx);
         }
@@ -945,6 +957,7 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
                 u->draft.hide_bars=global.hide_bars;
                 u->draft.margin=global.margin;
                 u->draft.margin_right_delta=global.margin_right_delta;
+                u->draft.explicit_edges=global.explicit_edges;
                 u->draft.margin_top=global.margin_top;
                 u->draft.margin_bottom=global.margin_bottom;
                 u->draft.bg_margin_top=global.bg_margin_top;
@@ -968,32 +981,7 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
             unsigned item=(unsigned)(command-PN_SUI_MARGIN_ADJ)/2;bool up=((command-PN_SUI_MARGIN_ADJ)&1)!=0;
             int step=2*pn_margin_step_mult(u->margin_step_mult),delta=up?step:-step;
             pn_style_t next=u->draft;
-            int cur=0,hi=(item==0 || item==1 || item==4 || item==5)?PN_STYLE_VERTICAL_MARGIN_MAX:160;
-            switch(item){
-                case 0:cur=pn_style_margin_top(&next);break;
-                case 1:cur=pn_style_margin_bottom(&next);break;
-                case 2:cur=pn_style_margin_left(&next);break;
-                case 3:cur=pn_style_margin_right(&next);break;
-                case 4:cur=(int)next.bg_margin_top;break;
-                case 5:cur=(int)next.bg_margin_bottom;break;
-                case 6:cur=(int)next.bg_margin_left;break;
-                default:cur=(int)next.bg_margin_right;break;
-            }
-            int low=0;
-            if(item>=4)low=item<6?PN_STYLE_BG_VERTICAL_MIN:PN_STYLE_BG_HORIZONTAL_MIN;
-            else if(next.vertical && item<2)low=item==0?4:40;
-            int val=cur+delta;if(val<low)val=low;if(val>hi)val=hi;
-            if(val==cur)status=PN_EMPTY;
-            else switch(item){
-                case 0:next.margin_top=(uint16_t)val;break;
-                case 1:next.margin_bottom=(uint16_t)val;break;
-                case 2:pn_style_set_margin_left(&next,val);break;
-                case 3:pn_style_set_margin_right(&next,val);break;
-                case 4:next.bg_margin_top=(int16_t)val;break;
-                case 5:next.bg_margin_bottom=(int16_t)val;break;
-                case 6:next.bg_margin_left=(int16_t)val;break;
-                default:next.bg_margin_right=(int16_t)val;break;
-            }
+            if(!pn_style_adjust_margin(&next,item,delta))status=PN_EMPTY;
             if(status==PN_OK && pn_style_validate(&next)==PN_OK)u->draft=next;else status=PN_EMPTY;
             pn_status_t drawn=pn_style_ui_present(u,present,ctx);return drawn!=PN_OK?drawn:status;
         }

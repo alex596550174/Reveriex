@@ -1421,7 +1421,7 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
         }
         if(bottom>pill_y-16)bottom=pill_y-16;
     }
-    if(!st->vertical && top<12)top=12;
+    if(!full_preview && !st->vertical && top<12)top=12;
     int y=top;
     // 1:1 章节标题 / 1:1 chapter heading.
     int bpx=(int)st->pixels;if(bpx<28)bpx=28;if(bpx>PN_STYLE_BODY_MAX_PIXELS)bpx=PN_STYLE_BODY_MAX_PIXELS;
@@ -3119,36 +3119,12 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         }
         pn_style_t next=u->global_style;bool handled=true;
         if(command==PN_SETUI_GSTYLE_MARGINS_RESET){
-            next.margin_top=0;next.margin_bottom=0;pn_style_set_margins_lr(&next,32);
+            next.explicit_edges=0;next.margin_top=0;next.margin_bottom=0;pn_style_set_margins_lr(&next,32);
             next.bg_margin_top=0;next.bg_margin_bottom=0;next.bg_margin_left=0;next.bg_margin_right=0;
         }else if(command>=PN_SETUI_GSTYLE_MADJ && command<PN_SETUI_GSTYLE_MADJ+16){
             unsigned item=(unsigned)(command-PN_SETUI_GSTYLE_MADJ)/2;bool up=((command-PN_SETUI_GSTYLE_MADJ)&1)!=0;
             int step=2*pn_margin_step_mult(u->margin_step_mult),delta=up?step:-step;
-            int cur=0,hi=(item==0 || item==1 || item==4 || item==5)?PN_STYLE_VERTICAL_MARGIN_MAX:160;
-            switch(item){
-                case 0:cur=pn_style_margin_top(&next);break;
-                case 1:cur=pn_style_margin_bottom(&next);break;
-                case 2:cur=pn_style_margin_left(&next);break;
-                case 3:cur=pn_style_margin_right(&next);break;
-                case 4:cur=(int)next.bg_margin_top;break;
-                case 5:cur=(int)next.bg_margin_bottom;break;
-                case 6:cur=(int)next.bg_margin_left;break;
-                default:cur=(int)next.bg_margin_right;break;
-            }
-            int low=0;
-            if(item>=4)low=item<6?PN_STYLE_BG_VERTICAL_MIN:PN_STYLE_BG_HORIZONTAL_MIN;
-            else if(next.vertical && item<2)low=item==0?4:40;
-            int val=cur+delta;if(val<low)val=low;if(val>hi)val=hi;
-            switch(item){
-                case 0:next.margin_top=(uint16_t)val;break;
-                case 1:next.margin_bottom=(uint16_t)val;break;
-                case 2:pn_style_set_margin_left(&next,val);break;
-                case 3:pn_style_set_margin_right(&next,val);break;
-                case 4:next.bg_margin_top=(int16_t)val;break;
-                case 5:next.bg_margin_bottom=(int16_t)val;break;
-                case 6:next.bg_margin_left=(int16_t)val;break;
-                default:next.bg_margin_right=(int16_t)val;break;
-            }
+            if(!pn_style_adjust_margin(&next,item,delta))return PN_OK;
         }else handled=false;
         if(handled){if(pn_style_validate(&next)==PN_OK)status=commit_global_style(u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;}
     }

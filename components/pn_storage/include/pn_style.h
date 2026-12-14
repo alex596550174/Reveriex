@@ -50,6 +50,7 @@ typedef struct {
     int16_t weight; ///< 数值字重 -4..12，0 为字体原笔画 / Numeric weight -4..12, zero for the original outline
     uint16_t clarity; ///< 清晰度0标准、1清晰、2锐利、3黑白；只改字形边缘灰阶，不改分页，旧记录为0 / Sharpness: standard, clear, sharp or black-and-white; changes glyph edge grays only, never pagination; legacy records load as 0
     bool vertical; ///< 从右向左直排 / Vertical right-to-left flow
+    uint8_t explicit_edges; ///< 位0/1表示手动指定上/下边距，含零 / Bits 0/1 mark explicit top/bottom margins, including zero
     uint16_t background; ///< 持久背景ID：0无、4竹影、7纯色中；旧1..8读取时仅移除款回退无，不改变分页 / Persistent paper ID: None 0, bamboo 4, texture 7; retired legacy IDs 1..8 load as None without changing pagination
     char background_name[PN_BACKGROUND_NAME_MAX]; ///< 外部背景单文件名，内置时全零 / External paper basename, all zero for built-ins
     pn_book_id_t background_identity; ///< 外部背景完整源摘要，内置时全零 / Full external-source digest, all zero for built-ins
@@ -116,26 +117,22 @@ static inline bool pn_style_uses_side_rails(const pn_style_t *s){return s && s->
 /// 有效四周边距与正文区域几何辅助。/ Helpers for effective four-side margins and body viewport geometry.
 static inline int pn_style_margin_left(const pn_style_t *s){return s?(int)s->margin:32;}
 static inline int pn_style_margin_right(const pn_style_t *s){return s?(int)s->margin+(int)s->margin_right_delta:32;}
-static inline int pn_style_margin_top(const pn_style_t *s){
-    if(pn_ui_landscape()){
-        // 横屏下横排与竖排使用完全一致的上下边距与页面框架，仅文字方向变化。/ Landscape uses identical top/bottom margins and chrome for horizontal and vertical text.
-        pn_landscape_prefs_t lp=pn_landscape_prefs_active();
-        int m=lp.margin_top!=PN_LAND_MARGIN_INHERIT?(int)lp.margin_top:(s?(int)s->margin_top:0);
-        return m>(int)PN_LAND_MARGIN_MAX?(int)PN_LAND_MARGIN_MAX:m;
-    }
-    return s && s->vertical && !s->margin_top?64:s?(int)s->margin_top:0;
-}
-static inline int pn_style_margin_bottom(const pn_style_t *s){
+/// 旧档未设的零值沿用竖屏竖排默认；手动设定优先于横屏覆写。/ Legacy unset zeros keep portrait vertical defaults. Manual edges take priority over landscape overrides.
+static inline int pn_style_vertical_margin(const pn_style_t *s,bool bottom){
+    int m=s?(bottom?s->margin_bottom:s->margin_top):0;
+    bool specified=s && (s->explicit_edges&(bottom?2u:1u));
     if(pn_ui_landscape()){
         pn_landscape_prefs_t lp=pn_landscape_prefs_active();
-        if(lp.margin_bottom!=PN_LAND_MARGIN_INHERIT)return lp.margin_bottom>PN_LAND_MARGIN_MAX?(int)PN_LAND_MARGIN_MAX:(int)lp.margin_bottom;
-        int m=s?(int)s->margin_bottom:0;
+        uint16_t override=bottom?lp.margin_bottom:lp.margin_top;
+        if(!specified && override!=PN_LAND_MARGIN_INHERIT)m=override;
         return m>(int)PN_LAND_MARGIN_MAX?(int)PN_LAND_MARGIN_MAX:m;
     }
-    if(!s)return 0;
-    if(s->vertical && !s->margin_bottom)return 64;
-    return s->vertical && s->margin_bottom<40?40:(int)s->margin_bottom;
+    return s && s->vertical && !specified && !m?64:m;
 }
+static inline int pn_style_margin_top(const pn_style_t *s){return pn_style_vertical_margin(s,false);}
+static inline int pn_style_margin_bottom(const pn_style_t *s){return pn_style_vertical_margin(s,true);}
+/// 按上下左右顺序调整正文或背景边距，达到边界返回 false。/ Adjust body or paper in top/bottom/left/right order, returning false at a limit.
+bool pn_style_adjust_margin(pn_style_t *s,unsigned item,int delta);
 static inline void pn_style_set_margin_left(pn_style_t *s,int left){if(!s)return;int right=pn_style_margin_right(s);s->margin=(uint16_t)left;s->margin_right_delta=(int16_t)(right-left);}
 static inline void pn_style_set_margin_right(pn_style_t *s,int right){if(!s)return;s->margin_right_delta=(int16_t)(right-(int)s->margin);}
 static inline void pn_style_set_margins_lr(pn_style_t *s,int lr){if(!s)return;s->margin=(uint16_t)lr;s->margin_right_delta=0;}

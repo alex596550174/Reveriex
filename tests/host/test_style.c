@@ -11,6 +11,19 @@ int main(void){char root[]="/tmp/pn-style-XXXXXX";assert(mkdtemp(root));char a[3
     pn_book_id_t book={{42}};pn_style_t s=pn_style_default(PN_STYLE_DEFAULT_PIXELS),loaded;assert(pn_style_validate(&s)==PN_OK);
     assert(s.pixels==44 && s.line_percent==145 && s.gap_percent==40 && s.indent_em==2 && s.margin==32);
     assert(pn_style_load(&io,&book,&loaded)==PN_EMPTY);s=(pn_style_t){.pixels=56,.line_percent=180,.gap_percent=50,.indent_em=2,.margin=64,.gl_before_clear=0,.tracking_percent=15,.reading_line=2,.reading_line_offset=-8,.reading_line_shade=3,.weight=PN_WEIGHT_MIN};assert(pn_style_save(&io,&book,&s)==PN_OK);assert(pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&s,&loaded,sizeof s));
+    // 旧记录的两个默认值及逐边设零均能独立往返。/ Legacy defaults and explicit zeros round-trip independently.
+    {
+        pn_style_t v=pn_style_default(44);
+        v.vertical=true;
+        for(unsigned mask=0;mask<4;mask++){
+            v.explicit_edges=mask;
+            assert(pn_style_save(&io,&book,&v)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK);
+            assert(pn_style_margin_top(&loaded)==((mask&1)?0:64));
+            assert(pn_style_margin_bottom(&loaded)==((mask&2)?0:64));
+            assert(pn_style_same_typesetting(&v,&loaded));
+        }
+        assert(pn_style_save(&io,&book,&s)==PN_OK);
+    }
     // schema4深浅往返；schema3同载荷按浅读取，越界深浅拒绝保存。/ Schema 4 darkness round-trips; the same payload as schema 3 loads light, and out-of-range darkness is rejected.
     // 非标准字重写schema5（60..61），标准字重仍写schema4；schema5标准字重或越界字重拒绝。/ Non-regular weights write schema 5 (60..61) while regular stays schema 4; schema 5 with regular or out-of-range weights is refused.
     {pn_record_t v5;assert(pn_journal_load(&io,&v5)==PN_OK && v5.payload[4]==5 && (int16_t)(v5.payload[60]|v5.payload[61]<<8)==-1);v5.payload[60]=v5.payload[61]=0;assert(pn_journal_save(&io,v5.payload,v5.size)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_UNSUPPORTED);

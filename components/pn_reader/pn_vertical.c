@@ -110,25 +110,25 @@ pn_status_t pn_vertical_glyph(pn_pool_t *pool,pn_style_fonts_t *styles,unsigned 
     int cell_base=(px*7+4)/8;
     bool upright_ascii=pn_vertical_upright_ascii(cp);
     if(has_choice && choice.ascent>0 && !upright_ascii){
-        // 按字体真实 ascent/descent 计算竖排全格字基线，确保 u=0 首字上沿（含大字号/章标题）不被视口顶沿裁切，同时保持西文直立字符位于本字格内不侵占下字。
-        // Place full-cell vertical baseline from real font ascent/descent so u=0 top glyphs (including large body/chapter headings) never clip, while keeping upright ASCII strictly inside its own cell.
-        int min_top=choice.ascent+1;
-        int centered=(px+choice.ascent-choice.descent+1)/2;
-        int max_bot=px-choice.descent;
-        cell_base=centered<min_top?min_top:centered;
-        if(max_bot>=min_top && cell_base>max_bot)cell_base=max_bot;
-        int max_safe=px+(px+7)/8;
-        if(cell_base>max_safe)cell_base=max_safe;
+        // 字体行框可能高于字格。按升降部居中，避免整列向下偏移而挤出末字。
+        // Center the font line box in its cell even when ascender plus descender exceeds one em.
+        cell_base=(px+choice.ascent-choice.descent+1)/2;
+        if(cell_base>px)cell_base=px;
     }
     int x=center-px/2,y=u+cell_base;
     if(upright_ascii || (role==0 && cp<0x2000)){
         if(has_choice)x+=(px-(choice.advance_64+32)/64)/2;
     }
+    // 仅对完整字格启用墨迹边界修正，反白重绘沿用同一位置。/ Fit complete cells only, including their knockout pass.
+    pn_font_t *fit=has_choice && !choice.ignored && u>=0 && u+px<=view->height?choice.font:NULL;
+    uint16_t saved=fit?fit->vertical_cell_end:0;
+    if(fit)fit->vertical_cell_end=(uint16_t)(u+px);
     pn_status_t s=pn_style_fonts_draw(styles,role,chain,face,view,mapped,x*64,y,italic,prepared,ink,0);
     if(s==PN_EMPTY && mapped!=cp){mapped=cp;s=pn_style_fonts_draw(styles,role,chain,face,view,cp,x*64,y,italic,prepared,ink,0);}
     if(s==PN_OK && reverse>u-px){
         pn_frame_t knockout=*view;if(knockout.height>reverse)knockout.height=reverse;
         if(knockout.height>0)s=pn_style_fonts_draw(styles,role,chain,face,&knockout,mapped,x*64,y,italic,prepared,15,0);
     }
+    if(fit)fit->vertical_cell_end=saved;
     return s;
 }

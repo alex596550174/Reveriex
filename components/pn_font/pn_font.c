@@ -375,6 +375,15 @@ static void composite(pn_frame_t *frame,int64_t left,int64_t top,unsigned width,
         pn_font_composite(frame,left+(baseline-row)/5,row,width,1,data+(size_t)y*pitch,pitch,mode==PN_FONT_BINARY,ink);
     }
 }
+// 以实际位图为准，仅平移越界的竖排字形，缓存命中和首次渲染一致。
+// Shift only overhanging vertical glyphs using actual bitmap bounds on both cache paths.
+static int cell_baseline(const pn_font_t *font,int baseline,int bearing,int rows){
+    if(!font->vertical_cell_end || rows>font->pixels)return baseline;
+    int top=font->vertical_cell_end-font->pixels;
+    int bottom=font->vertical_cell_end-rows;
+    int y=baseline-bearing;
+    return (y<top?top:y>bottom?bottom:y)+bearing;
+}
 static pn_status_t draw_impl(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32_t x_64,int baseline,pn_font_render_t mode,bool warm,bool slant) {
     pn_status_t cancel=pn_cancel_checkpoint();if(cancel!=PN_OK)return cancel;
     if(!font || !font->impl || (!warm && (!frame || !frame->pixels)) || (mode!=PN_FONT_GRAY && mode!=PN_FONT_BINARY))return PN_INVALID;
@@ -392,6 +401,7 @@ static pn_status_t draw_impl(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32
             if(entry && entry->cp==cp && entry->pixels==font->pixels && entry->delta==offset && entry->weight==e->weight && entry->clarity==e->clarity){
                 pn_status_t checked=ready(e);if(checked!=PN_OK)return checked;
                 pn_cache_observe(e->pool,PN_CACHE_GLYPH,true);entry->age=bitmap_stamp(e);
+                baseline=cell_baseline(font,baseline,entry->top,entry->rows);
                 if(!warm)composite(frame,(int64_t)x_64/64+entry->left,(int64_t)baseline-entry->top,entry->width,entry->rows,entry->data,entry->width,mode,font->ink>15?15u:font->ink,slant,baseline);
                 return PN_OK;
             }
@@ -415,6 +425,7 @@ static pn_status_t draw_impl(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32
     int64_t pitch=b->pitch;if(pitch<0)pitch=-pitch;
     if(pitch<b->width)return PN_CORRUPT;
     clarity(b,(unsigned)e->clarity);
+    baseline=cell_baseline(font,baseline,glyph->bitmap_top,(int)b->rows);
     int64_t left=(int64_t)x_64/64+glyph->bitmap_left,top=(int64_t)baseline-glyph->bitmap_top;
     // 先画再缓存；缓存失败（预算或内存）只是下次重新渲染，不影响本次结果。/ Draw first, then cache; a failed insert only means re-rendering next time and never changes this result.
     size_t bytes=(size_t)b->width*b->rows;

@@ -176,7 +176,7 @@ pn_status_t pn_resume_bind(pn_resume_t *h, pn_pool_t *pool, pn_media_t *media, c
     memcpy(key + 32, "PN-resume-render-2", 18);
     // 含图片策略、去上下栏及四周边距/背景边距的完整绘制键；启用标题样式时跳过标题阅读线。
     // Complete render key covering image policy, bar visibility, body/background margins, and heading guide suppression.
-    key[50] = (style->vertical?192u:0u) | style->hide_images | (style->hide_bars ? 2u : 0u) | ((style->reading_line && style->chapter_style) ? 4u : 0u);
+    key[50] = (style->vertical?224u:0u) | style->hide_images | (style->hide_bars ? 2u : 0u) | ((style->reading_line && style->chapter_style) ? 4u : 0u);
     if (style->chapter_style == PN_CHAPTER_RAIL)
         key[51] = PN_CHAPTER_RAIL_WIDTH;
     else if (style->chapter_style == PN_CHAPTER_OPEN_FRAME || style->chapter_style == PN_CHAPTER_SPLIT_REGISTER ||
@@ -195,8 +195,10 @@ pn_status_t pn_resume_bind(pn_resume_t *h, pn_pool_t *pool, pn_media_t *media, c
     if (name > 160u)
         return PN_LIMIT;
     memcpy(key + 132, style->background_name, name);
-    put(key + 292, style->margin_top, 2);
-    put(key + 294, style->margin_bottom, 2);
+    // 避免旧竖排默认留白帧覆盖显式零边距。/ Keep old default vertical frames separate from explicit zeros.
+    key[50] |= (uint8_t)(style->explicit_edges << 3);
+    put(key + 292, pn_style_margin_top(style), 2);
+    put(key + 294, pn_style_margin_bottom(style), 2);
     put(key + 296, (uint16_t)style->margin_right_delta, 2);
     put(key + 298, (uint16_t)style->bg_margin_top, 2);
     put(key + 300, (uint16_t)style->bg_margin_bottom, 2);

@@ -167,7 +167,7 @@ int main(int argc,char **argv){
     vertical.margin_top=84;vertical.margin_bottom=96;
     assert(pn_style_body_top(&vertical)==84 && pn_style_body_height(&vertical)==1036);
     vertical.margin_top=8;vertical.margin_bottom=8;
-    assert(pn_style_body_top(&vertical)==8 && pn_style_body_height(&vertical)==1168);
+    assert(pn_style_body_top(&vertical)==8 && pn_style_body_height(&vertical)==1200);
     // 点线仅出现在实际文字旁，实线可以按整列铺满。/ A following dotted guide hugs the text; a full-column solid guide spans the sample.
     pn_font_t sample={0};pn_text_source_t built=pn_font_builtin_source();assert(pn_font_open(&sample,&pool,&built,28)==PN_OK);
     check_rail_values(&pool,&sample,&frame,&vertical);
