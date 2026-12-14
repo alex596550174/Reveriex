@@ -49,8 +49,10 @@ def check(sim, root, kind):
     assert body == px(frames[-7])[:632 * 1216] == px(frames[-2])[:632 * 1216] == px(reopened[-4])[:632 * 1216]
     assert body != px(frames[-3])[:632 * 1216]
     records = [p.read_bytes() for p in state.glob("*.style.[ab]")]
-    saved = max(records, key=lambda r: struct.unpack_from("<Q", r, 8)[0])[16:-4]
-    assert saved[:4] == b"PNTS" and saved[5] & 0x1A == 0x1A
+    saved = max(records, key=lambda r: struct.unpack_from("<Q", r, 8)[0])
+    assert struct.unpack_from("<I", saved, 8)[0] == 0xD04E5453
+    saved = saved[16:-4]
+    assert saved[:4] == b"PNTS" and saved[5] & 0x1A == 2
     assert saved[48:50] == bytes(2) and saved[64:67] == bytes(3)
     out = os.environ.get("PN_LANDSCAPE_SHOT_DIR")
     if out:

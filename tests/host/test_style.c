@@ -21,7 +21,35 @@ int main(void){char root[]="/tmp/pn-style-XXXXXX";assert(mkdtemp(root));char a[3
             assert(pn_style_margin_top(&loaded)==((mask&1)?0:64));
             assert(pn_style_margin_bottom(&loaded)==((mask&2)?0:64));
             assert(pn_style_same_typesetting(&v,&loaded));
+            // 旧版可读载荷，旧版重存清除显式标志。 / Legacy payload remains readable and a legacy rewrite removes the flags.
+            pn_record_t rec;
+            assert(pn_journal_load(&io,&rec)==PN_OK && !(rec.payload[5]&0x18));
+            assert(pn_journal_save(&io,rec.payload,rec.size)==PN_OK);
+            assert(pn_style_load(&io,&book,&loaded)==PN_OK && !loaded.explicit_edges && loaded.vertical);
         }
+        assert(pn_style_save(&io,&book,&s)==PN_OK);
+    }
+    // 普通旧序号、重复设零及复位、最新槽损坏。 / Legacy counters, repeated changes and recovery from a torn newest slot.
+    {
+        pn_style_t v=pn_style_default(52);v.vertical=true;
+        pn_record_t rec;
+        uint64_t prev=0;
+        for(unsigned i=0;i<16;i++){
+            v.explicit_edges=(i%3==0)?0:3;
+            v.margin_bottom=i%3==2?40:0;
+            assert(pn_style_save(&io,&book,&v)==PN_OK && pn_journal_load(&io,&rec)==PN_OK);
+            assert(rec.sequence>prev && pn_style_load(&io,&book,&loaded)==PN_OK);
+            assert(loaded.explicit_edges==v.explicit_edges && loaded.margin_bottom==v.margin_bottom);
+            prev=rec.sequence;
+        }
+        for(unsigned i=0;i<2;i++){
+            uint8_t raw[PN_JOURNAL_RECORD_MAX];size_t n=0;
+            assert(io.read(io.ctx,i,raw,sizeof raw,&n)==PN_OK);
+            uint64_t seq=0;
+            for(unsigned j=0;j<8;j++)seq|=(uint64_t)raw[8+j]<<(8*j);
+            if(seq==prev){raw[n-1]^=1;assert(io.write_sync(io.ctx,i,raw,n)==PN_OK);break;}
+        }
+        assert(pn_style_load(&io,&book,&loaded)==PN_OK && loaded.explicit_edges==3 && loaded.margin_bottom==40);
         assert(pn_style_save(&io,&book,&s)==PN_OK);
     }
     // schema4深浅往返；schema3同载荷按浅读取，越界深浅拒绝保存。/ Schema 4 darkness round-trips; the same payload as schema 3 loads light, and out-of-range darkness is rejected.

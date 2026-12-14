@@ -278,6 +278,10 @@ static pn_status_t confirmed(void *ctx,const pn_epub_progress_t *p,bool turn,uin
     // Highlight-preview mode never overwrites persisted progress or recents, keeping the true reading position intact.
 #if defined(ESP_PLATFORM) && defined(CONFIG_PN_TEST_CONSOLE) && CONFIG_PN_TEST_CONSOLE
     // 诊断串口只在显示回执后记录书籍和章节，用于真机核对跳转。/ Trace book and chapter only after display confirmation on diagnostic hardware.
+    printf("EPUB range valid=%d begin=%llu end=%llu total=%llu second=%d begin2=%llu end2=%llu basis=%d px=%u vertical=%d\n",
+        a->page.valid,(unsigned long long)a->page.begin_order,(unsigned long long)a->confirmed_end_order,
+        (unsigned long long)a->confirmed_events,a->pane2.valid,(unsigned long long)a->pane2.begin_order,
+        (unsigned long long)(a->pane2.has_next?a->pane2.next_order:a->pane2.chapter_events),a->confirmed_basis,a->style.pixels,a->style.vertical);
     printf("EPUB confirmed book=%s chapter=%s element=%llu offset=%llu\n",a->book_path,p->location.path,
         (unsigned long long)p->location.position.element,(unsigned long long)p->location.position.offset);
 #endif
@@ -759,7 +763,7 @@ static pn_status_t epub_prepare_spread(app_t *a,const pn_viewport_plan_t *plan,c
             char u[4];size_t un=encode_utf8_cp(cp,u);if(tlen+un>=sizeof title)break;
             memcpy(title+tlen,u,un);tlen+=un;
         }
-        title[tlen]=0;
+        // 数组已清零，拷贝始终留一个终止字节。 / The zeroed array retains a terminator after each bounded copy.
         bool has_body=(hend<first->count) || first->has_next;
         if(tlen>0 && has_body){
             pn_xhtml_position_t body_pos=(hend<first->count)?first->nodes[hend].position:first->next;

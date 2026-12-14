@@ -62,12 +62,25 @@ pn_status_t pn_journal_load(const pn_journal_io_t *io, pn_record_t *record) {
     unsigned slot=0; return latest(io,record,&slot);
 }
 pn_status_t pn_journal_save(const pn_journal_io_t *io, const uint8_t *payload, size_t size) {
+    return pn_journal_save_tagged(io,payload,size,0);
+}
+pn_status_t pn_journal_save_tagged(const pn_journal_io_t *io, const uint8_t *payload, size_t size, uint32_t tag) {
     if (!io || !io->read || !io->write_sync || (!payload && size)) return PN_INVALID;
     if (size>PN_JOURNAL_PAYLOAD_MAX) return PN_LIMIT;
     pn_record_t old; unsigned active=1; pn_status_t status=latest(io,&old,&active);
     if (status!=PN_OK && status!=PN_EMPTY) return status;
     if (status==PN_OK && old.sequence==UINT64_MAX) return PN_LIMIT;
     uint64_t sequence=status==PN_OK ? old.sequence+1:1;
+    // 同一 A/B 事务内保存标记，越界时不得覆盖旧槽。 / Keep tags in the same A/B transaction and reject overflow before writing.
+    if (tag) {
+        if (sequence<UINT64_C(0x4000000000000000)) sequence=UINT64_C(0x4000000000000000);
+        uint64_t next=(sequence & ~UINT64_C(0xffffffff)) | tag;
+        if (next<sequence) {
+            if (next>UINT64_MAX-(UINT64_C(1)<<32)) return PN_LIMIT;
+            next+=UINT64_C(1)<<32;
+        }
+        sequence=next;
+    }
     uint8_t bytes[PN_JOURNAL_RECORD_MAX]={0};
     memcpy(bytes,"PNJR",4); put_le(bytes+4,1,2); put_le(bytes+6,size,2); put_le(bytes+8,sequence,8);
     if (size) memcpy(bytes+16,payload,size);

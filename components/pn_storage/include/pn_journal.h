@@ -34,6 +34,8 @@ pn_status_t pn_journal_load(const pn_journal_io_t *io, pn_record_t *record);
 /// 写入另一槽、同步并读回；失败仍可能已提交，重启必须重新load。
 /// Write alternate slot, synchronize and read back; failure may still commit, so reload after restart.
 pn_status_t pn_journal_save(const pn_journal_io_t *io, const uint8_t *payload, size_t size);
+/// 非零标记限定单调序号的低 32 位，零沿用普通递增。 / Nonzero tags constrain the low 32 sequence bits, zero increments normally.
+pn_status_t pn_journal_save_tagged(const pn_journal_io_t *io, const uint8_t *payload, size_t size, uint32_t tag);
 /// 绑定两条不同路径和租约；load需要READ/WRITE，save需要WRITE。
 /// Bind two distinct paths and a lease; load requires READ/WRITE, save requires WRITE.
 pn_status_t pn_journal_files_init(pn_journal_files_t *files, pn_media_t *media,

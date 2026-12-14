@@ -212,10 +212,11 @@ pn_status_t pn_style_save(const pn_journal_io_t *io,const pn_book_id_t *book,con
     if(s->chapter_style>PN_CHAPTER_RAIL){put(bytes+4,get(bytes+4)+4u);bytes[59]=s->chapter_style;}
     // 大边距版本按双像素编码四个纵向值，保留外部背景文件名及字体摘要容量。/ Flag 2 px units for the four vertical fields without shrinking external names or font references.
     if(s->comic_tone)put(bytes+4,get(bytes+4)|PNTS_TONE);
-    if(s->explicit_edges)put(bytes+4,get(bytes+4)|((unsigned)s->explicit_edges<<PNTS_EDGE_SHIFT));
+    // 旧版拒绝未知版本位。以序号低位携带标记，旧版重存递增即失效。 / Older readers reject new version bits. A legacy rewrite increments the sequence and drops this tag.
+    uint32_t tag=s->explicit_edges ? 0x104e5453u | ((uint32_t)s->explicit_edges<<30) : 0;
     if(s->vertical)put(bytes+4,get(bytes+4)|PNTS_VERTICAL_RL);
     if(margin_unit==2)put(bytes+4,get(bytes+4)|PNTS_DOUBLE_MARGIN_UNITS);
-    return pn_journal_save(io,bytes,size);
+    return pn_journal_save_tagged(io,bytes,size,tag);
 }
 pn_status_t pn_style_load(const pn_journal_io_t *io,const pn_book_id_t *book,pn_style_t *s){
     if(!book || !s)return PN_INVALID;
@@ -223,6 +224,7 @@ pn_status_t pn_style_load(const pn_journal_io_t *io,const pn_book_id_t *book,pn_
     const uint8_t *p=record.payload;if(record.size<64 || memcmp(p,"PNTS",4))return PN_CORRUPT;
     unsigned version=get(p+4),header=get(p+6);
     unsigned edges=(version&PNTS_EDGE_MASK)>>PNTS_EDGE_SHIFT;version&=~PNTS_EDGE_MASK;
+    if(!edges && record.sequence>=UINT64_C(0x4000000000000000) && (record.sequence&0x3fffffffu)==0x104e5453u)edges=(uint32_t)record.sequence>>30;
     bool tone=(version&PNTS_TONE)!=0;version&=~PNTS_TONE;
     if(tone && (version<3 || !(get(p+54)>>2)))return PN_CORRUPT;
     bool vertical=(version&PNTS_VERTICAL_RL)!=0;version&=~PNTS_VERTICAL_RL;

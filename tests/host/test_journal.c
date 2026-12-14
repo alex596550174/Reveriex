@@ -82,6 +82,12 @@ int main(int argc, char **argv) {
     memcpy(disk.bytes[0],last_sequence,sizeof last_sequence); disk.sizes[0]=sizeof last_sequence;
     assert(pn_journal_load(&io,&r)==PN_OK && r.sequence==UINT64_MAX);
     assert(pn_journal_save(&io,newer,4)==PN_LIMIT && !disk.exists[1]);
+    // 距回绕仅一步，不允许标记序号倒退或覆盖另一槽。 / Reject tagged wraparound without touching either slot.
+    const uint8_t penultimate[]={0x50,0x4e,0x4a,0x52,0x1,0x0,0x3,0x0,0xfe,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0x1,0x2,0x3,0x75,0x74,0xd8,0x9e};
+    memcpy(disk.bytes[0],penultimate,sizeof penultimate);
+    assert(pn_journal_save_tagged(&io,newer,4,0x504e5453u)==PN_LIMIT && !disk.exists[1]);
+    assert(pn_journal_load(&io,&r)==PN_OK && r.sequence==UINT64_MAX-1);
+    assert(pn_journal_save(&io,newer,4)==PN_OK && pn_journal_load(&io,&r)==PN_OK && r.sequence==UINT64_MAX);
     disk=baseline; disk.fail_read=true;
     assert(pn_journal_save(&io,newer,4)==PN_IO);
     assert(!disk.exists[1]);
