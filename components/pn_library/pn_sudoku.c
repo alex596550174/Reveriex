@@ -1,12 +1,18 @@
 /* SPDX-License-Identifier: Apache-2.0
  * 数独按需读题、可暂停求解和内部事务存档。/ On-demand Sudoku puzzles, resumable solving and internal transactional saves. */
 #include "pn_sudoku_internal.h"
+#include "pn_zbank.h"
 #include <stdio.h>
 #include <string.h>
 #define SAVE_SIZE 764u
-#define BANK_COUNT 1200u
-extern const uint8_t pn_sudoku_bank_bytes[];
+#define BANK_MAX 1200u
+extern const uint8_t pn_sudoku_bank_zbytes[];
+extern const size_t pn_sudoku_bank_zsize;
 extern const size_t pn_sudoku_bank_size;
+static const uint8_t *su_bank_ptr(const su_t *g){
+    if(g->bank)return g->bank;
+    return pn_library_zbank_unpack(pn_sudoku_bank_zbytes,pn_sudoku_bank_zsize,pn_sudoku_bank_size);
+}
 static uint32_t get(const uint8_t *p,unsigned n){uint32_t v=0;for(unsigned i=0;i<n;i++)v|=(uint32_t)p[i]<<(8*i);return v;}
 static void put(uint8_t *p,uint32_t v,unsigned n){for(unsigned i=0;i<n;i++)p[i]=(uint8_t)(v>>(8*i));}
 static unsigned box(unsigned c){return c/27*3+c%9/3;}
@@ -81,21 +87,28 @@ static pn_status_t save(pn_sudoku_t *u,uint64_t now){su_t *g=u->impl;if(!g->has 
 static pn_status_t load(su_t *g){pn_status_t r=storage(g,&g->candidate,false);if(r==PN_EMPTY){g->screen=PN_SU_SELECT;return PN_OK;}if(r==PN_OK)r=solver_begin(&g->solver,g->candidate.clues);if(r==PN_OK){g->new_job=false;g->screen=PN_SU_LOADING;}else{g->screen=PN_SU_LOAD_ERROR;g->notice="棋局读取失败，原记录保留";}return r;}
 pn_status_t pn_sudoku_open(pn_sudoku_t *u,pn_pool_t *pool,pn_media_t *media,const char *root,const uint8_t *bank,size_t size,uint64_t now){
     if(!u || u->impl || !pool || !media || !root || !*root || strlen(root)>=PN_JOURNAL_PATH_MAX-12)return PN_INVALID;
-    su_t *g=pn_alloc_tagged(pool,PN_MEM_UI,sizeof *g);if(!g)return PN_NO_MEMORY;memset(g,0,sizeof *g);g->pool=pool;g->media=media;strcpy(g->root,root);g->bank=bank?bank:pn_sudoku_bank_bytes;g->bank_size=bank?size:pn_sudoku_bank_size;g->last=now;g->tier=0;u->impl=g;u->active=true;u->presented=false;(void)load(g);return PN_OK;
+    su_t *g=pn_alloc_tagged(pool,PN_MEM_UI,sizeof *g);if(!g)return PN_NO_MEMORY;memset(g,0,sizeof *g);g->pool=pool;g->media=media;strcpy(g->root,root);g->bank=bank;g->bank_size=bank?size:pn_sudoku_bank_size;g->last=now;g->tier=0;u->impl=g;u->active=true;u->presented=false;(void)load(g);return PN_OK;
 }
 static pn_status_t bank_start(su_t *g){
-    if(g->bank_size!=32+48*BANK_COUNT || memcmp(g->bank,"PNSD",4) || get(g->bank+4,2)!=1 || get(g->bank+6,2)!=48 || get(g->bank+8,4)!=BANK_COUNT || get(g->bank+20,4) || get(g->bank+24,4) || get(g->bank+28,4))return PN_CORRUPT;
+    const uint8_t *b=su_bank_ptr(g);
+    if(!b || g->bank_size<32u+48u*4u)return PN_CORRUPT;
+    uint32_t count=get(b+8,4);
+    if(count<4u || count>BANK_MAX || g->bank_size!=32u+48u*count || memcmp(b,"PNSD",4) || get(b+4,2)!=1 || get(b+6,2)!=48 || get(b+20,4) || get(b+24,4) || get(b+28,4))return PN_CORRUPT;
     g->bank_at=32;g->bank_crc=UINT32_MAX;g->bank_check=true;return PN_OK;
 }
 static pn_status_t choose(su_t *g,uint64_t now){
-    pn_sudoku_state_t *s=&g->candidate;memset(s,0,sizeof *s);s->bank_crc=get(g->bank+16,4);if(g->has && g->state.bank_crc==s->bank_crc)memcpy(s->played,g->state.played,150);s->rng=random_next(g->has?g->state.rng:(uint32_t)now^0x504e5355u);
-    unsigned chosen=BANK_COUNT,seen=0;
-    for(unsigned pass=0;pass<2 && chosen==BANK_COUNT;pass++){
-        for(unsigned i=0;i<BANK_COUNT;i++){const uint8_t *p=g->bank+32+i*48;if(p[41]!=g->tier || (s->played[i/8]&(1u<<(i%8))))continue;s->rng=random_next(s->rng);if(s->rng%++seen==0 && (!g->has || get(p+44,4)!=g->state.id))chosen=i;}
-        if(chosen==BANK_COUNT){for(unsigned i=0;i<BANK_COUNT;i++)if(g->bank[32+i*48+41]==g->tier)s->played[i/8]&=~(1u<<(i%8));seen=0;}
+    const uint8_t *b=su_bank_ptr(g);
+    if(!b || g->bank_size<32u)return PN_CORRUPT;
+    unsigned count=(unsigned)get(b+8,4);
+    if(count<4u || count>BANK_MAX || g->bank_size!=32u+48u*count)return PN_CORRUPT;
+    pn_sudoku_state_t *s=&g->candidate;memset(s,0,sizeof *s);s->bank_crc=get(b+16,4);if(g->has && g->state.bank_crc==s->bank_crc)memcpy(s->played,g->state.played,150);s->rng=random_next(g->has?g->state.rng:(uint32_t)now^0x504e5355u);
+    unsigned chosen=count,seen=0;
+    for(unsigned pass=0;pass<2 && chosen==count;pass++){
+        for(unsigned i=0;i<count;i++){const uint8_t *p=b+32+i*48;if(p[41]!=g->tier || (s->played[i/8]&(1u<<(i%8))))continue;s->rng=random_next(s->rng);if(s->rng%++seen==0 && (!g->has || get(p+44,4)!=g->state.id))chosen=i;}
+        if(chosen==count){for(unsigned i=0;i<count;i++)if(b[32+i*48+41]==g->tier)s->played[i/8]&=~(1u<<(i%8));seen=0;}
     }
-    if(chosen==BANK_COUNT)return PN_CORRUPT;
-    const uint8_t *p=g->bank+32+chosen*48;unsigned clues=0;
+    if(chosen==count)return PN_CORRUPT;
+    const uint8_t *p=b+32+chosen*48;unsigned clues=0;
     for(unsigned c=0;c<81;c++){s->clues[c]=(p[c/2]>>(c%2?0:4))&15;clues+=s->clues[c]!=0;}
     if((p[40]&15) || p[43] || p[42]!=clues || !get(p+44,4))return PN_CORRUPT;
     s->tier=(uint8_t)g->tier;s->id=get(p+44,4);s->played[chosen/8]|=1u<<(chosen%8);memcpy(s->values,s->clues,81);for(unsigned i=0;i<81;i++)if(!s->clues[i]){s->selected=(uint8_t)i;break;}
@@ -109,9 +122,9 @@ pn_status_t pn_sudoku_tick(pn_sudoku_t *u,uint64_t now){
     su_t *g=u->impl;account(g,now);
     if(g->screen==PN_SU_LOADING){
         pn_status_t r=PN_BUSY;
-        if(g->bank_check){size_t end=g->bank_at+4096;if(end>g->bank_size)end=g->bank_size;for(;g->bank_at<end;g->bank_at++){g->bank_crc^=g->bank[g->bank_at];for(unsigned i=0;i<8;i++)g->bank_crc=(g->bank_crc>>1)^(0xedb88320u&(0u-(g->bank_crc&1)));}
+        if(g->bank_check){const uint8_t *b=su_bank_ptr(g);if(!b){g->bank_check=false;r=PN_CORRUPT;}else{size_t end=g->bank_at+4096;if(end>g->bank_size)end=g->bank_size;for(;g->bank_at<end;g->bank_at++){g->bank_crc^=b[g->bank_at];for(unsigned i=0;i<8;i++)g->bank_crc=(g->bank_crc>>1)^(0xedb88320u&(0u-(g->bank_crc&1)));}
             if(end<g->bank_size)return PN_BUSY;
-            g->bank_check=false;g->bank_ok=(~g->bank_crc)==get(g->bank+16,4);r=g->bank_ok?choose(g,now):PN_CORRUPT;if(r==PN_OK)return PN_BUSY;
+            g->bank_check=false;g->bank_ok=(~g->bank_crc)==get(b+16,4);r=g->bank_ok?choose(g,now):PN_CORRUPT;if(r==PN_OK)return PN_BUSY;}
         }else r=solver_step(&g->solver);
         if(r==PN_BUSY)return r;
         if(r!=PN_OK || (g->candidate.complete != solved(&g->candidate,g->solver.solution))){g->screen=g->new_job?PN_SU_SELECT:PN_SU_LOAD_ERROR;g->notice="题目校验失败，原棋局保留";u->presented=false;return r==PN_OK?PN_CORRUPT:r;}

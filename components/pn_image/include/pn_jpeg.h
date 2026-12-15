@@ -17,6 +17,8 @@ pn_status_t pn_jpeg_probe(pn_pool_t *pool,const pn_image_input_t *input,pn_jpeg_
 /// Eight-bit grayscale/RGB/YCbCr baseline/progressive; IDCT downsampling then nearest 4bpp scaling, with progressive coefficients charged to pool.
 /// 需要EOI和验证EOF；错误可能改部分帧，调用方须丢弃。/ Require EOI and verified EOF; errors may change part of the frame, requiring caller discard.
 pn_status_t pn_jpeg_draw(pn_pool_t *pool,const pn_image_input_t *input,pn_frame_t *frame,pn_image_rect_t rect,pn_jpeg_info_t *info);
+/// 漫画灰阶增强与有序抖动 / Comic contrast and ordered dithering
+pn_status_t pn_jpeg_draw_comic(pn_pool_t *pool,const pn_image_input_t *input,pn_frame_t *frame,pn_image_rect_t rect,pn_jpeg_info_t *info);
 
 typedef struct {void *impl;} pn_jpeg_job_t; ///< 零初始化任务；不复制活动句柄 / Zero-initialized job; never copy a live handle
 /// 创建可恢复JPEG解码；渐进式先逐iMCU行收集系数，再绘制最终扫描。/ Create resumable JPEG decoding; progressive images collect coefficients per iMCU row before rendering the final scan.
@@ -24,5 +26,9 @@ pn_status_t pn_jpeg_job_begin(pn_jpeg_job_t *,pn_pool_t *,const pn_image_input_t
 /// 推进一个库阶段、iMCU行、输出行、最多4096像素或4KiB尾填充；BUSY继续，info仅OK更新。
 /// Advance one library stage, iMCU row, output row, up to 4096 pixels or 4 KiB trailing padding; continue on BUSY and update info only on OK.
 pn_status_t pn_jpeg_job_step(pn_jpeg_job_t *,pn_jpeg_info_t *);
+/// 在首步前启用漫画增强 / Enable comic enhancement before the first step
+/// 首步前绑定灰阶表，表须存活到任务结束 / Bind a tone map retained by the caller until completion
+void pn_jpeg_job_tone(pn_jpeg_job_t *,const pn_tone_t *);
+void pn_jpeg_job_comic(pn_jpeg_job_t *,bool enhance);
 /// 释放暂定解码，源由调用方关闭。/ Release provisional decoding; the caller closes the source.
 void pn_jpeg_job_close(pn_jpeg_job_t *);

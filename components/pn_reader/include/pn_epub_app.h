@@ -16,6 +16,9 @@
 #include "pn_epub_image.h"
 #include "pn_toc.h"
 #include "pn_reader_app.h"
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
 typedef struct {void *impl;} pn_epub_app_t; ///< 初始NULL，不复制活动对象 / Initially NULL; never copy a live object
 /// 补齐未显示对象的字体身份/介质检查，不排版、不显示或写记录。/ Complete font identity/media checks on an unshown object, without layout, presentation or record writes.
 pn_status_t pn_epub_app_prepare_unshown_sources(pn_epub_app_t *);
@@ -132,11 +135,25 @@ pn_status_t pn_epub_app_status_refresh(pn_epub_app_t *,pn_reader_present_fn,void
 pn_status_t pn_epub_app_chapter_tick(pn_epub_app_t *app,pn_reader_present_fn present,void *ctx);
 /// 返回最后真实显示的位置，拔卡后仍保留。/ Return the last displayed location, retained after media loss.
 pn_status_t pn_epub_app_progress(const pn_epub_app_t *,pn_epub_progress_t *);
+#if defined(ESP_PLATFORM) && defined(CONFIG_PN_TEST_CONSOLE) && CONFIG_PN_TEST_CONSOLE
+/// 只读输出跳转前后的可见锚及A/B摘要，不输出书籍路径。/ Report the visible anchor and A/B digests around a jump without printing book paths.
+void pn_epub_app_jump_audit(const pn_epub_app_t *,const char *stage);
+#endif
 /// 失效源/pending而不画屏、重挂载或丢已显示位置。/ Expire source/pending without drawing, remounting or discarding displayed position.
 pn_status_t pn_epub_app_media_lost(pn_epub_app_t *);
 /// 是否本次导航实际确认，保存错误不回滚屏幕。/ Whether navigation actually confirmed; save errors never roll back the screen.
 bool pn_epub_app_last_confirmed(const pn_epub_app_t *);
-/// 逐书当前配置。/ Current per-book configuration.
+/// 是否为原生漫画归档 / Native comic archive
+bool pn_epub_app_is_cbz(const pn_epub_app_t *);
+/// 查询给定身份是否已有旧进度，结果不能充当校验。/ Check for saved progress, never as proof of identity.
+bool pn_epub_saved_identity(const char *directory,const pn_book_id_t *id);
+/// 工具栏漫画开关，0 隐藏、1 关闭、2 开启。/ Comic switch, 0 hidden, 1 off, 2 on.
+int pn_epub_app_comic_action(const pn_epub_app_t *);
+/// 当前页灰度缩图，由调用方 pn_free 释放 / Current grayscale thumbnail, freed by caller with pn_free
+pn_status_t pn_epub_app_comic_preview(pn_epub_app_t *,uint8_t **gray,unsigned *width,unsigned *height);
+/// 在当前位置切换本书漫画模式 / Toggle comic mode at current book location
+pn_status_t pn_epub_app_toggle_comic(pn_epub_app_t *,uint64_t,pn_reader_present_fn,void *);
+/// 获取当前样式 / Get current style
 pn_status_t pn_epub_app_style_get(const pn_epub_app_t *,pn_style_t *);
 /// 当前排版是否跟随全局默认（无单书排版覆盖）；预览不改变它。/ Whether the accepted typesetting follows global defaults (no per-book override); previews do not change it.
 bool pn_epub_app_style_is_inherited(const pn_epub_app_t *);
@@ -170,6 +187,8 @@ bool pn_epub_app_font_unavailable(const pn_epub_app_t *);
 /// 纯绘制覆盖页，通过显示owner推屏，不提交原文位置，之后正文强刷。
 /// Paint-only overlay presented through display owner without text-position commits; force full next body refresh.
 pn_status_t pn_epub_app_overlay(pn_epub_app_t *,pn_reader_overlay_fn,void *,pn_reader_present_fn,void *,pn_refresh_t);
+/// 借用同一绘制帧补画局部UI，保留阅读回执与续读准备。/ Borrow the same drawing frame for local UI without changing reader receipts or resume preparation.
+pn_status_t pn_epub_app_overlay_patch(pn_epub_app_t *,pn_reader_overlay_fn,void *,pn_reader_present_fn,void *);
 
 /// 原锚点草稿预览，不写PNTS；只有实际显示后进入预览。/ Preview drafts at original anchor without PNTS writes, entering preview only after actual display.
 pn_status_t pn_epub_app_style_preview(pn_epub_app_t *,const pn_style_t *,uint64_t,pn_reader_present_fn,void *);
@@ -242,6 +261,8 @@ pn_font_t *pn_epub_app_body_font(const pn_epub_app_t *app);
 pn_status_t pn_epub_app_section_info(pn_epub_app_t *,size_t *count,size_t *current);
 /// 跳到第index章开头（从0起）；成功确认后可用“返回跳转前位置”。/ Jump to the start of section index (zero-based); "return to the position before the jump" works after a confirmed jump.
 pn_status_t pn_epub_app_section_jump(pn_epub_app_t *,size_t index,uint64_t,pn_reader_present_fn,void *);
+/// 以元素为页首，元素零表示章首。/ Start at an element or at chapter start for zero.
+pn_status_t pn_epub_app_element_jump(pn_epub_app_t *,size_t index,unsigned element,uint64_t,pn_reader_present_fn,void *);
 /// 资源路径所在章节（从0起）与章节总数；不是章节资源返回PN_EMPTY。/ Zero-based section of a resource path and the section count; PN_EMPTY when the path is not a section.
 pn_status_t pn_epub_app_section_of(pn_epub_app_t *,const char *path,size_t *index,size_t *count);
 /// 最近确认页面的全书进度（万分比）、spine 下标和数量。/ Whole-book progress of the confirmed page in basis points, spine index and count.
@@ -250,7 +271,7 @@ pn_status_t pn_epub_app_percent(pn_epub_app_t *,unsigned *basis,size_t *section,
 pn_status_t pn_epub_app_recent_percent(const pn_epub_app_t *,unsigned *basis,size_t *section,size_t *count);
 /// 百分比落在哪一章（从0起）。/ The section (zero-based) a percentage falls into.
 pn_status_t pn_epub_app_percent_section(pn_epub_app_t *,unsigned basis,size_t *section);
-/// 按百分比跳转：跳到该百分比所在章节的开头；成功确认后可返回跳转前位置。/ Jump by percentage to the start of the section it falls into; the pre-jump position stays reachable after a confirmed jump.
+/// 按全书百分比定位到节内正文页，确认后可返回。/ Jump to the body page containing the book percentage. Confirmation retains the return location.
 pn_status_t pn_epub_app_jump_percent(pn_epub_app_t *,unsigned basis,uint64_t,pn_reader_present_fn,void *);
 
 /// 接入全局刷新周期，保留已计页数；不写逐书排版。/ Apply global refresh period, retaining counted turns without writing per-book style.

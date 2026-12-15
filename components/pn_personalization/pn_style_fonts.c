@@ -77,27 +77,39 @@ static pn_status_t font_for(pn_style_fonts_t *fonts,unsigned role,pn_font_chain_
     if(s==PN_OK)s=pn_font_clarity(*out,pn_font_clarity_level(chain->primary));
     return s;
 }
-pn_status_t pn_style_fonts_choose(pn_style_fonts_t *fonts,unsigned role,pn_font_chain_t *chain,unsigned face,uint32_t cp,pn_font_choice_t *out){
+static pn_status_t choose_exact_styled(pn_style_fonts_t *fonts,unsigned role,pn_font_chain_t *chain,unsigned face,uint32_t cp,pn_font_choice_t *out){
     pn_font_choice_t choice={0};pn_status_t s=font_for(fonts,role,chain,&choice.font);
     if(s==PN_OK)s=pn_font_advance(choice.font,cp,&choice.advance_64);
-    if(s==PN_EMPTY)return pn_font_chain_choose_face(chain,face,cp,out);
+    if(s==PN_EMPTY)return pn_font_chain_choose_exact(chain,face,cp,out);
     if(s==PN_OK)s=pn_font_vertical(choice.font,&choice.ascent,&choice.descent);
-    if(s==PN_OK)*out=choice;
+    if(s==PN_OK){choice.codepoint=cp;choice.ignored=false;*out=choice;}
+    return s;
+}
+pn_status_t pn_style_fonts_choose(pn_style_fonts_t *fonts,unsigned role,pn_font_chain_t *chain,unsigned face,uint32_t cp,pn_font_choice_t *out){
+    if(pn_font_codepoint_ignored(cp))return pn_font_chain_choose_face(chain,face,cp,out);
+    pn_status_t s=choose_exact_styled(fonts,role,chain,face,cp,out);
+    if(s!=PN_EMPTY)return s;
+    uint32_t fallbacks[2];
+    unsigned count=pn_font_codepoint_fallbacks(cp,fallbacks);
+    for(unsigned i=0;i<count && s==PN_EMPTY;i++){
+        s=choose_exact_styled(fonts,role,chain,face,fallbacks[i],out);
+    }
     return s;
 }
 pn_status_t pn_style_fonts_draw(pn_style_fonts_t *fonts,unsigned role,pn_font_chain_t *chain,unsigned face,pn_frame_t *frame,uint32_t cp,int32_t x,int y,bool slant,bool prepared,uint8_t ink,int reverse_width){
     pn_font_choice_t choice;pn_status_t s=pn_style_fonts_choose(fonts,role,chain,face,cp,&choice);
-    if(s!=PN_OK)return s;
+    if(s!=PN_OK || choice.ignored)return s;
+    uint32_t draw_cp=choice.codepoint;
     uint8_t saved=choice.font->ink;choice.font->ink=ink;
-    if(slant)s=pn_font_draw_slanted(choice.font,frame,cp,x,y,PN_FONT_GRAY,prepared);
-    else s=prepared?pn_font_prerender(choice.font,frame,cp,x,y,PN_FONT_GRAY):pn_font_draw(choice.font,frame,cp,x,y,PN_FONT_GRAY);
+    if(slant)s=pn_font_draw_slanted(choice.font,frame,draw_cp,x,y,PN_FONT_GRAY,prepared);
+    else s=prepared?pn_font_prerender(choice.font,frame,draw_cp,x,y,PN_FONT_GRAY):pn_font_draw(choice.font,frame,draw_cp,x,y,PN_FONT_GRAY);
     if(s==PN_OK && reverse_width>0){
         // 同一字形跨过墨块边界时仅反白左半区，保留原字距及斜体外伸。/ Clip the knockout at the ink boundary without changing glyph advances or italic overhang.
         pn_frame_t clipped=*frame;
         if(clipped.width>reverse_width)clipped.width=reverse_width;
         choice.font->ink=15;
-        if(slant)s=pn_font_draw_slanted(choice.font,&clipped,cp,x,y,PN_FONT_GRAY,prepared);
-        else s=prepared?pn_font_prerender(choice.font,&clipped,cp,x,y,PN_FONT_GRAY):pn_font_draw(choice.font,&clipped,cp,x,y,PN_FONT_GRAY);
+        if(slant)s=pn_font_draw_slanted(choice.font,&clipped,draw_cp,x,y,PN_FONT_GRAY,prepared);
+        else s=prepared?pn_font_prerender(choice.font,&clipped,draw_cp,x,y,PN_FONT_GRAY):pn_font_draw(choice.font,&clipped,draw_cp,x,y,PN_FONT_GRAY);
     }
     choice.font->ink=saved;return s;
 }
@@ -165,6 +177,22 @@ pn_status_t pn_style_font_picker_render(const pn_style_font_picker_t *p,const pn
     pn_status_t s=pn_w_header(font,frame,"< 返回",role?"选择引号字体":"选择标题字体",NULL);
     const pn_book_id_t *key=role?&style->quote_font:&style->chapter_font;
     unsigned face=role?style->quote_face:style->chapter_face;
+    if(frame->width==1216 && frame->height==684){
+        if(s==PN_OK)s=pn_font_size(font,24);
+        for(unsigned i=0;s==PN_OK && i<3;i++)s=pn_w_button(font,frame,pn_style_face_label(i),32+(int)i*392,142,368,64,
+            !pn_style_font_selected(key) && face==i?PN_W_SELECTED:0);
+        if(s==PN_OK)s=pn_w_group(font,frame,"已安装字体",244);
+        if(s==PN_OK && (!p->page || !p->page->count))s=pn_w_text_ex(font,frame,"暂无已安装字体",32,304,1152,PN_ALIGN_LEFT,PN_UI_MUTED,false);
+        for(size_t i=0;s==PN_OK && p->page && i<p->page->count && i<6u;i++){
+            int x=32+(int)(i%2)*588,y=260+(int)(i/2)*96;
+            s=pn_w_button(font,frame,p->page->items[i].name,x,y,564,82,
+                pn_style_font_selected(key) && !strcmp(p->labels[role],p->page->items[i].name)?PN_W_SELECTED:0);
+        }
+        if(s==PN_OK && notice)s=pn_w_text_ex(font,frame,notice,32,568,1152,PN_ALIGN_LEFT,PN_UI_MUTED,false);
+        if(s==PN_OK)s=pn_w_button(font,frame,"上一页",32,592,260,68,p->page && p->page->index?0:PN_W_DISABLED);
+        if(s==PN_OK)s=pn_w_button(font,frame,"下一页",924,592,260,68,p->page && p->page->more?0:PN_W_DISABLED);
+        return s;
+    }
     if(s==PN_OK)s=pn_font_size(font,24);
     for(unsigned i=0;s==PN_OK && i<3;i++)s=pn_w_button(font,frame,pn_style_face_label(i),32+(int)i*212,150,196,72,
         !pn_style_font_selected(key) && face==i?PN_W_SELECTED:0);
@@ -182,6 +210,17 @@ pn_status_t pn_style_font_picker_render(const pn_style_font_picker_t *p,const pn
 }
 int pn_style_font_picker_hit(const pn_style_font_picker_t *p,int x,int y){
     if(pn_w_header_hit(x,y,false)==1)return PN_STYLE_FONT_BACK;
+    if(pn_ui_landscape()){
+        if(x<32 || x>=1184)return -1;
+        if(y>=142 && y<206 && (x-32)%392<368)return PN_STYLE_FONT_BODY+(x-32)/392;
+        if(!p->page)return -1;
+        if(y>=592 && y<660){if(x<292 && p->page->index)return PN_STYLE_FONT_PREVIOUS;if(x>=924 && p->page->more)return PN_STYLE_FONT_NEXT;return -1;}
+        for(size_t i=0;i<p->page->count && i<6u;i++){
+            int rx=32+(int)(i%2)*588,ry=260+(int)(i/2)*96;
+            if(x>=rx && x<rx+564 && y>=ry && y<ry+82)return PN_STYLE_FONT_ROW+(int)i;
+        }
+        return -1;
+    }
     if(x<32 || x>=652)return -1;
     if(y>=150 && y<222 && (x-32)%212<196)return PN_STYLE_FONT_BODY+(x-32)/212;
     if(!p->page)return -1;

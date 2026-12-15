@@ -25,6 +25,12 @@ extern const size_t pn_reading_font_zblocks;
 extern const size_t pn_reading_font_zblock_size;
 extern const size_t pn_reading_font_size;
 
+extern const uint8_t pn_harmony_font_zbytes[];
+extern const uint32_t pn_harmony_font_zoffsets[];
+extern const size_t pn_harmony_font_zblocks;
+extern const size_t pn_harmony_font_zblock_size;
+extern const size_t pn_harmony_font_size;
+
 typedef struct {
     const uint8_t *owner;
     size_t block;
@@ -64,6 +70,26 @@ static uint32_t next_stamp(void) {
     return ++zbank_clock;
 }
 
+pn_status_t pn_font_zbank_inflate(const uint8_t *src, size_t src_len, uint8_t *dst, size_t dst_len) {
+    if (!src || !src_len || !dst || !dst_len) return PN_INVALID;
+    bump_t scratch = {0};
+    z_stream strm;
+    memset(&strm, 0, sizeof strm);
+    strm.zalloc = z_alloc;
+    strm.zfree = z_free;
+    strm.opaque = &scratch;
+    if (inflateInit2(&strm, -15) != Z_OK) return PN_NO_MEMORY;
+    strm.next_in = (Bytef *)(uintptr_t)src;
+    strm.avail_in = (uInt)src_len;
+    strm.next_out = dst;
+    strm.avail_out = (uInt)dst_len;
+    int rc = inflate(&strm, Z_FINISH);
+    size_t produced = (size_t)strm.total_out;
+    int end_rc = inflateEnd(&strm);
+    if (rc != Z_STREAM_END || end_rc != Z_OK || produced != dst_len) return PN_CORRUPT;
+    return PN_OK;
+}
+
 static pn_status_t load_block(const pn_font_zbank_t *bank, size_t block, unsigned *slot_out) {
     for (unsigned i = 0; i < ZBANK_SLOTS; i++) {
         if (zbank_meta[i].owner == bank->zbytes && zbank_meta[i].block == block && zbank_meta[i].len) {
@@ -84,21 +110,8 @@ static pn_status_t load_block(const pn_font_zbank_t *bank, size_t block, unsigne
     zbank_meta[victim].owner = NULL;
     zbank_meta[victim].len = 0;
 
-    bump_t scratch = {0};
-    z_stream strm;
-    memset(&strm, 0, sizeof strm);
-    strm.zalloc = z_alloc;
-    strm.zfree = z_free;
-    strm.opaque = &scratch;
-    if (inflateInit2(&strm, -15) != Z_OK) return PN_NO_MEMORY;
-    strm.next_in = (Bytef *)(uintptr_t)(bank->zbytes + zbegin);
-    strm.avail_in = (uInt)zlen;
-    strm.next_out = zbank_data[victim];
-    strm.avail_out = (uInt)want;
-    int rc = inflate(&strm, Z_FINISH);
-    size_t produced = (size_t)strm.total_out;
-    int end_rc = inflateEnd(&strm);
-    if (rc != Z_STREAM_END || end_rc != Z_OK || produced != want) return PN_CORRUPT;
+    pn_status_t inf = pn_font_zbank_inflate(bank->zbytes + zbegin, zlen, zbank_data[victim], want);
+    if (inf != PN_OK) return inf;
 
     zbank_meta[victim] = (slot_meta_t){bank->zbytes, block, want, next_stamp()};
     *slot_out = victim;
@@ -145,6 +158,17 @@ pn_status_t pn_reading_font_read(uint64_t offset, uint8_t *out, size_t cap, size
         pn_reading_font_zblocks,
         pn_reading_font_zblock_size,
         pn_reading_font_size,
+    };
+    return pn_font_zbank_read(&bank, offset, out, cap, n);
+}
+
+pn_status_t pn_harmony_font_read(uint64_t offset, uint8_t *out, size_t cap, size_t *n) {
+    const pn_font_zbank_t bank = {
+        pn_harmony_font_zbytes,
+        pn_harmony_font_zoffsets,
+        pn_harmony_font_zblocks,
+        pn_harmony_font_zblock_size,
+        pn_harmony_font_size,
     };
     return pn_font_zbank_read(&bank, offset, out, cap, n);
 }

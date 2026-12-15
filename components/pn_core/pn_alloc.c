@@ -29,8 +29,8 @@ int pn_pool_init(pn_pool_t *pool, size_t limit, pn_malloc_fn alloc, pn_free_fn r
         .free_fn=release ? release : libc_free, .ctx=ctx,
         // 6MiB产品池在字形/邻页缓存满时仍要容下一整页预渲染位图（约406KiB），否则真机预渲染被拒、翻页每次重光栅约0.35s。
         // A 6 MiB product pool must still fit a whole prerendered page (about 406 KiB) when glyph/neighbor caches are full; otherwise hardware denied every prerender and re-rastered each turn (about 0.35 s).
-        .cache_limit=limit>=4u*1024u*1024u?1536u*1024u+growth/4u:1024u*1024u,.cache_reserve=limit/8<256u*1024u?limit/8:256u*1024u,
-        .cache_caps={512u*1024u,768u*1024u,384u*1024u,384u*1024u,132u*1024u,416u*1024u,limit>=6u*1024u*1024u?1248u*1024u:limit>=4u*1024u*1024u?416u*1024u:0u} };
+        .cache_limit=limit>=4u*1024u*1024u?1536u*1024u+growth/4u+growth:1024u*1024u,.cache_reserve=limit/8<256u*1024u?limit/8:256u*1024u,
+        .cache_caps={512u*1024u,768u*1024u,384u*1024u,384u*1024u,132u*1024u,416u*1024u,limit>=6u*1024u*1024u?1248u*1024u:limit>=4u*1024u*1024u?416u*1024u:0u,growth?growth+512u*1024u:0u} };
     return 0;
 }
 
@@ -109,6 +109,11 @@ bool pn_cache_allow(pn_pool_t *p,pn_cache_class_t kind,size_t bytes){
     if(!p || (unsigned)kind>=PN_CACHE_COUNT || bytes>SIZE_MAX-sizeof(pn_alloc_header_t))return false;
     pn_cache_snapshot(p);size_t total=bytes+sizeof(pn_alloc_header_t),sum=0;
     for(unsigned k=0;k<PN_CACHE_COUNT;k++)sum+=p->cache_stats[k].bytes;
+    // 增量只供灰度缓存，其他类别沿用原总额。/ Reserve extra capacity exclusively for grayscale cache entries.
+    if(kind!=PN_CACHE_GRAY && p->cache_caps[PN_CACHE_GRAY]){
+        size_t reserve=p->cache_caps[PN_CACHE_GRAY]-512u*1024u;
+        if(p->cache_stats[PN_CACHE_GRAY].bytes<reserve)sum+=reserve-p->cache_stats[PN_CACHE_GRAY].bytes;
+    }
     size_t extra=p->speculative && p->used>p->speculative_begin?p->used-p->speculative_begin:0;
     bool allowed=p->used<=p->limit && total<=p->limit-p->used && p->limit-p->used-total>=p->cache_reserve &&
         sum<=p->cache_limit && extra<=p->cache_limit-sum && total<=p->cache_limit-sum-extra &&
@@ -137,7 +142,7 @@ size_t pn_cache_reclaim(pn_pool_t *p,size_t headroom){
     if(!p || p->reclaiming || p->speculative)return 0;
     size_t before=p->used;p->reclaiming=true;pn_cache_snapshot(p);
     // 菜单整页帧最先让位：阅读时它不再需要，丢掉后仍可重绘。/ Menu frames yield first: they are not needed while reading and can be repainted.
-    static const pn_cache_class_t order[]={PN_CACHE_MENU,PN_CACHE_SOURCE,PN_CACHE_BITMAP,PN_CACHE_NEIGHBOR,PN_CACHE_GLYPH,PN_CACHE_COVER,PN_CACHE_CHAPTER};
+    static const pn_cache_class_t order[]={PN_CACHE_GRAY,PN_CACHE_MENU,PN_CACHE_SOURCE,PN_CACHE_BITMAP,PN_CACHE_NEIGHBOR,PN_CACHE_GLYPH,PN_CACHE_COVER,PN_CACHE_CHAPTER};
     for(unsigned rank=0;rank<PN_CACHE_COUNT;rank++)for(pn_cache_owner_t *o=p->caches;o;o=o->next){
         pn_cache_class_t kind=order[rank];
         if(p->used<=p->limit && headroom<=p->limit-p->used)goto done;

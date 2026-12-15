@@ -7,12 +7,16 @@
 #pragma once
 #include "pn_font.h"
 #include "pn_frame.h"
+#include "pn_orientation.h"
 #include <stdbool.h>
 #include <stddef.h>
 
 #define PN_KB_ROWS 5 ///< 键盘行数 / Keyboard rows
-#define PN_KB_ROW_H 96 ///< 行距（含8px间隙）/ Row pitch including an 8 px gap
-#define PN_KB_HEIGHT (PN_KB_ROWS*PN_KB_ROW_H) ///< 键盘总高 / Total keyboard height
+#define PN_KB_ROW_H 96 ///< 竖屏行距（含8px间隙）/ Portrait row pitch including an 8 px gap
+#define PN_KB_HEIGHT (PN_KB_ROWS*PN_KB_ROW_H) ///< 竖屏键盘总高 / Portrait total keyboard height
+/// 动态键盘行距与总高：竖屏96/480，横屏64/320。/ Dynamic keyboard row pitch and height: 96/480 portrait, 64/320 landscape.
+static inline int pn_keyboard_row_h(void){return pn_ui_landscape()?64:PN_KB_ROW_H;}
+static inline int pn_keyboard_height(void){return PN_KB_ROWS*pn_keyboard_row_h();}
 #define PN_KB_NONE (-1) ///< 空白或键间隙 / Blank space or a key gap
 #define PN_KB_SHIFT (-2) ///< 切换大小写（锁定式）/ Toggle upper case (latching)
 #define PN_KB_LAYER (-3) ///< 字母层/符号层切换 / Switch between letter and symbol layers

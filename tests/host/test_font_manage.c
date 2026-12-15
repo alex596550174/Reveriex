@@ -1,5 +1,6 @@
 /* 字体管理页：列表/坏字体/详情/全局默认/删除确认/占用/删除后阅读回退。/ Font management: list/bad font/detail/global default/delete confirm/busy/reading fallback after deletion. */
 #include "pn_font_manage.h"
+#include "pn_font_zbank.h"
 #include "pn_reader_app.h"
 #include <assert.h>
 #include <stdio.h>
@@ -88,10 +89,16 @@ int main(int argc,char **argv){
     assert(pn_font_manage_open(&ui,&pool,&sd,fonts,NULL,NULL,present,NULL)==PN_OK && pn_font_manage_event(&ui,PN_FMU_ROW,present,NULL)==PN_OK && pn_font_manage_event(&ui,PN_FMU_DEFAULT,present,NULL)==PN_UNSUPPORTED);pn_font_manage_close(&ui);
     /* 改名的鸿蒙字库仍由家族识别保护，触摸和直接命令都拒绝删除。/ Renamed HarmonyOS remains protected by family for touch and direct commands. */
     char protected_path[600];snprintf(protected_path,sizeof protected_path,"%s/d-renamed.ttf",fonts);
-    extern const uint8_t pn_harmony_font_bytes[];
+
     extern const size_t pn_harmony_font_size;
     FILE *protected_file=fopen(protected_path,"wb");assert(protected_file);
-    assert(fwrite(pn_harmony_font_bytes,1,pn_harmony_font_size,protected_file)==pn_harmony_font_size && !fclose(protected_file));
+    for(size_t off=0;off<pn_harmony_font_size;){
+        uint8_t chunk[4096];size_t n=0;
+        assert(pn_harmony_font_read(off,chunk,sizeof chunk,&n)==PN_OK && n);
+        assert(fwrite(chunk,1,n,protected_file)==n);
+        off+=n;
+    }
+    assert(!fclose(protected_file));
     assert(pn_font_manage_open(&ui,&pool,&sd,fonts,&internal,state,present,NULL)==PN_OK);
     assert(pn_font_manage_event(&ui,PN_FMU_ROW+2,present,NULL)==PN_OK && ui.screen==PN_FMU_DETAIL);
     assert(pn_font_manage_hit(&ui,500,1000)==-1 && pn_font_manage_event(&ui,PN_FMU_DELETE,present,NULL)==PN_UNSUPPORTED && ui.screen==PN_FMU_DETAIL && access(protected_path,F_OK)==0);

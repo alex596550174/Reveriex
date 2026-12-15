@@ -2,6 +2,7 @@
  * 中文：水波纹选表对照原GC16与独立几何：每拍每像素动作、乱序行、短/跨段、坏指针与透明非水波任务。
  * English: ripple selection against the original GC16 and independent geometry: per-tick per-pixel actions, reordered rows, short/crossing runs, bad pointers and transparent non-ripple jobs. */
 #include "device_ripple.h"
+#include "device_frame.h"
 #include "e0470_epaper_waveform.h"
 #include <assert.h>
 #include <math.h>
@@ -46,10 +47,109 @@ static void reader_stagger_test(const EpdWaveformPhases *gc){
     assert(gc->phases==36 && gc->phases+(PN_RIPPLE_BANDS-1u)*PN_READER_RIPPLE_BAND_GAP==43);
     assert(PN_READER_RIPPLE_TICK_US==11090u && pn_reader_ripple_band(H,false)==8);
 }
+static unsigned vector_calls;
+/// 主机替身仅核对向量前段，行尾仍由实际适配器写入。/ The host double checks the vector prefix, leaving the tail to the board adapter.
+void calc_epd_input_1ppB_1k_S3_VE_aligned(const uint32_t *line,uint8_t *out,const uint8_t *lut,uint32_t width){
+    assert(!(((uintptr_t)line|(uintptr_t)out)&15u) && width==1200);
+    reference_lookup(line,out,lut,width);vector_calls++;
+}
+/// 从逻辑帧独立推导每个物理像素，检查整行、行尾和下一行的边界。
+/// Derive each physical pixel from logical coordinates and check both scan-row boundaries.
+static void check_scan_rows(pn_orientation_t orientation,const EpdWaveformPhases *wave){
+    const int portrait=orientation==PN_ORIENT_PORTRAIT;
+    const int width=portrait?H:W,height=portrait?W:H;
+    const size_t stride=(size_t)width/2u+3u,bytes=(size_t)W*H/2u;
+    uint8_t *src=malloc(stride*height),*panel=aligned_alloc(16,bytes);
+    assert(src && panel);
+    memset(src,0xa5,stride*height);
+    pn_frame_t frame={src,width,height,stride};
+    for(int y=0;y<height;y++)for(int x=0;x<width;x++)
+        pn_frame_pixel(&frame,x,y,(uint8_t)((3*x+5*y+(x*y)%17)&15));
+    assert(pn_device_frame_copy_orient(orientation,&frame,panel,bytes)==PN_OK);
+    _Alignas(16) uint8_t diff[W],guarded[16+W/4+16];
+    uint32_t actions[256];
+    for(int r=0;r<H;r++){
+        int phase=r%wave->phases;
+        reference_build((uint8_t *)actions,wave,phase);
+        for(int c=0;c<W;c++){
+            unsigned gray=(panel[(size_t)r*(W/2)+c/2]>>(4*(c&1)))&15u;
+            diff[c]=(uint8_t)((gray<<4)|((c+r)&15));
+        }
+        memset(guarded,0x6d,sizeof guarded);
+        pn_device_pack_line((const uint32_t *)diff,guarded+16,(const uint8_t *)actions,W);
+        _Alignas(16) uint8_t shifted[W/4+2];memset(shifted,0xa5,sizeof shifted);
+        if(r==0){
+            // 错把逻辑宽度或填充字节算入扫描宽度时不能触碰输出。/ Reject logical or padded widths without touching the destination.
+            pn_device_pack_line((const uint32_t *)diff,shifted+1,(const uint8_t *)actions,H);
+            pn_device_pack_line((const uint32_t *)diff,shifted+1,(const uint8_t *)actions,W+16);
+            for(size_t k=0;k<sizeof shifted;k++)assert(shifted[k]==0xa5);
+        }
+        pn_device_pack_line((const uint32_t *)diff,shifted+1,(const uint8_t *)actions,W);
+        assert(shifted[0]==0xa5 && shifted[W/4+1]==0xa5 && !memcmp(shifted+1,guarded+16,W/4));
+        for(int k=0;k<16;k++)assert(guarded[k]==0x6d && guarded[16+W/4+k]==0x6d);
+        for(int c=0;c<W;c++){
+            int x=portrait?H-1-r:orientation==PN_ORIENT_LANDSCAPE_R?c:W-1-c;
+            int y=portrait?c:orientation==PN_ORIENT_LANDSCAPE_R?r:H-1-r;
+            int gray=pn_frame_get(&frame,x,y);
+            int actual=(guarded[16+c/4]>>(2*(c&3)))&3;
+            assert(actual==e0470_phase_action(wave,phase,gray,(c+r)&15));
+        }
+    }
+    free(panel);free(src);
+}
+#include "output_common/line_queue.h"
+static uint8_t **original_rows;
+static uint8_t pixels[64][304];
+static bool fail_rows;
+LineQueue_t __wrap_lq_init(int count,int size);
+LineQueue_t __real_lq_init(int count,int size){
+    assert(count==64 && size==304);
+    original_rows=calloc(64,sizeof(*original_rows));assert(original_rows);
+    for(int i=0;i<count;i++)original_rows[i]=pixels[i];
+    return (LineQueue_t){.size=count,.element_size=(size_t)size,.bufs=original_rows};
+}
+uint8_t **pn_test_row_alloc(int count){
+    return fail_rows?NULL:calloc((size_t)count,sizeof(uint8_t *));
+}
+/// 强制片内表申请失败，原表仍可读写并由队列释放。/ Force allocation failure and verify original ownership and access.
+static void test_row_tables(void){
+    for(int attempt=0;attempt<2;attempt++){
+        fail_rows=attempt==0;
+        LineQueue_t q=__wrap_lq_init(64,304);
+        assert(q.size==64 && q.element_size==304);
+        if(fail_rows)assert(q.bufs==original_rows);
+        for(int i=0;i<64;i++){assert(q.bufs[i]==pixels[i]);q.bufs[i][303]=(uint8_t)i;}
+        free(q.bufs);
+    }
+}
 int main(void){
+    test_row_tables();
     e0470_waveform_init();
+    const EpdWaveformPhases *full=e0470_waveform_phases(&E0470_FULL_WAVEFORM,2);
+    assert(full && full->phases==48);
+    check_scan_rows(PN_ORIENT_PORTRAIT,full);
+    check_scan_rows(PN_ORIENT_LANDSCAPE_R,full);
+    check_scan_rows(PN_ORIENT_LANDSCAPE_L,full);
+    assert(vector_calls==3*H);
+    original_lookups=0;
     const EpdWaveformPhases *gc=e0470_waveform_phases(&E0470_WAVEFORM,2);assert(gc && !gc->phase_times);
     reader_stagger_test(gc);
+    // 两种物理方向逐像素校验八带分界及行尾。/ Check all strip boundaries and the row tail in both directions.
+    uint32_t words[8][256];uint8_t *banks[8],source[W],packed[W/4+1];
+    for(unsigned b=0;b<8;b++){
+        banks[b]=(uint8_t *)words[b];
+        for(unsigned j=0;j<256;j++)words[b][j]=(b+(j>>2))&3u;
+    }
+    for(unsigned j=0;j<W;j++)source[j]=(uint8_t)j;
+    for(int asc=0;asc<2;asc++){
+        packed[W/4]=0xa5;
+        pn_device_pack_reader_bands(source,packed,banks,asc!=0);
+        for(unsigned j=0;j<W;j++){
+            unsigned strip=j*8u/W;
+            assert(((packed[j/4]>>(2*(j%4)))&3u)==words[asc?strip:7u-strip][source[j]]);
+        }
+        assert(packed[W/4]==0xa5);
+    }
     uint8_t *difference=aligned_alloc(16,(size_t)W*H),*out=malloc(W/4+2),*lut=malloc(1024);
     pn_device_ripple_memory_t memory={.tables=aligned_alloc(16,PN_RIPPLE_BANDS*1024),.rows={malloc(sizeof(pn_ripple_row_t)*H),malloc(sizeof(pn_ripple_row_t)*H)}};
     assert(difference && out && lut && memory.tables && memory.rows[0] && memory.rows[1]);

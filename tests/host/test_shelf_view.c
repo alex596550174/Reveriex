@@ -1,5 +1,6 @@
 /* 原生页面回归：导航、密度、长名、元数据与轻量焦点。/ Native-page regression: navigation, density, long titles, metadata and subtle focus. */
 #include "pn_shelf_view.h"
+#include "pn_home_prefs.h"
 #include "pn_stats_view.h"
 #include "pn_widgets.h"
 #include <assert.h>
@@ -177,9 +178,10 @@ int main(void){
         assert(pn_shelf_hit_ex(p,128,408,&o)==PN_SHELF_SUDOKU && pn_shelf_hit_ex(p,342,408,&o)==PN_SHELF_SOKOBAN && pn_shelf_hit_ex(p,556,408,&o)==PN_SHELF_MINESWEEPER);
         assert(pn_shelf_hit_ex(p,128,648,&o)==PN_SHELF_NONOGRAM && pn_shelf_hit_ex(p,342,648,&o)==PN_SHELF_XIANGQI && pn_shelf_hit_ex(p,556,648,&o)==PN_SHELF_KLOTSKI && pn_shelf_hit_ex(p,128,888,&o)==PN_SHELF_TSUMEGO && pn_shelf_hit_ex(p,342,888,&o)==PN_SHELF_SCOUNDREL);
         assert(pn_shelf_hit_ex(p,500,400,&o)==PN_SHELF_MINESWEEPER);
-        // 九个入口共用绘制边界，行列间隔不可点击。/ The nine tiles share drawing bounds; row and column gaps are inert.
-        static const int games[]={PN_SHELF_SUDOKU,PN_SHELF_SOKOBAN,PN_SHELF_MINESWEEPER,PN_SHELF_NONOGRAM,PN_SHELF_XIANGQI,PN_SHELF_KLOTSKI,PN_SHELF_TSUMEGO,PN_SHELF_SCOUNDREL,PN_SHELF_WORKBENCH};
-        for(int i=0;i<9;i++){int x=36+(i%3)*214,y=304+(i/3)*240;assert(pn_shelf_hit_ex(p,x,y,&o)==games[i] && pn_shelf_hit_ex(p,x+183,y+207,&o)==games[i]);assert(pn_shelf_hit_ex(p,x-1,y+104,&o)==-1 && pn_shelf_hit_ex(p,x+184,y+104,&o)==-1);assert(pn_shelf_hit_ex(p,x+92,y-1,&o)==-1 && pn_shelf_hit_ex(p,x+92,y+208,&o)==-1);}
+        // 八个入口共用绘制边界，第九空位与行列间隔不可点击。/ Eight tiles share drawing bounds; the ninth empty slot and gaps are inert.
+        static const int games[]={PN_SHELF_SUDOKU,PN_SHELF_SOKOBAN,PN_SHELF_MINESWEEPER,PN_SHELF_NONOGRAM,PN_SHELF_XIANGQI,PN_SHELF_KLOTSKI,PN_SHELF_TSUMEGO,PN_SHELF_SCOUNDREL};
+        for(int i=0;i<8;i++){int x=36+(i%3)*214,y=304+(i/3)*240;assert(pn_shelf_hit_ex(p,x,y,&o)==games[i] && pn_shelf_hit_ex(p,x+183,y+207,&o)==games[i]);assert(pn_shelf_hit_ex(p,x-1,y+104,&o)==-1 && pn_shelf_hit_ex(p,x+184,y+104,&o)==-1);assert(pn_shelf_hit_ex(p,x+92,y-1,&o)==-1 && pn_shelf_hit_ex(p,x+92,y+208,&o)==-1);}
+        assert(pn_shelf_hit_ex(p,556,888,&o)==-1);
         assert(pn_shelf_hit_ex(p,342,528,&o)==-1 && pn_shelf_hit_ex(p,342,768,&o)==-1 && pn_shelf_hit_ex(p,342,1008,&o)==-1);
         assert(pn_shelf_hit_ex(p,648,400,&o)==-1 && pn_shelf_hit_ex(p,600,190,&o)==-1 && pn_shelf_hit_ex(p,100,100,&o)==-1);
         size_t base=pool.used;
@@ -231,15 +233,98 @@ int main(void){
     assert(!strcmp(p->items[0].name,"一本很长很长很长很长的中文文件名.epub"));
     memcpy(before,bytes,684*1216/2);covers->display[0].author[0]=0;
     assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&list)==PN_OK && memcmp(before,bytes,684*1216/2));
-    /* 继续卡仅首页命中（无大黑按钮，扩展为3条最近阅读）；空记录不伪造书籍。/ Only Home exposes Continue (no black button, 3 recent rows); empty history invents no books. */
+    /* 继续卡仅首页命中（260 px 高，扩展为 3 条最近阅读）；空记录不伪造书籍。/ Only Home exposes Continue (260 px tall, 3 recent rows); empty history invents no books. */
     p->count=4;p->total=4;p->more=false;pn_shelf_covers_set_last(covers,&p->items[0]);
     pn_shelf_options_t home={.home=true};
     assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&home)==PN_OK && font.pixels==24);
-    assert(pn_shelf_hit_ex(p,300,340,&home)==PN_SHELF_CONTINUE && pn_shelf_hit_ex(p,580,700,&home)==-1);
-    assert(pn_shelf_hit_ex(p,300,780,&home)==1 && pn_shelf_hit_ex(p,300,900,&home)==2 && pn_shelf_hit_ex(p,300,1020,&home)==3 && pn_shelf_hit_ex(p,300,600,&home)==PN_SHELF_READING_STATS);
+    assert(pn_shelf_hit_ex(p,300,340,&home)==PN_SHELF_CONTINUE && pn_shelf_hit_ex(p,300,452,&home)==-1 && pn_shelf_hit_ex(p,580,780,&home)==-1);
+    assert(pn_shelf_hit_ex(p,300,850,&home)==1 && pn_shelf_hit_ex(p,300,950,&home)==2 && pn_shelf_hit_ex(p,300,1040,&home)==3 && pn_shelf_hit_ex(p,300,1098,&home)==-1 && pn_shelf_hit_ex(p,300,600,&home)==PN_SHELF_READING_STATS);
     /* 轻量底栏：1px浅灰顶线，选中项浅雾圆角胶囊配纯黑图标，未选中无底框。/ Lightweight nav bar: 1 px light rule, fog pill with ink icon for active tab, plain paper behind inactive tabs. */
     assert(pn_frame_get(&frame,342,1104)==PN_UI_SELECT && pn_frame_get(&frame,342,1105)==PN_UI_PAPER);
     assert(pn_frame_get(&frame,85-45,1135)==PN_UI_SURFACE && pn_frame_get(&frame,256-45,1135)==PN_UI_PAPER);
+    // 新样式共用同一书目索引；空列及列间距不会打开书籍。/ The new styles retain catalog indices; empty columns and gaps never open books.
+    strcpy(covers->display[1].title,"这是一本书名非常非常非常长而且不能覆盖旁边那本书的测试书");
+    for(unsigned style=PN_HOME_RECENT_COVERS;style<PN_HOME_RECENT_COUNT;style++){
+        home.home_recent_style=style;
+        for(unsigned count=2;count<=4;count++){
+            p->count=count;
+            assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&home)==PN_OK);
+            for(unsigned i=1;i<=3;i++){
+                bool rows=style==PN_HOME_RECENT_MINIMAL;
+                int x=rows?300:132+(int)(i-1)*210,y=rows?850+(int)(i-1)*94:910;
+                assert(pn_shelf_hit_ex(p,x,y,&home)==(i<count?(int)i:-1));
+            }
+            if(style!=PN_HOME_RECENT_MINIMAL)assert(pn_shelf_hit_ex(p,236,910,&home)==-1);
+        }
+        assert(pn_shelf_render_focus(p,&font,&frame,-1,2,covers,&home)==PN_OK);
+        memcpy(before,bytes,684*1216/2);
+        assert(pn_shelf_render_ex(p,&font,&frame,2,true,false,covers,&home)==PN_OK && !memcmp(before,bytes,684*1216/2));
+    }
+    home.home_recent_style=PN_HOME_RECENT_SPINES;
+    assert(pn_shelf_capacity(&home)==8);
+    const size_t counts[]={0,1,8,8,4};
+    const size_t starts[]={0,0,0,8,16};
+    const size_t totals[]={0,1,20,20,20};
+    font.interface_text=true;
+    for(unsigned scale=0;scale<=2;scale+=2){
+        pn_w_set_system_size((uint8_t)scale);
+        for(size_t j=0;j<sizeof counts/sizeof counts[0];j++){
+            p->count=counts[j];p->index=starts[j];p->total=totals[j];p->per_page=8;
+            p->more=p->index+p->count<p->total;
+            pn_shelf_prepare_home_spines(p);
+            pn_shelf_covers_set_last(covers,p->count?&p->items[0]:NULL);
+            assert(pn_shelf_page_cover_count(p)==(p->count?1u:0u));
+            assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&home)==PN_OK && font.pixels==24);
+            assert(pn_shelf_hit_ex(p,300,340,&home)==(p->count?PN_SHELF_CONTINUE:PN_SHELF_HOME));
+            // 首页书脊已取消底部独立翻页按钮行，隔板下方不再命中上下页。/ Bottom pager buttons are removed on Home spines; no paging hit below the ledge.
+            assert(pn_shelf_hit_ex(p,220,1090,&home)==-1 && pn_shelf_hit_ex(p,460,1090,&home)==-1);
+            // 标题右侧轻量页码仅在多页时绘制，单页与空态保持纯纸白。/ Top-right page indicator renders only for multi-page shelves; single page and empty stay pure paper.
+            bool has_page_ink=false;
+            for(int y=774;y<802 && !has_page_ink;y++)for(int x=580;x<654;x++)if(pn_frame_get(&frame,x,y)<PN_UI_PAPER){has_page_ink=true;break;}
+            assert(has_page_ink==(p->count>0 && (p->more || p->index>0)));
+            if(!p->count){
+                assert(pn_frame_get(&frame,342,1050)==PN_UI_PAPER);
+                assert(pn_shelf_hit_ex(p,300,930,&home)==PN_SHELF_TRANSFER);
+                continue;
+            }
+            int widths[PN_SPINES_PER_ROW]={0},last=-1;
+            for(int x=0;x<684;x++){
+                int hit=pn_shelf_hit_ex(p,x,950,&home);
+                if(hit>=0){assert((size_t)hit<p->count && hit>=last);last=hit;widths[hit]++;}
+            }
+            for(size_t i=0;i<p->count;i++)assert(widths[i]>=(i?48:130));
+            // 同一条隔板支撑所有图书（y=1050），板底距底栏留白清晰，焦点补绘与整页一致。/ Continuous ledge supports all books (y=1050), clear margin above nav bar, focus matches full draw.
+            for(int x=28;x<656;x++)assert(pn_frame_get(&frame,x,1050)<PN_UI_PAPER);
+            for(int x=28;x<656;x++)assert(pn_frame_get(&frame,x,1098)==PN_UI_PAPER);
+            assert(pn_shelf_render_focus(p,&font,&frame,-1,0,covers,&home)==PN_OK);
+            assert(pn_shelf_render_focus(p,&font,&frame,0,(int)p->count-1,covers,&home)==(p->count==1?PN_EMPTY:PN_OK));
+            memcpy(before,bytes,684*1216/2);
+            assert(pn_shelf_render_ex(p,&font,&frame,(int)p->count-1,true,false,covers,&home)==PN_OK && !memcmp(before,bytes,684*1216/2));
+        }
+    }
+    pn_w_set_system_size(0);font.interface_text=false;
+    p->count=4;p->total=4;p->index=0;p->per_page=0;p->face_count=0;pn_shelf_covers_set_last(covers,&p->items[0]);
+    home.home_recent_style=PN_HOME_RECENT_LIST;home.home_rhythm=PN_HOME_RHYTHM_MONTH;
+    // 未校时与零值可区分；6 行月格（56×29，间距 7×5）完整排在分隔线 y=756 上方且无灰阶图例。
+    // Uncalibrated and zero-data states are distinct; 6-row month grid (56x29, 7x5 gaps) fits cleanly above y=756 without a shade legend.
+    home.reading_month=(pn_reading_month_t){0};
+    assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&home)==PN_OK);
+    memcpy(before,bytes,684*1216/2);
+    home.reading_month=(pn_reading_month_t){.month=8,.days=31,.today=28,.first_weekday=5};
+    assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&home)==PN_OK && memcmp(before,bytes,684*1216/2));
+    assert(pn_frame_get(&frame,218+5*63+10,544+6)==14 && pn_frame_get(&frame,218+0*63+10,544+5*34+6)==PN_UI_PAPER);
+    for(unsigned days=28;days<=31;days++){
+        home.reading_month=(pn_reading_month_t){.month=days<30?2:8,.days=days,.today=29<days?29:days,.first_weekday=6,.day_ms={1,300000,1200000,3600000}};
+        assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&home)==PN_OK);
+        assert(pn_frame_get(&frame,224,552)==PN_UI_PAPER && pn_frame_get(&frame,218+6*63+8,552)==10);
+        assert(pn_frame_get(&frame,224,586)==7 && pn_frame_get(&frame,218+63+8,586)==4 && pn_frame_get(&frame,218+2*63+8,586)==1);
+        for(int y=700;y<745;y++)for(int x=32;x<190;x++)assert(pn_frame_get(&frame,x,y)==PN_UI_PAPER);
+        unsigned today=home.reading_month.today+5;
+        assert(pn_frame_get(&frame,218+(int)(today%7)*63+24,544+(int)(today/7)*34)==PN_UI_INK);
+        if(days==31)assert(pn_frame_get(&frame,218+63+8,544+5*34+8)==PN_UI_PAPER);
+        assert(pn_frame_get(&frame,342,756)==12 && pn_shelf_hit_ex(p,500,626,&home)==PN_SHELF_READING_STATS);
+    }
+    home.home_rhythm=PN_HOME_RHYTHM_WEEK;
     /* 阅读节奏详情页、自定义主页左上角文案与顶部背景、已读标识与排序按钮。/ Reading stats view, custom Home header/banner, read badge and sort button. */
     {pn_stats_view_t sv={.summary=home.reading};strcpy(sv.date_label,"11月24日 · 周二");strcpy(sv.current_title,"测试书");
      assert(pn_stats_view_render(&sv,&font,&frame)==PN_OK && pn_stats_view_hit(80,90)==PN_STATS_BACK && pn_stats_view_hit(340,600)==-1);
@@ -249,15 +334,41 @@ int main(void){
      sorted.read_marks=rm;memcpy(before,bytes,684*1216/2);
      assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&sorted)==PN_OK && memcmp(before,bytes,684*1216/2));
      free(rm);
-     uint8_t *bpx=pn_alloc(&pool,684*146/2);pn_frame_t bframe;assert(bpx && pn_frame_bind(&bframe,bpx,684*146/2,684,146));pn_frame_clear(&bframe,12);
+     uint8_t *bpx=pn_alloc(&pool,684*146/2);pn_frame_t bframe;assert(bpx && pn_frame_bind(&bframe,bpx,684*146/2,684,146));pn_frame_clear(&bframe,4);
      pn_shelf_options_t custom_home=home;custom_home.home_header="腹有诗书气自华";custom_home.home_banner=&bframe;
-     assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&custom_home)==PN_OK);
+     /* 自定义横幅四档深浅整条统一混白，无左右渐变；原图档位逐像素保留源灰阶。
+      * Custom banner applies all four shade presets uniformly across the full width; raw preserves exact source gray. */
+     static const uint8_t depths[4]={PN_HOME_BANNER_DEPTH_LIGHT,PN_HOME_BANNER_DEPTH_STANDARD,PN_HOME_BANNER_DEPTH_DARK,PN_HOME_BANNER_DEPTH_RAW};
+     uint8_t custom_px[4]={0},mtn_far[4]={0},mtn_near[4]={0};
+     for(int d=0;d<4;d++){
+         custom_home.home_banner=&bframe;custom_home.home_banner_depth=depths[d];
+         custom_home.home_banner_hide_text=false;
+         strcpy(custom_home.home_date,"12月12日 · 周六");
+         assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&custom_home)==PN_OK);
+         uint8_t left=pn_frame_get(&frame,20,60),mid=pn_frame_get(&frame,342,60),right=pn_frame_get(&frame,660,60);
+         assert(left==mid && mid==right && left==pn_home_banner_shade(4,depths[d]));
+         custom_px[d]=left;
+         memcpy(before,bytes,684*1216/2);
+         custom_home.home_banner_hide_text=true;
+         assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&custom_home)==PN_OK);
+         // 自定义纯色图关闭叠字后逐像素一致，横幅外画面完全相同。/ With overlays hidden, every custom banner pixel matches the shaded source and the rest of the page is identical.
+         for(int y=50;y<190;y++)for(int x=0;x<684;x++)assert(pn_frame_get(&frame,x,y)==left);
+         assert(!memcmp(before,bytes,50*684/2));
+         assert(memcmp(before+50*684/2,bytes+50*684/2,140*684/2));
+         assert(!memcmp(before+190*684/2,bytes+190*684/2,(1216-190)*684/2));
+         /* 默认山水同样响应四档深浅。/ Default mountains follow the same four shade presets. */
+         custom_home.home_banner=NULL;
+         assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&custom_home)==PN_OK);
+         mtn_far[d]=pn_frame_get(&frame,468,120);mtn_near[d]=pn_frame_get(&frame,559,160);
+         assert(mtn_far[d]==15 && mtn_near[d]==15);
+     }
+     assert(custom_px[0]>custom_px[1] && custom_px[1]>custom_px[2] && custom_px[2]>custom_px[3] && custom_px[3]==4);
      pn_free(bpx);}
     /* 全局今日/本周不混用本书today_ms；底栏保持原纯图标像素。/ Global today/week never consume book today_ms; retain the existing icon-only navigation pixels. */
     memcpy(before,bytes,684*1216/2);strcpy(home.home_date,"10月20日 · 周二");
     home.reading=(pn_reading_summary_t){.known=true,.dated=true,.weekday=1,.total_ms=36u*60000u,.today_ms=99999u*60000u,.week_ms={74u*60000u+40000u,12u*60000u+40000u}};
     assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&home)==PN_OK);
-    assert(pn_frame_get(&frame,240,580)==9 && pn_frame_get(&frame,298,616)==0 && pn_frame_get(&frame,356,590)==15);
+    assert(pn_frame_get(&frame,246,620)==9 && pn_frame_get(&frame,309,690)==0 && pn_frame_get(&frame,372,620)==15);
     assert(!memcmp(before+1104*342,bytes+1104*342,(1216-1104)*342));
     memcpy(before,bytes,684*1216/2);home.reading.today_ms=0;
     assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&home)==PN_OK && !memcmp(before,bytes,684*1216/2));
@@ -269,7 +380,18 @@ int main(void){
     home.reading=(pn_reading_summary_t){0};home.home_date[0]=0;
     p->count=0;pn_shelf_covers_set_last(covers,NULL);
     assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&home)==PN_OK);
-    assert(pn_shelf_hit_ex(p,300,340,&home)==PN_SHELF_HOME && pn_shelf_hit_ex(p,300,870,&home)==PN_SHELF_TRANSFER);
+    assert(!strcmp(pn_home_quick_label(0),"全局排版") && !strcmp(pn_home_quick_label(3),"文件管理"));
+    assert(pn_home_focus_move(p,-1,false,false)==-1);
+    assert(pn_home_focus_move(p,-1,true,false)==-1);
+    assert(pn_shelf_hit_ex(p,190,785,&home)==-1);
+    assert(pn_shelf_hit_ex(p,490,785,&home)==-1);
+    home.shortcuts=pn_home_assign(0,0,3);
+    assert(home.shortcuts==0x0213 && pn_home_command(home.shortcuts,0)==PN_SHELF_QUICK_FILES);
+    memcpy(before,bytes,684*1216/2);
+    assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&home)==PN_OK && !memcmp(before,bytes,684*1216/2));
+    for(int x=160;x<528;x++)assert(pn_shelf_hit_ex(p,x,785,&home)==-1);
+    assert(pn_home_assign(home.shortcuts,0,0)==0);home.shortcuts=0;
+    assert(pn_shelf_hit_ex(p,300,340,&home)==PN_SHELF_HOME && pn_shelf_hit_ex(p,300,930,&home)==PN_SHELF_TRANSFER);
     assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&list)==PN_OK);
     /* 书库目录选择弹窗：2 列 × 4 行卡片、选中项打勾高亮、长目录名省略与固定上一页/下一页翻页边界。
      * Library folder picker modal: 2x4 grid cards, checked/filled active state, long-name elision and fixed Prev/Next pagination bounds. */

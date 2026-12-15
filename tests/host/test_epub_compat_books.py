@@ -55,3 +55,14 @@ with tempfile.TemporaryDirectory() as folder:
                 # 实际画出跨越页面左右的星图，不能以单行占位通过。/ Require the wide star diagram, not a one-line placeholder.
                 dark = [i % 684 for i, value in enumerate(pixels[120*684:460*684]) if value < 100]
                 assert dark and max(dark) - min(dark) > 300, (book, path)
+
+    # 同一状态目录中交替重开，检查旧书默认值和独立存储。/ Reopen alternating books in one state directory and check independent defaults.
+    state = Path(folder) / "state"
+    state.mkdir()
+    for index, expected, change in [(0, 0, None), (0, 1, "simple"), (1, 0, None), (0, 1, None),
+                                     (0, 0, "full"), (1, 0, None), (0, 0, None)]:
+        env = dict(os.environ, PN_CAPTURE_EXPECT_SIMPLE=str(expected))
+        if change:
+            env["PN_CAPTURE_STYLE"] = change
+        subprocess.run([capture, books[index], root / "assets/fonts/read-pico-reading.ttf",
+                        "1", frame, "36", state], env=env, check=True, timeout=50)

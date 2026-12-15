@@ -11,7 +11,12 @@
 #include <spng.h>
 #include <zlib.h>
 #include <string.h>
-#define SOURCE_MAX (32u*1024u*1024u)
+#define PNG_MAX_SOURCE_BYTES (32u * 1024u * 1024u)
+#define PNG_MAX_CHUNK_BYTES (2u * 1024u * 1024u)
+#define PNG_MAX_SIDE 8192u
+#define PNG_MAX_PIXELS (16u * 1024u * 1024u)
+#define PNG_MAX_OTHER_CHUNKS 128u
+#define PNG_MAX_IDAT_CHUNKS 4096u
 typedef union {max_align_t align;struct {size_t bytes;pn_pool_t *pool;} record;} memory_t;
 static _Thread_local pn_pool_t *current_pool;
 static void *allocate(size_t size){
@@ -29,7 +34,14 @@ static void *resize(void *ptr,size_t size){
     memory_t *old=(memory_t *)ptr-1;if(old->record.pool!=current_pool)return NULL;
     void *next=allocate(size);if(!next)return NULL;memcpy(next,ptr,size<old->record.bytes?size:old->record.bytes);release(ptr);return next;
 }
-typedef struct {const pn_image_input_t *input;pn_status_t status;uint64_t bytes,chunk_left;uint8_t chunk_header[8];unsigned signature_left,header_used,chunks;bool scan_chunks;} reader_t;
+typedef struct {
+    const pn_image_input_t *input;
+    pn_status_t status;
+    uint64_t bytes, chunk_left;
+    uint8_t chunk_header[8];
+    unsigned signature_left, header_used, idat_chunks, other_chunks;
+    bool scan_chunks;
+} reader_t;
 static uint32_t be32(const uint8_t *p){return ((uint32_t)p[0]<<24)|((uint32_t)p[1]<<16)|((uint32_t)p[2]<<8)|p[3];}
 static pn_status_t count_chunks(reader_t *r,const uint8_t *bytes,size_t n){
     if(!r->scan_chunks)return PN_OK;
@@ -38,12 +50,21 @@ static pn_status_t count_chunks(reader_t *r,const uint8_t *bytes,size_t n){
         if(r->signature_left){size_t take=r->signature_left;if(take>n-pos)take=n-pos;r->signature_left-=(unsigned)take;pos+=take;continue;}
         if(r->chunk_left){size_t take=n-pos;if(take>r->chunk_left)take=(size_t)r->chunk_left;r->chunk_left-=take;pos+=take;continue;}
         size_t take=8-r->header_used;if(take>n-pos)take=n-pos;memcpy(r->chunk_header+r->header_used,bytes+pos,take);r->header_used+=(unsigned)take;pos+=take;
-        if(r->header_used==8){uint32_t size=be32(r->chunk_header);if(++r->chunks>128 || size>2u*1024u*1024u)return PN_LIMIT;r->header_used=0;r->chunk_left=(uint64_t)size+4;}
+        if(r->header_used==sizeof r->chunk_header){
+            uint32_t size=be32(r->chunk_header);
+            if(size>PNG_MAX_SOURCE_BYTES || (size>PNG_MAX_CHUNK_BYTES && memcmp(r->chunk_header+4,"IDAT",4)))return PN_LIMIT;
+            // IDAT 是同一压缩流的分片。 / IDAT chunks are fragments of one compressed stream.
+            if(memcmp(r->chunk_header+4,"IDAT",4)==0){
+                if(++r->idat_chunks>PNG_MAX_IDAT_CHUNKS)return PN_LIMIT;
+            }else if(++r->other_chunks>PNG_MAX_OTHER_CHUNKS)return PN_LIMIT;
+            r->header_used=0;
+            r->chunk_left=(uint64_t)size+4;
+        }
     }
     return PN_OK;
 }
 static pn_status_t exact(reader_t *r,uint8_t *out,size_t count){
-    if(count>SOURCE_MAX-r->bytes)return r->status=PN_LIMIT;
+    if(count>PNG_MAX_SOURCE_BYTES-r->bytes)return r->status=PN_LIMIT;
     size_t done=0;
     while(done<count){size_t n=0;pn_status_t status=r->input->read(r->input->ctx,out+done,count-done,&n);
         if(n>count-done || (status==PN_OK && !n) || (status==PN_EMPTY && n))return r->status=PN_IO;
@@ -54,7 +75,7 @@ static pn_status_t exact(reader_t *r,uint8_t *out,size_t count){
 }
 static pn_status_t dimensions(uint32_t w,uint32_t h){
     if(!w || !h)return PN_CORRUPT;
-    return w>8192 || h>8192 || (uint64_t)w*h>16u*1024u*1024u?PN_LIMIT:PN_OK;
+    return w>PNG_MAX_SIDE || h>PNG_MAX_SIDE || (uint64_t)w*h>PNG_MAX_PIXELS?PN_LIMIT:PN_OK;
 }
 pn_status_t pn_png_probe(const pn_image_input_t *input,pn_png_info_t *info){
     if(!input || !input->read || !info)return PN_INVALID;
@@ -72,11 +93,12 @@ static pn_status_t error(reader_t *reader,int value){
     if(reader->status!=PN_OK)return reader->status;
     if(!value)return PN_OK;
     if(value==SPNG_EMEM)return PN_NO_MEMORY;
+    if(value==SPNG_EUSER_WIDTH || value==SPNG_EUSER_HEIGHT)return PN_LIMIT;
     return PN_CORRUPT;
 }
 /// 一次裁切一段目标行，整数余数推进与逐像素 floor(x * width / target) 相同。
 /// Clip a destination span once and step the exact nearest-neighbor coordinates by integer remainder.
-static void paint_span(pn_frame_t *frame,pn_frame_t *alpha,pn_image_rect_t rect,const struct spng_ihdr *header,const struct spng_row_info *row,const uint8_t *rgba,unsigned y,unsigned begin,unsigned end){
+static void paint_span(const pn_tone_t *tone,bool comic,pn_frame_t *frame,pn_frame_t *alpha,pn_image_rect_t rect,const struct spng_ihdr *header,const struct spng_row_info *row,const uint8_t *rgba,unsigned y,unsigned begin,unsigned end){
     int64_t ty=(int64_t)rect.y+y,left=-(int64_t)rect.x,right=(int64_t)frame->width-rect.x;
     if(ty<0 || ty>=frame->height || left>=(int64_t)end || right<=(int64_t)begin)return;
     if(left>(int64_t)begin)begin=(unsigned)left;
@@ -100,7 +122,7 @@ static void paint_span(pn_frame_t *frame,pn_frame_t *alpha,pn_image_rect_t rect,
                     unsigned background=((old>>shift)&15u)*17u;
                     gray=(gray*p[3]+background*(255u-p[3])+127u)/255u;
                 }
-                uint8_t next=(uint8_t)((old&~mask)|(((gray+8u)/17u)<<shift));
+                uint8_t next=(uint8_t)((old&~mask)|(pn_tone_shade(tone,gray,tx,(unsigned)ty,comic)<<shift));
                 if(old!=next)gray_row[tx/2u]=next;
                 if(alpha_row)alpha_row[tx/2u]=(uint8_t)((alpha_row[tx/2u]&~mask)|(((p[3]+8u)/17u)<<shift));
             }
@@ -109,16 +131,16 @@ static void paint_span(pn_frame_t *frame,pn_frame_t *alpha,pn_image_rect_t rect,
         if(rem>=target){rem-=target;sx++;}
     }
 }
-static void write_row(pn_frame_t *frame,pn_frame_t *alpha,pn_image_rect_t rect,const struct spng_ihdr *header,const struct spng_row_info *row,const uint8_t *rgba){
+static void write_row(bool comic,pn_frame_t *frame,pn_frame_t *alpha,pn_image_rect_t rect,const struct spng_ihdr *header,const struct spng_row_info *row,const uint8_t *rgba){
     unsigned y0=(row->row_num*(unsigned)rect.height+header->height-1u)/header->height;
     unsigned y1=((row->row_num+1u)*(unsigned)rect.height+header->height-1u)/header->height;
-    for(unsigned y=y0;y<y1;y++)paint_span(frame,alpha,rect,header,row,rgba,y,0,(unsigned)rect.width);
+    for(unsigned y=y0;y<y1;y++)paint_span(NULL,comic,frame,alpha,rect,header,row,rgba,y,0,(unsigned)rect.width);
 }
-static pn_status_t draw(pn_pool_t *pool,const pn_image_input_t *input,pn_frame_t *frame,pn_frame_t *alpha,pn_image_rect_t rect,pn_png_info_t *info){
+static pn_status_t draw(bool comic,pn_pool_t *pool,const pn_image_input_t *input,pn_frame_t *frame,pn_frame_t *alpha,pn_image_rect_t rect,pn_png_info_t *info){
     if(!pool || !input || !input->read || !frame || !frame->pixels || frame->width<1 || frame->height<1 || frame->width>4096 || frame->height>4096 || frame->stride<(size_t)(frame->width+1)/2 || frame->stride>SIZE_MAX/(size_t)frame->height || rect.width<1 || rect.height<1 || rect.width>4096 || rect.height>4096 || !info)return PN_INVALID;
     pn_pool_t *previous=current_pool;current_pool=pool;struct spng_alloc alloc={allocate,resize,zero_allocate,release};spng_ctx *ctx=spng_ctx_new2(&alloc,0);if(!ctx){current_pool=previous;return PN_NO_MEMORY;}
     reader_t reader={.input=input,.scan_chunks=true,.signature_left=8};pn_status_t status=PN_OK;uint8_t *rgba=NULL;struct spng_ihdr header={0};
-    int rc=spng_set_image_limits(ctx,8192,8192);if(!rc)rc=spng_set_chunk_limits(ctx,2u*1024u*1024u,2u*1024u*1024u);
+    int rc=spng_set_image_limits(ctx,PNG_MAX_SIDE,PNG_MAX_SIDE);if(!rc)rc=spng_set_chunk_limits(ctx,PNG_MAX_SOURCE_BYTES,PNG_MAX_SOURCE_BYTES);
     if(!rc)rc=spng_set_crc_action(ctx,SPNG_CRC_ERROR,SPNG_CRC_ERROR);
     if(!rc)rc=spng_set_png_stream(ctx,stream_read,&reader);
     if(!rc)rc=spng_get_ihdr(ctx,&header);
@@ -131,16 +153,17 @@ static pn_status_t draw(pn_pool_t *pool,const pn_image_input_t *input,pn_frame_t
         if(row.row_num>=header.height || row.pass<0 || row.pass>6){status=PN_CORRUPT;break;}
         rc=spng_decode_scanline(ctx,rgba,(size_t)header.width*4);
         if(rc && rc!=SPNG_EOI){status=error(&reader,rc);break;}
-        write_row(frame,alpha,rect,&header,&row,rgba);if(rc==SPNG_EOI)break;
+        write_row(comic,frame,alpha,rect,&header,&row,rgba);if(rc==SPNG_EOI)break;
     }
     if(status==PN_OK){rc=spng_decode_chunks(ctx);status=error(&reader,rc);}
     if(status==PN_OK){uint8_t tail;size_t n=0;pn_status_t eof=input->read(input->ctx,&tail,1,&n);if(eof!=PN_EMPTY || n)status=eof==PN_OK || eof==PN_EMPTY?PN_CORRUPT:eof;}
     if(status==PN_OK)*info=(pn_png_info_t){.width=header.width,.height=header.height,.depth=header.bit_depth,.color_type=header.color_type,.interlace=header.interlace_method};
     pn_free(rgba);spng_ctx_free(ctx);current_pool=previous;return status;
 }
-pn_status_t pn_png_draw(pn_pool_t *pool,const pn_image_input_t *input,pn_frame_t *frame,pn_image_rect_t rect,pn_png_info_t *info){return draw(pool,input,frame,NULL,rect,info);}
+pn_status_t pn_png_draw(pn_pool_t *pool,const pn_image_input_t *input,pn_frame_t *frame,pn_image_rect_t rect,pn_png_info_t *info){return draw(false,pool,input,frame,NULL,rect,info);}
+pn_status_t pn_png_draw_comic(pn_pool_t *pool,const pn_image_input_t *input,pn_frame_t *frame,pn_image_rect_t rect,pn_png_info_t *info){return draw(true,pool,input,frame,NULL,rect,info);}
 pn_status_t pn_png_draw_planes(pn_pool_t *pool,const pn_image_input_t *input,pn_frame_t *gray,pn_frame_t *alpha,pn_image_rect_t rect,pn_png_info_t *info){
     if(!gray || !alpha || !alpha->pixels || alpha->pixels==gray->pixels || alpha->width!=gray->width || alpha->height!=gray->height || alpha->stride<(size_t)(alpha->width+1)/2)return PN_INVALID;
-    return draw(pool,input,gray,alpha,rect,info);
+    return draw(false,pool,input,gray,alpha,rect,info);
 }
 #include "pn_png_job.inc"

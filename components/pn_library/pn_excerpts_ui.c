@@ -249,12 +249,160 @@ pn_status_t pn_excerpts_ui_open(pn_excerpts_ui_t *ui, pn_pool_t *pool, pn_media_
 }
 
 pn_status_t pn_excerpts_ui_render(const pn_excerpts_ui_t *ui, pn_font_t *font, pn_frame_t *frame) {
-    if (!ui || !ui->impl || ui->mode == PN_EXUI_CLOSED || !font || !font->impl || !frame || !frame->pixels
-        || frame->width != PN_UI_WIDTH || frame->height != PN_UI_HEIGHT) {
+    if (!ui || !ui->impl || ui->mode == PN_EXUI_CLOSED || !font || !font->impl || !frame || !frame->pixels) {
+        return PN_INVALID;
+    }
+    bool land = (frame->width == 1216 && frame->height == 684);
+    if (!land && (frame->width != PN_UI_WIDTH || frame->height != PN_UI_HEIGHT)) {
         return PN_INVALID;
     }
     const ex_impl_t *d = ui->impl;
     pn_frame_clear(frame, PN_UI_PAPER);
+
+    if (land) {
+        if (ui->mode == PN_EXUI_LIST) {
+            const char *title = d->query[0] ? "摘录查询" : "我的摘录";
+            const char *action = d->query[0] ? "清除" : "搜索";
+            pn_status_t s = pn_w_header(font, frame, "< 书库", title, action);
+            if (s != PN_OK) return s;
+
+            char summary[112];
+            if (d->query[0]) snprintf(summary, sizeof(summary), "关键词「%.28s」· 命中 %zu 条", d->query, d->filtered_count);
+            else snprintf(summary, sizeof(summary), "共 %zu 条高亮摘录 · 点条目查看或跳转", d->count);
+            s = sized_text_ex(font, frame, summary, 21, PN_UI_MARGIN, 156, 1152, PN_ALIGN_LEFT, PN_UI_MUTED, false);
+            if (s != PN_OK) return s;
+
+            if (d->filtered_count == 0u) {
+                pn_w_icon(frame, d->query[0] ? PN_ICON_SEARCH : PN_ICON_LIST, (1216 - 64) / 2, 206, 64, PN_UI_INK);
+                s = sized_text_ex(font, frame, d->query[0] ? "没有找到匹配的摘录" : "还没有高亮摘录", 30,
+                    198, 310, 820, PN_ALIGN_CENTER, PN_UI_INK, true);
+                if (s == PN_OK) {
+                    const char *tip = d->query[0]
+                        ? "试试更短的关键词，或点右上「清除」查看全部摘录。"
+                        : "阅读时长按正文，或在词典弹窗顶栏点「摘录」即可保存整句。";
+                    int orig = font->pixels;
+                    s = pn_font_size(font, 23);
+                    if (s == PN_OK) s = pn_w_text_lines_centered_ex(font, frame, tip, 198, 356, 820, 2, 34, PN_UI_MUTED, false, NULL);
+                    pn_status_t r = pn_font_size(font, orig);
+                    if (s == PN_OK) s = r;
+                }
+                if (s == PN_OK && d->query[0]) {
+                    s = sized_button(font, frame, "修改关键词", 26, 468, 444, 280, 72, 0u);
+                }
+            } else {
+                // 横屏 2 列卡片网格（每页保持 5 条，切屏不改变页码）。/ Landscape 2-column card grid keeping 5 items/page across rotations.
+                size_t start = (size_t)d->page * PN_EXCERPTS_UI_ROWS;
+                for (unsigned row = 0; row < PN_EXCERPTS_UI_ROWS && start + row < d->filtered_count && s == PN_OK; row++) {
+                    const excerpt_entry_t *e = &d->entries[d->filtered[start + row]];
+                    int col = (int)(row % 2u), r = (int)(row / 2u);
+                    int cx = 32 + col * 588, cy = 172 + r * 132, cw = 564, ch = 122;
+                    pn_w_round_fill(frame, cx + 2, cy + 2, cw - 4, ch, 14, PN_UI_SELECT);
+                    pn_w_round_fill(frame, cx, cy, cw, ch, 14, PN_UI_PAPER);
+                    pn_w_round_stroke(frame, cx, cy, cw, ch, 14, 1.5f, 9);
+
+                    char hdr[128];
+                    snprintf(hdr, sizeof(hdr), "《%.40s》 · #%llu", e->book_title, (unsigned long long)e->hl.id);
+                    s = sized_text_ex(font, frame, hdr, 19, cx + 16, cy + 28, cw - 58, PN_ALIGN_LEFT, 5, true);
+                    pn_w_icon(frame, PN_ICON_CHEVRON, cx + cw - 34, cy + 10, 20, 6);
+                    pn_frame_rect(frame, cx + 16, cy + 38, cw - 32, 1, 14);
+                    if (s == PN_OK) {
+                        int orig = font->pixels;
+                        s = pn_font_size(font, 22);
+                        if (s == PN_OK) {
+                            const char *quote = e->hl.text[0] ? e->hl.text : "(无摘要)";
+                            s = pn_w_text_lines_ex(font, frame, quote, cx + 16, cy + 70, cw - 32, 2, 32, PN_UI_INK, false);
+                        }
+                        pn_status_t rr = pn_font_size(font, orig);
+                        if (s == PN_OK) s = rr;
+                    }
+                }
+            }
+
+            unsigned total_pages = d->filtered_count ? (unsigned)((d->filtered_count + PN_EXCERPTS_UI_ROWS - 1u) / PN_EXCERPTS_UI_ROWS) : 1u;
+            bool has_prev = d->page > 0u, has_next = d->page + 1u < total_pages;
+            if (s == PN_OK) s = sized_button(font, frame, "上一页", 26, 32, 584, 220, 72, has_prev ? 0u : PN_W_DISABLED);
+            if (s == PN_OK) {
+                char pg[32];
+                snprintf(pg, sizeof(pg), "%u / %u", d->page + 1u, total_pages);
+                s = sized_text_ex(font, frame, pg, 23, 252, 628, 712, PN_ALIGN_CENTER, PN_UI_MUTED, false);
+            }
+            if (s == PN_OK) s = sized_button(font, frame, "下一页", 26, 964, 584, 220, 72, has_next ? 0u : PN_W_DISABLED);
+            return s;
+        }
+
+        if (ui->mode == PN_EXUI_SEARCH) {
+            pn_status_t s = pn_w_header(font, frame, "< 返回", "搜索摘录", NULL);
+            if (s == PN_OK) s = sized_text_ex(font, frame, "按摘录正文或书名关键词筛选", 21, 32, 160, 1152, PN_ALIGN_LEFT, PN_UI_MUTED, false);
+            if (s == PN_OK) {
+                pn_w_round_fill(frame, 32, 180, 760, 72, 14, PN_UI_PAPER);
+                pn_w_round_stroke(frame, 32, 180, 760, 72, 14, 2.0f, PN_UI_INK);
+                if (d->draft[0]) {
+                    char shown[PN_EXCERPTS_QUERY_MAX + 4];
+                    snprintf(shown, sizeof(shown), "%s_", d->draft);
+                    s = sized_text_ex(font, frame, shown, 28, 52, 226, 720, PN_ALIGN_LEFT, PN_UI_INK, false);
+                } else {
+                    s = sized_text_ex(font, frame, "输入关键词（支持中文拼音/英文）...", 24, 52, 225, 720, PN_ALIGN_LEFT, 7, false);
+                }
+            }
+            if (s == PN_OK) {
+                bool has_text = d->draft[0] != '\0' || d->kb.pinyin[0] != '\0';
+                s = sized_button(font, frame, "清空", 26, 808, 180, 152, 72, has_text ? 0u : PN_W_DISABLED);
+                if (s == PN_OK) s = sized_button(font, frame, "立即查询", 26, 976, 180, 208, 72, PN_W_SELECTED);
+            }
+            if (s == PN_OK) s = pn_keyboard_render(&d->kb, font, frame, 348);
+            return s;
+        }
+
+        if (d->selected < 0 || (size_t)d->selected >= d->filtered_count) return PN_INVALID;
+        const excerpt_entry_t *e = &d->entries[d->filtered[d->selected]];
+        pn_status_t s = pn_w_header(font, frame, "< 返回", ui->mode == PN_EXUI_DELETE ? "删除摘录" : "摘录详情", NULL);
+        if (s != PN_OK) return s;
+
+        char book_lbl[128];
+        snprintf(book_lbl, sizeof(book_lbl), "来自《%.52s》 · 摘录 #%llu", e->book_title, (unsigned long long)e->hl.id);
+        if (ui->mode == PN_EXUI_DETAIL) {
+            s = sized_text_ex(font, frame, book_lbl, 22, 32, 164, 1152, PN_ALIGN_LEFT, 5, true);
+            if (s != PN_OK) return s;
+            pn_w_round_fill(frame, 32, 186, 720, 444, 16, PN_UI_SURFACE);
+            pn_w_round_stroke(frame, 32, 186, 720, 444, 16, 1.5f, 10);
+            {
+                int orig = font->pixels;
+                s = pn_font_size(font, 26);
+                if (s == PN_OK) s = pn_w_text_lines_ex(font, frame, e->hl.text[0] ? e->hl.text : "(无摘要)", 54, 232, 676, 8, 44, PN_UI_INK, false);
+                pn_status_t rr = pn_font_size(font, orig);
+                if (s == PN_OK) s = rr;
+            }
+            bool can_jump = e->book_path[0] != '\0';
+            if (s == PN_OK) s = sized_button(font, frame, can_jump ? "打开书籍并跳转" : "原书路径未知，无法跳转", 28, 776, 186, 408, 84, can_jump ? PN_W_SELECTED : PN_W_DISABLED);
+            if (s == PN_OK) s = sized_button(font, frame, "设为左上角文案", 28, 776, 290, 408, 84, 0u);
+            if (s == PN_OK) s = sized_button(font, frame, "删除这条摘录", 28, 776, 394, 408, 84, 0u);
+            if (s == PN_OK && d->notice[0]) {
+                int orig = font->pixels;
+                s = pn_font_size(font, 22);
+                if (s == PN_OK) s = pn_w_text_lines_ex(font, frame, d->notice, 776, 514, 408, 2, 34, 5, false);
+                pn_status_t rr = pn_font_size(font, orig);
+                if (s == PN_OK) s = rr;
+            }
+            return s;
+        }
+
+        // 横屏删除确认：居中宽卡展示原摘录与双按钮。/ Landscape delete confirmation: centered wide card with excerpt and confirm/cancel buttons.
+        s = sized_text_ex(font, frame, book_lbl, 22, 188, 164, 840, PN_ALIGN_LEFT, 5, true);
+        if (s != PN_OK) return s;
+        pn_w_round_fill(frame, 188, 186, 840, 240, 16, PN_UI_SURFACE);
+        pn_w_round_stroke(frame, 188, 186, 840, 240, 16, 1.5f, 10);
+        {
+            int orig = font->pixels;
+            s = pn_font_size(font, 26);
+            if (s == PN_OK) s = pn_w_text_lines_ex(font, frame, e->hl.text[0] ? e->hl.text : "(无摘要)", 210, 232, 796, 4, 44, PN_UI_INK, false);
+            pn_status_t rr = pn_font_size(font, orig);
+            if (s == PN_OK) s = rr;
+        }
+        if (s == PN_OK) s = sized_text_ex(font, frame, "确定删除这条高亮摘录？此操作无法撤销。", 26, 188, 474, 840, PN_ALIGN_CENTER, PN_UI_INK, false);
+        if (s == PN_OK) s = sized_button(font, frame, "取消", 28, 228, 516, 360, 80, 0u);
+        if (s == PN_OK) s = sized_button(font, frame, "确认删除", 28, 628, 516, 360, 80, 0u);
+        return s;
+    }
 
     if (ui->mode == PN_EXUI_LIST) {
         const char *title = d->query[0] ? "摘录查询" : "我的摘录";
@@ -408,7 +556,8 @@ pn_status_t pn_excerpts_ui_render(const pn_excerpts_ui_t *ui, pn_font_t *font, p
 }
 
 int pn_excerpts_ui_hit(const pn_excerpts_ui_t *ui, int x, int y) {
-    if (!ui || !ui->impl || ui->mode == PN_EXUI_CLOSED || x < 0 || x >= PN_UI_WIDTH || y < 0 || y >= PN_UI_HEIGHT) {
+    int uw = pn_ui_width(), uh = pn_ui_height();
+    if (!ui || !ui->impl || ui->mode == PN_EXUI_CLOSED || x < 0 || x >= uw || y < 0 || y >= uh) {
         return -1;
     }
     const ex_impl_t *d = ui->impl;
@@ -416,6 +565,52 @@ int pn_excerpts_ui_hit(const pn_excerpts_ui_t *ui, int x, int y) {
     if (header == 1) return PN_EXUI_BACK;
     if (header == 2 && ui->mode == PN_EXUI_LIST) {
         return d->query[0] ? PN_EXUI_CLEAR_FILTER : PN_EXUI_OPEN_SEARCH;
+    }
+
+    if (pn_ui_landscape()) {
+        if (ui->mode == PN_EXUI_LIST) {
+            if (d->filtered_count == 0u) {
+                if (d->query[0] && x >= 468 && x < 748 && y >= 444 && y < 516) return PN_EXUI_OPEN_SEARCH;
+                return -1;
+            }
+            size_t start = (size_t)d->page * PN_EXCERPTS_UI_ROWS;
+            for (unsigned row = 0; row < PN_EXCERPTS_UI_ROWS && start + row < d->filtered_count; row++) {
+                int col = (int)(row % 2u), r = (int)(row / 2u);
+                int cx = 32 + col * 588, cy = 172 + r * 132;
+                if (x >= cx && x < cx + 564 && y >= cy && y < cy + 122) return PN_EXUI_ROW_BASE + (int)row;
+            }
+            if (y >= 584 && y < 656) {
+                unsigned total_pages = (unsigned)((d->filtered_count + PN_EXCERPTS_UI_ROWS - 1u) / PN_EXCERPTS_UI_ROWS);
+                if (x >= 32 && x < 252 && d->page > 0u) return PN_EXUI_PREV;
+                if (x >= 964 && x < 1184 && d->page + 1u < total_pages) return PN_EXUI_NEXT;
+            }
+            return -1;
+        }
+        if (ui->mode == PN_EXUI_SEARCH) {
+            if (y >= 180 && y < 252) {
+                if (x >= 808 && x < 960) return PN_EXUI_SEARCH_CLEAR;
+                if (x >= 976 && x < 1184) return PN_EXUI_SEARCH_GO;
+            }
+            int code = pn_keyboard_hit(&d->kb, 348, x, y);
+            if (code != PN_KB_NONE) return PN_EXUI_KB_ENCODE(code);
+            return -1;
+        }
+        if (ui->mode == PN_EXUI_DETAIL) {
+            if (x >= 776 && x < 1184) {
+                if (y >= 186 && y < 270) return PN_EXUI_JUMP;
+                if (y >= 290 && y < 374) return PN_EXUI_SET_MOTTO;
+                if (y >= 394 && y < 478) return PN_EXUI_REMOVE;
+            }
+            return -1;
+        }
+        if (ui->mode == PN_EXUI_DELETE) {
+            if (y >= 516 && y < 596) {
+                if (x >= 228 && x < 588) return PN_EXUI_CANCEL;
+                if (x >= 628 && x < 988) return PN_EXUI_CONFIRM;
+            }
+            return -1;
+        }
+        return -1;
     }
 
     if (ui->mode == PN_EXUI_LIST) {

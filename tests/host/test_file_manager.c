@@ -7,6 +7,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "pn_file_manager.h"
 #include "pn_recent.h"
+#include "pn_orientation.h"
 #include "pn_favorites.h"
 #include "pn_read_marks.h"
 #include <assert.h>
@@ -20,6 +21,71 @@ static void write_dummy(const char *path,const char *text){
     FILE *f=fopen(path,"wb");assert(f);
     assert(fwrite(text,1,strlen(text),f)==strlen(text));
     assert(fclose(f)==0);
+}
+
+static int hit_file(void *ctx,int x,int y){return pn_file_manager_hit(ctx,x,y);}
+
+/// 用真实目录核对双向横屏扫描、焦点与末页空位。/ Check both landscape orientations, focus and unused slots against real files.
+static void test_pages(pn_file_manager_t *fm,pn_media_t *media){
+    const unsigned totals[]={0,9,10,11,36};
+    fm->category=PN_FM_CAT_BACKGROUNDS;fm->view=PN_FM_VIEW_LIST;
+    char path[PN_FM_PATH_MAX+32];
+    unsigned made=0;
+    for(size_t n=0;n<sizeof totals/sizeof totals[0];n++){
+        unsigned total=totals[n];
+        while(made<total){
+            snprintf(path,sizeof path,"%s/%02u.png",fm->cat_dirs[fm->category],made++);
+            write_dummy(path,"png");
+        }
+        pn_media_lease_t lease={0};assert(pn_media_acquire(media,PN_MEDIA_READ,&lease)==PN_OK);
+        for(int orientation=0;orientation<PN_ORIENT_COUNT;orientation++){
+            pn_ui_set_orientation((pn_orientation_t)orientation);
+            size_t stride=orientation?10:9,seen=0;
+            fm->page=0;
+            do{
+                assert(pn_file_manager_scan(fm,media,&lease,NULL)==PN_OK);
+                size_t count=total-seen<stride?total-seen:stride;
+                assert(fm->total==total && fm->count==count && fm->page==seen/stride);
+                for(size_t i=0;i<stride;i++){
+                    if(orientation){
+                        int hit=pn_file_manager_hit(fm,i<5?100:900,190+(int)(i%5)*78);
+                        assert(hit==(i<count?PN_FM_ITEM_BASE+(int)i:-1));
+                    }
+                    if(i<count){
+                        char name[32];snprintf(name,sizeof name,"%02zu.png",seen+i);
+                        assert(!strcmp(fm->items[i].name,name));
+                    }
+                }
+                if(orientation){
+                    assert(pn_file_manager_hit(fm,607,210)==-1);
+                    assert(pn_file_manager_hit(fm,1060,600)==(seen+count<total?PN_FM_NEXT:-1));
+                    pn_focus_t focus;pn_focus_scan(&focus,hit_file,fm,NULL,0);
+                    pn_file_manager_order_focus(fm,&focus);
+                    size_t items=0;
+                    for(size_t j=0;j<focus.count;j++){
+                        int code=focus.items[j].code;
+                        if(code>=PN_FM_ITEM_BASE && code<PN_FM_ITEM_BASE+10)assert(code==PN_FM_ITEM_BASE+(int)items++);
+                    }
+                    assert(items==count);
+                }
+                seen+=count;
+                if(seen<total)fm->page++;
+            }while(seen<total);
+            assert(seen==total);
+        }
+        if(total==36){
+            pn_ui_set_orientation(PN_ORIENT_PORTRAIT);
+            assert(pn_file_manager_scan(fm,media,&lease,NULL)==PN_OK && !strcmp(fm->items[3].name,"30.png"));
+            pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_L);
+            assert(pn_file_manager_scan(fm,media,&lease,NULL)==PN_OK && !strcmp(fm->items[7].name,"27.png"));
+        }
+        assert(pn_media_release(media,&lease)==PN_OK);
+    }
+    while(made){
+        snprintf(path,sizeof path,"%s/%02u.png",fm->cat_dirs[fm->category],--made);
+        assert(unlink(path)==0);
+    }
+    pn_ui_set_orientation(PN_ORIENT_PORTRAIT);
 }
 
 int main(void){
@@ -43,6 +109,8 @@ int main(void){
     pn_media_lease_t rlease={0},wlease={0};
     pn_file_manager_t *fm=calloc(1,sizeof *fm);assert(fm);
     pn_file_manager_init(fm,root,"共 16.0 GB · 可用 8.0 GB");
+
+    test_pages(fm,&media);pn_file_manager_init(fm,root,"共 16.0 GB · 可用 8.0 GB");
 
     /* 1. 顶层 5 个目录统计与绘制命中。/ Root 5 categories counts, rendering and hit test. */
     assert(pn_media_acquire(&media,PN_MEDIA_READ,&rlease)==PN_OK);

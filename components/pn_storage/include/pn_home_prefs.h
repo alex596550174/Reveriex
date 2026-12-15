@@ -8,14 +8,50 @@
 #include "pn_journal.h"
 #define PN_HOME_HEADER_MAX 96
 #define PN_HOME_BANNER_MAX 148
+#define PN_HOME_BANNER_DEPTH_STANDARD 0u ///< 首页横幅标准深浅（默认）/ Standard Home banner shade (default)
+#define PN_HOME_BANNER_DEPTH_LIGHT 1u ///< 首页横幅较浅 / Light Home banner shade
+#define PN_HOME_BANNER_DEPTH_DARK 2u ///< 首页横幅较深 / Dark Home banner shade
+#define PN_HOME_BANNER_DEPTH_RAW 3u ///< 首页横幅原图灰阶 / Original Home banner grayscale
+typedef enum {
+    PN_HOME_RECENT_LIST, ///< 列表（默认）/ List (default)
+    PN_HOME_RECENT_SPINES, ///< 书脊 / Spines
+    PN_HOME_RECENT_COVERS, ///< 封面 / Covers
+    PN_HOME_RECENT_MINIMAL, ///< 极简 / Minimal
+    PN_HOME_RECENT_COUNT ///< 最近阅读样式数 / Recent style count
+} pn_home_recent_style_t;
+typedef enum {
+    PN_HOME_RHYTHM_WEEK, ///< 周统计（默认）/ Weekly statistics (default)
+    PN_HOME_RHYTHM_MONTH, ///< 月度热力图 / Monthly heatmap
+    PN_HOME_RHYTHM_COUNT ///< 阅读节奏样式数 / Rhythm style count
+} pn_home_rhythm_t;
 typedef struct {
+    uint16_t shortcuts; ///< 四个四位编号，零为默认 / Four nibble IDs, zero for defaults
     char header[PN_HOME_HEADER_MAX]; ///< 主页左上角自定义文案，空串回退“Reveriex” / Custom Home top-left text; empty falls back to "Reveriex"
     uint8_t ui_depth; ///< 0 标准、1 淡、2 深 / Standard, light or dark UI ink
     uint8_t ui_size; ///< 0 标准、1 小、2 大 / Standard, small, or large interface text
-    char banner[PN_HOME_BANNER_MAX]; ///< 正在阅读上方自定义背景图文件名（位于wallpapers目录），空串使用默认山水 / Custom Home top banner filename in wallpapers dir; empty uses default mountains
+    uint8_t banner_depth; ///< 首页横幅颜色深浅：0标准、1浅、2深、3原图 / Home banner shade: 0 standard, 1 light, 2 dark, 3 raw
+    bool banner_hide_text; ///< 隐藏首页横幅全部叠加文字，默认关闭 / Hide all Home banner text overlays, off by default
+    uint8_t recent_style; ///< 最近阅读样式，默认列表 / Recent reading style, defaults to list
+    uint8_t rhythm; ///< 阅读节奏样式，默认周统计 / Reading rhythm style, defaults to weekly
+    char banner[PN_HOME_BANNER_MAX]; ///< 正在阅读上方自定义背景图文件名（位于banners目录），空串使用默认山水 / Custom Home top banner filename in banners dir; empty uses default mountains
 } pn_home_prefs_t;
+/// 按首页横幅深浅档位对单个 4bpp 灰阶像素实时混白（整条横幅统一处理）。
+/// Wash one 4bpp Home banner pixel toward white according to the shade preset (uniform across the banner).
+uint8_t pn_home_banner_shade(uint8_t pixel,uint8_t depth);
+/// 返回首页横幅深浅档位的中文标签（非法值回退“标准”）。
+/// Return the Chinese label for a Home banner shade preset (invalid values fall back to Standard).
+const char *pn_home_banner_depth_label(uint8_t depth);
 /// 默认全空（显示Reveriex且无横幅）。/ Default empty preferences (Reveriex with no banner).
 pn_home_prefs_t pn_home_prefs_default(void);
+/// 持久化顺序，只能追加 / Append-only persisted order
+enum { PN_QUICK_TYPESET, PN_QUICK_BLE, PN_QUICK_THEME, PN_QUICK_FILES, PN_QUICK_SEARCH, PN_QUICK_RECENT,
+       PN_QUICK_FAVORITES, PN_QUICK_EXCERPTS, PN_QUICK_TRANSFER, PN_QUICK_REFRESH, PN_QUICK_LOCK, PN_QUICK_STATS, PN_QUICK_COUNT };
+/// 读取位置 / Resolve a slot
+unsigned pn_home_quick(uint16_t packed,unsigned slot);
+/// 替换或交换 / Replace or swap
+uint16_t pn_home_assign(uint16_t packed,unsigned slot,unsigned action);
+/// 统一名称 / Shared caption
+const char *pn_home_quick_label(unsigned id);
 /// 绑定root下home_prefs.a/b，不建目录。/ Bind home_prefs.a/b under root without creating directories.
 pn_status_t pn_home_prefs_files(pn_journal_files_t *files,pn_media_t *media,const pn_media_lease_t *lease,const char *root,pn_journal_io_t *io);
 /// 读取偏好；无记录返回PN_EMPTY，错误保留输出。/ Load preferences; EMPTY if absent, preserving output on error.

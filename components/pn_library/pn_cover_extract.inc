@@ -47,7 +47,7 @@ static void cover_extract_image_done(cover_extract_t *j,pn_status_t s){
     }
     pn_image_job_close(&j->image);source_close(&j->source);pn_free(j->scratch_pixels);j->scratch_pixels=NULL;
     pn_status_t closed=pn_text_file_close(&j->image_file);if(s==PN_OK)s=closed;j->result=s;
-    if(j->external && j->item.format==PN_BOOK_EPUB && !j->item.prefer_embedded)j->phase=CEX_META_FILE;
+    if(j->external && pn_book_is_archive(j->item.format) && !j->item.prefer_embedded)j->phase=CEX_META_FILE;
     else cover_extract_finish_or_fallback(j,s);
 }
 static void cover_extract_metadata_error(cover_extract_t *j,pn_status_t s){
@@ -71,8 +71,8 @@ static pn_status_t cover_extract_step(cover_extract_t *j){
             for(size_t i=0;i<2*SUFFIXES;i++)if(cover_candidate(j->item.path,i,j->external_path) && regular_file(j->external_path)){j->external=true;break;}
         }
         if(!j->external)j->external_path[0]=0;
-        if(j->item.prefer_embedded && j->item.format==PN_BOOK_EPUB)j->external=false;
-        j->phase=j->external?CEX_IMAGE_FILE:j->item.format==PN_BOOK_EPUB?CEX_META_FILE:CEX_FINISH;break;
+        if(j->item.prefer_embedded && pn_book_is_archive(j->item.format))j->external=false;
+        j->phase=j->external?CEX_IMAGE_FILE:pn_book_is_archive(j->item.format)?CEX_META_FILE:CEX_FINISH;break;
     case CEX_META_FILE:
         s=pn_text_file_open(&j->book_file,j->media,&j->lease,j->item.path,&j->book_source);
         if(s==PN_OK)s=pn_text_file_cache_bind(&j->book_source,&j->sub);
@@ -81,6 +81,12 @@ static pn_status_t cover_extract_step(cover_extract_t *j){
         if(!j->zip_open.impl){s=pn_zip_job_begin(&j->zip_open,&j->sub,&j->book_source);if(s!=PN_OK){cover_extract_metadata_error(j,s);break;}}
         s=pn_zip_job_step(&j->zip_open,&j->zip);if(s==PN_OK)j->phase=CEX_META_EPUB;else if(s!=PN_BUSY)cover_extract_metadata_error(j,s);break;
     case CEX_META_EPUB:
+        if(pn_cbz_path(j->item.path)){
+            s=pn_cbz_open(&j->epub,&j->sub,&j->zip);
+            if(s==PN_OK)j->phase=CEX_META_INFO;
+            else cover_extract_metadata_error(j,s);
+            break;
+        }
         if(!j->publication.impl){s=pn_epub_job_begin(&j->publication,&j->sub,&j->zip,j->salt);if(s!=PN_OK){cover_extract_metadata_error(j,s);break;}}
         s=pn_epub_job_step(&j->publication,&j->epub);if(s==PN_OK)j->phase=CEX_META_INFO;else if(s!=PN_BUSY)cover_extract_metadata_error(j,s);break;
     case CEX_META_INFO:

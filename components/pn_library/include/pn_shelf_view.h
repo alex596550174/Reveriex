@@ -6,6 +6,7 @@
 #include "pn_favorites.h"
 #include "pn_read_marks.h"
 #include "pn_shelf_prefs.h"
+#include "pn_home_prefs.h"
 #include "pn_reading_stats.h"
 #define PN_SHELF_PREVIOUS 40
 #define PN_SHELF_NEXT 41
@@ -18,8 +19,6 @@
 #define PN_SHELF_XIANGQI 51 ///< 象棋残局入口 / Chinese Chess endgame entry
 #define PN_SHELF_KLOTSKI 52 ///< 华容道入口 / Klotski entry
 #define PN_SHELF_TSUMEGO 53 ///< 围棋死活入口 / Go Tsumego entry
-#define PN_SHELF_WORKBENCH_VIEW 3 ///< 娱乐页中的横向 AI看板 / Landscape workbench within Entertainment
-#define PN_SHELF_WORKBENCH 59 ///< AI看板入口 / USB workbench entry
 #define PN_SHELF_SCOUNDREL 58 ///< 地牢纸牌入口 / Scoundrel dungeon-card entry
 #define PN_SHELF_SORT 54 ///< 切换书库排列方式 / Cycle library sort order
 #define PN_SHELF_READING_STATS 55 ///< 点击主页阅读节奏进入阅读统计详情 / Tap Home reading rhythm to open statistics details
@@ -58,16 +57,27 @@ pn_status_t pn_shelf_render_mode(const pn_catalog_page_t *page,pn_font_t *font,p
 #define PN_SHELF_MORE 96 ///< 加书籍序号打开操作菜单 / Add the book index for long-press actions
 #define PN_SHELF_IMPORT 72 ///< 点“导入图书”（进入传书）/ Tap "import books" (opens transfer)
 #define PN_SHELF_LAYOUT 71 ///< 点网格/列表切换 / Tap the grid/list toggle
+#define PN_SHELF_QUICK_TYPESET 75 ///< 首页全局排版 / Home global typesetting
+#define PN_SHELF_QUICK_BLE 76 ///< 横屏首页快捷设置：蓝牙（替换亮度，展示开关状态并一键进出/切换）/ Landscape Home quick setting: Bluetooth (replaces brightness)
+#define PN_SHELF_QUICK_THEME 77 ///< 横屏首页快捷设置：主题（直达界面与书架外观）/ Landscape Home quick setting: Theme (Appearance & Shelf)
+#define PN_SHELF_QUICK_FILES 78 ///< 首页文件管理 / Home file manager
+#define PN_SHELF_QUICK_REFRESH 80 ///< 刷新与方向 / Refresh and orientation
+#define PN_SHELF_QUICK_LOCK 81 ///< 锁屏设置 / Lock settings
+#define PN_SHELF_COL_TOGGLE 79 ///< 横屏书架网格列数切换（5列/6列）/ Landscape bookshelf grid column toggle (5 or 6 cols)
 /// 内容手势只输出命令，不绘制或访问存储；跨页保持至释放。/ Content gestures emit commands only, without drawing/storage; retain across page changes until release.
 typedef struct {
     int x,y,last_x,last_y,hit; ///< 起点、终点和初始书籍 / Origin, endpoint and original book
     uint64_t began; ///< 单调按下时间 / Monotonic press time
+    uint32_t identity; ///< 当前首页书脊模式、页索引与快照身份 / Active Home-spines mode, page index and snapshot identity
     unsigned empty; ///< 释放确认样本数 / Release confirmation sample count
-    bool down,blocked,claimed,moved,swipe; ///< 接触所有权与取消状态 / Contact ownership and cancellation state
+    bool down,blocked,claimed,moved,swipe,home_spines; ///< 接触所有权、取消与首页书脊区边界状态 / Contact ownership, cancellation and Home-spines zone state
 } pn_shelf_gesture_t;
-/// active仅普通书架内容，swipe在首页关闭；book仅0..PAGE_MAX-1。返回是否消费，command仅触发时改写。
-/// Active only for ordinary shelf content; disable swipe on home. Book is 0..PAGE_MAX-1. Return consumption; change command only on activation.
+/// active仅普通书架内容，swipe在首页非书脊关闭；book仅0..PAGE_MAX-1。返回是否消费，command仅触发时改写。
+/// Active only for ordinary shelf content; disable swipe on non-spine Home. Book is 0..PAGE_MAX-1. Return consumption; change command only on activation.
 bool pn_shelf_gesture_feed(pn_shelf_gesture_t *,bool active,bool swipe,unsigned count,int x,int y,bool valid,int book,uint64_t now,int *command);
+/// 扩展内容手势：home_spines限定首页书脊内容区（y=[814,1085)）起手与越界取消，identity随模式、页索引或书目快照变化而取消。
+/// Extended content gesture: home_spines restricts Home-spines origin and bounds to y=[814,1085) and cancels when mode, page index or snapshot identity changes.
+bool pn_shelf_gesture_feed_ex(pn_shelf_gesture_t *,bool active,bool swipe,bool home_spines,uint32_t identity,unsigned count,int x,int y,bool valid,int book,uint64_t now,int *command);
 /// 书架的可选外观与入口；全零（battery_percent=-1）等价于旧行为。
 /// Optional shelf appearance and entries; all-zero with battery_percent=-1 matches the legacy behaviour.
 typedef struct {
@@ -75,7 +85,12 @@ typedef struct {
     char home_date[40]; ///< owner准备的当地日期，空串表示未校时 / Owner-prepared local date; empty when unsynchronized
     const char *home_header; ///< 主页左上角自定义文案，NULL或空串显示Reveriex / Custom Home top-left text; NULL/empty shows Reveriex
     const pn_frame_t *home_banner; ///< 正在阅读上方自定义背景帧（684×146），NULL保留白底 / Custom Home top banner frame (684x146); NULL leaves plain paper
+    bool home_banner_hide_text; ///< 隐藏首页横幅标题、副标题和日期 / Hide the Home banner title, subtitle and date
+    uint16_t shortcuts; ///< 首页快捷菜单 / Home shortcuts
+    uint8_t home_banner_depth; ///< 首页横幅颜色深浅（PN_HOME_BANNER_DEPTH_*，0为标准）/ Home banner shade (PN_HOME_BANNER_DEPTH_*, 0 standard)
+    uint8_t home_recent_style,home_rhythm; ///< 首页最近阅读与节奏样式 / Home recent and rhythm styles
     pn_reading_summary_t reading; ///< 已加载的统计快照；known只对应继续卡同一本书 / Loaded statistics; known applies only to the Continue book
+    pn_reading_month_t reading_month; ///< 本地当月日时长，仅月图使用 / Local daily dwell, used only by the monthly grid
     int battery_percent; ///< 0–100，<0不显示 / 0–100, hidden when negative
     bool list_mode; ///< 列表模式（每页5行）/ List mode, five rows per page
     bool tools_hidden; ///< 书库工具栏与目录入口已收起 / Library toolbar and folder picker are collapsed
@@ -92,14 +107,21 @@ typedef struct {
     uint8_t entertainment; ///< 0书籍、1娱乐、2数独介绍；不含游戏状态 / 0 books, 1 entertainment, 2 Sudoku introduction; no game state
     bool favorites_tab; ///< 分类里显示“收藏” / Show Favorites among the categories
     bool favorites; ///< 当前为收藏视图 / Showing the favorites view
+    bool recent; ///< 当前为书库“最近”分类视图 / Showing the library Recent tab view
     bool import_tile; ///< 最后一页空格放“导入图书”卡、空书架给“导入图书”按钮 / An import tile in a free last-page slot and an import button on an empty shelf
     bool layout_toggle; ///< 显示网格/列表切换 / Show the grid/list toggle
     bool search; ///< 兼容保留，书架不提供搜索入口 / Retained for compatibility; no shelf search entry
     bool query; ///< 当前为搜索结果，标题改为“搜索结果”、入口改为“清除” / Showing search results: heading says results and the entry says Clear
+    bool ble_enabled; ///< 蓝牙翻页器开关已启用（横屏首页快捷设置蓝牙键状态展示）/ BLE page-turner master switch enabled (shown on Landscape Home quick setting)
+    bool ble_connected; ///< 蓝牙翻页器已连接（横屏首页快捷设置蓝牙键连接态展示）/ BLE page-turner connected (shown on Landscape Home quick setting)
 } pn_shelf_options_t;
+/// 计算当前书架页与首页模式的稳定快照身份（不受异步封面或时钟重绘影响）。/ Compute a stable snapshot identity for the active shelf page and Home mode (invariant across async covers or clock repaints).
+uint32_t pn_shelf_gesture_identity(const pn_catalog_page_t *page,const pn_shelf_options_t *options);
 /// 同源的可见容量与样式缩略预览，纯绘制。/ Shared visible capacity and miniature style preview; drawing only.
 /// 在分页后选择每层最近读过的书，无记录时使用本次种子，重绘复用结果。/ Pick each tier's latest read or a seeded choice; repaints reuse the page snapshot.
 void pn_shelf_prepare_spines(pn_catalog_page_t *,const pn_recent_snapshot_t *,uint32_t seed);
+/// 首页书脊页首使用展开封面槽。/ The first entry on a Home spine page uses the face-out cover slot.
+void pn_shelf_prepare_home_spines(pn_catalog_page_t *);
 size_t pn_shelf_capacity(const pn_shelf_options_t *options);
 void pn_shelf_style_preview(pn_frame_t *frame,unsigned style,unsigned columns,int x,int y,int w,int h);
 /// 带选项的绘制与命中（options可为NULL）。list_mode下每页5行，条目序号按行计。
@@ -108,6 +130,11 @@ pn_status_t pn_shelf_render_ex(const pn_catalog_page_t *page,pn_font_t *font,pn_
 /// 仅焦点改变时更新已确认底图；页面/封面/选项须保持相同，EMPTY免呈现，叠层返回UNSUPPORTED。不打开文件。
 /// Update a confirmed base when only focus changes; page/covers/options must match, EMPTY skips presentation, and overlays return UNSUPPORTED. Never opens files.
 pn_status_t pn_shelf_render_focus(const pn_catalog_page_t *,pn_font_t *,pn_frame_t *,int,int,const pn_shelf_covers_t *,const pn_shelf_options_t *);
+#define PN_HOME_QUICK_BASE ((int)PN_CATALOG_PAGE_MAX) ///< 书目索引之后的四个快捷位 / Four shortcuts following book indices
+/// 仅横屏包含快捷位，-1 表示到达页边界。/ Include shortcuts only in landscape and return -1 at a page boundary.
+int pn_home_focus_move(const pn_catalog_page_t *page,int before,bool previous,bool paged);
+/// 触控和按键共享同一快捷位映射。/ Touch and keys share the same shortcut mapping.
+int pn_home_command(uint16_t shortcuts,unsigned slot);
 int pn_shelf_hit_ex(const pn_catalog_page_t *page,int x,int y,const pn_shelf_options_t *options);
 /// 字母跳转页：A–Z、#与返回，纯绘制。/ Letter-index page with A–Z, # and Back, paint only.
 pn_status_t pn_shelf_index_render(pn_font_t *font,pn_frame_t *frame);

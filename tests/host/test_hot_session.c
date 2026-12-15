@@ -321,6 +321,18 @@ static void paint_all(pn_hot_session_t *h,pn_pool_t *pool,uint64_t now){
     }
     assert(steps && pn_hot_session_paint(h,now,8)==PN_EMPTY);
 }
+#include "pn_landscape_prefs.h"
+// 双栏不能复用单栏首帧，恢复单栏后仍正常预绘。/ Only single-pane layouts may consume first-pane prepaint.
+static void check_spread_guard(pn_epub_app_t *app){
+    pn_landscape_prefs_t saved=pn_landscape_prefs_active(),prefs=saved;
+    prefs.columns=1;pn_landscape_prefs_set_active(&prefs);
+    for(int i=0;i<2;i++){
+        pn_ui_set_orientation(i?PN_ORIENT_LANDSCAPE_L:PN_ORIENT_LANDSCAPE_R);
+        assert(!pn_epub_app_unshown_paint_pending(app));
+        assert(pn_epub_app_paint_unshown(app,8,0)==PN_EMPTY);
+    }
+    pn_ui_set_orientation(PN_ORIENT_PORTRAIT);pn_landscape_prefs_set_active(&saved);
+}
 static void prepare_case(const char *path,bool epub){
     pn_pool_t pool;assert(!pn_pool_init(&pool,6u*1024u*1024u,NULL,NULL,NULL));
     pn_media_t media;pn_media_init(&media);assert(!pn_media_attach(&media,1));pn_media_lease_t lease;
@@ -331,6 +343,7 @@ static void prepare_case(const char *path,bool epub){
     size_t used=pool.used,live=pool.live;pn_hot_session_t h={0};pn_reader_app_t t={0};pn_epub_app_t e={0};
     first_layouts=0;assert(!pn_hot_session_prepare(&h,&pool,&media,&item,NULL,state,32,1,0,1) && h.prepared && h.preparations==1 && !h.hits && !menu.drops && !menu.owner.pins && first_layouts==1);
     assert((epub?pn_epub_app_prepare_unshown(&h.epub):pn_reader_app_prepare_unshown(&h.txt))==PN_OK && first_layouts==1);
+    if(epub)check_spread_guard(&h.epub);
     paint_all(&h,&pool,0);assert(!menu.drops && !menu.owner.pins);
     void *original=epub?h.epub.impl:h.txt.impl;pn_txt_progress_t tp;pn_epub_progress_t ep;
     assert((epub?pn_epub_app_progress(&h.epub,&ep):pn_reader_app_progress(&h.txt,&tp))==PN_EMPTY && !file_count(state));

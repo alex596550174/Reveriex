@@ -25,6 +25,8 @@ typedef struct {void *impl;} pn_device_transfer_http_t; ///< 活动对象不可�
 /// WiFi启动后调用，authority为固定IP[:port]；先准备活动worker，平台随机数须有熵。
 /// Call after WiFi starts with a fixed IP[:port] authority and active worker; platform randomness requires entropy.
 pn_status_t pn_device_transfer_http_open(pn_device_transfer_http_t *,pn_transfer_worker_t *,const char *,uint16_t);
+/// 请求间切换 IP 并轮换令牌，忙时由监督任务重试。/ Rotate IP and token between requests, retry on busy.
+pn_status_t pn_device_transfer_http_rebind(pn_device_transfer_http_t *,const char *);
 /// 启用/network接口；sink须活到close之后，NULL关闭接口。/ Enable the /network endpoints; sink must outlive close, NULL disables them.
 pn_status_t pn_device_transfer_http_network(pn_device_transfer_http_t *,const pn_device_network_sink_t *);
 /// 启用/关闭安装完成出口；sink须活到close之后，NULL关闭。/ Enable or disable the installed-book outlet; sink must outlive close, NULL disables it.

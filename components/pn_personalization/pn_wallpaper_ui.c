@@ -10,6 +10,7 @@
 #include "pn_cancel.h"
 #include "pn_brand.h"
 #include "pn_wallpaper_ui.h"
+#include "pn_orientation.h"
 #include "pn_widgets.h"
 #include "pn_image.h"
 #include "pn_text_file.h"
@@ -17,8 +18,8 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
-#define W PN_WALLPAPER_WIDTH
-#define H PN_WALLPAPER_HEIGHT
+#define W pn_ui_width()
+#define H pn_ui_height()
 #define PW (W/2)
 #define PH (H/2)
 #define PX ((W-PW)/2)
@@ -149,7 +150,7 @@ static pn_status_t build_preview(ui_t *u){
     if(u->draft.mode==PN_LOCK_CUSTOM || u->draft.cached_book)memcpy(u->canvas_px,u->bitmap_px,PN_WALLPAPER_BYTES);
     if(u->draft.mode==PN_LOCK_MASK){
         pn_frame_clear(&u->canvas,15);
-        for(int y=180;y<1060;y+=70){pn_status_t text=pn_w_text(&u->font,&u->canvas,PN_BRAND_NAME " 阅读文字预览",48,y,580,PN_ALIGN_LEFT);if(text!=PN_OK)return text;}
+        for(int y=140;y<H-100;y+=70){pn_status_t text=pn_w_text(&u->font,&u->canvas,"Reveriex 阅读文字预览",48,y,W-96,PN_ALIGN_LEFT);if(text!=PN_OK)return text;}
         status=pn_wallpaper_mask_render(&u->bitmap,&u->alpha,&u->canvas);if(status!=PN_OK)return status;
     }
     // 有效书封与自定义使用相同预览/持久路径；无候选保留系统默认占位。/ Valid book covers share the custom preview/persistence path; no candidate retains default artwork.
@@ -186,7 +187,7 @@ static bool can_move_other(const ui_t *u,const char **src_dir_out,const char **d
 }
 static pn_status_t line_text(ui_t *u,const char *value,int size,int baseline,pn_align_t align){
     int original=u->font.pixels;pn_status_t s=pn_font_size(&u->font,size);
-    if(s==PN_OK)s=pn_w_text(&u->font,&u->canvas,value,PN_UI_MARGIN,baseline,620,align);
+    if(s==PN_OK)s=pn_w_text(&u->font,&u->canvas,value,PN_UI_MARGIN,baseline,u->canvas.width-64,align);
     pn_status_t restored=pn_font_size(&u->font,original);return s==PN_OK?restored:s;
 }
 static pn_status_t sized_button_px(ui_t *u,const char *label,int px,int x,int y,int w,int h,unsigned style){
@@ -202,9 +203,119 @@ static wui_layout_t wui_layout(bool tabbed){
     if(tabbed)return (wui_layout_t){1052,20,224,60,26,298,56,25,398,414,310,294,1074,74,1190};
     return (wui_layout_t){168,28,MODE_BUTTON_Y,80,30,294,56,30,IMAGE_SECTION_Y,IMAGE_ROW_Y,IMAGE_PITCH,300,PAGER_Y,80,1196};
 }
+/* 横屏锁屏壁纸设置页常量（1216×684：列表页顶栏控制+1×6缩略图+底栏翻页；预览页左608×342半尺寸预览+右控制按钮）。
+ * Landscape wallpaper-UI constants (1216x684: top controls + 1x6 thumbnails + bottom pager; preview puts 608x342 preview left and controls right). */
+#define WUI_LAND_BAR_H 52
+#define WUI_LAND_MODE_W 168
+#define WUI_LAND_MODE_GAP 12
+#define WUI_LAND_ACT_X 584
+#define WUI_LAND_ACT_W 288
+#define WUI_LAND_ACT_GAP 24
+#define WUI_LAND_CARD_W 182
+#define WUI_LAND_CARD_GAP 12
+#define WUI_LAND_PAGER_Y 596
+#define WUI_LAND_PAGER_H 64
+#define WUI_LAND_PREV_X 32
+#define WUI_LAND_PREV_Y 136
+#define WUI_LAND_CTL_X 672
+#define WUI_LAND_CTL_W 246
+#define WUI_LAND_CTL_GAP 20
+#define WUI_LAND_CTL_H 76
+static int wui_land_bar_y(bool tabbed){return tabbed?218:138;}
+static int wui_land_grid_y(bool tabbed){return tabbed?284:204;}
+static int wui_land_card_h(bool tabbed){return tabbed?294:372;}
+static pn_status_t draw_landscape(ui_t *u,pn_wallpaper_screen_t screen){
+    pn_status_t s=PN_OK;char line[PN_WALLPAPER_PATH_MAX+64];
+    if(screen==PN_WUI_LIST){
+        int bar_y=wui_land_bar_y(u->tabbed),grid_y=wui_land_grid_y(u->tabbed),card_h=wui_land_card_h(u->tabbed);
+        s=pn_w_header(&u->font,&u->canvas,u->tabbed?"< 设置":"< 返回",u->tabbed?"锁屏与唤醒":"锁屏壁纸",NULL);
+        if(s==PN_OK && u->tabbed){
+            static const char *const tabs[2]={"锁屏与唤醒","壁纸与遮罩"};
+            s=pn_w_tabs(&u->font,&u->canvas,tabs,2u,1u,PN_W_TABS_Y,PN_W_TABS_H);
+        }
+        const char *wall=u->rotation&PN_WALLPAPER_ROTATE_WALL?"随机轮播":u->saved_known?mode_name(&u->saved):"系统默认";
+        const char *mask=u->rotation&PN_WALLPAPER_ROTATE_MASK?"随机轮播":u->saved_mask_known && u->saved_mask.mode==PN_LOCK_MASK?"已开启":"已关闭";
+        snprintf(line,sizeof line,"壁纸：%s · 阅读遮罩：%s",wall,mask);
+        static const char *const names[3]={"壁纸","遮罩","书签"};
+        int mode_idx=u->chosen==PN_LOCK_MASK?1:u->chosen==PN_LOCK_BOOKMARK?2:0;
+        for(int i=0;i<3 && s==PN_OK;i++){
+            s=sized_button_px(u,names[i],24,32+i*(WUI_LAND_MODE_W+WUI_LAND_MODE_GAP),bar_y,WUI_LAND_MODE_W,WUI_LAND_BAR_H,i==mode_idx?PN_W_SELECTED:0u);
+        }
+        bool images=u->chosen!=PN_LOCK_BOOKMARK;
+        bool rotating=images && (u->rotation&rotation_flag(u));
+        const char *reset=u->chosen==PN_LOCK_MASK?(rotating?"清除备用遮罩":"关闭阅读遮罩"):(rotating?"重置备用壁纸":"重置为系统默认");
+        if(s==PN_OK)s=sized_button_px(u,reset,23,WUI_LAND_ACT_X,bar_y,images?WUI_LAND_ACT_W:600,WUI_LAND_BAR_H,0u);
+        if(s==PN_OK && images)s=sized_button_px(u,rotating?"随机轮播：开":"随机轮播：关",23,WUI_LAND_ACT_X+WUI_LAND_ACT_W+WUI_LAND_ACT_GAP,bar_y,WUI_LAND_ACT_W,WUI_LAND_BAR_H,rotating?PN_W_SELECTED:0u);
+        if(s==PN_OK && !images){
+            const char *bookmark_note=u->rotation&PN_WALLPAPER_ROTATE_WALL?"壁纸轮播开启时，书签作为备用锁屏。":"书签自动使用本地阅读数据，无需选择图片。";
+            char bnote[192];snprintf(bnote,sizeof bnote,"%s 当前壁纸：%s · 阅读遮罩：%s。",bookmark_note,wall,mask);
+            s=pn_w_callout(&u->font,&u->canvas,bnote,grid_y,110,3u);
+        }
+        int saved_px=u->font.pixels;
+        for(size_t i=0;images && i<u->page.count && i<IMAGE_ROWS && s==PN_OK;i++){
+            int x=32+(int)i*(WUI_LAND_CARD_W+WUI_LAND_CARD_GAP),y=grid_y;
+            bool selected=(u->chosen==PN_LOCK_MASK && u->saved_mask_known && u->saved_mask.mode==PN_LOCK_MASK && !strcmp(u->saved_mask.source,u->page.items[i].path))
+                || (u->chosen==PN_LOCK_CUSTOM && u->saved_known && u->saved.mode==PN_LOCK_CUSTOM && !strcmp(u->saved.source,u->page.items[i].path));
+            pn_w_round_fill(&u->canvas,x+2,y+2,WUI_LAND_CARD_W-4,card_h,14,PN_UI_SELECT);
+            pn_w_round_fill(&u->canvas,x,y,WUI_LAND_CARD_W,card_h,14,PN_UI_PAPER);
+            pn_w_round_stroke(&u->canvas,x,y,WUI_LAND_CARD_W,card_h,14,selected?2.5f:1.5f,selected?PN_UI_INK:9);
+            if(u->thumb_valid[i]){
+                pn_frame_t thumb={u->thumbs[i],TW,TH,TW/2};
+                const int dw=126,dh=224,dx=x+(WUI_LAND_CARD_W-dw)/2,dy=y+16;
+                for(int row=0;row<dh;row++)for(int col=0;col<dw;col++)pn_frame_pixel(&u->canvas,dx+col,dy+row,pn_frame_get(&thumb,col*TW/dw,row*TH/dh));
+            }
+            else pn_w_icon(&u->canvas,i>=u->thumb_next?PN_ICON_LOADING:PN_ICON_IMAGE,x+(WUI_LAND_CARD_W-52)/2,y+102,52,PN_UI_MUTED);
+            if(selected){
+                pn_w_dot(&u->canvas,(float)(x+WUI_LAND_CARD_W-20),(float)(y+20),13.0f,PN_UI_INK);
+                pn_w_icon(&u->canvas,PN_ICON_CHECK,x+WUI_LAND_CARD_W-28,y+12,16,PN_UI_PAPER);
+            }
+            char label[PN_CATALOG_NAME_MAX];strip_image_ext(u->page.items[i].name,label,sizeof label);
+            if(pn_font_size(&u->font,20)==PN_OK)s=pn_w_text_ex(&u->font,&u->canvas,label,x+8,y+card_h-18,WUI_LAND_CARD_W-16,PN_ALIGN_CENTER,PN_UI_INK,selected);
+        }
+        if(s==PN_OK && images && !u->page.count){
+            const char *empty_msg=u->chosen==PN_LOCK_MASK?"暂无遮罩图，请传至「阅读遮罩」目录":"暂无壁纸图，请传至「锁屏壁纸」目录";
+            s=pn_w_callout(&u->font,&u->canvas,empty_msg,grid_y,110,2u);
+        }
+        (void)pn_font_size(&u->font,saved_px);
+        if(s==PN_OK){
+            int orig=u->font.pixels;
+            s=pn_font_size(&u->font,22);
+            if(s==PN_OK)s=pn_w_text_ex(&u->font,&u->canvas,*u->message?u->message:line,244,WUI_LAND_PAGER_Y+40,728,PN_ALIGN_CENTER,5,false);
+            pn_status_t r=pn_font_size(&u->font,orig);if(s==PN_OK)s=r;
+        }
+        if(s==PN_OK && images)s=sized_button_px(u,"上一页",24,32,WUI_LAND_PAGER_Y,196,WUI_LAND_PAGER_H,0u);
+        if(s==PN_OK && images)s=sized_button_px(u,"下一页",24,988,WUI_LAND_PAGER_Y,196,WUI_LAND_PAGER_H,0u);
+    }else{
+        bool custom=u->draft.mode==PN_LOCK_CUSTOM || u->draft.mode==PN_LOCK_MASK,cover=custom && u->draft.transform.fit==PN_WALLPAPER_COVER;
+        s=pn_w_header(&u->font,&u->canvas,"< 返回","预览","应用");
+        for(int y=0;y<PH;y++)for(int x=0;x<PW;x++)pn_frame_pixel(&u->canvas,WUI_LAND_PREV_X+x,WUI_LAND_PREV_Y+y,pn_frame_get(&u->small,x,y));
+        pn_w_outline(&u->canvas,WUI_LAND_PREV_X-2,WUI_LAND_PREV_Y-2,PW+4,PH+4,2,PN_UI_INK);
+        if(custom && s==PN_OK){
+            s=sized_button_px(u,u->draft.transform.fit==PN_WALLPAPER_COVER?"铺满裁切":"完整显示",26,WUI_LAND_CTL_X,WUI_LAND_PREV_Y,WUI_LAND_CTL_W,WUI_LAND_CTL_H,0u);
+            if(s==PN_OK)s=sized_button_px(u,"旋转 90°",26,WUI_LAND_CTL_X+WUI_LAND_CTL_W+WUI_LAND_CTL_GAP,WUI_LAND_PREV_Y,WUI_LAND_CTL_W,WUI_LAND_CTL_H,0u);
+            if(s==PN_OK && cover){
+                s=sized_button_px(u,"裁切位置 -",26,WUI_LAND_CTL_X,WUI_LAND_PREV_Y+96,WUI_LAND_CTL_W,WUI_LAND_CTL_H,0u);
+                if(s==PN_OK)s=sized_button_px(u,"裁切位置 +",26,WUI_LAND_CTL_X+WUI_LAND_CTL_W+WUI_LAND_CTL_GAP,WUI_LAND_PREV_Y+96,WUI_LAND_CTL_W,WUI_LAND_CTL_H,0u);
+            }
+            if(s==PN_OK && can_move_other(u,NULL,NULL,NULL)){
+                s=sized_button_px(u,u->draft.mode==PN_LOCK_MASK?"移至「锁屏壁纸」目录":"移至「阅读遮罩」目录",26,WUI_LAND_CTL_X,WUI_LAND_PREV_Y+196,2*WUI_LAND_CTL_W+WUI_LAND_CTL_GAP,WUI_LAND_CTL_H,0u);
+            }
+        }
+        if(s==PN_OK){
+            if(custom){char name[PN_CATALOG_NAME_MAX];strip_image_ext(u->draft.source,name,sizeof name);snprintf(line,sizeof line,"%s · %s",u->draft.mode==PN_LOCK_MASK?"遮罩":"壁纸",name);}
+            else snprintf(line,sizeof line,"书签 · 自动使用当前书籍与本地数据");
+            int orig=u->font.pixels;s=pn_font_size(&u->font,24);
+            if(s==PN_OK)s=pn_w_text(&u->font,&u->canvas,line,WUI_LAND_PREV_X,WUI_LAND_PREV_Y+PH+44,PW,PN_ALIGN_LEFT);
+            if(s==PN_OK){snprintf(line,sizeof line,"预览未保存：%s",mode_name(&u->draft));s=pn_w_text(&u->font,&u->canvas,*u->message?u->message:line,WUI_LAND_PREV_X,WUI_LAND_PREV_Y+PH+84,1152,PN_ALIGN_LEFT);}
+            pn_status_t r=pn_font_size(&u->font,orig);if(s==PN_OK)s=r;
+        }
+    }
+    return s;
+}
 static pn_status_t draw(ui_t *u,pn_wallpaper_screen_t screen){
     pn_frame_clear(&u->canvas,15);pn_status_t s=PN_OK;char line[PN_WALLPAPER_PATH_MAX+64];
     pn_w_font_scope_t scope={0};(void)pn_w_font_scope_begin(&scope,u->pool,NULL);
+    if(u->canvas.width==1216 && u->canvas.height==684){s=draw_landscape(u,screen);pn_w_font_scope_end(&scope);return s;}
     if(screen==PN_WUI_LIST){
         wui_layout_t lo=wui_layout(u->tabbed);
         s=pn_w_header(&u->font,&u->canvas,u->tabbed?"< 设置":"< 返回",u->tabbed?"锁屏与唤醒":"锁屏壁纸",NULL);
@@ -503,9 +614,51 @@ pn_status_t pn_wallpaper_ui_tick(pn_wallpaper_ui_t *ui,pn_wallpaper_present_fn p
 }
 pn_status_t pn_wallpaper_ui_present(pn_wallpaper_ui_t *ui,pn_wallpaper_present_fn present,void *ctx){if(!ui || !ui->impl || !present)return PN_INVALID;return show(ui,present,ctx);}
 int pn_wallpaper_ui_hit(const pn_wallpaper_ui_t *ui,int x,int y){
-    if(!ui || !ui->impl || ((const ui_t *)ui->impl)->busy || x<0 || x>=W)return -1;
+    int uw=W,uh=H;
+    if(!ui || !ui->impl || ((const ui_t *)ui->impl)->busy || x<0 || x>=uw || y<0 || y>=uh)return -1;
     const ui_t *u=ui->impl;
     int header=pn_w_header_hit(x,y,ui->screen==PN_WUI_PREVIEW);
+    if(uw==1216 && uh==684){
+        if(ui->screen==PN_WUI_LIST){
+            if(header==1)return PN_WUI_BACK;
+            if(u->tabbed){
+                int tab=pn_w_tabs_hit(2u,PN_W_TABS_Y,PN_W_TABS_H,x,y);
+                if(tab==0)return PN_WUI_TAB_LOCK;
+                if(tab==1)return PN_WUI_TAB_WALLPAPER;
+            }
+            int bar_y=wui_land_bar_y(u->tabbed),grid_y=wui_land_grid_y(u->tabbed),card_h=wui_land_card_h(u->tabbed);
+            if(y>=bar_y && y<bar_y+WUI_LAND_BAR_H){
+                for(int i=0;i<3;i++){
+                    int mx=32+i*(WUI_LAND_MODE_W+WUI_LAND_MODE_GAP);
+                    if(x>=mx && x<mx+WUI_LAND_MODE_W)return i==0?PN_WUI_WALLPAPER:i==1?PN_WUI_MASK:PN_WUI_BOOKMARK;
+                }
+                if(u->chosen==PN_LOCK_BOOKMARK){if(x>=WUI_LAND_ACT_X && x<1184)return PN_WUI_DEFAULT;}
+                else{
+                    if(x>=WUI_LAND_ACT_X && x<WUI_LAND_ACT_X+WUI_LAND_ACT_W)return PN_WUI_DEFAULT;
+                    if(x>=WUI_LAND_ACT_X+WUI_LAND_ACT_W+WUI_LAND_ACT_GAP && x<1184)return PN_WUI_ROTATION;
+                }
+            }
+            if(u->chosen!=PN_LOCK_BOOKMARK && y>=grid_y && y<grid_y+card_h && x>=32 && x<1184){
+                int pitch=WUI_LAND_CARD_W+WUI_LAND_CARD_GAP,col=(x-32)/pitch;
+                if(col>=0 && col<IMAGE_ROWS && (x-32)%pitch<WUI_LAND_CARD_W && col<(int)u->page.count)return PN_WUI_ROW+col;
+            }
+            if(u->chosen!=PN_LOCK_BOOKMARK && y>=WUI_LAND_PAGER_Y && y<WUI_LAND_PAGER_Y+WUI_LAND_PAGER_H){
+                if(x>=32 && x<228)return PN_WUI_PREVIOUS;
+                if(x>=988 && x<1184)return PN_WUI_NEXT;
+            }
+            return -1;
+        }
+        if(header==1)return PN_WUI_CANCEL;
+        if(header==2)return PN_WUI_APPLY;
+        bool custom=u->draft.mode==PN_LOCK_CUSTOM || u->draft.mode==PN_LOCK_MASK,cover=custom && u->draft.transform.fit==PN_WALLPAPER_COVER;
+        if(custom && x>=WUI_LAND_CTL_X && x<1184){
+            int x2=WUI_LAND_CTL_X+WUI_LAND_CTL_W+WUI_LAND_CTL_GAP;
+            if(y>=WUI_LAND_PREV_Y && y<WUI_LAND_PREV_Y+WUI_LAND_CTL_H)return x<WUI_LAND_CTL_X+WUI_LAND_CTL_W?PN_WUI_FIT:x>=x2?PN_WUI_ROTATE:-1;
+            if(cover && y>=WUI_LAND_PREV_Y+96 && y<WUI_LAND_PREV_Y+96+WUI_LAND_CTL_H)return x<WUI_LAND_CTL_X+WUI_LAND_CTL_W?PN_WUI_LEFT:x>=x2?PN_WUI_RIGHT:-1;
+            if(can_move_other(u,NULL,NULL,NULL) && y>=WUI_LAND_PREV_Y+196 && y<WUI_LAND_PREV_Y+196+WUI_LAND_CTL_H)return PN_WUI_MOVE_OTHER;
+        }
+        return -1;
+    }
     if(ui->screen==PN_WUI_LIST){
         wui_layout_t lo=wui_layout(u->tabbed);
         if(header==1)return PN_WUI_BACK;

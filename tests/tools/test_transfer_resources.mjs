@@ -157,9 +157,14 @@ test('reading backgrounds always fill the portrait panel and use opaque native 4
  const item=imageHarness(100,200);item.h.choose('background');await item.h.context.qa.add([new File(['original'],'paper.jpg')]);assert.equal(item.h.context.qa.entries()[0].kind,'background');
 });
 
-test('home banners crop to 684x146 opaque grayscale and masks keep native bounds and routes',async()=>{
+test('home banners scale down to 1216 wide opaque grayscale and masks keep native bounds and routes',async()=>{
+ for(const [w,h] of [[1216,72],[1216,146],[1216,260],[1216,400],[684,146],[500,40]]){
+  const item=imageHarness(w,h),result=await item.h.context.qa.prepare(new File(['b'],'a.png'),'a.png','banner');
+  const png=await decode(result.file);
+  assert.deepEqual([png.width,png.height],[w,h]);assert.deepEqual(item.draws[0],[0,0,w,h]);
+ }
  const bannerItem=imageHarness(1600,900),bannerRes=await bannerItem.h.context.qa.prepare(new File(['b'],'山水.jpg'),'山水.jpg','banner'),bpng=await decode(bannerRes.file);
- assert.equal(bpng.width,684);assert.equal(bpng.height,146);assert.equal(bpng.depth,4);assert.equal(bannerItem.draws[0].length,8);assert.ok(bpng.pixels.every(p=>p[1]===255));
+ assert.equal(bpng.width,1216);assert.equal(bpng.height,684);assert.equal(bpng.depth,4);assert.equal(bannerItem.draws[0].length,4);assert.ok(bpng.pixels.every(p=>p[1]===255));
  const maskItem=imageHarness(2000,3000),maskRes=await maskItem.h.context.qa.prepare(new File(['m'],'遮罩.png'),'遮罩.png','mask'),mpng=await decode(maskRes.file);
  assert.equal(mpng.width,684);assert.equal(mpng.height,1026);assert.equal(maskItem.draws[0].length,4);
  const routes=[];const h=harness(url=>{routes.push(url);return Promise.resolve(reply({items:[],more:false}));});
@@ -340,4 +345,43 @@ test('online asset gallery lazy-loads with mirror fallback, never leaks device t
  const res=await offline.context.qa.loadOnlineCatalog('jsdelivr');
  assert.equal(res,null);
  assert.match(offline.element('online-status').textContent,/热点传书|局域网传书/);
+});
+
+test('lost chunk ACK or changed address resumes at durable offset without duplicate writes',async()=>{
+ for(const migrated of [false,true]){
+  const bytes=new Uint8Array(65539),sha=new SHA256().update(bytes).hex();
+  const entry={file:new File([bytes],'resume.txt'),name:'resume.txt',kind:'book',sha,offset:0};
+  const state={upload_id:'u2',phase:0,next_offset:65536,kind:'book',name:entry.name,sha256:sha,size:bytes.length};
+  const calls=[];
+  const h=harness(async(url,options)=>{
+   if(url.endsWith('/uploads'))return reply(migrated?state:{upload_id:'u2'},201);
+   if(options.method==='PUT'){
+    const offset=options.headers['X-Offset'];calls.push(offset);
+    if(offset==='0')throw new TypeError('Failed to fetch');
+    return reply({next_offset:bytes.length});
+   }
+   if(options.method==='GET'){calls.push('probe');return reply(state);}
+   calls.push('complete');return reply({phase:2});
+  },false,{setTimeout:(fn,ms)=>setTimeout(fn,ms<10000?1:ms)});
+  h.context.qa.token('active');await h.context.qa.send(entry);
+  assert.deepEqual(calls,migrated?['65536','complete']:['0','probe','65536','complete']);
+  assert.equal(entry.done,true);
+ }
+});
+
+test('recovery stops on pause, mismatched identity or exhausted probe budget',async()=>{
+ for(const mode of ['pause','wrong','offline']){
+  const entry={file:new File(['abc'],'a.txt'),name:'a.txt',kind:'book',sha:'a'.repeat(64),offset:0};
+  let probes=0,writes=0;
+  const h=harness(async(url,options)=>{
+   if(url.endsWith('/uploads'))return reply({upload_id:'u3'},201);
+   if(options.method==='PUT'){writes++;if(mode==='pause')entry.paused=true;return reply({},503);}
+   probes++;if(mode==='wrong')return reply({name:'different.txt',next_offset:0});
+   throw new TypeError('Failed to fetch');
+  },false,{setTimeout:(fn,ms)=>setTimeout(fn,ms<10000?1:ms)});
+  h.context.qa.token('active');
+  if(mode==='pause')await h.context.qa.send(entry);
+  else await assert.rejects(h.context.qa.send(entry),mode==='wrong'?/原文件/:/连接尚未恢复/);
+  assert.equal(writes,1);assert.equal(probes,mode==='pause'?0:mode==='wrong'?1:7);
+ }
 });

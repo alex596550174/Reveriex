@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert 'settings command=30' not in out and 'settings command=31' not in out,out
     assert out.count('settings command=1 status=0')==2,out
     # WiFi网络：屏幕键盘输入名称ab与密码12345678；PC不能测试连接，选择仍然保存后写入状态目录。/ WiFi: type the name ab and password 12345678; the PC cannot test the connection, so saving anyway writes the state directory.
-    out=run('settings,tap:100:870,tap:510:571,tap:78:948,tap:403:1044,tap:550:632,tap:46:756,tap:111:756,tap:176:756,tap:241:756,tap:306:756,tap:371:756,tap:436:756,tap:501:756,tap:550:632,tap:300:536,back,back,quit')
+    out=run('settings,tap:100:870,tap:510:610,tap:78:948,tap:403:1044,tap:550:632,tap:46:756,tap:111:756,tap:176:756,tap:241:756,tap:306:756,tap:371:756,tap:436:756,tap:501:756,tap:550:632,tap:300:536,back,back,quit')
     assert 'settings command=37 status=0' in out and 'settings command=225 status=0' in out and 'settings command=226 status=0' in out and out.count('settings command=40 status=0')==2 and 'settings wifi_test status=0' in out and 'settings command=48 status=0' in out,out
     assert (state/'network.a').exists() or (state/'network.b').exists(),out
     # 不能关掉全部翻页方式（在 Tab 0 屏下三键关闭 KEY1/KEY3 时返回 PN_LIMIT=4）。/ All page-turn methods cannot be switched off.
@@ -55,12 +55,12 @@ with tempfile.TemporaryDirectory() as folder:
     out=run('settings,tap:100:318,tap:419:162,tap:160:350,back,back')
     assert 'settings command=480 status=0' in out,out
     # 中键与手势分别锁屏，书签手势存入后可以直接在正文打开书签列表。/ Lock via both bindings and inspect the bookmark directly from the body.
-    out=run('settings,tap:100:318,tap:264:162,tap:342:538,tap:342:710,tap:342:730,tap:342:968,back,back')
+    out=run('settings,tap:100:318,tap:264:162,tap:342:538,tap:342:646,tap:342:730,tap:342:904,back,back')
     assert 'settings command=426 status=0' in out and 'settings command=430 status=0' in out,out
     out=run('enter,press:340:800,release:340:440,bookmarks,mark-back,press:340:420,release:340:810,enter,key-middle-long,enter,back')
     assert 'bookmark_ui open status=0 mode=1 count=1' in out and out.count('lock_preview wake status=0')==2,out
     # 同一组绑定在四个一级页的真实触控入口生效。/ Exercise both bindings on each root using ordinary pointer events.
-    run('settings,tap:100:318,tap:264:162,tap:342:538,tap:342:842,tap:342:730,tap:342:968,back,back')
+    run('settings,tap:100:318,tap:264:162,tap:342:538,tap:342:778,tap:342:730,tap:342:904,back,back')
     for tab,view in ((80,16),(255,17),(428,11),(596,8)):
         out=run(f'tap:{tab}:1150,press:340:800,release:340:440,press:340:420,release:340:810,enter,press:340:800,release:340:440')
         refresh=[line for line in out.splitlines() if line.startswith('root full refresh')]

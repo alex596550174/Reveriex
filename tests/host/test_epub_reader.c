@@ -33,7 +33,29 @@ int main(int argc,char **argv){
     assert(argc==2 || argc==3 || argc==4);pn_pool_t pool;assert(!pn_pool_init(&pool,2*1024*1024,NULL,NULL,NULL));
     pn_media_t media;pn_media_init(&media);pn_media_lease_t lease={0};pn_text_file_t file={0};pn_text_source_t source;pn_zip_t zip={0};pn_epub_t epub={0};uint8_t salt[16]={1};pn_book_id_t book={{42}};
     assert(pn_media_attach(&media,1)==PN_OK && pn_media_acquire(&media,PN_MEDIA_READ,&lease)==PN_OK && pn_text_file_open(&file,&media,&lease,argv[1],&source)==PN_OK);
-    assert(pn_zip_open(&zip,&pool,&source)==PN_OK && pn_epub_open(&epub,&pool,&zip,salt)==PN_OK);
+    assert(pn_zip_open(&zip,&pool,&source)==PN_OK);
+    if(pn_cbz_path(argv[1])){
+        assert(pn_cbz_open(&epub,&pool,&zip)==PN_OK);
+        pn_epub_info_t info;
+        assert(pn_epub_info(&epub,&info)==PN_OK && info.cbz && info.spine_count==3);
+        assert(!strcmp(info.cover_path,"第一卷/页 1.PNG"));
+        static const unsigned char order[]={1,2,10};
+        for(size_t i=0;i<3;i++){
+            pn_epub_item_t item;
+            assert(pn_epub_spine(&epub,i,&item)==PN_OK);
+            pn_zip_stream_t stream={0};
+            assert(pn_epub_resource_open(&epub,item.path,&stream)==PN_OK);
+            uint8_t byte=0;size_t n=0;
+            assert(pn_zip_stream_read(&stream,&byte,1,&n)==PN_OK && n==1 && byte==order[i]);
+            assert(pn_zip_stream_read(&stream,&byte,1,&n)==PN_EMPTY && pn_zip_stream_verified(&stream));
+            pn_zip_stream_close(&stream);
+        }
+        pn_epub_close(&epub);
+        assert(pn_zip_close(&zip)==PN_OK && pn_text_file_close(&file)==PN_OK);
+        assert(pn_media_release(&media,&lease)==PN_OK && !pool.used && !pool.live);
+        return 0;
+    }
+    assert(pn_epub_open(&epub,&pool,&zip,salt)==PN_OK);
     pn_epub_info_t opened;assert(pn_epub_info(&epub,&opened)==PN_OK);
     for(size_t i=0;i<opened.spine_count;i++){pn_epub_item_t item;pn_zip_info_t zip_item;assert(pn_epub_spine(&epub,i,&item)==PN_OK && pn_zip_info(&zip,item.zip_index,&zip_item)==PN_OK && item.unpacked==zip_item.unpacked);}
     // 章节路径命中复用原已验证索引，不读卡；重复资源必须返回OPF首个位置，与ZIP/字母顺序无关。/ Spine path hits reuse the verified index without IO; duplicate resources return their first OPF position, independently of ZIP/alphabetic order.

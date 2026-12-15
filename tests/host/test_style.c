@@ -15,11 +15,63 @@ int main(void){char root[]="/tmp/pn-style-XXXXXX";assert(mkdtemp(root));char a[3
         pn_style_set_paragraph_lines(&s,lines);
         assert(pn_style_save(&io,&book,&s)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK);
         assert(pn_style_paragraph_lines(&loaded)==lines);
+        if(lines){
+            // 旧整行标志必须能迁移，且与新版漫画色调独立。/ Migrate legacy gaps independently of comic tone.
+            pn_record_t old;
+            assert(pn_journal_load(&io,&old)==PN_OK && (old.payload[5]&0x24)==0x20);
+            old.payload[5]=(old.payload[5]&~0x20)|4;
+            assert(pn_journal_save(&io,old.payload,old.size)==PN_OK);
+            assert(pn_style_load(&io,&book,&loaded)==PN_OK && !loaded.comic_tone && pn_style_paragraph_lines(&loaded)==lines);
+            loaded.comic_tone=7;
+            assert(pn_style_save(&io,&book,&loaded)==PN_OK && pn_journal_load(&io,&old)==PN_OK && (old.payload[5]&0x24)==0x24);
+            assert(pn_style_load(&io,&book,&loaded)==PN_OK && loaded.comic_tone==7 && pn_style_paragraph_lines(&loaded)==lines);
+        }
         assert(pn_style_paragraph_gap(&loaded,44,71)==(int)lines*71);
         assert(pn_style_paragraph_gap(&loaded,44,55)==(int)lines*55);
     }
     s=(pn_style_t){.pixels=56,.line_percent=180,.gap_percent=50,.indent_em=2,.margin=64,.gl_before_clear=0,.tracking_percent=15,.reading_line=2,.reading_line_offset=-8,.reading_line_shade=3,.weight=PN_WEIGHT_MIN};assert(pn_style_save(&io,&book,&s)==PN_OK);assert(pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&s,&loaded,sizeof s));
     assert(pn_style_paragraph_gap(&loaded,56,101)==28);
+    // 旧记录的两个默认值及逐边设零均能独立往返。/ Legacy defaults and explicit zeros round-trip independently.
+    {
+        pn_style_t v=pn_style_default(44);
+        v.vertical=true;
+        for(unsigned mask=0;mask<4;mask++){
+            v.explicit_edges=mask;
+            assert(pn_style_save(&io,&book,&v)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK);
+            assert(pn_style_margin_top(&loaded)==((mask&1)?0:64));
+            assert(pn_style_margin_bottom(&loaded)==((mask&2)?0:64));
+            assert(pn_style_same_typesetting(&v,&loaded));
+            // 旧版可读载荷，旧版重存清除显式标志。 / Legacy payload remains readable and a legacy rewrite removes the flags.
+            pn_record_t rec;
+            assert(pn_journal_load(&io,&rec)==PN_OK && !(rec.payload[5]&0x18));
+            assert(pn_journal_save(&io,rec.payload,rec.size)==PN_OK);
+            assert(pn_style_load(&io,&book,&loaded)==PN_OK && !loaded.explicit_edges && loaded.vertical);
+        }
+        assert(pn_style_save(&io,&book,&s)==PN_OK);
+    }
+    // 普通旧序号、重复设零及复位、最新槽损坏。 / Legacy counters, repeated changes and recovery from a torn newest slot.
+    {
+        pn_style_t v=pn_style_default(52);v.vertical=true;
+        pn_record_t rec;
+        uint64_t prev=0;
+        for(unsigned i=0;i<16;i++){
+            v.explicit_edges=(i%3==0)?0:3;
+            v.margin_bottom=i%3==2?40:0;
+            assert(pn_style_save(&io,&book,&v)==PN_OK && pn_journal_load(&io,&rec)==PN_OK);
+            assert(rec.sequence>prev && pn_style_load(&io,&book,&loaded)==PN_OK);
+            assert(loaded.explicit_edges==v.explicit_edges && loaded.margin_bottom==v.margin_bottom);
+            prev=rec.sequence;
+        }
+        for(unsigned i=0;i<2;i++){
+            uint8_t raw[PN_JOURNAL_RECORD_MAX];size_t n=0;
+            assert(io.read(io.ctx,i,raw,sizeof raw,&n)==PN_OK);
+            uint64_t seq=0;
+            for(unsigned j=0;j<8;j++)seq|=(uint64_t)raw[8+j]<<(8*j);
+            if(seq==prev){raw[n-1]^=1;assert(io.write_sync(io.ctx,i,raw,n)==PN_OK);break;}
+        }
+        assert(pn_style_load(&io,&book,&loaded)==PN_OK && loaded.explicit_edges==3 && loaded.margin_bottom==40);
+        assert(pn_style_save(&io,&book,&s)==PN_OK);
+    }
     // schema4深浅往返；schema3同载荷按浅读取，越界深浅拒绝保存。/ Schema 4 darkness round-trips; the same payload as schema 3 loads light, and out-of-range darkness is rejected.
     // 非标准字重写schema5（60..61），标准字重仍写schema4；schema5标准字重或越界字重拒绝。/ Non-regular weights write schema 5 (60..61) while regular stays schema 4; schema 5 with regular or out-of-range weights is refused.
     {pn_record_t v5;assert(pn_journal_load(&io,&v5)==PN_OK && v5.payload[4]==5 && (int16_t)(v5.payload[60]|v5.payload[61]<<8)==-1);v5.payload[60]=v5.payload[61]=0;assert(pn_journal_save(&io,v5.payload,v5.size)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_UNSUPPORTED);
@@ -102,6 +154,17 @@ int main(void){char root[]="/tmp/pn-style-XXXXXX";assert(mkdtemp(root));char a[3
      assert(pn_style_save(&io,&book,&ext)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&ext,&loaded,sizeof ext));
      pn_style_t large=pn_style_default(44);large.margin_top=202;large.margin_bottom=400;large.bg_margin_top=396;large.bg_margin_bottom=2;
      assert(pn_style_save(&io,&book,&large)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&large,&loaded,sizeof large));
+     // 正负混合、两种单位、内外背景均保留字形与正文布局。/ Mixed signs, both units and both paper sources preserve typography and layout.
+     pn_style_t crop=ext;
+     crop.bg_margin_top=-200;crop.bg_margin_bottom=398;crop.bg_margin_left=-160;crop.bg_margin_right=74;
+     assert(pn_style_same_typesetting(&ext,&crop));
+     assert(pn_style_save(&io,&book,&crop)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&crop,&loaded,sizeof crop));
+     assert(pn_journal_load(&io,&v12)==PN_OK && v12.payload[103]==5 && v12.payload[100]==199);
+     crop=pn_style_default(44);crop.background=PN_READING_BACKGROUND_NONE;crop.bg_margin_top=-42;crop.bg_margin_bottom=-20;crop.bg_margin_left=32;crop.bg_margin_right=-16;
+     assert(pn_style_save(&io,&book,&crop)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&crop,&loaded,sizeof crop));
+     assert(pn_journal_load(&io,&v11)==PN_OK && v11.payload[71]==11 && v11.payload[67]==42);
+     crop.bg_margin_bottom=-202;assert(pn_style_validate(&crop)==PN_INVALID);
+     crop.bg_margin_bottom=0;crop.bg_margin_left=-162;assert(pn_style_validate(&crop)==PN_INVALID);
      pn_style_t bad_ext=ext;bad_ext.hide_bars=2;assert(pn_style_validate(&bad_ext)==PN_INVALID);
      bad_ext=ext;bad_ext.margin_top=402;assert(pn_style_validate(&bad_ext)==PN_INVALID);
      bad_ext=ext;bad_ext.margin_bottom=15;assert(pn_style_validate(&bad_ext)==PN_INVALID);

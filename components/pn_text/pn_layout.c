@@ -250,8 +250,8 @@ static int chapter_gap_px(int base_gap,uint8_t mode){
 static void align_line(pn_page_glyph_t *glyphs,size_t line_start,size_t cut,int width,int pad,uint8_t align){
     if(align<2 || cut<=line_start)return;
     size_t vis_start=line_start,vis_end=cut;
-    while(vis_start<vis_end && (is_ws(glyphs[vis_start].source.codepoint) || pn_chapter_hidden(glyphs[vis_start].chapter_mark)))vis_start++;
-    while(vis_end>vis_start && (glyphs[vis_end-1].source.codepoint==10 || is_ws(glyphs[vis_end-1].source.codepoint)))vis_end--;
+    while(vis_start<vis_end && (is_ws(glyphs[vis_start].source.codepoint) || pn_chapter_hidden(glyphs[vis_start].chapter_mark) || glyphs[vis_start].advance_64<=0))vis_start++;
+    while(vis_end>vis_start && (glyphs[vis_end-1].source.codepoint==10 || is_ws(glyphs[vis_end-1].source.codepoint) || glyphs[vis_end-1].advance_64<=0))vis_end--;
     if(vis_end<=vis_start)return;
     int32_t left=glyphs[vis_start].x_64,right=glyphs[vis_end-1].x_64+glyphs[vis_end-1].advance_64;
     int32_t span=right-left,shift=0;
@@ -348,10 +348,10 @@ static pn_layout_punct_t txt_punct(const pn_page_glyph_t *glyph){
 static void justify_line(pn_page_glyph_t *glyphs,size_t line_start,size_t cut,const pn_layout_t *layout){
     int width=layout->width;
     size_t vis_end=cut;
-    while(vis_end>line_start && (glyphs[vis_end-1].source.codepoint==' ' || glyphs[vis_end-1].source.codepoint==9 || glyphs[vis_end-1].source.codepoint==10))vis_end--;
+    while(vis_end>line_start && (glyphs[vis_end-1].source.codepoint==' ' || glyphs[vis_end-1].source.codepoint==9 || glyphs[vis_end-1].source.codepoint==10 || glyphs[vis_end-1].advance_64<=0))vis_end--;
     if(vis_end<=line_start+1)return;
     size_t first=line_start,last=vis_end-1;
-    while(first<last && (glyphs[first].source.codepoint==' ' || glyphs[first].source.codepoint==9 || glyphs[first].source.codepoint==0x3000))first++;
+    while(first<last && (glyphs[first].source.codepoint==' ' || glyphs[first].source.codepoint==9 || glyphs[first].source.codepoint==0x3000 || glyphs[first].advance_64<=0))first++;
     if(first>=last)return;
     int32_t line_right=layout->punctuation_spacing?pn_layout_punct_edge(txt_punct(&glyphs[last]),glyphs[last].x_64,width*64):
         glyphs[last].x_64+glyphs[last].advance_64;
@@ -361,16 +361,22 @@ static void justify_line(pn_page_glyph_t *glyphs,size_t line_start,size_t cut,co
     for(size_t i=first;i<=last;i++)if(wide_glyph(glyphs[i].source.codepoint) && glyphs[i].advance_64>wide_advance)
         wide_advance=glyphs[i].advance_64;
     bool has_wide=wide_advance>0;
-    size_t gaps=0;
+    size_t gaps=0,prev_idx=first;
     for(size_t i=first+1;i<=last;i++){
-        uint32_t prev=glyphs[i-1].source.codepoint,curr=glyphs[i].source.codepoint;
+        if(glyphs[i].advance_64<=0)continue;
+        uint32_t prev=glyphs[prev_idx].source.codepoint,curr=glyphs[i].source.codepoint;
         if(layout->punctuation_spacing?pn_layout_justify_gap(prev,curr,has_wide):has_wide?!joined(prev,curr):(prev==' ' || prev==9))gaps++;
+        prev_idx=i;
     }
     if(!pn_layout_justify_fits(extra,gaps,wide_advance))return;
     size_t seen=0;
+    prev_idx=first;
     for(size_t i=first+1;i<=last;i++){
-        uint32_t prev=glyphs[i-1].source.codepoint,curr=glyphs[i].source.codepoint;
-        if(layout->punctuation_spacing?pn_layout_justify_gap(prev,curr,has_wide):has_wide?!joined(prev,curr):(prev==' ' || prev==9))seen++;
+        if(glyphs[i].advance_64>0){
+            uint32_t prev=glyphs[prev_idx].source.codepoint,curr=glyphs[i].source.codepoint;
+            if(layout->punctuation_spacing?pn_layout_justify_gap(prev,curr,has_wide):has_wide?!joined(prev,curr):(prev==' ' || prev==9))seen++;
+            prev_idx=i;
+        }
         if(seen)glyphs[i].x_64+=(int32_t)(((int64_t)extra*(int64_t)seen+(int64_t)gaps/2)/(int64_t)gaps);
     }
 }
@@ -609,13 +615,13 @@ pn_status_t pn_text_paginate_ending_at(pn_text_reader_t *reader,const pn_layout_
         uint8_t role=in_heading?(wide?PN_TXT_WIDE_HEADING:1u):0u;
         page->glyphs[page->count]=(pn_page_glyph_t){character,origin,y+cur_asc,advance,role,quoted?1u:0u,tag,glyph.ink};
         page->count++;
-        if(!indent_space)leading=false;
+        if(!indent_space && (advance>0 || character.codepoint==10))leading=false;
         if(character.codepoint!=10 && !indent_space)x=origin+pn_layout_tracked_advance(advance,layout->letter_spacing_64);
         next_paragraph=false;
         if(character.codepoint==10){
             // 原文空行仅作分段，不再与用户段距叠加；保留换行节点及字节范围。/ Blank source lines mark paragraphs without stacking onto user spacing; retain newline nodes and byte ranges.
             bool blank=layout->compact_paragraphs && !in_heading;
-            for(size_t i=line_start;blank && i+1<page->count;i++){uint32_t c=page->glyphs[i].source.codepoint;if(c!=' ' && c!=9 && c!=0x3000)blank=false;}
+            for(size_t i=line_start;blank && i+1<page->count;i++){uint32_t c=page->glyphs[i].source.codepoint;if(page->glyphs[i].advance_64>0 && c!=' ' && c!=9 && c!=0x3000)blank=false;}
             if(in_heading){
                 align_line(page->glyphs,line_start,page->count,width,pad,heading_align);
                 y=pn_layout_grid_advance(layout,y+cur_lh,chapter_gap_px(layout->paragraph_gap,layout->chapter_gap),&paragraph_space);

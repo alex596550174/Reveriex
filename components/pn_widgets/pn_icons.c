@@ -88,6 +88,9 @@ void pn_w_icon(pn_frame_t *frame,pn_icon_t icon,int x,int y,int size,uint8_t sha
         arc(&c,0.50f,0.82f,0.70f,-0.707f,-0.707f,6,true);arc(&c,0.50f,0.82f,0.46f,-0.707f,-0.707f,6,true);arc(&c,0.50f,0.82f,0.22f,-0.707f,-0.707f,6,true);
         dot(&c,0.50f,0.84f,0.07f);break;
     case PN_ICON_MORE: dot(&c,0.20f,0.50f,0.07f);dot(&c,0.50f,0.50f,0.07f);dot(&c,0.80f,0.50f,0.07f);break;
+    case PN_ICON_FOLDER:
+        line(&c,0.10f,0.20f,0.38f,0.20f);line(&c,0.38f,0.20f,0.50f,0.34f);line(&c,0.50f,0.34f,0.90f,0.34f);
+        line(&c,0.90f,0.34f,0.90f,0.82f);line(&c,0.90f,0.82f,0.10f,0.82f);line(&c,0.10f,0.82f,0.10f,0.20f);break;
     case PN_ICON_IMPORT:
         line(&c,0.50f,0.10f,0.50f,0.62f);line(&c,0.30f,0.44f,0.50f,0.64f);line(&c,0.50f,0.64f,0.70f,0.44f);
         line(&c,0.14f,0.66f,0.14f,0.88f);line(&c,0.14f,0.88f,0.86f,0.88f);line(&c,0.86f,0.88f,0.86f,0.66f);break;
@@ -99,6 +102,15 @@ void pn_w_icon(pn_frame_t *frame,pn_icon_t icon,int x,int y,int size,uint8_t sha
         line(&c,0.72f,0.12f,0.72f,0.28f);line(&c,0.72f,0.28f,0.28f,0.72f);line(&c,0.28f,0.72f,0.28f,0.88f);break;
     case PN_ICON_INFO:
         ring(&c,0.50f,0.50f,0.38f);dot(&c,0.50f,0.30f,0.055f);line(&c,0.50f,0.45f,0.50f,0.72f);break;
+    case PN_ICON_BLUETOOTH:
+        // 经典蓝牙符文线条图标 / Classic Bluetooth rune line icon
+        line(&c,0.48f,0.10f,0.48f,0.90f);
+        line(&c,0.48f,0.10f,0.76f,0.31f);line(&c,0.76f,0.31f,0.24f,0.69f);
+        line(&c,0.24f,0.31f,0.76f,0.69f);line(&c,0.76f,0.69f,0.48f,0.90f);break;
+    case PN_ICON_THEME:
+        // 新月主题图标（对应概念图1快捷设置“主题”）/ Crescent moon theme icon (matching Concept 1 quick setting "Theme")
+        arc(&c,0.50f,0.50f,0.34f,0.0f,-1.0f,15,false);
+        arc(&c,0.64f,0.40f,0.25f,-0.50f,-0.866f,10,false);break;
     default: break;
     }
 }

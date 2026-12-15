@@ -3,6 +3,7 @@
  * English: regional snapshots retain the original body after display/allocation failure; success presents once. */
 #include "pn_reader_toolbar.h"
 #include "pn_hardware.h"
+#include "pn_orientation.h"
 #include "pn_widgets.h"
 #include "pn_builtin_art.h"
 #include <assert.h>
@@ -10,7 +11,12 @@
 #include <string.h>
 static const uint8_t *original;static unsigned calls;static bool fail;
 static pn_status_t show(void *ctx,const pn_frame_t *f,pn_refresh_t mode){
-    (void)ctx;calls++;assert(mode==PN_REFRESH_GL16 && !memcmp(f->pixels,original,(PN_TOOLBAR_Y-8)*342u));
+    if(f->width==1216){
+        assert(!memcmp(f->pixels+116*608,original+116*608,(430-116)*608));
+        return PN_IO;
+    }
+    unsigned first=ctx?PN_TOOLBAR_TOP_H+4u:0u,top=ctx?PN_TOOLBAR_BLE_Y:PN_TOOLBAR_Y;
+    calls++;assert(mode==PN_REFRESH_GL16 && !memcmp(f->pixels+first*342u,original+first*342u,(top-8u-first)*342u));
     assert(memcmp(f->pixels,original,PN_HW_FRAME_BYTES));return fail?PN_IO:PN_OK;
 }
 int main(void){
@@ -64,6 +70,81 @@ int main(void){
      fail=false;assert(pn_reader_toolbar_present_ex(&pool,&font,&frame,1,"已添加书签",&top,NULL,NULL)==PN_INVALID);
      assert(pn_reader_toolbar_top_render(&font,&frame,&top)==PN_OK);
      memcpy(pixels,copy,PN_HW_FRAME_BYTES);
+     top.ble_status="";
+     pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
+     assert(pn_reader_toolbar_switch_hit(1050,521,0,true,true,true)==PN_TOOL_COMIC);
+     assert(pn_reader_toolbar_switch_hit(605,521,0,true,true,true)==PN_TOOL_SHAKE_TOGGLE);
+     assert(pn_reader_toolbar_switch_hit(120,521,0,true,true,true)==PN_TOOL_BLE_TOGGLE);
+     pn_ui_set_orientation(PN_ORIENT_PORTRAIT);
+     assert(pn_reader_toolbar_switch_hit(65,73,0,true,true,true)==PN_TOOL_CLOSE);
+     assert(pn_reader_toolbar_switch_hit(100,875,0,true,true,true)==PN_TOOL_BLE_TOGGLE);
+     assert(pn_reader_toolbar_switch_hit(333,875,0,true,true,true)==PN_TOOL_SHAKE_TOGGLE);
+     assert(pn_reader_toolbar_switch_hit(584,875,0,true,true,true)==PN_TOOL_COMIC);
+     assert(pn_reader_toolbar_switch_hit(584,875,0,false,true,true)==PN_TOOL_COMIC);
+     assert(pn_reader_toolbar_switch_hit(584,875,0,true,true,false)==PN_TOOL_SHAKE_TOGGLE);
+     assert(pn_reader_toolbar_hit_ex(600,880,0,true,false)==PN_TOOL_BLE_TOGGLE);
+     assert(pn_reader_toolbar_hit_ex(600,880,0,false,false)==PN_TOOL_CLOSE);
+     assert(pn_reader_toolbar_present_ex(&pool,&font,&frame,1,NULL,&top,show,&top)==PN_OK);
+     assert(!memcmp(pixels,copy,PN_HW_FRAME_BYTES));
+     for(int scale=0;scale<=2;scale+=2){
+         pn_w_set_system_size((uint8_t)scale);font.interface_text=true;
+         top.shake_status="";
+         assert(pn_reader_toolbar_present_ex(&pool,&font,&frame,1,NULL,&top,show,&top)==PN_OK);
+         assert(!memcmp(pixels,copy,PN_HW_FRAME_BYTES));
+     }
+     pn_w_set_system_size(0);
+     assert(pn_reader_toolbar_hit_ex(24,884,0,true,true)==-1);
+     assert(pn_reader_toolbar_hit_ex(25,836,0,true,true)==PN_TOOL_BLE_TOGGLE);
+     assert(pn_reader_toolbar_hit_ex(335,915,0,true,true)==PN_TOOL_BLE_TOGGLE);
+     assert(pn_reader_toolbar_hit_ex(336,884,0,true,true)==-1);
+     assert(pn_reader_toolbar_hit_ex(347,884,0,true,true)==-1);
+     assert(pn_reader_toolbar_hit_ex(348,836,0,true,true)==PN_TOOL_SHAKE_TOGGLE);
+     assert(pn_reader_toolbar_hit_ex(658,915,0,true,true)==PN_TOOL_SHAKE_TOGGLE);
+     assert(pn_reader_toolbar_hit_ex(659,884,0,true,true)==-1);
+     assert(pn_reader_toolbar_hit_ex(348,916,0,true,true)==-1);
+     assert(pn_reader_toolbar_hit_ex(348,835,0,true,true)==-1);
+     assert(pn_reader_toolbar_hit_ex(348,799,0,true,true)==PN_TOOL_CLOSE);
+     assert(pn_reader_toolbar_hit_ex(25,836,0,false,true)==PN_TOOL_SHAKE_TOGGLE);
+     assert(pn_reader_toolbar_hit_ex(658,915,0,false,true)==PN_TOOL_SHAKE_TOGGLE);
+     pn_gesture_prefs_t gestures=pn_gesture_prefs_default();
+     assert(!*pn_reader_toolbar_shake_status(&gestures));
+     gestures.shake_turn=1;gestures.shake_sensitivity=PN_SHAKE_SENS_HIGH;
+     top.shake_status=pn_reader_toolbar_shake_status(&gestures);
+     assert(!strcmp(top.shake_status,"灵敏度高"));
+     gestures.shake_sensitivity=PN_SHAKE_SENS_VERY_HIGH;
+     top.shake_status=pn_reader_toolbar_shake_status(&gestures);
+     assert(!strcmp(top.shake_status,"灵敏度极高"));
+     for(int scale=0;scale<=2;scale+=2){
+         pn_w_set_system_size((uint8_t)scale);
+         pn_frame_clear(&frame,15);
+         assert(pn_reader_toolbar_render_ex(&font,&frame,0,"",top.shake_status)==PN_OK);
+         assert(pn_frame_get(&frame,271,876)==PN_UI_PAPER);
+         assert(pn_frame_get(&frame,594,876)==PN_UI_INK);
+         assert(pn_frame_get(&frame,622,876)==PN_UI_PAPER);
+         assert(pn_frame_get(&frame,341,876)==PN_UI_PAPER);
+     }
+     pn_w_set_system_size(0);memcpy(pixels,copy,PN_HW_FRAME_BYTES);
+     top.ble_status=NULL;
+     assert(pn_reader_toolbar_present_ex(&pool,&font,&frame,1,NULL,&top,show,&top)==PN_OK);
+     top.ble_status="已连接 · Free 2";
+     fail=true;
+     assert(pn_reader_toolbar_present_ex(&pool,&font,&frame,1,NULL,&top,show,&top)==PN_IO);
+     assert(!memcmp(pixels,copy,PN_HW_FRAME_BYTES));
+    }
+    char title[128],long_name[180]={0};
+    for(int i=0;i<50;i++)strcat(long_name,"书");
+    pn_reader_toolbar_title(title,long_name);
+    assert(strlen(title)==126 && !strcmp(title+123,"..."));
+    for(int left=0;left<2;left++){
+        pn_ui_set_orientation(left?PN_ORIENT_LANDSCAPE_L:PN_ORIENT_LANDSCAPE_R);
+        assert(pn_frame_bind(&frame,pixels,PN_HW_FRAME_BYTES,1216,684));
+        pn_toolbar_top_t bar={.title=title,.ble_status="已连接",.shake_status="灵敏度极高",.comic=1,.quick_bookmark=true};
+        assert(pn_reader_toolbar_present_ex(&pool,&font,&frame,0,"已切换",&bar,show,&bar)==PN_IO);
+        assert(!memcmp(pixels,copy,PN_HW_FRAME_BYTES));
+        assert(pn_reader_toolbar_switch_hit(23,462,0,true,true,true)==PN_TOOL_BLE_TOGGLE);
+        assert(pn_reader_toolbar_switch_hit(608,525,0,true,true,true)==PN_TOOL_SHAKE_TOGGLE);
+        assert(pn_reader_toolbar_switch_hit(1100,500,0,true,true,true)==PN_TOOL_COMIC);
+        assert(pn_reader_toolbar_switch_hit(1100,97,0,true,true,true)==PN_TOOL_QUICK_BOOKMARK);
     }
     pn_font_close(&font);assert(!pool.used && !pool.live);free(pixels);free(copy);return 0;
 }

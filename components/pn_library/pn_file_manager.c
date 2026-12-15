@@ -78,7 +78,7 @@ static bool has_ext(const char *name,const char *ext){
     return nl>el && ascii_casecmp(name+nl-el,ext)==0;
 }
 static bool is_readable_book(const char *name){
-    return has_ext(name,".txt") || has_ext(name,".epub");
+    return has_ext(name,".txt") || has_ext(name,".epub") || has_ext(name,".cbz");
 }
 static bool safe_leaf(const char *name,size_t max_len){
     if(!name || !*name || name[0]=='.')return false;
@@ -205,6 +205,29 @@ pn_status_t pn_file_manager_scan_roots(pn_file_manager_t *fm,pn_media_t *media,c
     return pn_media_validate(media,lease);
 }
 
+static size_t page_size(void){return pn_ui_landscape()?PN_FM_PAGE_MAX:PN_FM_PAGE_SIZE;}
+
+/// 旋转重扫时保留原页首项所在页。/ Retain the page containing the old first item on rotation.
+static void rebase_page(size_t *page,size_t *stride){
+    if(*stride && *stride!=page_size())*page=(*page * *stride)/page_size();
+    *stride=page_size();
+}
+
+void pn_file_manager_order_focus(const pn_file_manager_t *fm,pn_focus_t *focus){
+    if(!fm || !focus || !pn_ui_landscape())return;
+    int base=fm->view==PN_FM_VIEW_LIST?PN_FM_ITEM_BASE:fm->view==PN_FM_VIEW_MOVE?PN_FM_MOVE_BASE:-1;
+    if(base<0)return;
+    for(size_t i=1;i<focus->count;i++){
+        pn_focus_item_t item=focus->items[i];
+        if(item.code<base || item.code>=base+(int)PN_FM_PAGE_MAX)continue;
+        size_t j=i;
+        while(j && focus->items[j-1].code>item.code && focus->items[j-1].code<base+(int)PN_FM_PAGE_MAX){
+            focus->items[j]=focus->items[j-1];j--;
+        }
+        focus->items[j]=item;
+    }
+}
+
 static pn_status_t scan_page_pass(const pn_file_manager_t *fm,pn_media_t *media,const pn_media_lease_t *lease,const char *dir_path,
     const pn_fm_usage_t *usage,bool has_cutoff,bool cut_dir,const char *cut_name,pn_fm_entry_t *out,size_t *out_count,size_t *out_total){
     DIR *dir=opendir(dir_path);
@@ -235,8 +258,8 @@ static pn_status_t scan_page_pass(const pn_file_manager_t *fm,pn_media_t *media,
         if(has_cutoff && entry_compare(is_dir,name,cut_dir,cut_name)<=0)continue;
         size_t pos=0;
         while(pos<count && entry_compare(out[pos].is_dir,out[pos].name,is_dir,name)<0)pos++;
-        if(pos>=PN_FM_PAGE_SIZE)continue;
-        size_t next_count=count<PN_FM_PAGE_SIZE?count+1:PN_FM_PAGE_SIZE;
+        if(pos>=page_size())continue;
+        size_t next_count=count<page_size()?count+1:page_size();
         for(size_t i=next_count-1;i>pos;i--)out[i]=out[i-1];
         memset(&out[pos],0,sizeof out[pos]);
         strcpy(out[pos].name,name);
@@ -258,13 +281,14 @@ pn_status_t pn_file_manager_scan(pn_file_manager_t *fm,pn_media_t *media,const p
     pn_status_t status=pn_media_validate(media,lease);if(status!=PN_OK)return status;
     char dir_path[PN_FM_PATH_MAX];
     status=pn_file_manager_build_path(fm,NULL,dir_path,sizeof dir_path);if(status!=PN_OK)return status;
+    rebase_page(&fm->page,&fm->list_stride);
     fm->count=0;fm->total=0;
     size_t count=0,total=0;
     status=scan_page_pass(fm,media,lease,dir_path,usage,false,false,"",fm->items,&count,&total);
     if(status!=PN_OK)return status;
     fm->total=total;
     if(!total){fm->page=0;fm->count=0;return PN_OK;}
-    size_t max_page=(total-1u)/PN_FM_PAGE_SIZE;
+    size_t max_page=(total-1u)/page_size();
     if(fm->page>max_page)fm->page=max_page;
     for(size_t p=1;p<=fm->page;p++){
         if(!count)break;
@@ -296,7 +320,7 @@ pn_status_t pn_file_manager_scan_move_targets(pn_file_manager_t *fm,pn_media_t *
     const char *books_dir=fm->cat_dirs[PN_FM_CAT_BOOKS];
     // 收集 books 根目录（空串）及按字典序排列的子目录当前页。/ Collect books root (empty string) plus sorted subfolders for the current page.
     fm->move_count=0;fm->move_total=1;
-    char page_buf[PN_FM_PAGE_SIZE][PN_FM_SUBPATH_MAX];
+    char page_buf[PN_FM_PAGE_MAX][PN_FM_SUBPATH_MAX];
     size_t total_dirs=0;
     DIR *dir=opendir(books_dir);
     if(!dir){
@@ -320,7 +344,8 @@ pn_status_t pn_file_manager_scan_move_targets(pn_file_manager_t *fm,pn_media_t *
     if(closedir(dir)!=0 && status==PN_OK)status=PN_IO;
     if(status!=PN_OK)return status;
     fm->move_total=1u+total_dirs;
-    size_t max_page=(fm->move_total-1u)/PN_FM_PAGE_SIZE;
+    rebase_page(&fm->move_page,&fm->move_stride);
+    size_t max_page=(fm->move_total-1u)/page_size();
     if(fm->move_page>max_page)fm->move_page=max_page;
     // 逐页提取目标：第 0 页首项固定为 books 根目录（""），其余按字典序填充。/ Page extraction: page 0 starts with books root (""); remaining entries follow alphabetically.
     size_t filled=0;
@@ -329,8 +354,8 @@ pn_status_t pn_file_manager_scan_move_targets(pn_file_manager_t *fm,pn_media_t *
     for(size_t p=0;p<=fm->move_page;p++){
         filled=0;
         if(p==0){page_buf[0][0]=0;filled=1;}
-        size_t need=PN_FM_PAGE_SIZE-filled;
-        char sub_buf[PN_FM_PAGE_SIZE][PN_FM_SUBPATH_MAX];
+        size_t need=page_size()-filled;
+        char sub_buf[PN_FM_PAGE_MAX][PN_FM_SUBPATH_MAX];
         size_t sub_count=0;
         dir=opendir(books_dir);if(!dir)return PN_IO;
         for(;;){
@@ -519,15 +544,22 @@ pn_status_t pn_file_manager_move(const pn_file_manager_t *fm,pn_media_t *media,c
 
 static pn_status_t draw_paging_ex(pn_font_t *font,pn_frame_t *frame,size_t page,size_t total,size_t per_page){
     size_t pages=total?(total+per_page-1u)/per_page:1u;
-    pn_status_t s=pn_font_size(font,28);
-    if(s==PN_OK)s=pn_w_button(font,frame,"上一页",32,PAGE_BAR_Y,200,PAGE_BAR_H,page>0?0u:PN_W_DISABLED);
+    bool land=(frame->width==1216 && frame->height==684);
+    pn_status_t s=pn_font_size(font,land?26:28);
     char label[32];snprintf(label,sizeof label,"%zu / %zu",page+1u,pages);
+    if(land){
+        if(s==PN_OK)s=pn_w_button(font,frame,"上一页",32,584,220,72,page>0?0u:PN_W_DISABLED);
+        if(s==PN_OK)s=pn_w_text_ex(font,frame,label,252,628,712,PN_ALIGN_CENTER,PN_UI_MUTED,true);
+        if(s==PN_OK)s=pn_w_button(font,frame,"下一页",964,584,220,72,(page+1u)<pages?0u:PN_W_DISABLED);
+        return s;
+    }
+    if(s==PN_OK)s=pn_w_button(font,frame,"上一页",32,PAGE_BAR_Y,200,PAGE_BAR_H,page>0?0u:PN_W_DISABLED);
     if(s==PN_OK)s=pn_w_text_ex(font,frame,label,244,PAGE_BAR_Y+PAGE_BAR_H/2+10,196,PN_ALIGN_CENTER,PN_UI_MUTED,true);
     if(s==PN_OK)s=pn_w_button(font,frame,"下一页",452,PAGE_BAR_Y,200,PAGE_BAR_H,(page+1u)<pages?0u:PN_W_DISABLED);
     return s;
 }
 static pn_status_t draw_paging(pn_font_t *font,pn_frame_t *frame,size_t page,size_t total){
-    return draw_paging_ex(font,frame,page,total,PN_FM_PAGE_SIZE);
+    return draw_paging_ex(font,frame,page,total,page_size());
 }
 
 static bool browse_ignored_dir(const char *name){
@@ -610,6 +642,7 @@ static bool ext_browse_can_add(const pn_file_manager_t *fm,const char **reason_o
 }
 
 static pn_status_t draw_list_backdrop(const pn_file_manager_t *fm,pn_font_t *font,pn_frame_t *frame){
+    bool land=(frame->width==1216 && frame->height==684);
     pn_frame_clear(frame,PN_UI_PAPER);
     const char *title=*fm->subpath?fm->subpath:(fm->category<PN_FM_CAT_COUNT?CAT_TITLES[fm->category]:"存储卡");
     const char *right=fm->category==PN_FM_CAT_BOOKS?(*fm->subpath?"删除目录":"+ 新建"):NULL;
@@ -619,8 +652,51 @@ static pn_status_t draw_list_backdrop(const pn_file_manager_t *fm,pn_font_t *fon
     else if(*fm->subpath)snprintf(rel,sizeof rel,"%s/%s",CAT_DIRS[fm->category],fm->subpath);
     else snprintf(rel,sizeof rel,"%s",CAT_DIRS[fm->category]);
     if(s==PN_OK)s=pn_font_size(font,22);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,rel,PN_UI_MARGIN,LIST_PATH_Y,460,PN_ALIGN_LEFT,*fm->notice?PN_UI_INK:PN_UI_MUTED,*fm->notice!=0);
     char cnt[32];snprintf(cnt,sizeof cnt,"共 %zu 项",fm->total);
+    if(land){
+        if(s==PN_OK)s=pn_w_text_ex(font,frame,rel,32,158,920,PN_ALIGN_LEFT,*fm->notice?PN_UI_INK:PN_UI_MUTED,*fm->notice!=0);
+        if(s==PN_OK)s=pn_w_text_ex(font,frame,cnt,960,158,224,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
+        if(s==PN_OK && fm->count==0){
+            pn_w_round_fill(frame,248,214,720,240,PN_UI_CARD_RADIUS,PN_UI_SURFACE);
+            pn_w_round_stroke(frame,248,214,720,240,PN_UI_CARD_RADIUS,1.5f,PN_UI_RULE);
+            s=pn_font_size(font,30);
+            if(s==PN_OK)s=pn_w_text_ex(font,frame,*fm->subpath?"此文件夹为空":"当前目录暂无文件",248,314,720,PN_ALIGN_CENTER,PN_UI_INK,true);
+            if(s==PN_OK && *fm->subpath){
+                s=pn_font_size(font,26);
+                if(s==PN_OK){
+                    pn_w_round_stroke(frame,438,358,340,72,PN_UI_RADIUS,2.0f,PN_UI_INK);
+                    s=pn_w_text_ex(font,frame,"删除此空文件夹",438,403,340,PN_ALIGN_CENTER,PN_UI_INK,true);
+                }
+            }
+        }else if(s==PN_OK){
+            // 横屏先填左栏，再填右栏。/ Fill the left column before the right.
+            size_t left_n=fm->count>5u?5u:fm->count;
+            size_t right_n=fm->count>5u?fm->count-5u:0u;
+            pn_w_card_rect(frame,32,174,564,(int)left_n*78);
+            if(right_n)pn_w_card_rect(frame,620,174,564,(int)left_n*78);
+            for(size_t i=0;i<fm->count && s==PN_OK;i++){
+                const pn_fm_entry_t *e=&fm->items[i];
+                int cx=i<5u?32:620;
+                int y=174+(int)(i<5u?i:i-5u)*78;
+                bool last=i<5u?(i+1u==left_n):(i+1u==fm->count);
+                char sub[96];
+                if(e->is_dir)snprintf(sub,sizeof sub,"文件夹 · 点击进入");
+                else{
+                    char sz[32];format_size(e->size,sz,sizeof sz);
+                    if(e->protected_item)snprintf(sub,sizeof sub,"%s · 系统保留，不可删除",sz);
+                    else if(e->in_use)snprintf(sub,sizeof sub,"%s · 当前使用中",sz);
+                    else snprintf(sub,sizeof sub,"%s",sz);
+                }
+                const char *badge=e->is_dir?"目录":e->protected_item?"系统保留":e->in_use?"使用中":NULL;
+                pn_icon_t icon=e->is_dir?PN_ICON_SHELF:CAT_ICONS[fm->category];
+                unsigned flags=e->is_dir?PN_ROW_CHEVRON:0u;
+                s=pn_w_card_row_rect(font,frame,e->name,sub,badge,icon,flags,cx,y,564,78,last);
+            }
+        }
+        if(s==PN_OK)s=draw_paging(font,frame,fm->page,fm->total);
+        return s;
+    }
+    if(s==PN_OK)s=pn_w_text_ex(font,frame,rel,PN_UI_MARGIN,LIST_PATH_Y,460,PN_ALIGN_LEFT,*fm->notice?PN_UI_INK:PN_UI_MUTED,*fm->notice!=0);
     if(s==PN_OK)s=pn_w_text_ex(font,frame,cnt,490,LIST_PATH_Y,162,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
     if(s==PN_OK && fm->count==0){
         pn_w_round_fill(frame,PN_UI_MARGIN,LIST_CARD_Y+40,620,240,PN_UI_CARD_RADIUS,PN_UI_SURFACE);
@@ -657,10 +733,241 @@ static pn_status_t draw_list_backdrop(const pn_file_manager_t *fm,pn_font_t *fon
     return s;
 }
 
+static void draw_trash_btn(pn_font_t *font,pn_frame_t *frame,int x,int y,int w,int h,pn_status_t *s){
+    if(*s!=PN_OK)return;
+    pn_w_round_stroke(frame,x,y,w,h,PN_UI_RADIUS,2.0f,PN_UI_INK);
+    pn_w_icon(frame,PN_ICON_TRASH,x+w/2-78,y+(h-30)/2,30,PN_UI_INK);
+    *s=pn_w_text(font,frame,"删除文件",x+w/2-38,y+h/2+10,160,PN_ALIGN_LEFT);
+}
+
 pn_status_t pn_file_manager_render(const pn_file_manager_t *fm,pn_font_t *font,pn_frame_t *frame){
-    if(!fm || !font || !font->impl || !frame || !frame->pixels || frame->width!=PN_UI_WIDTH || frame->height!=PN_UI_HEIGHT)return PN_INVALID;
+    if(!fm || !font || !font->impl || !frame || !frame->pixels)return PN_INVALID;
+    bool land=(frame->width==1216 && frame->height==684);
+    if(!land && (frame->width!=PN_UI_WIDTH || frame->height!=PN_UI_HEIGHT))return PN_INVALID;
     int original=font->pixels;
     pn_status_t s=PN_OK;
+    if(land){
+        if(fm->view==PN_FM_VIEW_ROOT){
+            pn_frame_clear(frame,PN_UI_PAPER);
+            s=pn_w_header(font,frame,"< 传书","存储卡文件",NULL);
+            if(s==PN_OK)s=pn_font_size(font,21);
+            if(s==PN_OK)s=pn_w_text_ex(font,frame,*fm->storage?fm->storage:"存储卡已就绪",32,156,564,PN_ALIGN_LEFT,PN_UI_MUTED,false);
+            if(s==PN_OK)s=pn_w_text_ex(font,frame,"删除正在使用的资源会自动回退默认",620,156,564,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
+            // 横屏 2 列 × 4 行卡片网格：左列 4 个标准目录，右列 3 个标准目录 + 外部扫描目录入口。
+            // Landscape 2x4 card grid: 4 standard folders left, 3 standard folders + External Scan Dirs right.
+            pn_w_card_rect(frame,32,176,564,4*98);
+            pn_w_card_rect(frame,620,176,564,4*98);
+            for(unsigned c=0;c<PN_FM_CAT_COUNT && s==PN_OK;c++){
+                int cx=c<4u?32:620;
+                int y=176+(int)(c<4u?c:c-4u)*98;
+                char badge[32];
+                int sc=FM_TO_SCAN_CAT[c];
+                unsigned ext_n=(sc>=0 && sc<(int)PN_SCAN_CAT_COUNT)?fm->scan_dirs.count[sc]:0u;
+                if(ext_n)snprintf(badge,sizeof badge,"%zu 项·+%u",fm->root_counts[c],ext_n);
+                else snprintf(badge,sizeof badge,"%zu 项",fm->root_counts[c]);
+                s=pn_w_card_row_rect(font,frame,CAT_TITLES[c],CAT_SUBTITLES[c],badge,CAT_ICONS[c],PN_ROW_CHEVRON,cx,y,564,98,c==3u);
+            }
+            if(s==PN_OK){
+                char ext_sub[112];
+                unsigned total_ext=0;for(unsigned i=0;i<PN_SCAN_CAT_COUNT;i++)total_ext+=fm->scan_dirs.count[i];
+                unsigned img_ext=(unsigned)fm->scan_dirs.count[PN_SCAN_CAT_WALLPAPERS]+fm->scan_dirs.count[PN_SCAN_CAT_BACKGROUNDS]+fm->scan_dirs.count[PN_SCAN_CAT_BANNERS]+fm->scan_dirs.count[PN_SCAN_CAT_MASKS];
+                if(total_ext)snprintf(ext_sub,sizeof ext_sub,"图书 +%u · 字体 +%u · 四类图片 +%u",(unsigned)fm->scan_dirs.count[PN_SCAN_CAT_BOOKS],(unsigned)fm->scan_dirs.count[PN_SCAN_CAT_FONTS],img_ext);
+                else snprintf(ext_sub,sizeof ext_sub,"为图书/字体/四类图片添加外部扫描目录");
+                s=pn_w_card_row_rect(font,frame,"自定义扫描目录",ext_sub,"管理",PN_ICON_SHELF,PN_ROW_CHEVRON,620,176+3*98,564,98,true);
+            }
+            if(s==PN_OK){
+                s=pn_font_size(font,20);
+                if(s==PN_OK)s=pn_w_text_ex(font,frame,"提示：移出外部目录不会删除卡上文件；系统保留字体不可删除。",32,608,1152,PN_ALIGN_LEFT,PN_UI_MUTED,false);
+            }
+            if(s==PN_OK && *fm->notice){
+                s=pn_font_size(font,22);
+                if(s==PN_OK)s=pn_w_text_ex(font,frame,fm->notice,32,648,1152,PN_ALIGN_CENTER,PN_UI_INK,true);
+            }
+        }else if(fm->view==PN_FM_VIEW_LIST){
+            s=draw_list_backdrop(fm,font,frame);
+        }else if(fm->view==PN_FM_VIEW_ACTIONS){
+            s=draw_list_backdrop(fm,font,frame);
+            if(s==PN_OK){
+                enum { CX=248, CY=108, CW=720, CH=468, PX=280, PW=656, BW=320, BR=616, BH=74 };
+                pn_w_round_fill(frame,CX+4,CY+4,CW,CH,PN_UI_CARD_RADIUS,PN_UI_SELECT);
+                pn_w_round_fill(frame,CX,CY,CW,CH,PN_UI_CARD_RADIUS,PN_UI_PAPER);
+                pn_w_round_stroke(frame,CX,CY,CW,CH,PN_UI_CARD_RADIUS,2.0f,PN_UI_STROKE);
+                s=pn_font_size(font,30);
+                if(s==PN_OK)s=pn_w_text_ex(font,frame,fm->selected.name,PX,CY+52,PW,PN_ALIGN_LEFT,PN_UI_INK,true);
+                char info[128],sz[32];format_size(fm->selected.size,sz,sizeof sz);
+                if(fm->selected.protected_item)snprintf(info,sizeof info,"%s · 系统保留字体，不可删除",sz);
+                else if(fm->selected.in_use)snprintf(info,sizeof info,"%s · 当前使用中，删除后自动回退默认",sz);
+                else snprintf(info,sizeof info,"%s · %s",sz,CAT_TITLES[fm->category]);
+                if(s==PN_OK)s=pn_font_size(font,22);
+                if(s==PN_OK)s=pn_w_text_ex(font,frame,info,PX,CY+88,PW,PN_ALIGN_LEFT,PN_UI_MUTED,false);
+                if(s==PN_OK)s=pn_font_size(font,26);
+                if(fm->selected.protected_item){
+                    if(s==PN_OK)s=pn_w_button(font,frame,"关闭",PX,CY+200,PW,BH,0u);
+                }else if(fm->category==PN_FM_CAT_BOOKS){
+                    if(s==PN_OK)s=pn_w_button(font,frame,fm->selected.readable_book?"打开阅读":"当前格式暂不支持直接阅读",PX,CY+140,PW,BH,fm->selected.readable_book?PN_W_SELECTED:PN_W_DISABLED);
+                    if(s==PN_OK)s=pn_w_button(font,frame,"移动到文件夹",PX,CY+230,BW,BH,0u);
+                    if(s==PN_OK)s=pn_w_button(font,frame,"修改文件名",BR,CY+230,BW,BH,0u);
+                    draw_trash_btn(font,frame,PX,CY+320,BW,BH,&s);
+                    if(s==PN_OK)s=pn_w_button(font,frame,"取消",BR,CY+320,BW,BH,0u);
+                }else if(pn_file_manager_is_image_category(fm->category)){
+                    if(s==PN_OK)s=pn_w_button(font,frame,"移动到其他图片目录",PX,CY+140,PW,BH,PN_W_SELECTED);
+                    if(s==PN_OK)s=pn_w_button(font,frame,"修改文件名",PX,CY+230,BW,BH,0u);
+                    draw_trash_btn(font,frame,BR,CY+230,BW,BH,&s);
+                    if(s==PN_OK)s=pn_w_button(font,frame,"取消",PX,CY+320,PW,BH,0u);
+                }else{
+                    if(s==PN_OK)s=pn_w_button(font,frame,"修改文件名",PX,CY+164,BW,BH,0u);
+                    draw_trash_btn(font,frame,BR,CY+164,BW,BH,&s);
+                    if(s==PN_OK)s=pn_w_button(font,frame,"取消",PX,CY+264,PW,BH,0u);
+                }
+                if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,frame,"点卡外空白处关闭",PX,CY+444,PW,PN_ALIGN_CENTER,PN_UI_MUTED,false);}
+            }
+        }else if(fm->view==PN_FM_VIEW_MOVE){
+            pn_frame_clear(frame,PN_UI_PAPER);
+            bool img_move=pn_file_manager_is_image_category(fm->category);
+            s=pn_w_header(font,frame,"< 返回",img_move?"移动到图片目录":"移动到文件夹",NULL);
+            char prompt[192];
+            if(*fm->notice)snprintf(prompt,sizeof prompt,"%s",fm->notice);
+            else snprintf(prompt,sizeof prompt,"选择目标目录：%s",fm->selected.name);
+            if(s==PN_OK)s=pn_font_size(font,22);
+            if(s==PN_OK)s=pn_w_text_ex(font,frame,prompt,32,158,1152,PN_ALIGN_LEFT,*fm->notice?PN_UI_INK:PN_UI_MUTED,*fm->notice!=0);
+            if(s==PN_OK && fm->move_count>0){
+                size_t left_n=fm->move_count>5u?5u:fm->move_count;
+                size_t right_n=fm->move_count>5u?fm->move_count-5u:0u;
+                pn_w_card_rect(frame,32,174,564,(int)left_n*78);
+                if(right_n)pn_w_card_rect(frame,620,174,564,(int)left_n*78);
+                for(size_t i=0;i<fm->move_count && s==PN_OK;i++){
+                    const char *sub=fm->move_targets[i];
+                    int cx=i<5u?32:620;
+                    int y=174+(int)(i<5u?i:i-5u)*78;
+                    bool last=i<5u?(i+1u==left_n):(i+1u==fm->move_count);
+                    if(img_move){
+                        int cat=image_move_target_cat(sub);
+                        bool current=(cat==(int)fm->category);
+                        const char *title=cat>=0?CAT_TITLES[cat]:sub;
+                        const char *note=current?"当前所在目录":(cat>=0?CAT_SUBTITLES[cat]:"点击移入此目录");
+                        pn_icon_t icon=cat>=0?CAT_ICONS[cat]:PN_ICON_IMAGE;
+                        s=pn_w_card_row_rect(font,frame,title,note,current?"当前":NULL,icon,current?0u:PN_ROW_CHEVRON,cx,y,564,78,last);
+                    }else{
+                        bool current=(strcmp(sub,fm->subpath)==0);
+                        const char *title=*sub?sub:"图书根目录 (books/)";
+                        const char *note=current?"当前所在目录":(*sub?"点击移入此文件夹":"点击移回书库根目录");
+                        s=pn_w_card_row_rect(font,frame,title,note,current?"当前":NULL,PN_ICON_SHELF,current?0u:PN_ROW_CHEVRON,cx,y,564,78,last);
+                    }
+                }
+            }
+            if(s==PN_OK)s=draw_paging(font,frame,fm->move_page,fm->move_total);
+        }else if(fm->view==PN_FM_VIEW_MKDIR){
+            pn_frame_clear(frame,PN_UI_PAPER);
+            s=pn_w_header(font,frame,"< 返回",fm->renaming?"修改文件名":"新建图书文件夹",NULL);
+            pn_w_round_fill(frame,32,148,744,68,PN_UI_RADIUS,PN_UI_PAPER);
+            pn_w_round_stroke(frame,32,148,744,68,PN_UI_RADIUS,2.5f,PN_UI_INK);
+            if(s==PN_OK)s=pn_font_size(font,28);
+            if(s==PN_OK && *fm->input)s=pn_w_input_text(font,frame,fm->input,52,191,704);
+            else if(s==PN_OK)s=pn_w_text_ex(font,frame,fm->renaming?"输入新文件名":"输入文件夹名，或点下方快捷分类",52,191,704,PN_ALIGN_LEFT,PN_UI_DISABLED,false);
+            if(s==PN_OK)s=pn_font_size(font,26);
+            bool has_any=*fm->input || *fm->keyboard.pinyin;
+            if(s==PN_OK)s=pn_w_button(font,frame,"清空",792,148,160,68,has_any?0u:PN_W_DISABLED);
+            if(s==PN_OK)s=pn_w_button(font,frame,fm->renaming?"保存文件名":"确认创建",968,148,216,68,has_any?PN_W_SELECTED:PN_W_DISABLED);
+            if(s==PN_OK && !fm->renaming){
+                s=pn_font_size(font,24);
+                for(unsigned i=0;i<PN_FM_PRESET_COUNT && s==PN_OK;i++){
+                    s=pn_w_button(font,frame,PRESET_DIRS[i],32+(int)i*145,232,136,58,0u);
+                }
+            }
+            if(s==PN_OK && *fm->notice){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,fm->notice,32,324,1152,PN_ALIGN_CENTER,PN_UI_INK,true);}
+            if(s==PN_OK)s=pn_keyboard_render(&fm->keyboard,font,frame,348);
+        }else if(fm->view==PN_FM_VIEW_CONFIRM){
+            pn_frame_clear(frame,PN_UI_PAPER);
+            const char *hdr=fm->delete_current_dir?"删除整个文件夹":"删除文件";
+            const char *target_name=fm->delete_current_dir?fm->subpath:fm->selected.name;
+            s=pn_w_header(font,frame,"",hdr,NULL);
+            pn_w_icon(frame,PN_ICON_TRASH,(1216-72)/2,158,72,PN_UI_INK);
+            if(s==PN_OK)s=pn_font_size(font,32);
+            if(s==PN_OK)s=pn_w_text_lines_centered_ex(font,frame,target_name,228,268,760,2,42,PN_UI_INK,true,NULL);
+            const char *desc=fm->delete_current_dir?"此文件夹及其子文件夹、书籍和其他文件将一起永久删除，无法撤销。"
+                :fm->selected.in_use?"该文件当前正在使用。删除后将自动关闭当前阅读或安全切回系统默认设置，且无法撤销。"
+                :"文件将从存储卡永久删除，无法撤销。";
+            if(s==PN_OK)s=pn_font_size(font,24);
+            if(s==PN_OK)s=pn_w_text_lines_centered_ex(font,frame,desc,208,358,800,3,36,PN_UI_MUTED,false,NULL);
+            if(s==PN_OK)s=pn_font_size(font,30);
+            if(s==PN_OK)s=pn_w_button(font,frame,"取消",268,524,320,80,0u);
+            if(s==PN_OK){pn_w_round_stroke(frame,628,524,320,80,PN_UI_RADIUS,3.0f,PN_UI_INK);s=pn_w_text_ex(font,frame,"删除",628,524+40+11,320,PN_ALIGN_CENTER,PN_UI_INK,true);}
+            if(s==PN_OK && *fm->notice){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_text_ex(font,frame,fm->notice,208,496,800,PN_ALIGN_CENTER,PN_UI_INK,true);}
+        }else if(fm->view==PN_FM_VIEW_EXT_LIST){
+            pn_frame_clear(frame,PN_UI_PAPER);
+            s=pn_w_header(font,frame,"< 返回","外部扫描目录",NULL);
+            unsigned cat=fm->ext_cat<PN_SCAN_CAT_COUNT?fm->ext_cat:0u;
+            if(s==PN_OK)s=pn_w_segments_in(font,frame,EXT_CAT_LABELS,NULL,PN_SCAN_CAT_COUNT,(int)cat,32,142,1152,54,false);
+            unsigned cnt=fm->scan_dirs.count[cat];
+            if(s==PN_OK){
+                pn_w_card_rect(frame,32,214,780,(int)(1u+cnt)*78);
+                const char *def_rel=pn_scan_dirs_default_rel((pn_scan_cat_t)cat);
+                s=pn_w_card_row_rect(font,frame,def_rel?def_rel:"","默认目录 · 始终扫描且不可移出","默认",EXT_CAT_ICONS[cat],0u,32,214,780,78,cnt==0u);
+                for(unsigned i=0;i<cnt && s==PN_OK;i++){
+                    s=pn_w_card_row_rect(font,frame,fm->scan_dirs.dirs[cat][i],"用户外部目录 · 点此移出（不删文件）","移出",PN_ICON_SHELF,0u,32,214+(int)(i+1u)*78,780,78,i+1u==cnt);
+                }
+            }
+            if(s==PN_OK){
+                s=pn_font_size(font,22);
+                char cap_note[112];snprintf(cap_note,sizeof cap_note,"已添加 %u / %u 个外部目录（均支持 3 层子目录）；传书仍统一存入默认目录",cnt,(unsigned)PN_SCAN_DIR_MAX);
+                if(s==PN_OK)s=pn_w_text_lines_ex(font,frame,cap_note,836,246,348,3,32,PN_UI_MUTED,false);
+            }
+            if(s==PN_OK){
+                s=pn_font_size(font,26);
+                if(s==PN_OK)s=pn_w_button(font,frame,"+ 从存储卡添加目录",836,368,348,84,cnt<PN_SCAN_DIR_MAX?PN_W_SELECTED:PN_W_DISABLED);
+            }
+            if(s==PN_OK && *fm->notice){
+                s=pn_font_size(font,22);
+                if(s==PN_OK)s=pn_w_text_lines_ex(font,frame,fm->notice,836,488,348,3,32,PN_UI_INK,true);
+            }
+        }else if(fm->view==PN_FM_VIEW_EXT_BROWSE){
+            pn_frame_clear(frame,PN_UI_PAPER);
+            unsigned cat=fm->ext_cat<PN_SCAN_CAT_COUNT?fm->ext_cat:0u;
+            char hdr[48];snprintf(hdr,sizeof hdr,"选择%s目录",EXT_CAT_LABELS[cat]);
+            s=pn_w_header(font,frame,*fm->browse_rel?"< 上一级":"< 返回",hdr,NULL);
+            char where[sizeof fm->browse_rel+sizeof "位置：/"];
+            if(*fm->browse_rel)snprintf(where,sizeof where,"位置：/%s",fm->browse_rel);
+            else snprintf(where,sizeof where,"位置：/（存储卡根目录）");
+            if(s==PN_OK)s=pn_font_size(font,22);
+            if(s==PN_OK)s=pn_w_text_ex(font,frame,where,32,158,920,PN_ALIGN_LEFT,PN_UI_MUTED,false);
+            char cnt_str[32];snprintf(cnt_str,sizeof cnt_str,"%zu 个文件夹",fm->browse_total);
+            if(s==PN_OK)s=pn_w_text_ex(font,frame,cnt_str,960,158,224,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
+            if(s==PN_OK && fm->browse_count==0){
+                pn_w_round_fill(frame,248,214,720,200,PN_UI_CARD_RADIUS,PN_UI_SURFACE);
+                pn_w_round_stroke(frame,248,214,720,200,PN_UI_CARD_RADIUS,1.5f,PN_UI_RULE);
+                s=pn_font_size(font,26);
+                if(s==PN_OK)s=pn_w_text_ex(font,frame,*fm->browse_rel?"此目录下无更多子文件夹":"存储卡根目录暂无可选文件夹",248,322,720,PN_ALIGN_CENTER,PN_UI_MUTED,false);
+            }else if(s==PN_OK){
+                size_t left_n=fm->browse_count>4u?4u:fm->browse_count;
+                size_t right_n=fm->browse_count>4u?fm->browse_count-4u:0u;
+                pn_w_card_rect(frame,32,174,564,(int)left_n*78);
+                if(right_n)pn_w_card_rect(frame,620,174,564,(int)right_n*78);
+                for(size_t i=0;i<fm->browse_count && s==PN_OK;i++){
+                    int cx=i<4u?32:620;
+                    int y=174+(int)(i<4u?i:i-4u)*78;
+                    bool last=i<4u?(i+1u==left_n):(i+1u==fm->browse_count);
+                    s=pn_w_card_row_rect(font,frame,fm->browse_items[i],"点击进入查看或选中此目录","进入",PN_ICON_SHELF,PN_ROW_CHEVRON,cx,y,564,78,last);
+                }
+            }
+            if(s==PN_OK){
+                const char *why=NULL;bool ok=ext_browse_can_add(fm,&why);
+                char btn[96];
+                if(ok)snprintf(btn,sizeof btn,"将此目录加入%s扫描",EXT_CAT_LABELS[cat]);
+                else snprintf(btn,sizeof btn,"%s",why?why:"不可添加此目录");
+                s=pn_font_size(font,26);
+                if(s==PN_OK)s=pn_w_button(font,frame,btn,248,504,720,64,ok?PN_W_SELECTED:PN_W_DISABLED);
+            }
+            if(s==PN_OK)s=draw_paging_ex(font,frame,fm->browse_page,fm->browse_total,PN_FM_BROWSE_PAGE_SIZE);
+        }
+        if(s==PN_OK && fm->deleting){
+            for(int y=0;y<frame->height;y+=2)for(int x=0;x<frame->width;x+=2){uint8_t px=pn_frame_get(frame,x,y);pn_frame_pixel(frame,x,y,px>11u?11u:px);}
+            int ly=(frame->height-120)/2;
+            s=pn_w_wait_status(font,frame,"正在处理文件","正在更新存储卡，请稍候",-1,ly);
+            pn_w_round_stroke(frame,PN_UI_MARGIN,ly,frame->width-2*PN_UI_MARGIN,120,PN_UI_CARD_RADIUS,2.5f,PN_UI_INK);
+        }
+        pn_status_t restored=pn_font_size(font,original);
+        return s==PN_OK?restored:s;
+    }
     if(fm->view==PN_FM_VIEW_ROOT){
         pn_frame_clear(frame,PN_UI_PAPER);
         s=pn_w_header(font,frame,"< 传书","存储卡文件",NULL);
@@ -880,7 +1187,155 @@ pn_status_t pn_file_manager_render(const pn_file_manager_t *fm,pn_font_t *font,p
 }
 
 int pn_file_manager_hit(const pn_file_manager_t *fm,int x,int y){
-    if(!fm || fm->deleting || x<0 || x>=PN_UI_WIDTH || y<0 || y>=PN_UI_HEIGHT)return -1;
+    int uw=pn_ui_width(),uh=pn_ui_height();
+    if(!fm || fm->deleting || x<0 || x>=uw || y<0 || y>=uh)return -1;
+    if(pn_ui_landscape()){
+        if(fm->view==PN_FM_VIEW_ROOT){
+            if(pn_w_header_hit(x,y,false)==1)return PN_FM_BACK;
+            if(y>=176 && y<176+4*98){
+                int row=(y-176)/98;
+                if(x>=32 && x<596)return PN_FM_CAT_BASE+row;
+                if(x>=620 && x<1184)return row<3?PN_FM_CAT_BASE+4+row:PN_FM_EXT_OPEN;
+            }
+            return -1;
+        }
+        if(fm->view==PN_FM_VIEW_LIST){
+            bool has_mkdir=(fm->category==PN_FM_CAT_BOOKS && !*fm->subpath);
+            int hdr=pn_w_header_hit(x,y,fm->category==PN_FM_CAT_BOOKS);
+            if(hdr==1)return PN_FM_BACK;
+            if(hdr==2)return has_mkdir?PN_FM_MKDIR_OPEN:PN_FM_DELETE_DIR;
+            if(fm->count==0 && *fm->subpath){
+                if(x>=438 && x<778 && y>=358 && y<430)return PN_FM_DELETE_DIR;
+            }else if(y>=174 && y<174+5*78){
+                size_t row=(size_t)((y-174)/78);
+                if(x>=32 && x<596 && row<fm->count && row<5u)return PN_FM_ITEM_BASE+(int)row;
+                if(x>=620 && x<1184 && row<5u && 5u+row<fm->count)return PN_FM_ITEM_BASE+(int)(5u+row);
+            }
+            if(y>=584 && y<656){
+                size_t pages=fm->total?(fm->total+page_size()-1u)/page_size():1u;
+                if(x>=32 && x<252)return fm->page>0?PN_FM_PREV:-1;
+                if(x>=964 && x<1184)return (fm->page+1u)<pages?PN_FM_NEXT:-1;
+            }
+            return -1;
+        }
+        if(fm->view==PN_FM_VIEW_ACTIONS){
+            enum { CX=248, CY=108, CW=720, CH=468, PX=280, PW=656, BW=320, BR=616, BH=74 };
+            if(x<CX || x>=CX+CW || y<CY || y>=CY+CH)return PN_FM_ACT_CANCEL;
+            if(fm->selected.protected_item){
+                if(x>=PX && x<PX+PW && y>=CY+200 && y<CY+200+BH)return PN_FM_ACT_CANCEL;
+                return -1;
+            }
+            if(fm->category==PN_FM_CAT_BOOKS){
+                if(y>=CY+140 && y<CY+140+BH && x>=PX && x<PX+PW)return fm->selected.readable_book?PN_FM_ACT_OPEN:-1;
+                if(y>=CY+230 && y<CY+230+BH){
+                    if(x>=PX && x<PX+BW)return PN_FM_ACT_MOVE;
+                    if(x>=BR && x<BR+BW)return PN_FM_ACT_RENAME;
+                    return -1;
+                }
+                if(y>=CY+320 && y<CY+320+BH){
+                    if(x>=PX && x<PX+BW)return PN_FM_ACT_DELETE;
+                    if(x>=BR && x<BR+BW)return PN_FM_ACT_CANCEL;
+                    return -1;
+                }
+                return -1;
+            }
+            if(pn_file_manager_is_image_category(fm->category)){
+                if(y>=CY+140 && y<CY+140+BH && x>=PX && x<PX+PW)return PN_FM_ACT_MOVE;
+                if(y>=CY+230 && y<CY+230+BH){
+                    if(x>=PX && x<PX+BW)return PN_FM_ACT_RENAME;
+                    if(x>=BR && x<BR+BW)return PN_FM_ACT_DELETE;
+                    return -1;
+                }
+                if(y>=CY+320 && y<CY+320+BH && x>=PX && x<PX+PW)return PN_FM_ACT_CANCEL;
+                return -1;
+            }
+            if(y>=CY+164 && y<CY+164+BH){
+                if(x>=PX && x<PX+BW)return PN_FM_ACT_RENAME;
+                if(x>=BR && x<BR+BW)return PN_FM_ACT_DELETE;
+                return -1;
+            }
+            if(y>=CY+264 && y<CY+264+BH && x>=PX && x<PX+PW)return PN_FM_ACT_CANCEL;
+            return -1;
+        }
+        if(fm->view==PN_FM_VIEW_MOVE){
+            if(pn_w_header_hit(x,y,false)==1)return PN_FM_BACK;
+            if(y>=174 && y<174+5*78){
+                int idx=-1;
+                size_t row=(size_t)((y-174)/78);
+                if(x>=32 && x<596 && row<fm->move_count && row<5u)idx=(int)row;
+                else if(x>=620 && x<1184 && row<5u && 5u+row<fm->move_count)idx=(int)(5u+row);
+                if(idx>=0){
+                    if(pn_file_manager_is_image_category(fm->category)){
+                        if(image_move_target_cat(fm->move_targets[idx])==(int)fm->category)return -1;
+                    }else if(strcmp(fm->move_targets[idx],fm->subpath)==0)return -1;
+                    return PN_FM_MOVE_BASE+idx;
+                }
+            }
+            if(y>=584 && y<656){
+                size_t pages=fm->move_total?(fm->move_total+page_size()-1u)/page_size():1u;
+                if(x>=32 && x<252)return fm->move_page>0?PN_FM_PREV:-1;
+                if(x>=964 && x<1184)return (fm->move_page+1u)<pages?PN_FM_NEXT:-1;
+            }
+            return -1;
+        }
+        if(fm->view==PN_FM_VIEW_MKDIR){
+            if(pn_w_header_hit(x,y,false)==1)return PN_FM_BACK;
+            bool has_any=*fm->input || *fm->keyboard.pinyin;
+            if(y>=148 && y<216){
+                if(x>=792 && x<952)return has_any?PN_FM_MKDIR_CLEAR:-1;
+                if(x>=968 && x<1184)return has_any?PN_FM_MKDIR_COMMIT:-1;
+            }
+            if(!fm->renaming && y>=232 && y<290){
+                for(unsigned i=0;i<PN_FM_PRESET_COUNT;i++){
+                    int bx=32+(int)i*145;
+                    if(x>=bx && x<bx+136)return PN_FM_PRESET_BASE+(int)i;
+                }
+            }
+            int kb=pn_keyboard_hit(&fm->keyboard,348,x,y);
+            if(kb==PN_KB_SHIFT)return PN_FM_KB_SHIFT;
+            if(kb==PN_KB_LAYER)return PN_FM_KB_LAYER;
+            if(kb==PN_KB_DELETE)return PN_FM_KB_DEL;
+            if(kb<=PN_KB_IME_TOGGLE && kb>=PN_KB_PUNCT_BASE-PN_KB_PUNCT_COUNT)return PN_FM_KB_IME_BASE+(-kb);
+            if(kb>=32 && kb<=126)return PN_FM_KB_BASE+kb;
+            return -1;
+        }
+        if(fm->view==PN_FM_VIEW_CONFIRM){
+            if(pn_w_header_hit(x,y,false)==1)return PN_FM_CONFIRM_CANCEL;
+            if(y>=524 && y<604){
+                if(x>=268 && x<588)return PN_FM_CONFIRM_CANCEL;
+                if(x>=628 && x<948)return PN_FM_CONFIRM_DELETE;
+            }
+            return -1;
+        }
+        if(fm->view==PN_FM_VIEW_EXT_LIST){
+            if(pn_w_header_hit(x,y,false)==1)return PN_FM_BACK;
+            int seg=pn_w_segments_hit_in(PN_SCAN_CAT_COUNT,32,142,1152,54,x,y);
+            if(seg>=0)return PN_FM_EXT_CAT_BASE+seg;
+            unsigned cat=fm->ext_cat<PN_SCAN_CAT_COUNT?fm->ext_cat:0u;
+            unsigned cnt=fm->scan_dirs.count[cat];
+            if(cnt && x>=32 && x<812 && y>=214+78 && y<214+(int)(cnt+1u)*78){
+                return PN_FM_EXT_DEL_BASE+(y-(214+78))/78;
+            }
+            if(cnt<PN_SCAN_DIR_MAX && x>=836 && x<1184 && y>=368 && y<452)return PN_FM_EXT_BROWSE;
+            return -1;
+        }
+        if(fm->view==PN_FM_VIEW_EXT_BROWSE){
+            if(pn_w_header_hit(x,y,false)==1)return PN_FM_BACK;
+            if(y>=174 && y<174+4*78){
+                size_t row=(size_t)((y-174)/78);
+                if(x>=32 && x<596 && row<fm->browse_count && row<4u)return PN_FM_BROWSE_BASE+(int)row;
+                if(x>=620 && x<1184 && 4u+row<fm->browse_count)return PN_FM_BROWSE_BASE+(int)(4u+row);
+            }
+            if(x>=248 && x<968 && y>=504 && y<568 && ext_browse_can_add(fm,NULL))return PN_FM_EXT_PICK;
+            if(y>=584 && y<656){
+                size_t pages=fm->browse_total?(fm->browse_total+PN_FM_BROWSE_PAGE_SIZE-1u)/PN_FM_BROWSE_PAGE_SIZE:1u;
+                if(x>=32 && x<252)return fm->browse_page>0?PN_FM_PREV:-1;
+                if(x>=964 && x<1184)return (fm->browse_page+1u)<pages?PN_FM_NEXT:-1;
+            }
+            return -1;
+        }
+        return -1;
+    }
     if(fm->view==PN_FM_VIEW_ROOT){
         if(pn_w_header_hit(x,y,false)==1)return PN_FM_BACK;
         if(x>=PN_UI_MARGIN && x<PN_UI_WIDTH-PN_UI_MARGIN && y>=ROOT_CARD_Y && y<ROOT_CARD_Y+(int)PN_FM_CAT_COUNT*LIST_ROW_H){
@@ -902,7 +1357,7 @@ int pn_file_manager_hit(const pn_file_manager_t *fm,int x,int y){
             return PN_FM_ITEM_BASE+(y-LIST_CARD_Y)/LIST_ROW_H;
         }
         if(y>=PAGE_BAR_Y && y<PAGE_BAR_Y+PAGE_BAR_H){
-            size_t pages=fm->total?(fm->total+PN_FM_PAGE_SIZE-1u)/PN_FM_PAGE_SIZE:1u;
+            size_t pages=fm->total?(fm->total+page_size()-1u)/page_size():1u;
             if(x>=32 && x<232)return fm->page>0?PN_FM_PREV:-1;
             if(x>=452 && x<652)return (fm->page+1u)<pages?PN_FM_NEXT:-1;
         }
@@ -942,7 +1397,7 @@ int pn_file_manager_hit(const pn_file_manager_t *fm,int x,int y){
             return PN_FM_MOVE_BASE+idx;
         }
         if(y>=PAGE_BAR_Y && y<PAGE_BAR_Y+PAGE_BAR_H){
-            size_t pages=fm->move_total?(fm->move_total+PN_FM_PAGE_SIZE-1u)/PN_FM_PAGE_SIZE:1u;
+            size_t pages=fm->move_total?(fm->move_total+page_size()-1u)/page_size():1u;
             if(x>=32 && x<232)return fm->move_page>0?PN_FM_PREV:-1;
             if(x>=452 && x<652)return (fm->move_page+1u)<pages?PN_FM_NEXT:-1;
         }

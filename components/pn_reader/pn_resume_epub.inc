@@ -2,7 +2,7 @@
  * 中文：EPUB续读帧的控制层交接，绘制层不读文件。/ English: EPUB resume-frame handoff in the controller, never file I/O in
  * rendering. */
 static pn_status_t resume_bind(app_t *a) {
-    if (!a->persistent || !a->resume_key_valid)
+    if (!single_pane(a) || !a->persistent || !a->resume_key_valid)
         return PN_EMPTY;
     if (a->resume_bound && !memcmp(&a->resume_style, &a->style, sizeof a->style))
         return a->resume.impl ? PN_OK : PN_EMPTY;

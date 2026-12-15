@@ -2,7 +2,9 @@
  * 中文：窗口线程只处理端口消息，所有长I/O留产品worker。/ English: window thread handles port messages only; long I/O stays on the product worker. */
 #include "async_sdl.h"
 #include "pn_brand.h"
+#include "pn_orientation.h"
 #include "pn_widgets.h"
+#include "pn_jump_ui.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -12,11 +14,13 @@ bool pn_sdl_async_init(pn_sdl_async_t *p,pn_status_t (*render)(void *,const pn_f
     memset(p,0,sizeof *p);pn_async_init(&p->input);atomic_init(&p->done,false);atomic_init(&p->mouse,0);p->render=render;p->render_ctx=ctx;
     if(SDL_Init(SDL_INIT_VIDEO)!=0)return false;
     p->mutex=SDL_CreateMutex();p->display_done=SDL_CreateCond();p->wake=SDL_CreateSemaphore(0);
-    p->window=SDL_CreateWindow(PN_BRAND_NAME,SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,342,608,SDL_WINDOW_RESIZABLE);
+    int uw=pn_ui_width(),uh=pn_ui_height();
+    int ww=pn_ui_landscape()?608:342,wh=pn_ui_landscape()?342:608;
+    p->window=SDL_CreateWindow(PN_BRAND_NAME,SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,ww,wh,SDL_WINDOW_RESIZABLE);
     p->renderer=p->window?SDL_CreateRenderer(p->window,-1,SDL_RENDERER_SOFTWARE):NULL;
-    p->texture=p->renderer?SDL_CreateTexture(p->renderer,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STATIC,684,1216):NULL;
+    p->texture=p->renderer?SDL_CreateTexture(p->renderer,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STATIC,uw,uh):NULL;
     if(!p->mutex || !p->display_done || !p->wake || !p->texture)return false;
-    (void)SDL_SetTextureScaleMode(p->texture,SDL_ScaleModeLinear);if(SDL_RenderSetLogicalSize(p->renderer,684,1216)!=0)return false;
+    (void)SDL_SetTextureScaleMode(p->texture,SDL_ScaleModeLinear);if(SDL_RenderSetLogicalSize(p->renderer,uw,uh)!=0)return false;
     const char *delay=getenv("PN_SIM_PRESENT_DELAY_MS");p->delay_ms=delay?(unsigned)strtoul(delay,NULL,10):0;if(p->delay_ms>5000)p->delay_ms=5000;
     script_init(&p->script,"PN_SIM_LIBRARY_SCRIPT");return true;
 }
@@ -53,7 +57,17 @@ int pn_sdl_async_run(pn_sdl_async_t *p,int (*worker)(void *),void *ctx){
         if(event.type==SDL_QUIT){item.navigation=true;item.urgent=true;}
         memcpy(item.payload,&event,sizeof event);
         bool root=(event.type==SDL_MOUSEBUTTONDOWN && event.button.button==SDL_BUTTON_LEFT && pn_w_navigation_hit(event.button.x,event.button.y)>=0) || (event.type==SDL_MOUSEMOTION && event.motion.state==SDL_BUTTON_LMASK && pn_w_navigation_hit(event.motion.x,event.motion.y)>=0);
-        (void)(root?pn_async_send_root(&p->input,&item):pn_async_send(&p->input,&item));SDL_SemPost(p->wake);
+        bool jump=(item.view&0xffffu)==PN_JUI_VIEW;
+        bool pointer=event.type==SDL_MOUSEMOTION || event.type==SDL_MOUSEBUTTONDOWN ||
+            event.type==SDL_MOUSEBUTTONUP || event.type==SDL_WINDOWEVENT;
+        if(jump && pointer){
+            if(event.type==SDL_MOUSEMOTION && !scripted(&event)){
+                int hit=pn_jump_ui_target(event.motion.x,event.motion.y);
+                item.motion=(int16_t)(pn_tap_track(hit)?2:hit+3);
+            }
+            (void)pn_async_send_pointer(&p->input,&item);
+        }else (void)(root?pn_async_send_root(&p->input,&item):pn_async_send(&p->input,&item));
+        SDL_SemPost(p->wake);
         if(getenv("PN_SIM_TIMING") && event.type==SDL_KEYDOWN){SDL_LockMutex(p->mutex);bool pending=p->pending;SDL_UnlockMutex(p->mutex);fprintf(stderr,"async capture key=%d pending=%d at=%llu\n",(int)event.key.keysym.sym,(int)pending,(unsigned long long)SDL_GetTicks64());}
         if(getenv("PN_SIM_TIMING") && (((event.type==SDL_MOUSEBUTTONDOWN || event.type==SDL_MOUSEBUTTONUP) && event.button.windowID==UINT32_MAX-1) || (event.type==SDL_MOUSEMOTION && event.motion.windowID==UINT32_MAX-1) || (event.type==SDL_WINDOWEVENT && event.window.windowID==UINT32_MAX-1))){SDL_LockMutex(p->mutex);bool pending=p->pending;SDL_UnlockMutex(p->mutex);fprintf(stderr,"async capture root-race type=%u pending=%d view=%llu at=%llu\n",(unsigned)event.type,(int)pending,(unsigned long long)item.view,(unsigned long long)SDL_GetTicks64());}
     }
@@ -62,7 +76,9 @@ int pn_sdl_async_run(pn_sdl_async_t *p,int (*worker)(void *),void *ctx){
 bool pn_sdl_async_wait(pn_sdl_async_t *p,SDL_Event *event,unsigned timeout,uint32_t view,bool root){
     p->discarded_release=false;
     if(p->scope_active){pn_async_end(&p->scope);p->scope_active=false;}
-    p->context=view%32u;view=(view&0xffffu)|(p->revision<<16);
+    p->context=view%32u;
+    uint32_t previous=(uint32_t)atomic_load(&p->input.view);
+    view=view==PN_JUI_VIEW && (previous&0xffffu)==PN_JUI_VIEW?previous:(view&0xffffu)|(p->revision<<16);
     pn_async_set_view(&p->input,view,root);
     // 先发布新输入上下文再确认脚本，避免下一命令捕获旧加载页代次。
     // Publish the new input context before acknowledging a script, so its next command cannot capture the old loading revision.
@@ -73,7 +89,10 @@ bool pn_sdl_async_wait(pn_sdl_async_t *p,SDL_Event *event,unsigned timeout,uint3
             if(scripted(&candidate)){SDL_LockMutex(p->mutex);p->received=candidate;SDL_UnlockMutex(p->mutex);}
             bool fixed=(candidate.type==SDL_MOUSEBUTTONDOWN && candidate.button.button==SDL_BUTTON_LEFT && pn_w_navigation_hit(candidate.button.x,candidate.button.y)>=0) || (candidate.type==SDL_MOUSEMOTION && candidate.motion.state==SDL_BUTTON_LMASK && pn_w_navigation_hit(candidate.motion.x,candidate.motion.y)>=0);
             bool continuous=fixed && pn_async_root_current(&p->input,&item);
-            if((!item.navigation || !item.urgent) && item.view!=view && !continuous){p->discarded_release=candidate.type==SDL_MOUSEBUTTONUP && candidate.button.button==SDL_BUTTON_LEFT;*event=(SDL_Event){.type=SDL_WINDOWEVENT};event->window.event=SDL_WINDOWEVENT_FOCUS_LOST;event->window.data1=candidate.type==SDL_WINDOWEVENT && candidate.window.event==SDL_WINDOWEVENT_FOCUS_LOST?candidate.window.data1:SDL_BUTTON_LMASK;status=PN_CANCELLED;break;}
+            if((!item.navigation || !item.urgent) && item.view!=view && !continuous){
+                if((view&0xffffu)==PN_JUI_VIEW)continue;
+                p->discarded_release=candidate.type==SDL_MOUSEBUTTONUP && candidate.button.button==SDL_BUTTON_LEFT;*event=(SDL_Event){.type=SDL_WINDOWEVENT};event->window.event=SDL_WINDOWEVENT_FOCUS_LOST;event->window.data1=candidate.type==SDL_WINDOWEVENT && candidate.window.event==SDL_WINDOWEVENT_FOCUS_LOST?candidate.window.data1:SDL_BUTTON_LMASK;status=PN_CANCELLED;break;
+            }
             *event=candidate;break;
         }
         if(status==PN_CANCELLED){*event=(SDL_Event){.type=SDL_WINDOWEVENT};event->window.event=SDL_WINDOWEVENT_FOCUS_LOST;event->window.data1=SDL_BUTTON_LMASK;break;}

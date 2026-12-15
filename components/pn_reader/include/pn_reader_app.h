@@ -7,6 +7,8 @@
  * Frozen: one owner; no formatting or hardware power operations; retain session on close failure.
  */
 #pragma once
+/// 已知 TXT 的首段探测范围，超过此位置的续读使用整书检查点。/ Prefix probe extent; deeper TXT restores use whole-source checkpoints.
+#define PN_TXT_OPEN_PREFIX_BYTES (256u*1024u)
 #include "pn_font_preferences.h"
 #include "pn_catalog.h"
 #include "pn_reader.h"
@@ -75,7 +77,9 @@ typedef enum {
     PN_APP_AUTO_TURN, ///< 快捷手势开关自动翻页 / Gesture action: toggle auto page-turn
     PN_APP_HIGHLIGHT, ///< 长按正文按句高亮摘录（或取消摘录）/ Long-press sentence highlight toggle
     PN_APP_LONG_PRESS_MENU, ///< 长按正文呼出双选浮条（摘录 | 查词）/ Long-press dual action pill (Excerpt | Dictionary)
-    PN_APP_LOCK ///< 快捷锁屏 / Lock from reading
+    PN_APP_LOCK, ///< 快捷锁屏 / Lock from reading
+    PN_APP_PREV_CHAPTER, ///< 跳到上一节开头 / Jump to the start of the previous section
+    PN_APP_NEXT_CHAPTER ///< 跳到下一节开头 / Jump to the start of the next section
 } pn_reader_action_t;
 typedef pn_status_t (*pn_reader_present_fn)(void *,const pn_frame_t *,pn_refresh_t);
 /// state_dir可空禁用持久化；非空只创建此目录、按内容SHA独立A/B文件。
@@ -158,6 +162,8 @@ pn_status_t pn_reader_app_body_layer(pn_reader_app_t *app,const pn_reader_body_l
 /// paint borrows resident UI font, nullable 36px body fallback and frame; paint only, without location commits.
 /// 仅GC16/GL16；之后正文强刷。/ GC16/GL16 only; force full reader refresh afterwards.
 pn_status_t pn_reader_app_overlay(pn_reader_app_t *app,pn_reader_overlay_fn paint,void *paint_ctx,pn_reader_present_fn present,void *ctx,pn_refresh_t profile);
+/// 借用同一绘制帧补画局部UI，保留续读准备。/ Borrow the same drawing frame for local UI without changing resume preparation.
+pn_status_t pn_reader_app_overlay_patch(pn_reader_app_t *,pn_reader_overlay_fn,void *,pn_reader_present_fn,void *);
 /// 上一次导航是否确认（保存错误可能在确认之后），用于界面切换。
 /// Whether the last navigation was confirmed (saving may fail afterwards), for UI transitions.
 bool pn_reader_app_last_confirmed(const pn_reader_app_t *app);

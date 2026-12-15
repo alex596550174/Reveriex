@@ -68,6 +68,8 @@ typedef struct {
     bool balance_body; ///< 按实际墨迹平衡横排正文区域两端 / Balance the horizontal body viewport by its ink bounds
     int balance_bias; ///< 版心外上下可见留白之差 / Difference between visible gaps outside the block edges
     int hanging_margin; ///< 允许使用的行尾边距像素 / Available inline-end margin in pixels
+    bool components; ///< EPUB 组件横排 / Horizontal EPUB components
+    bool comic; ///< 仅图片 / Images only
 } pn_layout_t;
 /// 125% 起沿用字号比例。更紧的档位在紧凑档与带标点余量的最密网格间插值。/ Follow size ratios from 125%; interpolate tighter settings down to the densest grid with room for punctuation.
 static inline int pn_layout_body_pitch(int pixels,int percent){

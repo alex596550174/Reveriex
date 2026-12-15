@@ -6,7 +6,7 @@ typedef struct {
     pn_pool_t *pool;pn_epub_t *epub;model_t *model,*hold;
     char path[PN_ZIP_PATH_MAX];uint8_t salt[16];pn_xhtml_position_t focus;
     sheet_t sheet;collect_t collect;combined_t combined;parser_t *parser;compat_input_t *compat;
-    model_sink_t proxy;pn_xml_job_t xml;pn_zip_stream_t stream,css_stream;
+    model_sink_t proxy;pn_xml_job_t xml;pn_epub_chapter_input_t stream;pn_zip_stream_t css_stream;
     xj_sheet_t css[16];unsigned css_count;size_t css_bytes,css_size,css_capacity;char *css_buffer;
     char needed[PN_ZIP_PATH_MAX];bool want_compat,body_only,building,completed,has_focus,model_only;
     model_record_t *record;unsigned item;pn_status_t status;
@@ -17,7 +17,7 @@ static pn_status_t xj_source(void *ctx,uint8_t *out,size_t cap,size_t *n){
     xhtml_job_t *j=ctx;
     // 首屏候选未满时限制字体测量突发；页满后仍分块读完资源CRC。/ Limit glyph-measurement bursts until the candidate fills, then keep chunking through resource CRC.
     if(!j->model_only && !j->proxy.done(j->proxy.ctx) && cap>24)cap=24;
-    return read_stream(&j->stream,out,cap,n);
+    return pn_epub_chapter_read(&j->stream,out,cap,n);
 }
 static pn_status_t xj_event(void *ctx,const pn_xhtml_event_t *event){
     xhtml_job_t *j=ctx;
@@ -38,7 +38,7 @@ static pn_status_t xj_load_sheet(void *ctx,const char *path){
     strcpy(j->needed,path);return PN_BUSY;
 }
 static void xj_parse_close(xhtml_job_t *j){
-    pn_xml_job_close(&j->xml);pn_zip_stream_close(&j->stream);pn_free(j->compat);j->compat=NULL;
+    pn_xml_job_close(&j->xml);pn_epub_chapter_close(&j->stream);pn_free(j->compat);j->compat=NULL;
     if(j->parser)discard_quote(j->parser);
 }
 static pn_status_t xj_parse_begin(xhtml_job_t *j,bool body_only){
@@ -55,7 +55,10 @@ static pn_status_t xj_parse_begin(xhtml_job_t *j,bool body_only){
     }
     *j->parser=(parser_t){.sheet=&j->sheet,.pool=j->pool,.base=j->path,.sink=xj_event,.ctx=j,.quiet=xj_quiet};
     j->combined=(combined_t){.body=j->parser,.collect=&j->collect,.body_status=PN_OK};
-    pn_status_t s=pn_epub_resource_open(j->epub,j->path,&j->stream);if(s!=PN_OK)return s;
+    // 异步正文保持流式读取，只有漫画生成虚拟章节。/ Keep asynchronous prose streamed, generating only virtual comic chapters.
+    extern pn_status_t pn_epub_job_chapter(pn_epub_t *,const char *,pn_epub_chapter_input_t *);
+    pn_status_t s=pn_epub_job_chapter(j->epub,j->path,&j->stream);
+    if(s!=PN_OK)return s;
     pn_xml_input_t input={j,xj_source};
     if(j->want_compat){
         j->compat=pn_alloc_tagged(j->pool,PN_MEM_DOCUMENT,sizeof *j->compat);if(!j->compat)return PN_NO_MEMORY;

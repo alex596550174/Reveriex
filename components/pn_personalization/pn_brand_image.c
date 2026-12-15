@@ -6,7 +6,7 @@
 #include <string.h>
 
 pn_status_t pn_brand_image_render(pn_frame_t *frame){
-    if(!frame || !frame->pixels || frame->width!=684 || frame->height!=1216 || frame->stride!=342)return PN_INVALID;
+    if(!frame || !frame->pixels || !((frame->width==684 && frame->height==1216) || (frame->width==1216 && frame->height==684)) || frame->stride!=(size_t)frame->width/2)return PN_INVALID;
     pn_frame_clear(frame,15);
     return PN_OK;
 }
@@ -26,11 +26,11 @@ static const glyph_t *glyph(char c){for(size_t i=0;i<sizeof glyphs/sizeof *glyph
 #define VERSION_MARGIN 24
 #define VERSION_INK 5
 pn_status_t pn_brand_version_render(pn_frame_t *frame,const char *version){
-    if(!frame || !frame->pixels || frame->width!=684 || frame->height!=1216 || !version || !*version || strlen(version)>16)return PN_INVALID;
+    if(!frame || !frame->pixels || !((frame->width==684 && frame->height==1216) || (frame->width==1216 && frame->height==684)) || !version || !*version || strlen(version)>16)return PN_INVALID;
     char text[18]="v";strcat(text,version);int width=0;
     for(const char *p=text;*p;p++){const glyph_t *g=glyph(*p);if(!g)return PN_INVALID;width+=(g->width+1)*VERSION_SCALE;}
     width-=VERSION_SCALE;
-    int x=684-VERSION_MARGIN-width,y=1216-VERSION_MARGIN-7*VERSION_SCALE;
+    int x=frame->width-VERSION_MARGIN-width,y=frame->height-VERSION_MARGIN-7*VERSION_SCALE;
     for(const char *p=text;*p;p++){const glyph_t *g=glyph(*p);
         for(int row=0;row<7;row++)for(int col=0;col<g->width;col++)
             if(g->rows[row]&(1u<<(4-col)))pn_frame_rect(frame,x+col*VERSION_SCALE,y+row*VERSION_SCALE,VERSION_SCALE,VERSION_SCALE,VERSION_INK);

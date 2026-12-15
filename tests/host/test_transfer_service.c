@@ -19,7 +19,12 @@ static void unchanged(pn_transfer_service_t *service,pn_transfer_command_t *comm
  assert(pn_transfer_service_execute(service,command,&reply)==expected);assert(!memcmp(&reply,&before,sizeof reply));
 }
 int main(void){
- char root[]="/tmp/pn-transfer-service-XXXXXX";assert(mkdtemp(root));
+ #ifdef __APPLE__
+ char root[]="/private/tmp/pn-transfer-service-XXXXXX";
+#else
+ char root[]="/tmp/pn-transfer-service-XXXXXX";
+#endif
+ assert(mkdtemp(root));
  pn_pool_t pool;assert(pn_pool_init(&pool,6u*1024u*1024u,NULL,NULL,NULL)==PN_OK);
  pn_media_t media;pn_media_init(&media);assert(pn_media_attach(&media,123)==PN_OK);
  pn_upload_files_options_t options={.root=root,.sync_directory=directory_sync};pn_transfer_service_t service={0};

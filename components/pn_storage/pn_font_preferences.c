@@ -48,32 +48,46 @@ pn_status_t pn_font_preferences_validate(const pn_font_preferences_t *p,bool glo
 pn_status_t pn_font_preferences_save(const pn_journal_io_t *io,pn_pool_t *pool,const pn_book_id_t *book,const pn_font_preferences_t *p){
     if(!io || !pool)return PN_INVALID;
     pn_status_t status=pn_font_preferences_validate(p,!book);if(status!=PN_OK)return status;
-    pn_font_preferences_t existing;status=pn_font_preferences_load(io,pool,book,&existing);if(status!=PN_OK && status!=PN_EMPTY)return status;
-    uint8_t bytes[MAX_PAYLOAD]={0};memcpy(bytes,"PNFP",4);put(bytes+4,1,2);put(bytes+6,(book?1u:0u)|(p->inherit?2u:0u),2);if(book)memcpy(bytes+8,book->sha256,32);
+    /* 借用单次池缓冲复用 existing 与 bytes，避免保存/读取嵌套在任务栈上占用 ~8.7 KiB。
+     * Reuse one pooled scratch union for existing and bytes so nested save/load never consumes ~8.7 KiB of task stack. */
+    union { pn_font_preferences_t existing; uint8_t bytes[MAX_PAYLOAD]; } *scratch=pn_alloc_tagged(pool,PN_MEM_UI,sizeof *scratch);
+    if(!scratch)return PN_NO_MEMORY;
+    status=pn_font_preferences_load(io,pool,book,&scratch->existing);
+    if(status!=PN_OK && status!=PN_EMPTY){pn_free(scratch);return status;}
+    memset(scratch->bytes,0,MAX_PAYLOAD);
+    uint8_t *bytes=scratch->bytes;
+    memcpy(bytes,"PNFP",4);put(bytes+4,1,2);put(bytes+6,(book?1u:0u)|(p->inherit?2u:0u),2);if(book)memcpy(bytes+8,book->sha256,32);
     const pn_font_reference_t *sources[]={&p->primary,&p->fallback};size_t at=HEADER;
     for(unsigned i=0;i<2;i++){const pn_font_reference_t *r=sources[i];uint8_t *b=bytes+40+i*48;size_t n=strlen(r->path);put(b,r->kind,2);put(b+2,n,2);put(b+4,r->size,8);memcpy(b+12,r->identity.sha256,32);memcpy(bytes+at,r->path,n);at+=n;}
-    return pn_blob_save(io,pool,bytes,at);
+    status=pn_blob_save(io,pool,bytes,at);
+    pn_free(scratch);return status;
 }
 pn_status_t pn_font_preferences_load(const pn_journal_io_t *io,pn_pool_t *pool,const pn_book_id_t *book,pn_font_preferences_t *out){
     if(!io || !pool || !out)return PN_INVALID;
-    uint8_t bytes[MAX_PAYLOAD];size_t n;pn_status_t status=pn_blob_load(io,pool,bytes,sizeof bytes,&n);if(status!=PN_OK)return status;
-    if(n<HEADER || memcmp(bytes,"PNFP",4))return PN_CORRUPT;
-    unsigned flags=(unsigned)get(bytes+6,2);if(get(bytes+4,2)!=1 || flags>3)return PN_UNSUPPORTED;
-    if((flags&1)!=(book?1u:0u) || (book?memcmp(bytes+8,book->sha256,32)!=0:!zero(bytes+8,32)))return PN_STALE_JOB;
-    pn_font_preferences_t p={.inherit=(flags&2)!=0};pn_font_reference_t *sources[]={&p.primary,&p.fallback};size_t at=HEADER;
-    for(unsigned i=0;i<2;i++){const uint8_t *b=bytes+40+i*48;size_t length=(size_t)get(b+2,2);if(get(b,2)>1 || get(b+44,4))return PN_UNSUPPORTED;
-        if(length>=PN_FONT_REFERENCE_PATH_MAX || length>n-at || memchr(bytes+at,0,length))return PN_CORRUPT;
+    /* 将载荷与解析结果移至池内存，削减 ~4.3 KiB 单帧栈深。/ Move payload and parsed prefs into pooled memory to cut ~4.3 KiB of stack per call. */
+    struct { uint8_t bytes[MAX_PAYLOAD]; pn_font_preferences_t prefs; } *scratch=pn_alloc_tagged(pool,PN_MEM_UI,sizeof *scratch);
+    if(!scratch)return PN_NO_MEMORY;
+    uint8_t *bytes=scratch->bytes;size_t n;pn_status_t status=pn_blob_load(io,pool,bytes,MAX_PAYLOAD,&n);
+    if(status!=PN_OK){pn_free(scratch);return status;}
+    if(n<HEADER || memcmp(bytes,"PNFP",4)){pn_free(scratch);return PN_CORRUPT;}
+    unsigned flags=(unsigned)get(bytes+6,2);if(get(bytes+4,2)!=1 || flags>3){pn_free(scratch);return PN_UNSUPPORTED;}
+    if((flags&1)!=(book?1u:0u) || (book?memcmp(bytes+8,book->sha256,32)!=0:!zero(bytes+8,32))){pn_free(scratch);return PN_STALE_JOB;}
+    memset(&scratch->prefs,0,sizeof scratch->prefs);scratch->prefs.inherit=(flags&2)!=0;
+    pn_font_reference_t *sources[]={&scratch->prefs.primary,&scratch->prefs.fallback};size_t at=HEADER;
+    for(unsigned i=0;i<2;i++){const uint8_t *b=bytes+40+i*48;size_t length=(size_t)get(b+2,2);if(get(b,2)>1 || get(b+44,4)){pn_free(scratch);return PN_UNSUPPORTED;}
+        if(length>=PN_FONT_REFERENCE_PATH_MAX || length>n-at || memchr(bytes+at,0,length)){pn_free(scratch);return PN_CORRUPT;}
         pn_font_reference_t *r=sources[i];r->kind=(pn_font_reference_kind_t)get(b,2);r->size=get(b+4,8);memcpy(r->identity.sha256,b+12,32);memcpy(r->path,bytes+at,length);at+=length;
     }
-    if(at!=n || pn_font_preferences_validate(&p,!book)!=PN_OK)return PN_CORRUPT;
-    *out=p;return PN_OK;
+    if(at!=n || pn_font_preferences_validate(&scratch->prefs,!book)!=PN_OK){pn_free(scratch);return PN_CORRUPT;}
+    *out=scratch->prefs;pn_free(scratch);return PN_OK;
 }
 pn_status_t pn_font_preferences_resolve(const pn_journal_io_t *global,const pn_journal_io_t *per_book,pn_pool_t *pool,const pn_book_id_t *book,pn_font_preferences_t *out,bool *from_book){
     if(!global || !per_book || !pool || !book || !out || !from_book)return PN_INVALID;
-    pn_font_preferences_t p;pn_status_t status=pn_font_preferences_load(per_book,pool,book,&p);
-    if(status==PN_OK && !p.inherit){*out=p;*from_book=true;return PN_OK;}
-    if(status!=PN_EMPTY && status!=PN_OK)return status;
-    status=pn_font_preferences_load(global,pool,NULL,&p);if(status==PN_OK){*out=p;*from_book=false;}return status;
+    pn_font_preferences_t *p=pn_alloc_tagged(pool,PN_MEM_UI,sizeof *p);if(!p)return PN_NO_MEMORY;
+    pn_status_t status=pn_font_preferences_load(per_book,pool,book,p);
+    if(status==PN_OK && !p->inherit){*out=*p;*from_book=true;pn_free(p);return PN_OK;}
+    if(status!=PN_EMPTY && status!=PN_OK){pn_free(p);return status;}
+    status=pn_font_preferences_load(global,pool,NULL,p);if(status==PN_OK){*out=*p;*from_book=false;}pn_free(p);return status;
 }
 pn_status_t pn_font_preferences_files(pn_journal_files_t *files,pn_media_t *media,const pn_media_lease_t *lease,const char *root,const pn_book_id_t *book,pn_journal_io_t *io){
     return pn_layout_part_files(files,media,lease,root,book,PN_LAYOUT_FONTS,io);

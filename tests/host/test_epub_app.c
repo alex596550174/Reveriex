@@ -7,15 +7,19 @@
 #include "pn_font_ui.h"
 #include "pn_widgets.h"
 #include "pn_page_index.h"
+#include "pn_profile.h"
 #include <assert.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-typedef struct {bool fail;pn_pool_t *save_fault;unsigned calls,tag;pn_refresh_t profile;uint64_t hash,body_hash;bool heading_guide,body_guide,heading_rail;} screen_t;
+typedef struct {bool fail;pn_pool_t *save_fault;unsigned calls,tag;pn_refresh_t profile;uint64_t hash,body_hash,center_hash;bool heading_guide,body_guide,heading_rail;} screen_t;
 static pn_status_t present(void *ctx,const pn_frame_t *frame,pn_refresh_t profile){
     screen_t *s=ctx;s->profile=profile;s->calls++;s->tag=pn_frame_get(frame,17,17);if(s->fail)return PN_IO;
     uint64_t hash=1469598103934665603ULL;for(int y=0;y<frame->height;y++)for(int x=0;x<frame->width;x++){hash^=pn_frame_get(frame,x,y);hash*=1099511628211ULL;}s->hash=hash;
+    s->center_hash=1469598103934665603ULL;
+    for(int y=160;y<frame->height-160;y++)for(int x=0;x<frame->width;x++){s->center_hash^=pn_frame_get(frame,x,y);s->center_hash*=1099511628211ULL;}
     s->body_hash=1469598103934665603ULL;for(int y=32;y<frame->height;y++)for(int x=0;x<frame->width;x++){s->body_hash^=pn_frame_get(frame,x,y);s->body_hash*=1099511628211ULL;}
     // 记录首行标题阅读线、正文阅读线与左竖线像素特征。/ Record heading guide, body guide and chapter-rail pixel probes.
     s->heading_guide=false;s->body_guide=false;s->heading_rail=false;
@@ -35,8 +39,164 @@ static pn_status_t no_index_space(void *ctx,uint64_t *bytes){(void)ctx;*bytes=0;
 static pn_status_t destination(void *ctx,pn_font_t *ui,pn_font_t *body,pn_frame_t *frame){
  (void)ui;if(ctx && *(bool *)ctx)return PN_IO;pn_frame_clear(frame,15);pn_frame_rect(frame,16,16,4,4,9);return pn_font_draw(body,frame,'A',32*64,120,PN_FONT_GRAY);
 }
+// 用相同图片隔离格式、CRC、刷新及逐书存储行为。/ Identical pages isolate format, CRC, refresh and per-book storage.
+static void comic_session(const char *path,const char *font,const char *state){
+    pn_pool_t pool;
+    pn_pool_init(&pool,2*1024*1024,NULL,NULL,NULL);
+    pn_epub_app_t app={0};
+    screen_t screen={0};
+    assert(pn_epub_app_open(&app,&pool,path,font,state,44,0)==PN_OK);
+    assert(pn_epub_app_step(&app,PN_APP_OPEN,1,present,&screen)==PN_OK);
+    assert(pn_epub_app_is_cbz(&app));
+    pn_recent_item_t recent;
+    assert(pn_epub_app_recent_item(&app,&recent)==PN_OK && recent.format==PN_BOOK_CBZ);
+    recent.format=PN_BOOK_EPUB;
+    pn_catalog_item_t item;
+    assert(pn_catalog_recent_item(&recent,&item)==PN_OK && item.format==PN_BOOK_CBZ);
+    assert(pn_cbz_sampled("book.CBZ",67108864) && !pn_cbz_sampled("book.cbz",67108863) && !pn_cbz_sampled("book.epub",67108864));
+    uint64_t first=screen.center_hash;
+    for(unsigned i=1;i<=4;i++){
+        assert(pn_epub_app_step(&app,PN_APP_NEXT,1+i,present,&screen)==PN_OK);
+        assert(screen.profile==(i==4?PN_REFRESH_GC16:PN_REFRESH_GL16));
+        assert((screen.center_hash!=first)==(i==2));
+    }
+    pn_style_t st;
+    assert(pn_epub_app_style_get(&app,&st)==PN_OK && st.comic==PN_COMIC_ON);
+    st.comic=PN_COMIC_ON|PN_COMIC_BLACK|PN_COMIC_ORIGINAL|PN_COMIC_QUALITY;
+    assert(pn_epub_app_style_apply(&app,&st,6,present,&screen)==PN_OK);
+    assert(pn_epub_app_step(&app,PN_APP_NEXT,7,present,&screen)==PN_OK && screen.profile==PN_REFRESH_GC16);
+    assert(pn_epub_app_close(&app,8)==PN_OK);
+    assert(pn_epub_app_open(&app,&pool,path,font,state,44,9)==PN_OK);
+    assert(pn_epub_app_step(&app,PN_APP_OPEN,10,present,&screen)==PN_OK);
+    assert(pn_epub_app_style_get(&app,&st)==PN_OK && st.comic==PN_COMIC_MASK);
+    pn_style_ui_t ui={0};
+    assert(pn_style_ui_open_epub(&ui,&app,present,&screen)==PN_OK);
+    assert(pn_style_ui_event(&ui,PN_SUI_COMIC_OPTIONS,11,present,&screen)==PN_OK && ui.comic_gray);
+    uint8_t *source=ui.comic_gray;
+    unsigned before=screen.calls;
+    for(int i=0;i<15;i++)assert(pn_style_ui_event(&ui,PN_SUI_TONE_ADJUST+1,12,present,&screen)==PN_OK);
+    assert(ui.comic_gray==source && screen.calls==before && ui.draft.comic_tone==3+10+121*5);
+    assert(pn_style_ui_tick(&ui,present,&screen)==PN_OK && screen.calls==before+1);
+    assert(pn_style_ui_event(&ui,PN_SUI_CANCEL,13,present,&screen)==PN_OK && !ui.comic_gray);
+    assert(ui.draft.comic==PN_COMIC_MASK && !ui.draft.comic_tone);
+    assert(pn_style_ui_event(&ui,PN_SUI_COMIC_OPTIONS,14,present,&screen)==PN_OK);
+    for(int i=0;i<4;i++){
+        assert(pn_style_ui_event(&ui,PN_SUI_TONE_PRESET+i,15,present,&screen)==PN_OK);
+        assert(pn_style_ui_tick(&ui,present,&screen)==PN_OK);
+        assert(ui.draft.comic_tone==(i?i-1:0));
+    }
+    assert(pn_style_ui_event(&ui,PN_SUI_RESET,16,present,&screen)==PN_OK && !ui.draft.comic_tone);
+    for(int i=0;i<12;i++){
+        assert(pn_style_ui_event(&ui,PN_SUI_TONE_ADJUST+3,17,present,&screen)==PN_OK);
+        assert(pn_style_ui_event(&ui,PN_SUI_TONE_ADJUST+4,17,present,&screen)==PN_OK);
+    }
+    assert(ui.draft.comic_tone==3+2+110);
+    assert(pn_style_ui_tick(&ui,present,&screen)==PN_OK);
+    assert(pn_style_ui_event(&ui,PN_SUI_APPLY,18,present,&screen)==PN_OK && !ui.active);
+    pn_style_ui_close(&ui);
+    assert(pn_epub_app_close(&app,19)==PN_OK && !pool.live);
+    assert(pn_epub_app_open(&app,&pool,path,font,state,44,20)==PN_OK);
+    assert(pn_epub_app_step(&app,PN_APP_OPEN,21,present,&screen)==PN_OK);
+    assert(pn_epub_app_style_get(&app,&st)==PN_OK && st.comic_tone==115 && st.comic==PN_COMIC_ON);
+    assert(pn_epub_app_close(&app,22)==PN_OK && !pool.live);
+}
+static uint64_t probe_time(void *ctx){(void)ctx;return 1;}
+static void probe_hit(void *ctx,const pn_profile_event_t *event){
+    if(!strcmp(event->phase,"epub.bitmap.use-ready"))*(bool *)ctx=true;
+}
+// 预取成功后，修改归档末尾的注释而不改动图片或长度。/ After prefetch change only a ZIP comment without touching the image or size.
+static void changed_archive(const char *path,const char *font,const char *mode){
+    pn_pool_t pool;
+    pn_pool_init(&pool,3*1024*1024,NULL,NULL,NULL);
+    pn_epub_app_t app={0};screen_t screen={0};
+    assert(pn_epub_app_open(&app,&pool,path,font,NULL,44,0)==PN_OK);
+    assert(pn_epub_app_step(&app,PN_APP_OPEN,1,present,&screen)==PN_OK);
+    if(!pn_epub_app_is_cbz(&app)){
+        pn_book_id_t id;struct stat st;
+        assert(!stat(path,&st) && pn_epub_app_identity(&app,&id)==PN_OK);
+        if(st.st_size>=67108864){
+#ifdef __APPLE__
+            // macOS 无 inotify，核对整书摘要。/ Without inotify, verify the full digest.
+            FILE *source=fopen(path,"rb");assert(source);
+            pn_identity_accumulator_t sha;pn_identity_accumulator_init(&sha);
+            uint8_t buf[32768];size_t amount;
+            while((amount=fread(buf,1,sizeof buf,source)))pn_identity_accumulator_update(&sha,buf,amount);
+            assert(!ferror(source) && !fclose(source));
+            pn_book_id_t expected;pn_identity_accumulator_finish(&sha,&expected);
+            assert(!memcmp(id.sha256,expected.sha256,32));
+#else
+            assert(!memcmp(id.sha256,"PNE1",4));
+#endif
+        }
+        assert(pn_epub_app_comic_action(&app)==1);
+        assert(pn_epub_app_toggle_comic(&app,2,present,&screen)==PN_OK);
+        assert(pn_epub_app_comic_action(&app)==2);
+    }
+    assert(pn_epub_app_prerender(&app,true)==PN_OK);
+    for(int i=0;i<25000 && pn_epub_app_prefetch_pending(&app);i++)pn_epub_app_prefetch(&app);
+    pn_epub_progress_t before,after;
+    assert(pn_epub_app_progress(&app,&before)==PN_OK);
+    unsigned calls=screen.calls;
+    bool clean=!strcmp(mode,"clean");
+    if(!clean){
+        struct stat st;assert(!stat(path,&st));
+#ifdef __APPLE__
+        struct timespec times[2]={st.st_atimespec,st.st_mtimespec};
+#else
+        struct timespec times[2]={st.st_atim,st.st_mtim};
+#endif
+        bool replace=!strcmp(mode,"replace");
+        char alternate[1024];assert(strlen(path)+5<sizeof alternate);
+        snprintf(alternate,sizeof alternate,"%s.new",path);
+        const char *target=replace?alternate:path;
+        FILE *f=fopen(target,"r+b");assert(f && !fseek(f,-1,SEEK_END));
+        assert(fputc('X',f)!=EOF && !fclose(f));
+        assert(!utimensat(AT_FDCWD,target,times,0));
+        if(replace)assert(!rename(alternate,path));
+    }
+    bool hit=false;
+    pn_profile_port(probe_time,probe_hit,&hit);
+    pn_status_t s=pn_epub_app_step(&app,PN_APP_NEXT,3,present,&screen);
+    pn_profile_port(NULL,NULL,NULL);
+    assert(hit && pn_epub_app_progress(&app,&after)==PN_OK);
+    if(clean)assert(s==PN_OK && screen.calls==calls+1 && !same(&before,&after));
+    else assert(s==PN_STALE_JOB && screen.calls==calls && same(&before,&after));
+    assert(pn_epub_app_close(&app,4)==PN_OK && !pool.live);
+}
+// 验证落盘、损坏回退和低预算降级。/ Verify persistence, corruption fallback and low-budget degradation.
+static void gray_events(void *ctx,const pn_profile_event_t *event){
+    unsigned *counts=ctx;
+    if(!strcmp(event->phase,"epub.gray.tf"))counts[0]++;
+    if(!strcmp(event->phase,"epub.gray.stored"))counts[1]++;
+    if(!strcmp(event->phase,"epub.gray.preview"))counts[2]++;
+    if(!strcmp(event->phase,"epub.gray.read-fallback"))counts[3]++;
+}
+static void gray_fixture(const char *book,const char *font,const char *mode){
+    unsigned events[4]={0};
+    pn_profile_port(probe_time,gray_events,events);
+    pn_pool_t pool;pn_pool_init(&pool,!strcmp(mode,"gray-small")?3*1024*1024:6*1024*1024,NULL,NULL,NULL);
+    pn_epub_app_t app={0};screen_t screen={0};
+    assert(pn_epub_app_open(&app,&pool,book,font,NULL,44,0)==PN_OK);
+    assert(pn_epub_app_step(&app,PN_APP_OPEN,1,present,&screen)==PN_OK);
+    printf("center %llu\n",(unsigned long long)screen.center_hash);
+    if(!strcmp(mode,"gray-hit"))assert(events[0]==1);
+    else assert(!events[0]);
+    if(!strcmp(mode,"gray-bad"))assert(events[3]);
+    if(!strcmp(mode,"gray-new")){
+        uint8_t *raw=NULL;unsigned w,h;
+        assert(pn_epub_app_comic_preview(&app,&raw,&w,&h)==PN_OK && raw && events[2]==1);
+        pn_free(raw);
+        for(unsigned i=0;i<128 && !events[1];i++)(void)pn_epub_app_prefetch(&app);
+        assert(events[1]);
+    }
+    assert(pn_epub_app_close(&app,2)==PN_OK && !pool.live);
+    pn_profile_port(NULL,NULL,NULL);
+}
 int main(int argc,char **argv){
+    if(argc==5 && !strncmp(argv[4],"gray-",5)){gray_fixture(argv[1],argv[3],argv[4]);return 0;}
+    if(argc==5){changed_archive(argv[1],argv[3],argv[4]);return 0;}
     pn_epub_app_t app={0};assert(pn_epub_app_close(&app,0)==PN_OK && !pn_epub_app_last_confirmed(&app));if(argc==1)return 0;assert(argc==4);
+    if(pn_cbz_path(argv[1])){comic_session(argv[1],argv[3],argv[2]);return 0;}
     pn_pool_t pool;assert(!pn_pool_init(&pool,2*1024*1024,NULL,NULL,NULL));screen_t screen={.fail=true};pn_epub_progress_t first,current,after;uint64_t now=1;
     assert(pn_epub_app_open(&app,&pool,argv[1],argv[3],argv[2],44,0)==PN_OK);
     assert(pn_epub_app_step(&app,PN_APP_OPEN,now++,present,&screen)==PN_IO && !pn_epub_app_last_confirmed(&app) && pn_epub_app_progress(&app,&first)==PN_EMPTY);
@@ -106,13 +266,25 @@ int main(int argc,char **argv){
     assert(pn_epub_app_progress(&app,&after)==PN_OK && same(&current,&after));
     assert(pn_epub_app_font_apply(&app,&before_view,now++,present,&screen)==PN_OK);
     pn_style_t style;assert(pn_epub_app_style_get(&app,&style)==PN_OK);style.pixels=46;style.line_percent=155;style.gap_percent=50;style.indent_em=2;style.tracking_percent=10;style.margin=40;style.reading_line=1;style.reading_line_offset=-2;
-    assert(pn_epub_app_style_apply(&app,&style,now++,present,&screen)==PN_OK && pn_epub_app_progress(&app,&after)==PN_OK && same(&current,&after));
+    pn_style_ui_t ui={0};
+    assert(!style.simple_epub && pn_style_ui_open_epub(&ui,&app,present,&screen)==PN_OK);
+    ui.draft=style;
+    assert(!pn_style_ui_event(&ui,PN_SUI_SOURCE_LAYOUT,now++,present,&screen));
+    assert(!pn_style_ui_event(&ui,PN_SUI_APPLY,now++,present,&screen));
+    style.simple_epub=1;
+    assert(!pn_epub_app_progress(&app,&after) && same(&current,&after));
     pn_style_t draft=style;draft.tracking_percent=20;assert(pn_epub_app_style_preview(&app,&draft,now++,present,&screen)==PN_OK && pn_epub_app_progress(&app,&after)==PN_OK && same(&current,&after));
     assert(pn_epub_app_style_cancel(&app,now++,present,&screen)==PN_OK && pn_epub_app_style_get(&app,&draft)==PN_OK && draft.tracking_percent==style.tracking_percent);
-    pn_style_ui_t ui={0};screen.fail=true;assert(pn_style_ui_open_epub(&ui,&app,present,&screen)==PN_IO && !ui.presented && pn_style_ui_event(&ui,PN_SUI_APPLY,now++,present,&screen)==PN_BUSY);
+    screen.fail=true;assert(pn_style_ui_open_epub(&ui,&app,present,&screen)==PN_IO && !ui.presented && pn_style_ui_event(&ui,PN_SUI_APPLY,now++,present,&screen)==PN_BUSY);
     screen.fail=false;assert(pn_style_ui_event(&ui,PN_SUI_RETRY,now++,present,&screen)==PN_OK);
     assert(pn_style_ui_event(&ui,PN_SUI_FIELD+7,now++,present,&screen)==PN_EMPTY && ui.draft.indent_em==2);
-    for(unsigned i=0;i<PN_SUI_FIELDS;i++){pn_status_t stepped=pn_style_ui_event(&ui,PN_SUI_FIELD+(int)i*2+(i==3?0:1),now++,present,&screen);assert(stepped==PN_OK);} /* 档位项首尾循环，到最宽的边距再加回到最窄 / option fields wrap, so the widest margin steps back to the narrowest */
+    assert(ui.draft.simple_epub && pn_style_ui_event(&ui,PN_SUI_TAB+1,now++,present,&screen)==PN_OK);
+    assert(pn_style_ui_hit(&ui,610,776)==PN_SUI_SOURCE_LAYOUT);
+    assert(pn_style_ui_event(&ui,PN_SUI_SOURCE_LAYOUT,now++,present,&screen)==PN_OK && !ui.draft.simple_epub);
+    // 正文预览测试走隐藏图片方向，避免切换到另一个图片位置。/ Preview text with hidden images, avoiding navigation into comic mode.
+    assert(pn_style_ui_event(&ui,PN_SUI_FIELD+25,now++,present,&screen)==PN_OK && ui.draft.comic==1);
+    assert(pn_style_ui_event(&ui,PN_SUI_FIELD+24,now++,present,&screen)==PN_OK && !ui.draft.comic);
+    for(unsigned i=0;i<PN_SUI_FIELDS;i++){pn_status_t stepped=pn_style_ui_event(&ui,PN_SUI_FIELD+(int)i*2+(i==3 || i==12?0:1),now++,present,&screen);assert(stepped==PN_OK);} /* 档位项首尾循环，到最宽的边距再加回到最窄 / option fields wrap, so the widest margin steps back to the narrowest */
     assert(pn_style_ui_event(&ui,PN_SUI_PREVIEW,now++,present,&screen)==PN_OK && ui.preview && pn_epub_app_progress(&app,&after)==PN_OK && same(&current,&after));
     assert(pn_style_ui_event(&ui,PN_SUI_FORM,now++,present,&screen)==PN_OK && pn_style_ui_event(&ui,PN_SUI_CANCEL,now++,present,&screen)==PN_OK && !ui.active);
     assert(pn_epub_app_style_get(&app,&draft)==PN_OK && !memcmp(&draft,&style,sizeof style));

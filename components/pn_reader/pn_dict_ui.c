@@ -20,6 +20,11 @@
 #define BODY_LINES_WITH_CHIPS 9u
 #define CARD_PAD_X 22
 #define BODY_W (PN_DICT_CARD_W - CARD_PAD_X * 2 - 12) /* 532px */
+#define LAND_DICT_CARD_W 880
+#define LAND_DICT_CARD_H 540
+#define LAND_DICT_CARD_X ((1216 - LAND_DICT_CARD_W) / 2)
+#define LAND_DICT_CARD_Y ((684 - LAND_DICT_CARD_H) / 2)
+#define LAND_SEARCH_KB_Y 348
 #define PICKER_PER_PAGE 6u
 #define SEARCH_INPUT_Y 204
 #define SEARCH_INPUT_H 84
@@ -54,6 +59,7 @@ typedef struct {
     bool has_hit;
     bool from_search;
     bool pages_dirty;
+    int pages_body_w;
     size_t page_starts[PN_DICT_UI_PAGES_MAX];
     size_t page_count;
     size_t page_index;
@@ -359,20 +365,36 @@ static void draw_checkbox(pn_frame_t *frame, int x, int y, bool checked) {
     }
 }
 
+static void dict_card_geom(const dict_ui_impl_t *d, bool land, int *cx, int *cy, int *cw, int *ch) {
+    if (land) {
+        *cx = LAND_DICT_CARD_X;
+        *cy = LAND_DICT_CARD_Y;
+        *cw = LAND_DICT_CARD_W;
+        *ch = LAND_DICT_CARD_H;
+    } else {
+        *cx = PN_DICT_CARD_X;
+        *cy = d->sheet_y;
+        *cw = PN_DICT_CARD_W;
+        *ch = PN_DICT_SHEET_H;
+    }
+}
+
 /// 复制底层阅读帧并绘制带柔和投影的居中浮层卡片外壳。
 /// Copy backing reading frame and draw the centered floating card shell with soft drop shadow.
-static void draw_card_shell(const dict_ui_impl_t *d, pn_frame_t *frame) {
-    if (d->has_page_frame && d->page_frame.pixels) {
+static void draw_card_shell(const dict_ui_impl_t *d, bool land, pn_frame_t *frame) {
+    if (d->has_page_frame && d->page_frame.pixels && d->page_frame.width == frame->width && d->page_frame.height == frame->height) {
         if (frame->pixels != d->page_frame.pixels) {
-            for (int y = 0; y < PN_UI_HEIGHT; y++) {
+            size_t row_bytes = (size_t)frame->width / 2u;
+            for (int y = 0; y < frame->height; y++) {
                 memcpy(frame->pixels + (size_t)y * frame->stride,
-                       d->page_frame.pixels + (size_t)y * d->page_frame.stride, 342u);
+                       d->page_frame.pixels + (size_t)y * d->page_frame.stride, row_bytes);
             }
         }
     } else {
         pn_frame_clear(frame, PN_UI_PAPER);
     }
-    const int cx = PN_DICT_CARD_X, cy = d->sheet_y, cw = PN_DICT_CARD_W, ch = PN_DICT_SHEET_H;
+    int cx = 0, cy = 0, cw = 0, ch = 0;
+    dict_card_geom(d, land, &cx, &cy, &cw, &ch);
     // 柔和右下投影 + 纯白圆角卡片 + 清晰细描边，保留四周阅读正文可见。
     // Soft drop shadow + crisp white rounded card + thin dark border, leaving reading text visible on all sides.
     pn_w_round_fill(frame, cx + 5, cy + 5, cw, ch, 14, 13);
@@ -381,9 +403,9 @@ static void draw_card_shell(const dict_ui_impl_t *d, pn_frame_t *frame) {
     pn_w_round_stroke(frame, cx, cy, cw, ch, 14, 1.5f, 3);
 }
 
-static void body_metrics(const dict_ui_impl_t *d, int *y0_out, unsigned *lines_out, int *pitch_out) {
+static void body_metrics(const dict_ui_impl_t *d, int cy, int *y0_out, unsigned *lines_out, int *pitch_out) {
     bool chips = d->cand_count > 1u;
-    *y0_out = d->sheet_y + (chips ? 148 : 104);
+    *y0_out = cy + (chips ? 148 : 104);
     *lines_out = chips ? BODY_LINES_WITH_CHIPS : BODY_LINES_NO_CHIPS;
     *pitch_out = chips ? BODY_PITCH_WITH_CHIPS : BODY_PITCH_NO_CHIPS;
 }
@@ -458,9 +480,13 @@ static pn_status_t layout_def_page(pn_font_t *font, pn_frame_t *frame, const cha
     return s;
 }
 
-static pn_status_t rebuild_pages(dict_ui_impl_t *d, pn_font_t *font) {
+static pn_status_t rebuild_pages(dict_ui_impl_t *d, bool land, pn_font_t *font) {
+    int cx = 0, cy = 0, cw = 0, ch = 0;
+    dict_card_geom(d, land, &cx, &cy, &cw, &ch);
+    int body_w = cw - CARD_PAD_X * 2 - 12;
     d->page_starts[0] = 0;
     d->page_count = 1;
+    d->pages_body_w = body_w;
     if (!d->has_hit || !d->hit.definition[0]) {
         d->page_index = 0;
         d->pages_dirty = false;
@@ -469,7 +495,7 @@ static pn_status_t rebuild_pages(dict_ui_impl_t *d, pn_font_t *font) {
 
     int y0 = 0, pitch = BODY_PITCH_NO_CHIPS;
     unsigned max_lines = BODY_LINES_NO_CHIPS;
-    body_metrics(d, &y0, &max_lines, &pitch);
+    body_metrics(d, cy, &y0, &max_lines, &pitch);
 
     int original = font->pixels;
     pn_status_t s = pn_font_size(font, BODY_FONT_PX);
@@ -477,7 +503,7 @@ static pn_status_t rebuild_pages(dict_ui_impl_t *d, pn_font_t *font) {
     size_t off = 0;
     while (s == PN_OK && off < len && d->page_count < PN_DICT_UI_PAGES_MAX) {
         size_t next_off = off;
-        s = layout_def_page(font, NULL, d->hit.definition, off, PN_DICT_CARD_X + CARD_PAD_X, y0, BODY_W, max_lines, pitch, &next_off);
+        s = layout_def_page(font, NULL, d->hit.definition, off, cx + CARD_PAD_X, y0, body_w, max_lines, pitch, &next_off);
         if (s != PN_OK || next_off <= off) break;
         off = next_off;
         while (off < len && d->hit.definition[off] == '\n') off++;
@@ -528,14 +554,14 @@ static void save_current_pref(dict_ui_impl_t *d) {
 }
 
 /// 计算卡片内候选词胶囊坐标。/ Compute candidate chip geometry inside the floating card.
-static unsigned chip_rects(const dict_ui_impl_t *d, int xs[CHIP_MAX_SHOWN], int ws[CHIP_MAX_SHOWN]) {
+static unsigned chip_rects(const dict_ui_impl_t *d, int cx, int cw, int xs[CHIP_MAX_SHOWN], int ws[CHIP_MAX_SHOWN]) {
     unsigned shown = d->cand_count > CHIP_MAX_SHOWN ? CHIP_MAX_SHOWN : (unsigned)d->cand_count;
     if (shown <= 1u) return 0;
-    int total_w = PN_DICT_CARD_W - 40;
+    int total_w = cw - 40;
     int gap = 8;
     int w = (total_w - (int)(shown - 1u) * gap) / (int)shown;
     for (unsigned i = 0; i < shown; i++) {
-        xs[i] = PN_DICT_CARD_X + 20 + (int)i * (w + gap);
+        xs[i] = cx + 20 + (int)i * (w + gap);
         ws[i] = w;
     }
     return shown;
@@ -545,9 +571,11 @@ static pn_status_t paint_overlay(void *ctx, pn_font_t *font, pn_font_t *fallback
     return pn_dict_ui_render((pn_dict_ui_t *)ctx, font, fallback, frame);
 }
 
-static pn_status_t render_result_card(dict_ui_impl_t *d, pn_font_t *font, pn_frame_t *frame) {
-    draw_card_shell(d, frame);
-    const int cx = PN_DICT_CARD_X, cy = d->sheet_y, cw = PN_DICT_CARD_W;
+static pn_status_t render_result_card(dict_ui_impl_t *d, bool land, pn_font_t *font, pn_frame_t *frame) {
+    draw_card_shell(d, land, frame);
+    int cx = 0, cy = 0, cw = 0, ch = 0;
+    dict_card_geom(d, land, &cx, &cy, &cw, &ch);
+    const int body_w = cw - CARD_PAD_X * 2 - 12;
     const size_t enabled_n = mask_popcount(d->enabled_mask, d->catalog.count);
     const size_t single_idx = mask_single_index(d->enabled_mask, d->catalog.count);
 
@@ -567,9 +595,12 @@ static pn_status_t render_result_card(dict_ui_impl_t *d, pn_font_t *font, pn_fra
     } else {
         snprintf(heading, sizeof(heading), "查词");
     }
-    int hl_x = d->catalog.count > 1u ? (cx + 266) : (cx + 368);
+    int search_x = cx + cw - 114;
+    int pick_x = cx + cw - 226;
     int hl_w = 88;
-    int head_w = d->has_anchor ? (hl_x - (cx + CARD_PAD_X) - 8) : (d->catalog.count > 1u ? 330 : 440);
+    int hl_x = d->catalog.count > 1u ? (pick_x - 8 - hl_w) : (search_x - 18 - hl_w);
+    int head_right = d->has_anchor ? (hl_x - 8) : (d->catalog.count > 1u ? (pick_x - 10) : (search_x - 12));
+    int head_w = head_right - (cx + CARD_PAD_X);
     pn_status_t s = sized_text_ex(font, frame, heading, 28, cx + CARD_PAD_X, cy + 45, head_w, PN_ALIGN_LEFT, PN_UI_INK, true);
 
     if (s == PN_OK && d->has_anchor) {
@@ -585,21 +616,21 @@ static pn_status_t render_result_card(dict_ui_impl_t *d, pn_font_t *font, pn_fra
         } else {
             snprintf(pick_lbl, sizeof(pick_lbl), "词典 %u/%u", (unsigned)enabled_n, (unsigned)d->catalog.count);
         }
-        pn_w_round_fill(frame, cx + 362, cy + 14, 104, 40, 10, PN_UI_SURFACE);
-        pn_w_round_stroke(frame, cx + 362, cy + 14, 104, 40, 10, 1.5f, 9);
-        s = sized_text_ex(font, frame, pick_lbl, 19, cx + 366, cy + 40, 96, PN_ALIGN_CENTER, PN_UI_INK, false);
+        pn_w_round_fill(frame, pick_x, cy + 14, 104, 40, 10, PN_UI_SURFACE);
+        pn_w_round_stroke(frame, pick_x, cy + 14, 104, 40, 10, 1.5f, 9);
+        s = sized_text_ex(font, frame, pick_lbl, 19, pick_x + 4, cy + 40, 96, PN_ALIGN_CENTER, PN_UI_INK, false);
     }
     if (s == PN_OK) {
-        pn_w_round_fill(frame, cx + 474, cy + 14, 46, 40, 10, PN_UI_SURFACE);
-        pn_w_round_stroke(frame, cx + 474, cy + 14, 46, 40, 10, 1.5f, 9);
-        pn_w_icon(frame, PN_ICON_SEARCH, cx + 486, cy + 23, 22, PN_UI_INK);
-        draw_close_x(frame, cx + 550, cy + 34, 10, 2);
+        pn_w_round_fill(frame, search_x, cy + 14, 46, 40, 10, PN_UI_SURFACE);
+        pn_w_round_stroke(frame, search_x, cy + 14, 46, 40, 10, 1.5f, 9);
+        pn_w_icon(frame, PN_ICON_SEARCH, search_x + 12, cy + 23, 22, PN_UI_INK);
+        draw_close_x(frame, cx + cw - 38, cy + 34, 10, 2);
     }
     pn_frame_rect(frame, cx + 20, cy + 68, cw - 40, 1, 13);
 
     // 候选词胶囊（仅多候选时显示）。/ Candidate chips (shown only when >1 candidate).
     int cxs[CHIP_MAX_SHOWN], cws[CHIP_MAX_SHOWN];
-    unsigned shown = chip_rects(d, cxs, cws);
+    unsigned shown = chip_rects(d, cx, cw, cxs, cws);
     if (shown > 0u) {
         for (unsigned i = 0; i < shown && s == PN_OK; i++) {
             bool sel = ((int)i == d->cand_selected);
@@ -613,7 +644,7 @@ static pn_status_t render_result_card(dict_ui_impl_t *d, pn_font_t *font, pn_fra
     // 释义正文区。/ Definition body area.
     int y0 = 0, pitch = BODY_PITCH_NO_CHIPS;
     unsigned max_lines = BODY_LINES_NO_CHIPS;
-    body_metrics(d, &y0, &max_lines, &pitch);
+    body_metrics(d, cy, &y0, &max_lines, &pitch);
 
     if (s == PN_OK && !d->catalog.count) {
         int orig = font->pixels;
@@ -621,18 +652,18 @@ static pn_status_t render_result_card(dict_ui_impl_t *d, pn_font_t *font, pn_fra
         if (s == PN_OK) {
             s = pn_w_text_lines_ex(font, frame,
                 "尚未安装离线词典。\n可通过「传书 → 词典」上传 StarDict 词典，或复制到 /piconano/dicts/ 目录。",
-                cx + CARD_PAD_X, y0 + 28, BODY_W, 5, 38, PN_UI_MUTED, false);
+                cx + CARD_PAD_X, y0 + 28, body_w, 5, 38, PN_UI_MUTED, false);
         }
         pn_status_t r = pn_font_size(font, orig);
         if (s == PN_OK) s = r;
     } else if (s == PN_OK && d->has_hit) {
-        if (d->pages_dirty) s = rebuild_pages(d, font);
+        if (d->pages_dirty || d->pages_body_w != body_w) s = rebuild_pages(d, land, font);
         if (s == PN_OK) {
             int orig = font->pixels;
             s = pn_font_size(font, BODY_FONT_PX);
             size_t start_off = d->page_index < d->page_count ? d->page_starts[d->page_index] : 0;
             if (s == PN_OK) {
-                s = layout_def_page(font, frame, d->hit.definition, start_off, cx + CARD_PAD_X, y0, BODY_W, max_lines, pitch, NULL);
+                s = layout_def_page(font, frame, d->hit.definition, start_off, cx + CARD_PAD_X, y0, body_w, max_lines, pitch, NULL);
             }
             pn_status_t r = pn_font_size(font, orig);
             if (s == PN_OK) s = r;
@@ -653,7 +684,7 @@ static pn_status_t render_result_card(dict_ui_impl_t *d, pn_font_t *font, pn_fra
         if (s == PN_OK) {
             s = pn_w_text_lines_ex(font, frame,
                 d->notice[0] ? d->notice : "未找到释义。可切换候选词、点右上「词典」勾选或点搜索图标。",
-                cx + CARD_PAD_X, y0 + 28, BODY_W, 5, 38, PN_UI_MUTED, false);
+                cx + CARD_PAD_X, y0 + 28, body_w, 5, 38, PN_UI_MUTED, false);
         }
         pn_status_t r = pn_font_size(font, orig);
         if (s == PN_OK) s = r;
@@ -695,9 +726,10 @@ static pn_status_t render_result_card(dict_ui_impl_t *d, pn_font_t *font, pn_fra
     return s;
 }
 
-static pn_status_t render_picker_card(dict_ui_impl_t *d, pn_font_t *font, pn_frame_t *frame) {
-    draw_card_shell(d, frame);
-    const int cx = PN_DICT_CARD_X, cy = d->sheet_y, cw = PN_DICT_CARD_W;
+static pn_status_t render_picker_card(dict_ui_impl_t *d, bool land, pn_font_t *font, pn_frame_t *frame) {
+    draw_card_shell(d, land, frame);
+    int cx = 0, cy = 0, cw = 0, ch = 0;
+    dict_card_geom(d, land, &cx, &cy, &cw, &ch);
     const size_t enabled_n = mask_popcount(d->enabled_mask, d->catalog.count);
     const size_t total_pages = d->catalog.count ? ((d->catalog.count + PICKER_PER_PAGE - 1u) / PICKER_PER_PAGE) : 1u;
     if (d->picker_page >= total_pages) d->picker_page = total_pages - 1u;
@@ -707,7 +739,7 @@ static pn_status_t render_picker_card(dict_ui_impl_t *d, pn_font_t *font, pn_fra
     char title[80];
     snprintf(title, sizeof(title), "选择启用词典（已选 %u/%u）", (unsigned)enabled_n, (unsigned)d->catalog.count);
     pn_status_t s = sized_text_ex(font, frame, title, 25, cx + CARD_PAD_X, cy + 44, cw - 88, PN_ALIGN_LEFT, PN_UI_INK, true);
-    draw_close_x(frame, cx + 550, cy + 34, 10, 2);
+    draw_close_x(frame, cx + cw - 38, cy + 34, 10, 2);
     pn_frame_rect(frame, cx + 20, cy + 68, cw - 40, 1, 13);
 
     // 词典勾选列表（每页 6 本）。/ Dictionary checklist rows (6 per page).
@@ -719,13 +751,13 @@ static pn_status_t render_picker_card(dict_ui_impl_t *d, pn_font_t *font, pn_fra
         pn_w_round_fill(frame, cx + 20, ry, cw - 40, 56, 10, checked ? PN_UI_SURFACE : PN_UI_PAPER);
         pn_w_round_stroke(frame, cx + 20, ry, cw - 40, 56, 10, checked ? 1.5f : 1.0f, checked ? 4 : 12);
         draw_checkbox(frame, cx + 36, ry + 16, checked);
-        s = sized_text_ex(font, frame, d->catalog.items[di].name, 22, cx + 74, ry + 36, 356, PN_ALIGN_LEFT, PN_UI_INK, checked);
+        s = sized_text_ex(font, frame, d->catalog.items[di].name, 22, cx + 74, ry + 36, cw - 232, PN_ALIGN_LEFT, PN_UI_INK, checked);
         if (s == PN_OK) {
             char wc[32];
             uint32_t words = d->catalog.items[di].word_count;
             if (words >= 10000u) snprintf(wc, sizeof(wc), "%u.%u万词", (unsigned)(words / 10000u), (unsigned)((words % 10000u) / 1000u));
             else snprintf(wc, sizeof(wc), "%u词", (unsigned)words);
-            s = sized_text_ex(font, frame, wc, 18, cx + 436, ry + 35, 116, PN_ALIGN_RIGHT, PN_UI_MUTED, false);
+            s = sized_text_ex(font, frame, wc, 18, cx + cw - 152, ry + 35, 116, PN_ALIGN_RIGHT, PN_UI_MUTED, false);
         }
     }
 
@@ -737,14 +769,15 @@ static pn_status_t render_picker_card(dict_ui_impl_t *d, pn_font_t *font, pn_fra
     }
     if (s == PN_OK && total_pages > 1u) {
         bool has_p = d->picker_page > 0u, has_n = d->picker_page + 1u < total_pages;
-        pn_w_icon(frame, PN_ICON_BACK, cx + 150, cy + 497, 22, has_p ? 2 : 12);
+        int mid_l = cx + 150, mid_r = cx + cw - 190;
+        pn_w_icon(frame, PN_ICON_BACK, mid_l, cy + 497, 22, has_p ? 2 : 12);
         char pg[24];
         snprintf(pg, sizeof(pg), "%u / %u", (unsigned)(d->picker_page + 1u), (unsigned)total_pages);
-        s = sized_text_ex(font, frame, pg, 20, cx + 184, cy + 516, 180, PN_ALIGN_CENTER, PN_UI_MUTED, false);
-        pn_w_icon(frame, PN_ICON_CHEVRON, cx + 376, cy + 497, 22, has_n ? 2 : 12);
+        s = sized_text_ex(font, frame, pg, 20, mid_l + 34, cy + 516, mid_r - mid_l - 68, PN_ALIGN_CENTER, PN_UI_MUTED, false);
+        pn_w_icon(frame, PN_ICON_CHEVRON, mid_r - 22, cy + 497, 22, has_n ? 2 : 12);
     } else if (s == PN_OK) {
         const char *hint = d->picker_hint[0] ? d->picker_hint : "勾选即保存，支持多选";
-        s = sized_text_ex(font, frame, hint, 19, cx + 136, cy + 515, 292, PN_ALIGN_CENTER, PN_UI_MUTED, false);
+        s = sized_text_ex(font, frame, hint, 19, cx + 136, cy + 515, cw - 296, PN_ALIGN_CENTER, PN_UI_MUTED, false);
     }
     if (s == PN_OK) {
         s = sized_button(font, frame, "完成", 21, cx + cw - 148, cy + 486, 128, 44, PN_W_SELECTED);
@@ -753,8 +786,11 @@ static pn_status_t render_picker_card(dict_ui_impl_t *d, pn_font_t *font, pn_fra
 }
 
 pn_status_t pn_dict_ui_render(pn_dict_ui_t *ui, pn_font_t *font, pn_font_t *fallback, pn_frame_t *frame) {
-    if (!ui || !ui->impl || ui->mode == PN_DUI_CLOSED || !font || !font->impl || !frame || !frame->pixels
-        || frame->width != PN_UI_WIDTH || frame->height != PN_UI_HEIGHT) {
+    if (!ui || !ui->impl || ui->mode == PN_DUI_CLOSED || !font || !font->impl || !frame || !frame->pixels) {
+        return PN_INVALID;
+    }
+    bool land = (frame->width == 1216 && frame->height == 684);
+    if (!land && (frame->width != PN_UI_WIDTH || frame->height != PN_UI_HEIGHT)) {
         return PN_INVALID;
     }
     dict_ui_impl_t *d = ui->impl;
@@ -764,9 +800,9 @@ pn_status_t pn_dict_ui_render(pn_dict_ui_t *ui, pn_font_t *font, pn_font_t *fall
     if (s != PN_OK) return s;
 
     if (ui->mode == PN_DUI_RESULT) {
-        s = render_result_card(d, font, frame);
+        s = render_result_card(d, land, font, frame);
     } else if (ui->mode == PN_DUI_PICKER) {
-        s = render_picker_card(d, font, frame);
+        s = render_picker_card(d, land, font, frame);
     } else if (ui->mode == PN_DUI_SEARCH) {
         pn_frame_clear(frame, PN_UI_PAPER);
         s = pn_w_header(font, frame, d->from_search ? "< 返回阅读" : "< 返回结果", "手动查词", NULL);
@@ -783,32 +819,56 @@ pn_status_t pn_dict_ui_render(pn_dict_ui_t *ui, pn_font_t *font, pn_font_t *fall
             } else {
                 snprintf(sub, sizeof(sub), "已启用 %zu / %zu 本离线词典 · 聚合查询", en, d->catalog.count);
             }
-            s = sized_text_ex(font, frame, sub, 22, PN_UI_MARGIN, 174, 620, PN_ALIGN_LEFT, PN_UI_MUTED, false);
+            s = sized_text_ex(font, frame, sub, land ? 21 : 22, PN_UI_MARGIN, land ? 160 : 174, land ? 1152 : 620, PN_ALIGN_LEFT, PN_UI_MUTED, false);
         }
-        if (s == PN_OK) {
-            pn_w_round_fill(frame, PN_UI_MARGIN, SEARCH_INPUT_Y, 620, SEARCH_INPUT_H, 16, PN_UI_PAPER);
-            pn_w_round_stroke(frame, PN_UI_MARGIN, SEARCH_INPUT_Y, 620, SEARCH_INPUT_H, 16, 2.0f, PN_UI_INK);
-            if (d->draft[0]) {
-                char shown_text[PN_DICT_WORD_MAX + 4];
-                snprintf(shown_text, sizeof(shown_text), "%s_", d->draft);
-                s = sized_text_ex(font, frame, shown_text, 32, PN_UI_MARGIN + 20, SEARCH_INPUT_Y + 54, 580, PN_ALIGN_LEFT, PN_UI_INK, false);
-            } else {
-                s = sized_text_ex(font, frame, "输入英文单词或中文词语...", 28, PN_UI_MARGIN + 20, SEARCH_INPUT_Y + 53, 580, PN_ALIGN_LEFT, 7, false);
+        if (land) {
+            if (s == PN_OK) {
+                pn_w_round_fill(frame, 32, 178, 740, 72, 14, PN_UI_PAPER);
+                pn_w_round_stroke(frame, 32, 178, 740, 72, 14, 2.0f, PN_UI_INK);
+                if (d->draft[0]) {
+                    char shown_text[PN_DICT_WORD_MAX + 4];
+                    snprintf(shown_text, sizeof(shown_text), "%s_", d->draft);
+                    s = sized_text_ex(font, frame, shown_text, 28, 52, 224, 700, PN_ALIGN_LEFT, PN_UI_INK, false);
+                } else {
+                    s = sized_text_ex(font, frame, "输入英文单词或中文词语...", 24, 52, 223, 700, PN_ALIGN_LEFT, 7, false);
+                }
             }
-        }
-        if (s == PN_OK) {
-            s = sized_button(font, frame, "清空", 28, PN_UI_MARGIN, SEARCH_BTN_Y, 188, SEARCH_BTN_H, d->draft[0] ? 0u : PN_W_DISABLED);
-        }
-        if (s == PN_OK) {
-            bool can_go = d->draft[0] != '\0' || d->kb.pinyin[0] != '\0';
-            s = sized_button(font, frame, "立即查询", 30, 236, SEARCH_BTN_Y, 416, SEARCH_BTN_H, can_go ? PN_W_SELECTED : PN_W_DISABLED);
-        }
-        if (s == PN_OK) {
-            const char *hint = d->notice[0] ? d->notice : "阅读正文时也可长按任意词语直接弹出释义";
-            s = sized_text_ex(font, frame, hint, 22, PN_UI_MARGIN, 444, 620, PN_ALIGN_LEFT, PN_UI_MUTED, false);
-        }
-        if (s == PN_OK) {
-            s = pn_keyboard_render(&d->kb, font, frame, SEARCH_KB_Y);
+            if (s == PN_OK) s = sized_button(font, frame, "清空", 26, 788, 178, 160, 72, d->draft[0] ? 0u : PN_W_DISABLED);
+            if (s == PN_OK) {
+                bool can_go = d->draft[0] != '\0' || d->kb.pinyin[0] != '\0';
+                s = sized_button(font, frame, "立即查询", 26, 964, 178, 220, 72, can_go ? PN_W_SELECTED : PN_W_DISABLED);
+            }
+            if (s == PN_OK) {
+                const char *hint = d->notice[0] ? d->notice : "阅读正文时也可长按任意词语直接弹出释义";
+                s = sized_text_ex(font, frame, hint, 21, 32, 290, 1152, PN_ALIGN_LEFT, PN_UI_MUTED, false);
+            }
+            if (s == PN_OK) s = pn_keyboard_render(&d->kb, font, frame, LAND_SEARCH_KB_Y);
+        } else {
+            if (s == PN_OK) {
+                pn_w_round_fill(frame, PN_UI_MARGIN, SEARCH_INPUT_Y, 620, SEARCH_INPUT_H, 16, PN_UI_PAPER);
+                pn_w_round_stroke(frame, PN_UI_MARGIN, SEARCH_INPUT_Y, 620, SEARCH_INPUT_H, 16, 2.0f, PN_UI_INK);
+                if (d->draft[0]) {
+                    char shown_text[PN_DICT_WORD_MAX + 4];
+                    snprintf(shown_text, sizeof(shown_text), "%s_", d->draft);
+                    s = sized_text_ex(font, frame, shown_text, 32, PN_UI_MARGIN + 20, SEARCH_INPUT_Y + 54, 580, PN_ALIGN_LEFT, PN_UI_INK, false);
+                } else {
+                    s = sized_text_ex(font, frame, "输入英文单词或中文词语...", 28, PN_UI_MARGIN + 20, SEARCH_INPUT_Y + 53, 580, PN_ALIGN_LEFT, 7, false);
+                }
+            }
+            if (s == PN_OK) {
+                s = sized_button(font, frame, "清空", 28, PN_UI_MARGIN, SEARCH_BTN_Y, 188, SEARCH_BTN_H, d->draft[0] ? 0u : PN_W_DISABLED);
+            }
+            if (s == PN_OK) {
+                bool can_go = d->draft[0] != '\0' || d->kb.pinyin[0] != '\0';
+                s = sized_button(font, frame, "立即查询", 30, 236, SEARCH_BTN_Y, 416, SEARCH_BTN_H, can_go ? PN_W_SELECTED : PN_W_DISABLED);
+            }
+            if (s == PN_OK) {
+                const char *hint = d->notice[0] ? d->notice : "阅读正文时也可长按任意词语直接弹出释义";
+                s = sized_text_ex(font, frame, hint, 22, PN_UI_MARGIN, 444, 620, PN_ALIGN_LEFT, PN_UI_MUTED, false);
+            }
+            if (s == PN_OK) {
+                s = pn_keyboard_render(&d->kb, font, frame, SEARCH_KB_Y);
+            }
         }
     }
 
@@ -861,8 +921,8 @@ pn_status_t pn_dict_ui_open_ex(pn_dict_ui_t *ui, pn_pool_t *pool, pn_reader_app_
             }
         }
         if (options->page_frame && options->page_frame->pixels &&
-            options->page_frame->width == PN_UI_WIDTH && options->page_frame->height == PN_UI_HEIGHT &&
-            options->page_frame->stride >= 342u) {
+            options->page_frame->width == pn_ui_width() && options->page_frame->height == pn_ui_height() &&
+            options->page_frame->stride >= (size_t)pn_ui_stride()) {
             d->page_frame = *options->page_frame;
             d->has_page_frame = true;
         }
@@ -876,7 +936,7 @@ pn_status_t pn_dict_ui_open_ex(pn_dict_ui_t *ui, pn_pool_t *pool, pn_reader_app_
     // Always dock the dictionary floating card at the bottom instead of flipping top/bottom.
     (void)anchor_y;
     d->top_docked = false;
-    d->sheet_y = PN_DICT_BOTTOM_Y;
+    d->sheet_y = pn_ui_landscape() ? LAND_DICT_CARD_Y : PN_DICT_BOTTOM_Y;
 
     if (dicts_dir && *dicts_dir) {
         (void)pn_stardict_scan(dicts_dir, &d->catalog);
@@ -940,29 +1000,34 @@ pn_status_t pn_dict_ui_open(pn_dict_ui_t *ui, pn_pool_t *pool, pn_reader_app_t *
 }
 
 int pn_dict_ui_hit(const pn_dict_ui_t *ui, int x, int y) {
-    if (!ui || !ui->impl || ui->mode == PN_DUI_CLOSED || x < 0 || x >= PN_UI_WIDTH || y < 0 || y >= PN_UI_HEIGHT) {
+    int uw = pn_ui_width(), uh = pn_ui_height();
+    if (!ui || !ui->impl || ui->mode == PN_DUI_CLOSED || x < 0 || x >= uw || y < 0 || y >= uh) {
         return -1;
     }
     const dict_ui_impl_t *d = ui->impl;
-    const int cx = PN_DICT_CARD_X, cy = d->sheet_y, cw = PN_DICT_CARD_W, ch = PN_DICT_SHEET_H;
+    bool land = pn_ui_landscape();
+    int cx = 0, cy = 0, cw = 0, ch = 0;
+    dict_card_geom(d, land, &cx, &cy, &cw, &ch);
 
     if (ui->mode == PN_DUI_RESULT) {
         // 点击卡片外任何阅读正文区直接关闭弹窗。/ Tapping anywhere outside the card dismisses it.
         if (x < cx || x >= cx + cw || y < cy || y >= cy + ch) return PN_DUI_DISMISS;
         // 标题栏：关闭 ×、搜索图标、词典多选按钮、按句摘录按钮。/ Header: close ×, search icon, dict checklist pill, highlight pill.
         if (y < cy + 68) {
-            if (x >= cx + 524 && x < cx + cw) return PN_DUI_BACK;
-            if (x >= cx + 470 && x < cx + 524 && y >= cy + 10 && y < cy + 58) return PN_DUI_OPEN_SEARCH;
-            if (d->catalog.count > 1u && x >= cx + 358 && x < cx + 470 && y >= cy + 10 && y < cy + 58) return PN_DUI_OPEN_PICKER;
+            int search_x = cx + cw - 114;
+            int pick_x = cx + cw - 226;
+            if (x >= cx + cw - 64 && x < cx + cw) return PN_DUI_BACK;
+            if (x >= search_x - 4 && x < cx + cw - 64 && y >= cy + 10 && y < cy + 58) return PN_DUI_OPEN_SEARCH;
+            if (d->catalog.count > 1u && x >= pick_x - 4 && x < search_x - 4 && y >= cy + 10 && y < cy + 58) return PN_DUI_OPEN_PICKER;
             if (d->has_anchor && y >= cy + 10 && y < cy + 58) {
-                int hl_x = d->catalog.count > 1u ? (cx + 266) : (cx + 368);
+                int hl_x = d->catalog.count > 1u ? (pick_x - 96) : (search_x - 106);
                 if (x >= hl_x - 4 && x < hl_x + 92) return PN_DUI_TOGGLE_HIGHLIGHT;
             }
             return -1;
         }
         // 候选词胶囊。/ Candidate chips.
         int cxs[CHIP_MAX_SHOWN], cws[CHIP_MAX_SHOWN];
-        unsigned shown = chip_rects(d, cxs, cws);
+        unsigned shown = chip_rects(d, cx, cw, cxs, cws);
         if (shown > 0u && y >= cy + 72 && y < cy + 116) {
             for (unsigned i = 0; i < shown; i++) {
                 if (x >= cxs[i] && x < cxs[i] + cws[i]) return PN_DUI_CAND_BASE + (int)i;
@@ -991,7 +1056,7 @@ int pn_dict_ui_hit(const pn_dict_ui_t *ui, int x, int y) {
         // Tapping outside the card returns to results and applies the selection; return PN_DUI_DISMISS so focus scanning skips the reading background.
         if (x < cx || x >= cx + cw || y < cy || y >= cy + ch) return PN_DUI_DISMISS;
         if (y < cy + 68) {
-            if (x >= cx + 524 && x < cx + cw) return PN_DUI_PICKER_DONE;
+            if (x >= cx + cw - 64 && x < cx + cw) return PN_DUI_PICKER_DONE;
             return -1;
         }
         size_t total_pages = d->catalog.count ? ((d->catalog.count + PICKER_PER_PAGE - 1u) / PICKER_PER_PAGE) : 1u;
@@ -999,8 +1064,9 @@ int pn_dict_ui_hit(const pn_dict_ui_t *ui, int x, int y) {
             if (x >= cx + 20 && x < cx + 128 && y >= cy + 482 && y < cy + 534) return PN_DUI_PICKER_ALL;
             if (x >= cx + cw - 148 && x < cx + cw - 20 && y >= cy + 482 && y < cy + 534) return PN_DUI_PICKER_DONE;
             if (total_pages > 1u) {
-                if (d->picker_page > 0u && x >= cx + 136 && x < cx + 220) return PN_DUI_PICKER_PREV;
-                if (d->picker_page + 1u < total_pages && x >= cx + 340 && x < cx + 424) return PN_DUI_PICKER_NEXT;
+                int mid_l = cx + 150, mid_r = cx + cw - 190;
+                if (d->picker_page > 0u && x >= mid_l - 14 && x < mid_l + 70) return PN_DUI_PICKER_PREV;
+                if (d->picker_page + 1u < total_pages && x >= mid_r - 58 && x < mid_r + 26) return PN_DUI_PICKER_NEXT;
             }
             return -1;
         }
@@ -1017,6 +1083,15 @@ int pn_dict_ui_hit(const pn_dict_ui_t *ui, int x, int y) {
     if (ui->mode == PN_DUI_SEARCH) {
         int header = pn_w_header_hit(x, y, false);
         if (header == 1) return PN_DUI_BACK;
+        if (land) {
+            if (y >= 178 && y < 250) {
+                if (x >= 788 && x < 948) return PN_DUI_SEARCH_CLEAR;
+                if (x >= 964 && x < 1184) return PN_DUI_SEARCH_GO;
+            }
+            int code = pn_keyboard_hit(&d->kb, LAND_SEARCH_KB_Y, x, y);
+            if (code != PN_KB_NONE) return PN_DUI_KB_ENCODE(code);
+            return -1;
+        }
         if (y >= SEARCH_BTN_Y && y < SEARCH_BTN_Y + SEARCH_BTN_H) {
             if (x >= PN_UI_MARGIN && x < PN_UI_MARGIN + 188) return PN_DUI_SEARCH_CLEAR;
             if (x >= 236 && x < 236 + 416) return PN_DUI_SEARCH_GO;
@@ -1178,7 +1253,7 @@ pn_status_t pn_dict_ui_event(pn_dict_ui_t *ui, int command, uint64_t now_ms, pn_
             d->cand_selected = -1;
             d->from_search = false;
             d->top_docked = false;
-            d->sheet_y = PN_DICT_BOTTOM_Y;
+            d->sheet_y = pn_ui_landscape() ? LAND_DICT_CARD_Y : PN_DICT_BOTTOM_Y;
             run_lookup(d, d->draft);
             ui->mode = PN_DUI_RESULT;
             return pn_dict_ui_present(ui, present, ctx);

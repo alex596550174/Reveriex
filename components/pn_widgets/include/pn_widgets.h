@@ -9,6 +9,7 @@
 #pragma once
 #include "pn_font.h"
 #include "pn_frame.h"
+#include "pn_orientation.h"
 
 /// 全书进度显示一位小数；超出万分比范围代表未知。/ Format book progress to tenths of a percent; out-of-range basis points mean unknown.
 void pn_w_book_percent(char *out,size_t capacity,unsigned basis);
@@ -42,11 +43,14 @@ typedef enum {PN_ALIGN_LEFT=0,PN_ALIGN_CENTER,PN_ALIGN_RIGHT} pn_align_t;
 typedef enum {
     PN_ICON_SEARCH=0,PN_ICON_GRID,PN_ICON_LIST,PN_ICON_BACK,PN_ICON_CHEVRON,PN_ICON_SHELF,PN_ICON_TRANSFER,PN_ICON_SETTINGS,
     PN_ICON_TOC,PN_ICON_BOOKMARK,PN_ICON_TYPESET,PN_ICON_REFRESH,PN_ICON_CLOSE,PN_ICON_PLUS,PN_ICON_MINUS,PN_ICON_ARROW,
-    PN_ICON_FONT,PN_ICON_IMAGE,PN_ICON_LOCK,PN_ICON_TRASH,PN_ICON_CHECK,PN_ICON_WIFI,PN_ICON_MORE,PN_ICON_IMPORT,PN_ICON_PROGRESS,PN_ICON_HOME,PN_ICON_LOADING,PN_ICON_INFO,PN_ICON_COUNT
+    PN_ICON_FONT,PN_ICON_IMAGE,PN_ICON_LOCK,PN_ICON_TRASH,PN_ICON_CHECK,PN_ICON_WIFI,PN_ICON_MORE,PN_ICON_IMPORT,PN_ICON_PROGRESS,PN_ICON_HOME,PN_ICON_LOADING,PN_ICON_INFO,PN_ICON_BLUETOOTH,PN_ICON_THEME,PN_ICON_FOLDER,PN_ICON_COUNT
 } pn_icon_t;
 
 /// 四个一级页使用同源导航。/ Four root pages share navigation.
 typedef enum {PN_NAV_HOME=0,PN_NAV_LIBRARY,PN_NAV_TRANSFER,PN_NAV_SETTINGS} pn_navigation_t;
+/// 动态底栏顶边与高度：竖屏1104/112，横屏608/76（纯图标极简底栏）。/ Dynamic bottom-nav top Y and height: 1104/112 in portrait, 608/76 (icon-only minimalist bar) in landscape.
+static inline int pn_w_nav_y(void){return pn_ui_landscape()?608:1104;}
+static inline int pn_w_nav_h(void){return pn_ui_landscape()?76:112;}
 /// 只绘制；字号恢复；命中返回0..3或-1。/ Drawing only; restores font size; hits return 0..3 or -1.
 pn_status_t pn_w_navigation(pn_font_t *font,pn_frame_t *frame,pn_navigation_t active);
 int pn_w_navigation_hit(int x,int y);
@@ -154,10 +158,14 @@ int pn_w_battery_level(void);
 void pn_w_set_charging(bool charging);
 /// 分段控件：count个等宽格，selected为黑底白字，notes可为NULL（每格第二行说明）。/ Segmented control with count equal cells, selected drawn white on black; notes may be NULL (a second line per cell).
 pn_status_t pn_w_segments(pn_font_t *font,pn_frame_t *frame,const char *const *labels,const char *const *notes,unsigned count,int selected,int y,int height);
+/// 指定横向区域内绘制分段控件。/ Paint a segmented control inside explicit horizontal bounds `(track_x, track_w)`.
+pn_status_t pn_w_segments_in(pn_font_t *font,pn_frame_t *frame,const char *const *labels,const char *const *notes,unsigned count,int selected,int track_x,int y,int track_w,int height,bool disabled);
 /// 带禁用弱化态的分段控件：disabled为真时整组置灰弱化且仍清晰可读。/ Segmented control with dimmed disabled visual state that stays readable on e-ink.
 pn_status_t pn_w_segments_ex(pn_font_t *font,pn_frame_t *frame,const char *const *labels,const char *const *notes,unsigned count,int selected,int y,int height,bool disabled);
 /// 分段命中：格序号，空白-1。/ Segment hit: cell index, or -1.
 int pn_w_segments_hit(unsigned count,int y,int height,int x,int hit_y);
+/// 指定横向区域的分段命中：格序号，空白-1。/ Segment hit inside explicit `(track_x, track_w)`: cell index, or -1.
+int pn_w_segments_hit_in(unsigned count,int track_x,int y,int track_w,int height,int x,int hit_y);
 #define PN_W_TABS_X PN_UI_MARGIN ///< 共享顶部分页签左边界 / Shared top tab bar left edge
 #define PN_W_TABS_W (PN_UI_WIDTH-2*PN_UI_MARGIN) ///< 共享顶部分页签总宽（620px）/ Shared top tab bar width (620 px)
 #define PN_W_TABS_Y 132 ///< 共享顶部分页签默认顶边（紧随顶栏细线下方）/ Default top Y of shared top tab bar below header rule
@@ -224,6 +232,10 @@ pn_status_t pn_w_group(pn_font_t *font,pn_frame_t *frame,const char *title,int b
 /// 画rows行高的白底圆角卡片和清晰边框，y为卡片上沿；再逐行调用pn_w_card_row。
 /// Draw a white rounded card with a clear border for rows rows; y is its top; follow with pn_w_card_row per row.
 void pn_w_card(pn_frame_t *frame,int y,int rows);
+/// 在指定矩形绘制白底圆角卡片，供横屏双栏布局复用。/ Draw a white rounded card in an explicit rectangle for landscape two-column layouts.
+void pn_w_card_rect(pn_frame_t *frame,int x,int y,int w,int h);
 /// 卡片内的一行：可选图标方块、标题、副标题、右值，行尾箭头或开关；last为真时不画分隔线。
 /// One row inside a card: optional icon tile, title, subtitle, value and a trailing chevron or toggle; no divider when last.
 pn_status_t pn_w_card_row(pn_font_t *font,pn_frame_t *frame,const char *label,const char *subtitle,const char *value,int icon,unsigned flags,int y,bool last);
+/// 在指定矩形内绘制卡片行，供横屏双栏卡片复用。/ Draw one card row inside an explicit rectangle for landscape two-column cards.
+pn_status_t pn_w_card_row_rect(pn_font_t *font,pn_frame_t *frame,const char *label,const char *subtitle,const char *value,int icon,unsigned flags,int x,int y,int w,int row_h,bool last);

@@ -25,3 +25,5 @@ pn_status_t pn_epub_image_probe(pn_pool_t *pool,pn_epub_t *epub,const char *path
 /// 图片及ZIP验证EOF后才成功；错误info不变，暂定帧不可呈现。
 /// Succeed only after image and ZIP verified EOF; errors preserve info and prohibit provisional-frame presentation.
 pn_status_t pn_epub_image_draw(pn_pool_t *pool,pn_epub_t *epub,const char *path,pn_frame_t *frame,pn_image_rect_t rect,pn_image_info_t *info);
+/// 漫画灰阶增强与有序抖动 / Comic contrast and ordered dithering
+pn_status_t pn_epub_image_draw_comic(pn_pool_t *pool,pn_epub_t *epub,const char *path,pn_frame_t *frame,pn_image_rect_t rect,pn_image_info_t *info);

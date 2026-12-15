@@ -100,9 +100,10 @@ static void stage(transfer_t *s,unsigned value){lock(s);s->state.stage=value;unl
 static void memory_stage(const char *phase){
  (void)phase;
 #ifdef ESP_PLATFORM
+ // 启停时只读取计数器，避免跨任务遍历整个堆。/ Read counters only during transitions to avoid cross-task heap walks.
  // 同时记录MALLOC_CAP_DMA：ESP32-S3的RTC Fast RAM属于INTERNAL但不支持DMA，单看INTERNAL会掩盖SDMMC/Wi-Fi的DMA耗尽。
  // Also log MALLOC_CAP_DMA: ESP32-S3 RTC Fast RAM is INTERNAL but non-DMA, so INTERNAL alone can mask SDMMC/Wi-Fi DMA exhaustion.
- ESP_LOGI("pn_transfer","phase=%s internal_free=%zu largest=%zu minimum=%zu dma_free=%zu dma_largest=%zu dma_min=%zu psram_free=%zu psram_largest=%zu stack_hwm=%u",phase,heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),heap_caps_get_free_size(MALLOC_CAP_DMA|MALLOC_CAP_8BIT),heap_caps_get_largest_free_block(MALLOC_CAP_DMA|MALLOC_CAP_8BIT),heap_caps_get_minimum_free_size(MALLOC_CAP_DMA|MALLOC_CAP_8BIT),heap_caps_get_free_size(MALLOC_CAP_SPIRAM),heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),(unsigned)uxTaskGetStackHighWaterMark(NULL));
+ ESP_LOGI("pn_transfer","phase=%s internal_free=%zu minimum=%zu dma_free=%zu dma_min=%zu psram_free=%zu stack_hwm=%u",phase,heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),heap_caps_get_free_size(MALLOC_CAP_DMA|MALLOC_CAP_8BIT),heap_caps_get_minimum_free_size(MALLOC_CAP_DMA|MALLOC_CAP_8BIT),heap_caps_get_free_size(MALLOC_CAP_SPIRAM),(unsigned)uxTaskGetStackHighWaterMark(NULL));
 #else
  (void)phase;
 #endif
@@ -123,7 +124,7 @@ static void run(transfer_t *s){
  if(cause==PN_OK)stage(s,3);
  memory_stage("wifi-open");
  volatile uint8_t *secret=(volatile uint8_t *)s->config.password;for(size_t i=0;i<sizeof s->config.password;i++)secret[i]=0;
- uint64_t network_generation=0,card_error_since=0;
+ uint64_t card_error_since=0;
  char network_address[16]={0};
  while(cause==PN_OK && !stopping(s)){
   pn_status_t card=pn_device_card_presence();
@@ -137,10 +138,12 @@ static void run(transfer_t *s){
   card_error_since=0;
   cause=pn_device_wifi_poll(&s->wifi);if(cause!=PN_OK)break;
   pn_device_wifi_state_t network;cause=pn_device_wifi_state(&s->wifi,&network);if(cause!=PN_OK)break;
-  // 短暂断连保留事务与监听服务；只有重连后地址改变才终止旧地址会话。 / Keep transactions/listeners through brief disconnects; terminate only when the reconnected address changes.
-  if(s->http.impl && network.phase==PN_WIFI_READY && network.generation!=network_generation){
-   if(strcmp(network.address,network_address)){cause=PN_STALE_JOB;break;}
-   network_generation=network.generation;
+  // 地址变更只切换 HTTP 来源，保留写入任务及其租约。/ Change only the HTTP origin, retaining the writer and its lease.
+  if(s->http.impl && network.phase==PN_WIFI_READY && strcmp(network.address,network_address)){
+   pn_status_t changed=pn_device_transfer_http_rebind(&s->http,network.address);
+   if(changed==PN_BUSY){pause_task();continue;}
+   if(changed!=PN_OK){cause=changed;break;}
+   strcpy(network_address,network.address);
   }
   if(!s->http.impl && network.phase==PN_WIFI_READY && !stopping(s)){
    stage(s,4);
@@ -151,7 +154,6 @@ static void run(transfer_t *s){
    if(cause!=PN_OK)break;
    cause=pn_device_transfer_http_install(&s->http,&s->install_sink);
    if(cause!=PN_OK)break;
-   network_generation=network.generation;
    strcpy(network_address,network.address);
   }
   pn_transfer_worker_state_t work={0};if(s->worker.impl)(void)pn_transfer_worker_state(&s->worker,&work);

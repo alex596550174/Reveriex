@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #define RECORD (PN_CATALOG_NAME_MAX+16u)
@@ -45,7 +46,11 @@ static pn_status_t record_read(index_t *i,const pn_media_lease_t *lease,FILE *f,
     if(n!=sizeof bytes || get(bytes+RECORD-4,4)!=crc(bytes,RECORD-4) || !memchr(bytes,0,PN_CATALOG_NAME_MAX))return PN_CORRUPT;
     out->size=get(bytes+PN_CATALOG_NAME_MAX,8);out->format=(uint32_t)get(bytes+PN_CATALOG_NAME_MAX+8,4);if(out->format<PN_BOOK_TXT || out->format>PN_BOOK_CBZ || out->format==PN_BOOK_PDF)return PN_CORRUPT;
     if(!pn_catalog_name_valid((char *)bytes))return pn_cancel_checkpoint()==PN_OK?PN_CORRUPT:PN_CANCELLED;
-    strcpy(out->name,(char *)bytes);i->stats.records_read++;return PN_OK;
+    strcpy(out->name,(char *)bytes);
+    // 兼容旧索引把漫画归档标为 EPUB 的记录。/ Repair CBZ entries labelled EPUB by earlier indexes.
+    const char *ext=strrchr(out->name,'.');
+    if(ext && !strcasecmp(ext,".cbz"))out->format=PN_BOOK_CBZ;
+    i->stats.records_read++;return PN_OK;
 }
 static pn_status_t record_at(index_t *i,const pn_media_lease_t *lease,FILE *f,size_t at,item_t *out){if(fseek(f,(long)(HEADER+at*RECORD),SEEK_SET))return PN_IO;return record_read(i,lease,f,out);}
 static bool record_write(FILE *f,const item_t *item){uint8_t bytes[RECORD]={0};memcpy(bytes,item->name,strlen(item->name));put(bytes+PN_CATALOG_NAME_MAX,item->size,8);put(bytes+PN_CATALOG_NAME_MAX+8,item->format,4);put(bytes+RECORD-4,crc(bytes,RECORD-4),4);return fwrite(bytes,1,sizeof bytes,f)==sizeof bytes;}

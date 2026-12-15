@@ -16,6 +16,7 @@ static esp_event_handler_t wifi_callback,ip_callback;
 static void *wifi_ctx,*ip_ctx;
 static wifi_mode_t network_mode;
 static unsigned connection_calls;
+static _Atomic unsigned station_ip=1;
 static bool radio;
 static bool radio_init_fails;
 static _Atomic bool card_present=true;
@@ -47,7 +48,7 @@ esp_err_t esp_wifi_set_bandwidth(wifi_interface_t iface,wifi_bandwidth_t bw){ass
 esp_err_t esp_wifi_start(void){wifi_callback(wifi_ctx,WIFI_EVENT,network_mode==WIFI_MODE_AP?WIFI_EVENT_AP_START:WIFI_EVENT_STA_START,NULL);return ESP_OK;}
 esp_err_t esp_wifi_set_ps(wifi_ps_type_t ps){assert(ps==WIFI_PS_NONE);return ESP_OK;}
 esp_err_t esp_wifi_connect(void){
- connection_calls++;ip_event_got_ip_t got={0};uint8_t *ip=(uint8_t *)&got.ip_info.ip.addr;ip[0]=192;ip[1]=168;ip[2]=4;ip[3]=1;
+ connection_calls++;ip_event_got_ip_t got={0};uint8_t *ip=(uint8_t *)&got.ip_info.ip.addr;ip[0]=192;ip[1]=168;ip[2]=4;ip[3]=station_ip;
  ip_callback(ip_ctx,IP_EVENT,IP_EVENT_STA_GOT_IP,&got);return ESP_OK;
 }
 static unsigned scanned;
@@ -63,7 +64,12 @@ esp_err_t esp_wifi_deinit(void){radio=false;return ESP_OK;}
 static pn_status_t presented(void *ctx,const pn_frame_t *frame,pn_refresh_t mode){(void)ctx;(void)mode;return frame && frame->pixels?PN_OK:PN_INVALID;}
 static pn_device_transfer_state_t wait_for(pn_device_transfer_t *session,int target){pn_device_transfer_state_t state={0};for(unsigned i=0;i<250;i++){assert(pn_device_transfer_state(session,&state)==PN_OK);if(target==1?state.phase==PN_DTRANSFER_READY:target==2?(state.phase==PN_DTRANSFER_FAILED && !state.released):target==3?state.phase==PN_DTRANSFER_STARTING:state.released)return state;struct timespec t={.tv_nsec=20000000};nanosleep(&t,NULL);}fprintf(stderr,"wait target=%d phase=%d released=%d error=%d wifi=%d attempts=%u connections=%u now=%llu\n",target,state.phase,state.released,state.error,state.network.phase,state.network.attempts,connection_calls,(unsigned long long)now);assert(!"transfer supervisor did not reach expected state");return state;}
 int main(void){
- char root[]="/tmp/pn-transfer-control-XXXXXX";assert(mkdtemp(root));char book[256],progress[256];snprintf(book,sizeof book,"%s/seed.txt",root);snprintf(progress,sizeof progress,"%s/progress",root);FILE *file=fopen(book,"wb");assert(file);for(unsigned i=0;i<1000;i++)fputs("Reading position survives a transfer session.\n",file);assert(!fclose(file));
+ #ifdef __APPLE__
+ char root[]="/private/tmp/pn-transfer-control-XXXXXX";
+#else
+ char root[]="/tmp/pn-transfer-control-XXXXXX";
+#endif
+ assert(mkdtemp(root));char book[256],progress[256];snprintf(book,sizeof book,"%s/seed.txt",root);snprintf(progress,sizeof progress,"%s/progress",root);FILE *file=fopen(book,"wb");assert(file);for(unsigned i=0;i<1000;i++)fputs("Reading position survives a transfer session.\n",file);assert(!fclose(file));
  pn_media_t media;pn_media_init(&media);assert(pn_media_attach(&media,123)==PN_OK);pn_pool_t pool;assert(pn_pool_init(&pool,6u*1024u*1024u,NULL,NULL,NULL)==PN_OK);pn_reader_app_t reader={0};
  assert(pn_reader_app_open_on_media(&reader,&pool,&media,book,NULL,progress,44,1000)==PN_OK);assert(pn_reader_app_step(&reader,PN_APP_OPEN,1000,presented,NULL)==PN_OK);assert(pn_reader_app_step(&reader,PN_APP_NEXT,1001,presented,NULL)==PN_OK);pn_txt_progress_t before,after;assert(pn_reader_app_progress(&reader,&before)==PN_OK);
  assert(before.source_offset>0);
@@ -77,6 +83,17 @@ int main(void){
  assert(pn_reader_app_open_on_media(&reader,&pool,&media,book,NULL,progress,44,2000)==PN_OK);assert(pn_reader_app_step(&reader,PN_APP_OPEN,2000,presented,NULL)==PN_OK);assert(pn_reader_app_progress(&reader,&after)==PN_OK);assert(before.source_offset==after.source_offset);assert(pn_reader_app_close(&reader,2001)==PN_OK);
  assert(pn_device_transfer_open(&session,&media,root,&config)==PN_OK);wait_for(&session,true);http_stop_fails=true;assert(pn_device_transfer_request_stop(&session)==PN_OK);state=wait_for(&session,2);assert(state.error==PN_IO && pn_device_transfer_close(&session)==PN_BUSY);http_stop_fails=false;assert(pn_device_transfer_request_stop(&session)==PN_OK);wait_for(&session,false);assert(pn_device_transfer_close(&session)==PN_OK && !native_allocations);
  config.mode=PN_WIFI_STA;strcpy(config.ssid,"test-network");strcpy(config.password,"reader-password");
+ // 连续进入、查询并退出，下一轮不得继承上一轮的句柄或媒体租约。
+ // Repeated visits must release every handler and media lease before the next session.
+ for(unsigned visit=0;visit<12;visit++){
+  assert(pn_device_transfer_open(&session,&media,root,&config)==PN_OK);
+  wait_for(&session,1);
+  json=request(HTTP_GET,"/api/v1/session",NULL,0,NULL,NULL);assert(code==200);cJSON_Delete(json);
+  assert(pn_device_transfer_request_stop(&session)==PN_OK);
+  state=wait_for(&session,0);assert(state.phase==PN_DTRANSFER_STOPPED);
+  assert(pn_device_transfer_close(&session)==PN_OK && !session.impl && !native_allocations);
+  assert(!wifi_callback && !ip_callback && !radio && !pn_media_active(&media));
+ }
  assert(pn_device_transfer_open(&session,&media,root,&config)==PN_OK);wait_for(&session,1);
  unsigned connected_before=connection_calls;void *http_before=route.user_ctx;
  json=request(HTTP_GET,"/api/v1/session",NULL,0,NULL,NULL);assert(code==200);char automatic[33];strcpy(automatic,cJSON_GetObjectItemCaseSensitive(json,"token")->valuestring);cJSON_Delete(json);
@@ -88,6 +105,15 @@ int main(void){
  wifi_callback(wifi_ctx,WIFI_EVENT,WIFI_EVENT_STA_DISCONNECTED,NULL);state=wait_for(&session,3);assert(!state.released);now+=1000;
  state=wait_for(&session,1);assert(connection_calls==connected_before+1 && route.user_ctx==http_before && !state.released);
  json=request(HTTP_GET,retained,NULL,0,automatic,NULL);assert(code==200 && cJSON_GetObjectItemCaseSensitive(json,"next_offset")->valueint==PN_UPLOAD_CHUNK);cJSON_Delete(json);
+ // DHCP 换址后旧来源及旧令牌失效，重选原文件找回进度。/ DHCP changes invalidate the old origin and token but retain the matching upload.
+ station_ip=2;wifi_callback(wifi_ctx,WIFI_EVENT,WIFI_EVENT_STA_DISCONNECTED,NULL);wait_for(&session,3);now+=1000;
+ state=wait_for(&session,1);assert(!strcmp(state.network.address,"192.168.4.2") && route.user_ctx==http_before);
+ json=request(HTTP_GET,"/api/v1/session",NULL,0,NULL,NULL);assert(code==403);cJSON_Delete(json);
+ request_ip="192.168.4.2";
+ json=request(HTTP_GET,retained,NULL,0,automatic,NULL);assert(code==401);cJSON_Delete(json);
+ json=request(HTTP_GET,"/api/v1/session",NULL,0,NULL,NULL);assert(code==200);strcpy(automatic,cJSON_GetObjectItemCaseSensitive(json,"token")->valuestring);cJSON_Delete(json);
+ json=request(HTTP_POST,"/api/v1/uploads",unfinished,strlen(unfinished),automatic,NULL);
+ assert(code==201 && !strcmp(cJSON_GetObjectItemCaseSensitive(json,"upload_id")->valuestring,strrchr(retained,'/')+1) && cJSON_GetObjectItemCaseSensitive(json,"next_offset")->valueint==PN_UPLOAD_CHUNK);cJSON_Delete(json);
  // 长时间断网必须退出接收态、释放租约，已确认分块仍可跨会话续传。/ A sustained outage must leave receiving state, release leases and retain acknowledged chunks across sessions.
  wifi_callback(wifi_ctx,WIFI_EVENT,WIFI_EVENT_STA_DISCONNECTED,NULL);state=wait_for(&session,3);assert(state.phase!=PN_DTRANSFER_READY && !state.network.address[0]);now+=45001;
  state=wait_for(&session,0);assert(state.phase==PN_DTRANSFER_FAILED && state.released && !state.work.busy && !pn_media_active(&media));assert(pn_device_transfer_close(&session)==PN_OK && !native_allocations && !radio);

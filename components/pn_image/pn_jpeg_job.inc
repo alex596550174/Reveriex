@@ -1,15 +1,31 @@
 /* SPDX-License-Identifier: Apache-2.0
  * 中文：逐iMCU/扫描线解码；不改libjpeg，不把渐进预装载留在start_decompress循环里。
  * English: iMCU/scanline decoding without modifying libjpeg or retaining progressive preload loops in start_decompress. */
+#include "pn_comic_filter.h"
 typedef enum {JPEG_JOB_HEADER,JPEG_JOB_START,JPEG_JOB_INPUT,JPEG_JOB_OUTPUT,JPEG_JOB_ROW,JPEG_JOB_PAINT,JPEG_JOB_OUTPUT_END,JPEG_JOB_END,JPEG_JOB_PADDING} jpeg_job_phase_t;
 typedef struct {
     decoder_t d;pn_pool_t *pool;pn_image_input_t input;pn_frame_t frame;pn_image_rect_t rect;
     pn_jpeg_info_t info;jpeg_job_phase_t phase;bool buffered;size_t padding;
     uint64_t y,end_y;unsigned x;
+    uint32_t *sums; ///< 面积缩放行 / Area resampling row
+    bool filter; ///< 漫画缩放 / Comic filtering
+    const pn_tone_t *tone; ///< 调用方持有 / Borrowed tone map
+    bool comic; ///< 漫画增强 / Comic enhancement
 } jpeg_job_t;
+void pn_jpeg_job_tone(pn_jpeg_job_t *job,const pn_tone_t *tone){
+    if(!job || !job->impl)return;
+    jpeg_job_t *j=job->impl;
+    j->tone=tone;j->filter=true;
+}
+void pn_jpeg_job_comic(pn_jpeg_job_t *job,bool enhance){
+    if(!job || !job->impl)return;
+    jpeg_job_t *j=job->impl;
+    j->comic=enhance;
+    j->filter=true;
+}
 void pn_jpeg_job_close(pn_jpeg_job_t *job){
     if(!job || !job->impl)return;
-    jpeg_job_t *j=job->impl;job->impl=NULL;jpeg_destroy_decompress(&j->d.jpeg);pn_free(j->d.row);pn_free(j);
+    jpeg_job_t *j=job->impl;job->impl=NULL;jpeg_destroy_decompress(&j->d.jpeg);pn_free(j->d.row);pn_free(j->sums);pn_free(j);
 }
 pn_status_t pn_jpeg_job_begin(pn_jpeg_job_t *job,pn_pool_t *pool,const pn_image_input_t *input,pn_frame_t *frame,pn_image_rect_t rect){
     if(!job || job->impl || !pool || !input || !input->read || !frame || !frame->pixels || frame->width<1 || frame->height<1 || frame->width>4096 || frame->height>4096 || frame->stride<(size_t)(frame->width+1)/2 || frame->stride>SIZE_MAX/(size_t)frame->height || rect.width<1 || rect.height<1 || rect.width>4096 || rect.height>4096)return PN_INVALID;
@@ -30,7 +46,7 @@ static void jpeg_job_paint(jpeg_job_t *j){
         int64_t tx=(int64_t)j->rect.x+j->x,ty=(int64_t)j->rect.y+(int64_t)j->y;
         if(tx>=0 && ty>=0 && tx<j->frame.width && ty<j->frame.height){
             size_t sx=j->x*width/(unsigned)j->rect.width;const uint8_t *rgb=j->d.row+sx*3;
-            unsigned gray=(77u*rgb[0]+150u*rgb[1]+29u*rgb[2]+128u)/256u,shade=(gray+8u)/17u;pn_frame_pixel(&j->frame,(int)tx,(int)ty,(uint8_t)(shade>15?15:shade));
+            unsigned gray=(77u*rgb[0]+150u*rgb[1]+29u*rgb[2]+128u)/256u,shade=pn_tone_shade(j->tone,gray,(unsigned)tx,(unsigned)ty,j->comic);pn_frame_pixel(&j->frame,(int)tx,(int)ty,(uint8_t)(shade>15?15:shade));
         }
         count++;if(++j->x==(unsigned)j->rect.width){j->x=0;j->y++;}
     }
@@ -54,6 +70,8 @@ pn_status_t pn_jpeg_job_step(pn_jpeg_job_t *job,pn_jpeg_info_t *info){
     case JPEG_JOB_START:
         if(!jpeg_start_decompress(&d->jpeg) || !d->jpeg.output_width || !d->jpeg.output_height || d->jpeg.output_components!=3)stop(d,PN_CORRUPT);
         d->row=pn_alloc_tagged(j->pool,PN_MEM_IMAGE,(size_t)d->jpeg.output_width*3);if(!d->row)stop(d,PN_NO_MEMORY);
+        if(j->filter)j->sums=comic_sums(j->pool,&j->frame,j->rect,d->jpeg.output_width,d->jpeg.output_height);
+        if(j->tone && j->tone->opaque_area)*j->tone->opaque_area=j->sums!=NULL;
         j->phase=j->buffered?JPEG_JOB_INPUT:JPEG_JOB_ROW;break;
     case JPEG_JOB_INPUT:{
         progress((j_common_ptr)&d->jpeg);int r=jpeg_consume_input(&d->jpeg);progress((j_common_ptr)&d->jpeg);
@@ -66,7 +84,12 @@ pn_status_t pn_jpeg_job_step(pn_jpeg_job_t *job,pn_jpeg_info_t *info){
         if(d->jpeg.output_scanline==d->jpeg.output_height){j->phase=j->buffered?JPEG_JOB_OUTPUT_END:JPEG_JOB_END;break;}
         {uint32_t y=d->jpeg.output_scanline,h=d->jpeg.output_height;JSAMPROW row=d->row;if(jpeg_read_scanlines(&d->jpeg,&row,1)!=1)stop(d,PN_CORRUPT);
          j->x=0;j->y=((uint64_t)y*j->rect.height+h-1)/h;j->end_y=((uint64_t)(y+1)*j->rect.height+h-1)/h;j->phase=JPEG_JOB_PAINT;}break;
-    case JPEG_JOB_PAINT:jpeg_job_paint(j);break;
+    case JPEG_JOB_PAINT:
+        if(j->sums){
+            comic_row(j->tone,j->sums,&j->frame,j->rect,d->row,3,d->jpeg.output_width,d->jpeg.output_height,d->jpeg.output_scanline-1,j->comic);
+            j->phase=JPEG_JOB_ROW;
+        }else jpeg_job_paint(j);
+        break;
     case JPEG_JOB_OUTPUT_END:if(!jpeg_finish_output(&d->jpeg))stop(d,PN_CORRUPT);j->phase=JPEG_JOB_END;break;
     case JPEG_JOB_END:if(!jpeg_finish_decompress(&d->jpeg))stop(d,PN_CORRUPT);j->phase=JPEG_JOB_PADDING;break;
     case JPEG_JOB_PADDING:{

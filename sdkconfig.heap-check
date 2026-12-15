@@ -1,0 +1,3 @@
+# 仅专项排查内存越界时叠加。全堆哨兵会占用传书所需的片内 DMA 余量。
+# Opt in for overrun diagnosis only. Per-allocation guards consume internal DMA headroom needed by transfers.
+CONFIG_HEAP_POISONING_LIGHT=y

@@ -72,6 +72,35 @@ pn_status_t pn_chapter_gallery(pn_font_t *font,pn_frame_t *frame,const pn_style_
     if(page>=PN_CHAPTER_PAGES)return PN_INVALID;
     pn_status_t s=pn_w_header(font,frame,"< 返回","选择标题样式",NULL);
     pn_style_t sample=*style;
+    if(frame->width==1216 && frame->height==684){
+        unsigned slots=gallery_slots(page);
+        unsigned cols=slots>8u?5u:4u;
+        int cw=cols==5u?222:278,pitch_x=cols==5u?232:291,pitch_y=216,height=204;
+        for(unsigned slot=0;slot<slots && s==PN_OK;slot++){
+            unsigned design=order[page_start[page]+slot];
+            int x=32+(int)(slot%cols)*pitch_x,y=138+(int)(slot/cols)*pitch_y;
+            bool selected=design==style->chapter_style;
+            pn_w_round_stroke(frame,x,y,cw,height,10,selected?2.5f:1.0f,selected?PN_UI_INK:11);
+            pn_frame_rect(frame,x+12,y+height-36,cw-24,1,10);
+            sample.chapter_style=(uint8_t)design;
+            int used;
+            s=pn_chapter_sample(font,frame,&sample,x+12,y+6,cw-24,20,height-76,true,&used);
+            if(s==PN_OK)s=pn_font_size(font,14);
+            if(s==PN_OK)s=pn_w_text_ex(font,frame,"夜雨初歇，青石路上还有水光。",x+12,y+height-46,cw-24,PN_ALIGN_LEFT,5,false);
+            if(s==PN_OK)s=pn_font_size(font,20);
+            if(s==PN_OK)s=pn_w_text_ex(font,frame,labels[design],x+12,y+height-10,cw-(selected?64:24),PN_ALIGN_LEFT,selected?PN_UI_INK:3,selected);
+            if(selected && s==PN_OK){
+                s=pn_font_size(font,16);
+                if(s==PN_OK)s=pn_w_text_ex(font,frame,"已选",x+cw-54,y+height-10,44,PN_ALIGN_RIGHT,4,true);
+            }
+        }
+        if(s==PN_OK)s=pn_font_size(font,24);
+        if(s==PN_OK && page>0)s=pn_w_button(font,frame,"上一页",32,592,220,68,0);
+        if(s==PN_OK && page+1<PN_CHAPTER_PAGES)s=pn_w_button(font,frame,"下一页",964,592,220,68,0);
+        char pagination[24];snprintf(pagination,sizeof pagination,"%u / %u",page+1,(unsigned)PN_CHAPTER_PAGES);
+        if(s==PN_OK)s=pn_w_text_ex(font,frame,pagination,252,634,712,PN_ALIGN_CENTER,5,false);
+        return s;
+    }
     int pitch=gallery_pitch(page),height=pitch-CARD_GAP_Y;
     for(unsigned slot=0;slot<gallery_slots(page) && s==PN_OK;slot++){
         unsigned design=order[page_start[page]+slot];
@@ -100,7 +129,24 @@ pn_status_t pn_chapter_gallery(pn_font_t *font,pn_frame_t *frame,const pn_style_
     return s;
 }
 int pn_chapter_gallery_hit(int x,int y,unsigned page){
-    if(x<32 || x>=652 || page>=PN_CHAPTER_PAGES || y<CARD_Y)return -1;
+    if(page>=PN_CHAPTER_PAGES)return -1;
+    if(pn_ui_landscape()){
+        if(x<32 || x>=1184 || y<138)return -1;
+        if(y>=592 && y<660){
+            if(x<252 && page>0)return PN_CHAPTER_STYLE_COUNT+(int)page-1;
+            if(x>=964 && page+1<PN_CHAPTER_PAGES)return PN_CHAPTER_STYLE_COUNT+(int)page+1;
+            return -1;
+        }
+        if(y>=570)return -1;
+        unsigned slots=gallery_slots(page);
+        unsigned cols=slots>8u?5u:4u;
+        int cw=cols==5u?222:278,pitch_x=cols==5u?232:291,pitch_y=216,height=204;
+        unsigned col=(unsigned)((x-32)/pitch_x),row=(unsigned)((y-138)/pitch_y);
+        unsigned slot=row*cols+col;
+        return col<cols && row<2u && slot<slots && (x-32)%pitch_x<cw && (y-138)%pitch_y<height?
+               order[page_start[page]+slot]:-1;
+    }
+    if(x<32 || x>=652 || y<CARD_Y)return -1;
     if(y>=NAV_Y && y<NAV_Y+NAV_H){
         if(x<212 && page>0)return PN_CHAPTER_STYLE_COUNT+(int)page-1;
         if(x>=472 && page+1<PN_CHAPTER_PAGES)return PN_CHAPTER_STYLE_COUNT+(int)page+1;

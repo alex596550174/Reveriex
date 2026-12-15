@@ -56,18 +56,69 @@ with tempfile.TemporaryDirectory() as folder:
     attempts=int(re.search(rb'attempts=(\d+)',r.stderr)[1])
     for fault in range(1,attempts+1):run(success=False,env={'PN_PNG_FAIL_AT':str(fault)})
     valid=path.read_bytes()
+    idat_length = struct.unpack_from('>I', valid, 33)[0]
+    idat_data = valid[41:41 + idat_length]
+    fragments = [chunk(b'IDAT', bytes([value])) for value in idat_data]
+    assert len(fragments) > 128
+    path.write_bytes(valid[:33] + b''.join(fragments) + valid[-12:])
+    assert run(env={'PN_PNG_CHUNK': '5'}).stdout.split(b'\n', 3)[3] == bytes(expected)
+
+    damaged_fragments = fragments.copy()
+    fragment = damaged_fragments[128]
+    damaged_fragments[128] = fragment[:-1] + bytes([fragment[-1] ^ 1])
+    path.write_bytes(valid[:33] + b''.join(damaged_fragments) + valid[-12:])
+    assert b'status=10' in run(success=False).stderr
+
+    idat_prefix = valid[:33] + chunk(b'IDAT', b'') * 4095
+    path.write_bytes(idat_prefix + valid[33:])
+    assert run().stdout.split(b'\n', 3)[3] == bytes(expected)
+    path.write_bytes(idat_prefix + chunk(b'IDAT', b'') + valid[33:])
+    assert b'status=4' in run(success=False).stderr
     for bad in [valid[:-2],valid+b'junk',valid[:40]+bytes([valid[40]^1])+valid[41:]]:
         path.write_bytes(bad);run(success=False)
     header=struct.pack('>IIBBBBB',7,1,8,3,0,0,0)
     palette=bytes([255,0,0,0,255,0]);data=b'\0'+bytes([0,1,0,1,0,1,0])
     indexed=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',header)+chunk(b'PLTE',palette)+chunk(b'tRNS',bytes([255,0]))+chunk(b'IDAT',zlib.compress(data))+chunk(b'IEND',b'')
     path.write_bytes(indexed);assert run(7,1).stdout.split(b'\n',3)[3]==bytes([85,255,85,255,85,255,85])
+    # 灰度直读与 RGBA 路径必须像素相同，透明色保留背景。/ Direct grayscale must match RGBA, including transparent samples.
+    gray=bytes((i*17)%256 for i in range(35))
+    for transparent in [None,34]:
+        header=struct.pack('>IIBBBBB',7,5,8,0,0,0,0)
+        rows=b''.join(bytes(1)+gray[i:i+7] for i in range(0,35,7))
+        trns=b'' if transparent is None else chunk(b'tRNS',struct.pack('>H',transparent))
+        path.write_bytes(valid[:8]+chunk(b'IHDR',header)+trns+chunk(b'IDAT',zlib.compress(rows))+chunk(b'IEND',b''))
+        options={'PN_IMAGE_JOB':'1','PN_COMIC_TEST':'original'}
+        direct=run(3,2,env=options).stdout
+        path.write_bytes(png(7,5,[(v,v,v,0 if v==transparent else 255) for v in gray]))
+        assert direct==run(3,2,env=options).stdout
+    # RGB 封面与等价 RGBA 封面应逐像素相同。/ Native RGB covers must match equivalent RGBA pixels.
+    rows=b''.join(bytes(1)+bytes(c for px in pixels[i:i+7] for c in px[:3]) for i in range(0,35,7))
+    header=struct.pack('>IIBBBBB',7,5,8,2,0,0,0)
+    path.write_bytes(valid[:8]+chunk(b'IHDR',header)+chunk(b'IDAT',zlib.compress(rows))+chunk(b'IEND',b''))
+    rgb=run(3,2,env=options).stdout
+    path.write_bytes(png(7,5,[(*px[:3],255) for px in pixels]))
+    assert rgb==run(3,2,env=options).stdout
     gray16=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',3,1,16,0,0,0,0))+chunk(b'IDAT',zlib.compress(b'\0\0\0\x80\0\xff\xff'))+chunk(b'IEND',b'')
     path.write_bytes(gray16);assert run(3,1).stdout.split(b'\n',3)[3]==bytes([0,136,255])
     excess=valid[:-12]+b''.join(chunk(b'tEXt',b'key\0value') for _ in range(130))+valid[-12:]
-    path.write_bytes(excess);run(success=False)
-    large_header=struct.pack('>IIBBBBB',8192,8192,8,6,0,0,0)
-    path.write_bytes(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',large_header)+chunk(b'IEND',b''));run(success=False)
+    path.write_bytes(excess)
+    assert b'status=4' in run(success=False).stderr
+    for width, height in [(8193, 1), (1, 8193), (8192, 2049)]:
+        large_header = struct.pack('>IIBBBBB', width, height, 8, 6, 0, 0, 0)
+        path.write_bytes(valid[:8] + chunk(b'IHDR', large_header) + valid[33:])
+        assert b'status=4' in run(success=False).stderr
+        probe = subprocess.run([binary, str(path), '--probe'], capture_output=True, timeout=10)
+        assert probe.returncode == 1 and not probe.stdout and b'status=4' in probe.stderr
     path.write_bytes(png(2048,1024,[(40,80,120,255)]*(2048*1024)))
     run(32,16,env={'PN_PNG_BUDGET':'262144'})
     print('png: independent RGBA scaling/alpha oracle, CRC/tail and allocation faults passed')
+
+if os.getenv('PN_IMAGE_JOB'):
+    # 交错黑白像素降到一半，丢弃所有奇数行列会得到全黑。/ Halving a checkerboard by discarding odd rows/columns yields black.
+    with tempfile.TemporaryDirectory() as folder:
+        page=pathlib.Path(folder)/'checker.png'
+        page.write_bytes(png(16,16,[((x+y)%2*255,)*3+(255,) for y in range(16) for x in range(16)]))
+        for mode,levels in [('original',{136}),('enhance',{119,136}),('fallback',{0})]:
+            result=subprocess.run([binary,str(page),'8','8'],capture_output=True,check=True,
+                                  env=dict(os.environ,PN_COMIC_TEST=mode))
+            assert set(result.stdout.split(b'255\n',1)[1])==levels,(mode,result.stdout)

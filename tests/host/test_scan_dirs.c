@@ -6,6 +6,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include "pn_alloc.h"
+#include "pn_orientation.h"
 #include "pn_catalog.h"
 #include "pn_file_manager.h"
 #include "pn_font.h"
@@ -149,6 +150,21 @@ int main(void){
     assert(pn_catalog_image_page(&tm,&lease,def_bn,"",&page)==PN_OK && page.total==2);
     assert(pn_catalog_image_page(&tm,&lease,def_mk,"",&page)==PN_OK && page.total==2);
 
+    // 新目录按屏幕过滤，旧文件及外部目录仍可见。/ Filter artwork while retaining shared legacy and external files.
+    const char *dirs[]={def_wall,def_bg,def_mk};
+    for(unsigned i=0;i<3;i++){
+        for(int land=0;land<2;land++){
+            const char *axis=land?"landscape":"portrait";
+            snprintf(p,sizeof p,"%s/%s",dirs[i],axis);mk(p);
+            snprintf(p,sizeof p,"%s/%s/%s.png",dirs[i],axis,axis);touch(p,"image");
+        }
+        for(int land=0;land<2;land++){
+            pn_ui_set_orientation(land?PN_ORIENT_LANDSCAPE_L:PN_ORIENT_PORTRAIT);
+            assert(pn_catalog_image_page(&tm,&lease,dirs[i],"",&page)==PN_OK && page.total==(i==1?2u:3u));
+            for(size_t j=0;j<page.count;j++)assert(!strstr(page.items[j].path,land?"/portrait/":"/landscape/"));
+        }
+    }
+    pn_ui_set_orientation(PN_ORIENT_PORTRAIT);
     /* 4. 文件管理外部目录浏览与绘制/命中不崩溃。/ File Manager external dir browser & render/hit tests. */
     pn_file_manager_t fm;pn_file_manager_init(&fm,root,"16 GB");
     fm.scan_dirs=loaded;

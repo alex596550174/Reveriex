@@ -33,7 +33,42 @@ static pn_status_t count_quote(void *ctx,const pn_xhtml_event_t *event){
     if(event->kind==PN_XHTML_TEXT){counts->text++;if(event->style.quote)counts->quoted++;}
     return PN_OK;
 }
+// 组件超出一页时逐字核对连续性及横向边界。/ Check every glyph and horizontal bound across oversized components.
+static void component_pages(void){
+    const char *xml="<html xmlns='http://www.w3.org/1999/xhtml'><body>"
+        "<div class='bc-chat'><div class='bc-chat-trailing'><p class='bc-chat-speaker'>A</p>"
+        "<div class='bc-chat-bubble'><p>BCDEFGHIJKLMNOPQRSTUVWXYZ</p></div></div></div>"
+        "<div class='bc-scene-liveMessages'><div class='bc-scene-live-header'>a<span>b</span></div>"
+        "<div class='bc-scene-live-row'><span>cd</span>ef</div></div>"
+        "<aside class='bc-notice'><div class='bc-component-body'><p>gh</p></div>"
+        "<div class='bc-chat'><p>ij</p></div></aside><p class='bc-noticeFake'>k</p></body></html>";
+    const char *expected="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijk";
+    pn_pool_t pool;assert(!pn_pool_init(&pool,1024*1024,NULL,NULL,NULL));
+    for(int enabled=0;enabled<2;enabled++){
+        pn_epub_page_node_t nodes[80];pn_epub_page_t page={.nodes=nodes,.capacity=80};
+        pn_layout_t layout={.width=200,.height=64,.line_height=20,.components=enabled};
+        pn_epub_measure_t measure={NULL,glyph,NULL,NULL};uint8_t salt[16]={1};
+        pn_xhtml_position_t start={0};size_t count=0;
+        do{
+            input_t data={xml,0};pn_xml_input_t input={&data,read_input};
+            assert(!pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,count?&start:NULL,&layout,&measure,&page));
+            assert(page.count);
+            for(size_t i=0;i<page.count;i++){
+                unsigned c=nodes[i].codepoint;
+                assert(count<strlen(expected) && c==(unsigned)expected[count++]);
+                unsigned role=c=='A'?PN_BC_NAME_R:c<='Z'?PN_BC_BUBBLE_R:c<='b'?PN_BC_HEADER:
+                    c<='f'?PN_BC_PILL:c<='h'?PN_BC_NOTICE:0;
+                assert(nodes[i].style.component==(enabled?role:0));
+                if(enabled && c=='A')assert(nodes[i].x_64==166*64);
+                assert(nodes[i].x_64>=0 && nodes[i].x_64+nodes[i].metrics.advance_64<=200*64);
+            }
+            start=page.next;
+        }while(page.has_next);
+        assert(count==strlen(expected) && !pool.used);
+    }
+}
 int main(void){
+    component_pages();
     // 自有缓冲增长/复用/失败保留，固定调用方数组不得被接管。/ Owned growth/reuse/failure retention; never adopt fixed caller arrays.
     pn_pool_t owned_pool;assert(!pn_pool_init(&owned_pool,1024*1024,NULL,NULL,NULL));pn_epub_page_t owned={0};
     assert(!pn_epub_page_reserve(&owned,&owned_pool,1,0));
@@ -82,6 +117,26 @@ int main(void){
     input_t input_data={"<html xmlns='http://www.w3.org/1999/xhtml'><body><p>A<img src='a.png'/>B</p></body></html>",0};pn_xml_input_t input={&input_data,read_input};uint8_t salt[16]={1};pn_layout_t layout={.width=50,.height=40,.line_height=20,.ascent=12};pn_epub_measure_t measures={NULL,glyph,image,NULL};pn_epub_page_image_t images[2];page.images=images;page.image_capacity=2;
     assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&layout,&measures,&page)==PN_OK && page.count==3 && page.image_count==1 && nodes[0].baseline==30 && nodes[2].baseline==30);
     assert(!strcmp(images[0].path,"OPS/a.png") && nodes[1].image_index==0);
+    {
+        char packed[1024]="<html xmlns='http://www.w3.org/1999/xhtml'><body><p>";
+        for(unsigned i=0;i<PN_EPUB_PAGE_IMAGES_MAX;i++)strcat(packed,"<img src='a.png'/>");
+        strcat(packed,"<img src='last.png'/>Z</p></body></html>");
+        pn_layout_t roomy=layout;
+        roomy.width=600;
+        roomy.height=160;
+        pn_epub_page_t split={0};
+        assert(pn_epub_page_reserve(&split,&pool,32,0)==PN_OK);
+        input_data=(input_t){packed,0};
+        assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&roomy,&measures,&split)==PN_OK);
+        assert(split.valid && split.image_count==PN_EPUB_PAGE_IMAGES_MAX && split.has_next);
+        assert(split.nodes[split.count-1].baseline>0);
+        pn_xhtml_position_t image_at=split.next;
+        input_data.pos=0;
+        assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,&image_at,&roomy,&measures,&split)==PN_OK);
+        assert(split.valid && !split.has_next && split.image_count==1 && split.count==2);
+        assert(!strcmp(split.images[0].path,"OPS/last.png") && split.nodes[1].codepoint=='Z');
+        pn_epub_page_release(&split);
+    }
     for(unsigned design=PN_CHAPTER_DIAGONAL;design<PN_CHAPTER_STYLE_COUNT;design++){
         if(!pn_chapter_style_available(design))continue;
         input_data=(input_t){"<html xmlns='http://www.w3.org/1999/xhtml'><body><h2>山中来信山中来信</h2><h3>续</h3><p>A</p></body></html>",0};

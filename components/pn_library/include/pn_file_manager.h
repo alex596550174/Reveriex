@@ -11,6 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "pn_font.h"
+#include "pn_focus.h"
 #include "pn_frame.h"
 #include "pn_keyboard.h"
 #include "pn_scan_dirs.h"
@@ -26,7 +27,8 @@
 #define PN_FM_CAT_MASKS 6u ///< 阅读遮罩目录 / Reading lock-masks directory
 #define PN_FM_CAT_COUNT 7u ///< 标准目录总数 / Number of standard public directories
 
-#define PN_FM_PAGE_SIZE 9u ///< 每页最多展示项数 / Maximum visible entries per page
+#define PN_FM_PAGE_SIZE 9u ///< 竖屏每页条数 / Portrait page size
+#define PN_FM_PAGE_MAX 10u ///< 横屏两列各五项 / Two columns of five in landscape
 #define PN_FM_BROWSE_PAGE_SIZE 8u ///< 外部目录浏览页每页目录数 / Folders per page in external directory browser
 #define PN_FM_NAME_MAX 128u ///< 单文件名上限 / Single entry name capacity
 #define PN_FM_SUBPATH_MAX 128u ///< 子目录名上限 / Subfolder name capacity
@@ -64,8 +66,8 @@ typedef enum {
 #define PN_FM_EXT_PICK 16 ///< 选定当前浏览目录加入扫描 / Add currently browsed folder to scan list
 #define PN_FM_ACT_RENAME 17 ///< 编辑文件名 / Edit the filename
 #define PN_FM_CAT_BASE 20 ///< 顶层目录命中基址（+0..4）/ Root category hit base (+0..4)
-#define PN_FM_ITEM_BASE 40 ///< 列表行命中基址（+0..8）/ List row hit base (+0..8)
-#define PN_FM_MOVE_BASE 60 ///< 移动目标命中基址（+0..8）/ Move target hit base (+0..8)
+#define PN_FM_ITEM_BASE 40 ///< 列表行命中基址（+0..9）/ List row hit base (+0..9)
+#define PN_FM_MOVE_BASE 60 ///< 移动目标命中基址（+0..9）/ Move target hit base (+0..9)
 #define PN_FM_PRESET_BASE 80 ///< 预设文件夹名基址（+0..7）/ Preset folder name base (+0..7)
 #define PN_FM_EXT_CAT_BASE 100 ///< 外部目录类别切换基址（+0..3：图书/字体/壁纸/背景）/ External dir category tab base (+0..3)
 #define PN_FM_EXT_DEL_BASE 110 ///< 移出已登记外部目录基址（+0..3）/ Remove registered external dir base (+0..3)
@@ -105,19 +107,21 @@ typedef struct {
     pn_fm_view_t view; ///< 当前视图 / Current view
     unsigned category; ///< 当前标准目录 0..4 / Current category 0..4
     char subpath[PN_FM_SUBPATH_MAX]; ///< books 内当前子文件夹名，根目录为空 / Current subfolder name under books, empty at root
+    size_t list_stride,move_stride; ///< 上次扫描的每页条数 / Page sizes at last scan
     size_t root_counts[PN_FM_CAT_COUNT]; ///< 5 个标准目录各自条目数 / Entry counts for each root category
     size_t page; ///< 当前列表页码（0起）/ Current list page (0-based)
     size_t total; ///< 当前目录总条目数 / Total entries in current directory
     size_t count; ///< 当前页有效条目数 / Entries loaded on current page
-    pn_fm_entry_t items[PN_FM_PAGE_SIZE]; ///< 当前页条目 / Current page entries
+    pn_fm_entry_t items[PN_FM_PAGE_MAX]; ///< 当前页条目 / Current page entries
     pn_fm_entry_t selected; ///< 当前选中操作的文件或空目录 / Currently selected file or empty folder
+    bool return_home; ///< 从首页快捷位进入根页 / Root entered from Home shortcuts
     bool return_to_shelf; ///< 从书库进入目录确认 / Return to the library after folder confirmation
     bool delete_current_dir; ///< 确认页针对当前空子文件夹 / Confirmation targets current empty subfolder
     bool deleting; ///< 正在执行删除/移动，显示 loading 遮罩并屏蔽点击 / Busy state showing loading overlay and blocking taps
     size_t move_page; ///< 移动目标列表页码 / Move destination page
     size_t move_total; ///< 移动目标总数（含 books 根目录）/ Move destination total (including books root)
     size_t move_count; ///< 当前页移动目标数 / Move destinations on current page
-    char move_targets[PN_FM_PAGE_SIZE][PN_FM_SUBPATH_MAX]; ///< 目标子目录名，空串代表 books 根目录 / Target subfolder names; empty string means books root
+    char move_targets[PN_FM_PAGE_MAX][PN_FM_SUBPATH_MAX]; ///< 目标子目录名，空串代表 books 根目录 / Target subfolder names; empty string means books root
     pn_keyboard_t keyboard; ///< 新建文件夹屏幕键盘状态 / On-screen keyboard state for mkdir
     bool renaming; ///< 复用名称编辑页重命名文件 / Use the name editor for renaming a file
     char input[PN_FM_NAME_MAX]; ///< 新建文件夹输入名 / Folder name input buffer
@@ -184,3 +188,6 @@ int pn_file_manager_hit(const pn_file_manager_t *fm,int x,int y);
 /// 将新建文件夹页的屏幕键盘命中码（含全拼中文）应用到 fm->keyboard 与 fm->input；若不是键盘码返回 false，否则返回 true 并通过 changed_out 指示是否需重绘。
 /// Apply a mkdir on-screen keyboard hit code (including Chinese Pinyin IME) to fm->keyboard and fm->input; returns false if not a keyboard code.
 bool pn_file_manager_apply_kb(pn_file_manager_t *fm,int hit,bool *changed_out);
+
+/// 横屏焦点按条目索引依次遍历两列。/ Visit landscape columns in entry order.
+void pn_file_manager_order_focus(const pn_file_manager_t *fm,pn_focus_t *focus);

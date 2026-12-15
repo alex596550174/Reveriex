@@ -5,6 +5,7 @@
  * English: three-key focus navigation, see pn_focus.h.
  */
 #include "pn_focus.h"
+#include "pn_orientation.h"
 #include <string.h>
 #define STEP 6 /* 扫描步长，兼顾精度与命中函数调用次数 / Scan step balancing precision against hit-function calls */
 #define ROW_TOLERANCE 24 /* 上沿相差不超过它视为同一行 / Tops closer than this count as one row */
@@ -19,8 +20,9 @@ void pn_focus_scan(pn_focus_t *focus,pn_focus_hit_fn hit,void *ctx,const int *sk
     if(!focus)return;
     memset(focus,0,sizeof *focus);focus->index=-1;
     if(!hit)return;
-    for(int y=0;y<PN_UI_HEIGHT;y+=STEP){
-        for(int x=0;x<PN_UI_WIDTH;x+=STEP){
+    int uw=pn_ui_width(),uh=pn_ui_height();
+    for(int y=0;y<uh;y+=STEP){
+        for(int x=0;x<uw;x+=STEP){
             int code=hit(ctx,x,y);
             if(code<0 || skipped(skip,skip_count,code))continue;
             size_t i=0;while(i<focus->count && focus->items[i].code!=code)i++;

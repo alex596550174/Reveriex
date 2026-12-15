@@ -9,3 +9,5 @@ CONFIG_PN_PROFILE=y
 CONFIG_PN_DIAG_NO_AUTO_LOCK=y
 # 锁屏只轮询不浅睡，串口可观察锁屏/解锁并用power指令唤醒；硬件睡眠须另测。/ Poll instead of sleeping while locked so serial observes lock/unlock and power can wake; test hardware sleep separately.
 CONFIG_PN_DIAG_NO_LOCK_SLEEP=y
+# 监视任务栈末端，传书时为 SDMMC 保留 DMA 内存。/ Watch task stack ends and preserve DMA memory for SDMMC during transfers.
+CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK=y

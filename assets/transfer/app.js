@@ -1,6 +1,6 @@
 // 中文传输队列，原文只读；名称使用textContent。/ Chinese transfer queue, read-only originals and textContent names.
 import {SHA256} from './sha256.mjs';
-const $=id=>document.getElementById(id),kinds={book:{label:'书籍',accept:'.txt,.epub',hint:'TXT、EPUB 电子书，支持多本添加',limit:512*1024*1024},font:{label:'字体',accept:'.ttf,.otf',hint:'TTF、OTF 字体，最大 32 MiB',limit:32*1024*1024},cover:{label:'封面',accept:'.png,.jpg,.jpeg',hint:'PNG/JPEG → 184×256、16灰阶 PNG；居中裁切，与书籍同名关联',limit:8*1024*1024},banner:{label:'首页横幅',accept:'.png,.jpg,.jpeg',hint:'PNG/JPEG → 684×146、16灰阶 PNG；居中裁切，上传后在设置→书架与主页选择',limit:8*1024*1024},wallpaper:{label:'锁屏壁纸',accept:'.png,.jpg,.jpeg',hint:'PNG/JPEG → 原生尺寸内的16灰阶 PNG；上传后在锁屏壁纸→壁纸预览并应用',limit:8*1024*1024},mask:{label:'阅读遮罩',accept:'.png,.jpg,.jpeg',hint:'PNG/JPEG → 原生尺寸内的16灰阶 PNG，保留16级透明度；上传后在锁屏壁纸→遮罩选择',limit:8*1024*1024}};
+const $=id=>document.getElementById(id),kinds={book:{label:'书籍',accept:'.txt,.epub',hint:'TXT、EPUB 电子书，支持多本添加',limit:512*1024*1024},font:{label:'字体',accept:'.ttf,.otf',hint:'TTF、OTF 字体，最大 32 MiB',limit:32*1024*1024},cover:{label:'封面',accept:'.png,.jpg,.jpeg',hint:'PNG/JPEG → 184×256、16灰阶 PNG；居中裁切，与书籍同名关联',limit:8*1024*1024},banner:{label:'首页横幅',accept:'.png,.jpg,.jpeg',hint:'PNG/JPEG → 宽最多 1216 px、16灰阶 PNG，等比只缩不放，上传后在设置→书架与主页选择',limit:8*1024*1024},wallpaper:{label:'锁屏壁纸',accept:'.png,.jpg,.jpeg',hint:'PNG/JPEG → 原生尺寸内的16灰阶 PNG；上传后在锁屏壁纸→壁纸预览并应用',limit:8*1024*1024},mask:{label:'阅读遮罩',accept:'.png,.jpg,.jpeg',hint:'PNG/JPEG → 原生尺寸内的16灰阶 PNG，保留16级透明度；上传后在锁屏壁纸→遮罩选择',limit:8*1024*1024}};
 kinds.background={label:'阅读背景',accept:'.png,.jpg,.jpeg',hint:'PNG/JPEG → 684×1216、16灰阶 PNG；铺满居中裁切，上传后在排版设置选择',limit:8*1024*1024};
 kinds.dict={label:'词典',accept:'.zip,.ifo,.idx,.dict,.dz,.gz',hint:'支持直接拖入 StarDict .zip 词典包，或选择同名 .ifo/.idx/.dict(.dz)；明文 .dict 自动压缩为 DictZip',limit:256*1024*1024};
 let kind='book',token=null,running=false,entries=[],resourceGeneration=0,installedDictItems=[],installedByKind={};
@@ -29,10 +29,10 @@ function friendlyError(error,timedOut){
  if(error?.name==='TypeError'||/failed to fetch|load failed|networkerror/i.test(error?.message||'')){const next=Error('网络连接中断，请检查热点或 WiFi 后重试');next.retryable=true;return next;}
  return error;
 }
-async function api(path,method='GET',body,headers={}){
+async function api(path,method='GET',body,headers={},singleAttempt=false){
  const auth=token;const requestHeaders={...headers};if(auth)requestHeaders.Authorization='Bearer '+auth;
  let data=body;if(body&&!(body instanceof Uint8Array)){requestHeaders['Content-Type']='application/json';data=JSON.stringify(body);}
- const retries=method==='GET'||(method==='PUT'&&path.endsWith('/chunks'))?5:0;
+ const retries=!singleAttempt&&(method==='GET'||(method==='PUT'&&path.endsWith('/chunks')))?5:0;
  const timeoutMs=requestTimeout(path,method);
  for(let attempt=0;;attempt++){
   const controller=typeof AbortController==='function'?new AbortController():null;
@@ -66,7 +66,7 @@ function selectKind(nextKind){
 }
 for(const button of document.querySelectorAll('[data-kind]'))button.onclick=()=>selectKind(button.dataset.kind);
 // 资源原图管理：切换类别丢弃旧列表回复；删除前现取身份，内部锁屏缓存保留。/ Resource management: discard old-category replies and fetch identity before deletion; retain the internal lock cache.
-const resourceTypes={font:{route:'fonts',title:'已安装字体',note:'删除后，使用它的书会暂用默认字体，阅读位置不变。'},cover:{route:'covers',title:'已上传封面',note:'封面与书籍文件同名关联，独立保存，不进入壁纸列表；旧 JPEG 可能优先匹配，替换后仍显示旧图时请删除旧封面。删除封面不删除书籍。'},banner:{route:'banners',title:'已上传首页横幅',note:'首页横幅独立保存（684×146），在设置 → 书架与主页 → 正在阅读上方背景中选用。删除后自动回退默认山水背景。'},wallpaper:{route:'wallpapers',title:'已上传锁屏壁纸',note:'上传前按原生边界优化为16灰阶PNG。删除图片文件会保留已应用的内部锁屏缓存；上传后仍需在设备预览并应用。'},mask:{route:'masks',title:'已上传阅读遮罩',note:'阅读遮罩独立保存并保留16级透明度，请在锁屏壁纸 → 遮罩中预览并应用。'}};
+const resourceTypes={font:{route:'fonts',title:'已安装字体',note:'删除后，使用它的书会暂用默认字体，阅读位置不变。'},cover:{route:'covers',title:'已上传封面',note:'封面与书籍文件同名关联，独立保存，不进入壁纸列表；旧 JPEG 可能优先匹配，替换后仍显示旧图时请删除旧封面。删除封面不删除书籍。'},banner:{route:'banners',title:'已上传首页横幅',note:'首页横幅独立保存（横屏居中截高或补白，竖屏铺满裁切），在设置 → 书架与主页 → 正在阅读上方背景中选用。删除后自动回退默认山水背景。'},wallpaper:{route:'wallpapers',title:'已上传锁屏壁纸',note:'上传前按原生边界优化为16灰阶PNG。删除图片文件会保留已应用的内部锁屏缓存；上传后仍需在设备预览并应用。'},mask:{route:'masks',title:'已上传阅读遮罩',note:'阅读遮罩独立保存并保留16级透明度，请在锁屏壁纸 → 遮罩中预览并应用。'}};
 resourceTypes.background={route:'backgrounds',title:'已上传阅读背景',note:'背景独立保存；请在阅读器排版设置中选择并应用。删除后暂用无背景，字体和排版保留。'};
 resourceTypes.dict={route:'dicts',title:'已安装词典',note:'支持直接拖入 StarDict .zip 压缩包或同名 .ifo/.idx/.dict(.dz)；在阅读正文长按词语或点工具栏“查词”即可离线查询。'};
 function dictPartOf(name){
@@ -164,7 +164,7 @@ const accepts=(k,suffix)=>kinds[k].accept.split(',').includes(suffix);
 async function fontHeader(file){try{const b=new Uint8Array(await file.slice(0,4).arrayBuffer());const tag=String.fromCharCode(...b);return tag==='OTTO'?'.otf':tag==='\0\x01\0\0'||tag==='true'?'.ttf':'';}catch(error){return '';}}
 // 原图只在浏览器解码；封面固定184×256，锁屏图按原生边界等比缩小，始终重新编码16灰阶普通PNG。
 // Decode originals only in the browser; covers are 184×256, lock images fit native bounds, and every image becomes a non-interlaced 16-gray PNG.
-const IMAGE_PANEL={width:684,height:1216},IMAGE_COVER={width:184,height:256},IMAGE_BANNER={width:684,height:146};
+const IMAGE_PANEL={width:684,height:1216},IMAGE_COVER={width:184,height:256},IMAGE_BANNER={width:1216,height:4096};
 const pngCrcTable=Uint32Array.from({length:256},(_,i)=>{for(let n=0;n<8;n++)i=i&1?0xedb88320^(i>>>1):i>>>1;return i>>>0;});
 function crc32Bytes(bytes){let crc=0xffffffff;for(let i=0;i<bytes.length;i++)crc=pngCrcTable[(crc^bytes[i])&255]^(crc>>>8);return (crc^0xffffffff)>>>0;}
 function pngChunk(tag,data){const out=new Uint8Array(data.length+12),view=new DataView(out.buffer);view.setUint32(0,data.length);out.set(new TextEncoder().encode(tag),4);out.set(data,8);let crc=0xffffffff;for(let i=4;i<out.length-4;i++)crc=pngCrcTable[(crc^out[i])&255]^(crc>>>8);view.setUint32(out.length-4,(crc^0xffffffff)>>>0);return out;}
@@ -200,8 +200,9 @@ async function prepareImage(file,name,target){
  let bitmap;try{bitmap=await createImageBitmap(file,{imageOrientation:'from-image'});}catch{throw Error('图片无法解码，请重新选择 PNG/JPEG；未上传原图');}
  try{
   if(!bitmap.width||!bitmap.height||bitmap.width*bitmap.height>64*1024*1024)throw Error('图片尺寸过大或无效，请先缩小；未上传原图');
-  const cover=target==='cover',banner=target==='banner',paper=target==='background',fixed=cover||banner||paper,landscape=bitmap.width>bitmap.height,bounds=landscape?{width:IMAGE_PANEL.height,height:IMAGE_PANEL.width}:IMAGE_PANEL;
-  const scale=Math.min(1,bounds.width/bitmap.width,bounds.height/bitmap.height),w=cover?IMAGE_COVER.width:banner?IMAGE_BANNER.width:paper?IMAGE_PANEL.width:Math.max(1,Math.round(bitmap.width*scale)),h=cover?IMAGE_COVER.height:banner?IMAGE_BANNER.height:paper?IMAGE_PANEL.height:Math.max(1,Math.round(bitmap.height*scale));
+  const cover=target==='cover',banner=target==='banner',paper=target==='background',fixed=cover||paper,landscape=bitmap.width>bitmap.height,bounds=banner?IMAGE_BANNER:landscape?{width:IMAGE_PANEL.height,height:IMAGE_PANEL.width}:IMAGE_PANEL;
+  const scale=Math.min(1,bounds.width/bitmap.width,bounds.height/bitmap.height),w=cover?IMAGE_COVER.width:paper?IMAGE_PANEL.width:Math.max(1,Math.round(bitmap.width*scale)),h=cover?IMAGE_COVER.height:paper?IMAGE_PANEL.height:Math.max(1,Math.round(bitmap.height*scale));
+  if(banner&&bitmap.height*Math.min(1,1216/bitmap.width)>4096)throw Error("横幅过高，请先裁短");
   const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;const g=canvas.getContext('2d',{willReadFrequently:true});if(!g)throw Error('无法准备图片画布；未上传原图');
   g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';if(fixed){g.fillStyle='#fff';g.fillRect(0,0,w,h);const fit=Math.max(w/bitmap.width,h/bitmap.height),sw=w/fit,sh=h/fit;g.drawImage(bitmap,(bitmap.width-sw)/2,(bitmap.height-sh)/2,sw,sh,0,0,w,h);}else g.drawImage(bitmap,0,0,w,h);
   const outputName=name.replace(/\.[^.]+$/, '')+'.png';
@@ -446,15 +447,90 @@ function hashFile(entry){return new Promise((resolve,reject)=>{const worker=new 
 function confirmReplace(name){return new Promise(resolve=>{const dialog=$('replace-dialog');$('replace-name').textContent=name;$('replace-no').onclick=()=>{dialog.close();resolve(false);};$('replace-yes').onclick=()=>{dialog.close();resolve(true);};dialog.oncancel=()=>resolve(false);dialog.showModal();});}
 function renameEntry(entry){const dialog=$('name-dialog');$('save-name').value=entry.name;$('name-no').onclick=()=>dialog.close();$('name-yes').onclick=()=>{const name=$('save-name').value.trim(),original=entry.file.name.split('.').pop().toLowerCase();const limit=entry.kind==='background'?159:entry.kind==='banner'?147:255;if(!name||new TextEncoder().encode(name).length>limit||name.split('.').pop().toLowerCase()!==original){notice('名称无效，请保留原来的扩展名。',true);return;}entry.name=name;entry.state='等待发送';dialog.close();render();};dialog.showModal();}
 function savedId(key,value){try{if(value===null)sessionStorage.removeItem?.(key);else if(value)sessionStorage.setItem(key,value);return sessionStorage.getItem(key);}catch{return null;}}
-async function send(entry){if(!entry.sha)entry.sha=await hashFile(entry);entry.progress=0;if(entry.cancelled||entry.paused){if(entry.paused)entry.state='已暂停，可继续';render();return;}const key='pico-upload:'+entry.kind+':'+entry.name+':'+entry.file.size+':'+entry.sha;entry.id=entry.id||savedId(key);if(entry.id){try{const state=await api('/uploads/'+entry.id);if(state.name!==entry.name||state.size!==entry.file.size||state.sha256!==entry.sha||state.kind!==entry.kind)throw Error('请选择原文件后再续传');if(state.phase===2){entry.done=true;entry.progress=1;entry.state='已保存';render();return;}if(state.phase===3)throw Error('上传已取消，请重新添加');entry.offset=state.next_offset;}catch(error){if(error.status===404)entry.id=null;else throw error;}}
- if(!entry.id){const request={kind:entry.kind,name:entry.name,size:entry.file.size,sha256:entry.sha};try{entry.id=(await api('/uploads','POST',request)).upload_id;}catch(error){if(error.status!==409)throw error;const old=await api('/files/'+entry.kind+'?name='+encodeURIComponent(entry.name));if(!await confirmReplace(entry.name)){entry.paused=true;entry.state='原文件已保留';render();return;}request.replace={size:old.size,sha256:old.sha256};entry.id=(await api('/uploads','POST',request)).upload_id;}savedId(key,entry.id);}if(entry.cancelled){if(entry.id)await api('/uploads/'+entry.id,'DELETE');entry.state='已取消';render();return;}
- let synced=false;
- while(entry.offset<entry.file.size&&!entry.paused&&!entry.cancelled){const bytes=new Uint8Array(await entry.file.slice(entry.offset,entry.offset+65536).arrayBuffer());entry.state='发送中 '+Math.round(entry.offset/entry.file.size*100)+'%';entry.progress=entry.offset/entry.file.size;render();const chunk=new SHA256().update(bytes).hex();
-  try{const result=await api('/uploads/'+entry.id+'/chunks','PUT',bytes,{'X-Offset':String(entry.offset),'X-Chunk-SHA256':chunk});entry.offset=result.next_offset;entry.progress=entry.offset/entry.file.size;synced=false;render();}
-  catch(error){if(error.status===409&&!synced){const state=await api('/uploads/'+entry.id);if(state.phase===2){entry.done=true;entry.progress=1;entry.state=state.cleanup_pending?'已保存，备份待清理':'已保存';render();return;}if(state.phase===3)throw Error('上传已取消，请重新添加');if(state.next_offset!==entry.offset){entry.offset=state.next_offset;synced=true;continue;}}throw error;}}
+function resumeOffset(entry,state){
+ if(state.name!==entry.name||state.size!==entry.file.size||state.sha256!==entry.sha||state.kind!==entry.kind||
+    (state.upload_id&&state.upload_id!==entry.id))throw Error('请选择原文件后再续传');
+ if(state.phase===3)throw Error('上传已取消，请重新添加');
+ if(!Number.isSafeInteger(state.next_offset)||state.next_offset<0||state.next_offset>entry.file.size||
+    (state.next_offset!==entry.file.size&&state.next_offset%65536!==0))throw Error('设备返回的续传位置无效');
+ return state.next_offset;
+}
+function saved(entry,key,state){
+ entry.done=true;entry.progress=1;entry.state=state.cleanup_pending?'已保存，备份待清理':'已保存';
+ savedId(key,null);render();
+}
+function transient(error){return !error.status||error.status===408||error.status>=500;}
+async function send(entry){
+ const auth=token;
+ if(!entry.sha)entry.sha=await hashFile(entry);
+ entry.progress=0;
+ if(entry.cancelled||entry.paused){if(entry.paused)entry.state='已暂停，可继续';render();return;}
+ const key='pico-upload:'+entry.kind+':'+entry.name+':'+entry.file.size+':'+entry.sha;
+ entry.id=entry.id||savedId(key);
+ if(entry.id){
+  try{
+   const state=await api('/uploads/'+entry.id);
+   entry.offset=resumeOffset(entry,state);
+   if(state.phase===2)return saved(entry,key,state);
+  }catch(error){if(error.status!==404)throw error;entry.id=null;entry.offset=0;savedId(key,null);}
+ }
+ if(!entry.id){
+  const request={kind:entry.kind,name:entry.name,size:entry.file.size,sha256:entry.sha};
+  let created;
+  try{created=await api('/uploads','POST',request);}
+  catch(error){
+   if(error.status!==409)throw error;
+   const old=await api('/files/'+entry.kind+'?name='+encodeURIComponent(entry.name));
+   if(!await confirmReplace(entry.name)){entry.paused=true;entry.state='原文件已保留';render();return;}
+   request.replace={size:old.size,sha256:old.sha256};
+   created=await api('/uploads','POST',request);
+  }
+  entry.id=created.upload_id;savedId(key,entry.id);
+  entry.offset=created.next_offset?resumeOffset(entry,created):0;
+  if(created.phase===2)return saved(entry,key,created);
+ }
+ if(entry.cancelled){if(entry.id)await api('/uploads/'+entry.id,'DELETE');entry.state='已取消';render();return;}
+ const path='/uploads/'+entry.id;
+ let failures=0,uncertain=null;
+ while(entry.offset<entry.file.size&&!entry.paused&&!entry.cancelled){
+  if(!token||token!==auth)throw Error('会话已变化，请重新连接后继续');
+  if(uncertain){
+   // 回执丢失时只查询持久进度，确认位置后才发送下一块。/ After a lost ACK, query durable progress before sending again.
+   if(failures>=7)throw Error('连接尚未恢复，请检查阅读器上的地址后继续');
+   entry.state='正在恢复连接（'+(++failures)+'/7）';render();
+   await new Promise(resolve=>setTimeout(resolve,Math.min(500*2**(failures-1),8000)+Math.random()*250));
+   if(entry.paused||entry.cancelled||token!==auth)continue;
+   let state;
+   try{state=await api(path,'GET',undefined,{},true);}
+   catch(error){if(!transient(error))throw error;continue;}
+   const offset=resumeOffset(entry,state);
+   if(state.phase===2)return saved(entry,key,state);
+   if(offset===entry.offset&&uncertain.status===409)throw uncertain;
+   if(offset>entry.offset)failures=0;
+   entry.offset=offset;uncertain=null;continue;
+  }
+  const bytes=new Uint8Array(await entry.file.slice(entry.offset,entry.offset+65536).arrayBuffer());
+  if(entry.paused||entry.cancelled||token!==auth)continue;
+  entry.progress=entry.offset/entry.file.size;entry.state='发送中 '+Math.round(entry.progress*100)+'%';render();
+  const chunk=new SHA256().update(bytes).hex();
+  let result;
+  try{result=await api(path+'/chunks','PUT',bytes,{'X-Offset':String(entry.offset),'X-Chunk-SHA256':chunk},true);}
+  catch(error){if(error.status!==409&&!transient(error))throw error;uncertain=error;continue;}
+  if(result.next_offset!==entry.offset+bytes.length){uncertain=Error('设备返回的分块位置异常');continue;}
+  entry.offset=result.next_offset;entry.progress=entry.offset/entry.file.size;failures=0;render();
+ }
+ if(token!==auth)throw Error('会话已变化，请重新连接后继续');
  if(entry.cancelled)return;if(entry.paused){entry.state='已暂停，可继续';render();return;}entry.state='正在校验文件';render();
- try{const result=await api('/uploads/'+entry.id+'/complete','POST',{sha256:entry.sha});entry.done=true;entry.progress=1;entry.state=result.cleanup_pending?'已保存，备份待清理':'已保存';savedId(key,null);render();}
- catch(error){if(!error.status){try{const state=await api('/uploads/'+entry.id);if(state.phase===2){entry.done=true;entry.progress=1;entry.state=state.cleanup_pending?'已保存，备份待清理':'已保存';savedId(key,null);render();return;}}catch{}}if(error.status===422&&entry.id){try{await api('/uploads/'+entry.id,'DELETE');}catch{}entry.id=null;entry.offset=0;savedId(key,null);}throw error;}}
+ try{saved(entry,key,await api(path+'/complete','POST',{sha256:entry.sha}));}
+ catch(error){
+  if(transient(error)){
+   const state=await api(path);resumeOffset(entry,state);
+   if(state.phase===2)return saved(entry,key,state);
+  }
+  if(error.status===422&&entry.id){try{await api(path,'DELETE');}catch{}entry.id=null;entry.offset=0;savedId(key,null);}
+  throw error;
+ }
+}
 async function sendQueue(){if(running||!token)return;sortPendingDictEntries();running=true;render();for(const entry of entries){if(entry.done||entry.cancelled||entry.paused)continue;try{await send(entry);}catch(error){if(!entry.cancelled){entry.state=error.message;entry.paused=true;notice(error.message,true);}render();if(!token)break;}}running=false;render();syncFonts();if(entries.length&&entries.every(e=>e.done||e.cancelled))notice('这一批已处理完，可以添加更多内容。');}
 $('start').onclick=sendQueue;$('clear').onclick=()=>{entries=entries.filter(e=>{if(!e.done&&!e.cancelled)return true;if(e.previewURL&&typeof URL!=='undefined')URL.revokeObjectURL(e.previewURL);return false;});render();};
 // 在线共享素材与词典库：按需加载、绝不向外域携带设备令牌、下载前严格校验 SHA-256，复用本地优化与上传事务。
@@ -639,7 +715,9 @@ function renderOnlineCategory(preferredId){
   sendBtn.textContent=busy?'拉取中…':token?'发送到设备':'加入待传';
   sendBtn.onclick=()=>{importOnlineAsset(cat.id,item,Boolean(token)).catch(()=>{});};
   actions.append(sendBtn);
-  info.append(title,meta,actions);card.append(info);grid.append(card);
+  info.append(title,meta);
+  if(item.description){const desc=document.createElement('p');desc.className='online-card-meta';desc.textContent=item.description;info.append(desc);}
+  info.append(actions);card.append(info);grid.append(card);
  }
 }
 async function loadOnlineCatalog(preferredSourceId){

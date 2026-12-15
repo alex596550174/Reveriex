@@ -7,6 +7,7 @@
  * Frozen: font source remains valid; serialized owner calls; no settings or hardware writes.
  */
 #include "pn_profile.h"
+#include "pn_mem_attr.h"
 #include "pn_font.h"
 #include "pn_font_blob.h"
 #include "pn_font_zbank.h"
@@ -24,16 +25,20 @@
 #include <limits.h>
 #include <string.h>
 extern const pn_font_blob_t pn_ui_font_blob;
-extern const size_t pn_ui_font_size,pn_reading_font_size;
-extern const uint8_t pn_harmony_font_bytes[];
+extern const size_t pn_ui_font_size;
+extern const size_t pn_reading_font_size;
 extern const size_t pn_harmony_font_size;
 extern const uint8_t pn_harmony_font_sha256[32],pn_ui_font_sha256[32],pn_reading_font_sha256[32];
 static pn_font_asset_t system_asset; ///< 产品owner唯一持有的外置系统字体 / External system face owned by the product owner
 static pn_text_source_t system_source; ///< 消费者关闭前保持不变的借用源 / Borrowed source kept immutable until consumers close
-static char system_path[PN_FONT_REFERENCE_PATH_MAX];
+static char system_path[PN_FONT_REFERENCE_PATH_MAX] PN_EXT_BSS_ATTR;
 static pn_media_t *system_media;
 pn_status_t pn_font_system_close(void){system_source=(pn_text_source_t){0};system_path[0]=0;system_media=NULL;return pn_font_asset_close(&system_asset);}
 bool pn_font_system_available(void){return system_source.read_at && system_source.validate && system_source.validate(system_source.ctx)==PN_OK;}
+bool pn_font_system_source(pn_text_source_t *out){
+    if(!out || !pn_font_system_available())return false;
+    *out=system_source;return true;
+}
 bool pn_font_system_retained(void){return system_asset.impl!=NULL;}
 const char *pn_font_system_path(void){return system_path;}
 pn_status_t pn_font_system_identity_reuse(const pn_text_source_t *target){
@@ -55,8 +60,8 @@ pn_status_t pn_font_system_open(pn_pool_t *pool,pn_media_t *media,const char *pa
     if(status==PN_OK){strcpy(system_path,path);system_media=media;pn_font_asset_suspend(&system_asset);}else (void)pn_font_system_close();
     return status;
 }
-static pn_status_t reading_ui_read(void *,uint64_t,uint8_t *,size_t,size_t *);
 static pn_status_t harmony_read(void *,uint64_t,uint8_t *,size_t,size_t *);
+static pn_status_t reading_ui_read(void *,uint64_t,uint8_t *,size_t,size_t *);
 static pn_status_t reading_read(void *,uint64_t,uint8_t *,size_t,size_t *);
 /* 字形缓存：同一字符在分页量宽和绘制各加载一次轮廓，而每次加载要经cmap二分和loca/glyf多次小读取，在SD/网络盘上很慢。
  * 缓存按（码点、像素高）记住字宽/缺字结果，再按（码点、像素高、亚像素偏移）记住渲染好的灰度位图。命中时仍先校验字体源，介质失效照常报错。
@@ -135,6 +140,18 @@ static pn_status_t ready(engine_t *e) {
     return PN_OK;
 }
 pn_status_t pn_font_source_ready(const pn_font_t *font){pn_status_t s=pn_cancel_checkpoint();if(s!=PN_OK)return s;return font && font->impl?ready(font->impl):PN_INVALID;}
+pn_status_t pn_font_source(const pn_font_t *font,pn_text_source_t *out){
+    if(!font || !font->impl || !out)return PN_INVALID;
+    *out=((const engine_t *)font->impl)->source;return PN_OK;
+}
+bool pn_font_source_same(const pn_text_source_t *a,const pn_text_source_t *b){
+    if(!a || !b || !a->read_at || !b->read_at)return false;
+    if(a->read_at==b->read_at && a->ctx==b->ctx && a->size==b->size)return true;
+    if(!a->ctx && !b->ctx && a->size==b->size){
+        if(a->read_at==reading_read && b->read_at==reading_read && a->size==pn_reading_font_size)return true;
+    }
+    return pn_text_file_same(a,b);
+}
 static unsigned long stream_read(FT_Stream stream,unsigned long offset,unsigned char *buffer,unsigned long count) {
     engine_t *e=stream->descriptor.pointer;
     if((uint64_t)offset>e->source.size){e->source_error=PN_IO;return count?0:1;}
@@ -191,7 +208,7 @@ pn_status_t pn_font_move(pn_font_t *destination,pn_font_t *source,pn_pool_t *poo
     if(((engine_t *)source->impl)->pool!=pool)return PN_INVALID;
     *destination=*source;*source=(pn_font_t){0};return PN_OK;
 }
-static pn_status_t pn_font_open_impl(pn_font_t *font,pn_pool_t *pool,const pn_text_source_t *source,int pixels) {
+static pn_status_t pn_font_open_impl(pn_font_t *font,pn_pool_t *pool,const pn_text_source_t *source,int pixels,bool direct) {
     if(!font || !pool || !source || !source->read_at || pixels<8 || pixels>128)return PN_INVALID;
     if(font->impl)return PN_BUSY;
     if(source->size<12)return PN_CORRUPT;
@@ -201,7 +218,7 @@ static pn_status_t pn_font_open_impl(pn_font_t *font,pn_pool_t *pool,const pn_te
     (void)pn_text_file_cache_bind(source,pool);
     // 随机字形冷读不盲目搬运整4KiB；大请求仍自动覆盖，不改变原字体解析/提示/灰阶。/ Cold random glyph reads avoid blindly fetching 4 KiB; larger requests still fit automatically, preserving font parsing/hinting/grayscale.
     (void)pn_text_file_cache_window(source,1024);
-    engine_t *e=pn_alloc_tagged(pool,PN_MEM_FONT,sizeof *e);if(!e)return PN_NO_MEMORY;memset(e,0,sizeof *e);e->pool=pool;e->source=*source;e->resident_ui=source->read_at==reading_ui_read || (system_source.ctx && source->ctx==system_source.ctx && source->read_at==system_source.read_at);
+    engine_t *e=pn_alloc_tagged(pool,PN_MEM_FONT,sizeof *e);if(!e)return PN_NO_MEMORY;memset(e,0,sizeof *e);e->pool=pool;e->source=*source;e->resident_ui=!direct && (source->read_at==reading_ui_read || (system_source.ctx && source->ctx==system_source.ctx && source->read_at==system_source.read_at));
     e->bmp_budget=BMP_BUDGET;
     e->memory=(struct FT_MemoryRec_){e,allocate,release,resize};
     e->stream.size=(unsigned long)source->size;e->stream.descriptor.pointer=e;e->stream.read=stream_read;
@@ -223,7 +240,11 @@ static pn_status_t pn_font_open_impl(pn_font_t *font,pn_pool_t *pool,const pn_te
 }
 pn_status_t pn_font_open(pn_font_t *font,pn_pool_t *pool,const pn_text_source_t *source,int pixels){
     pn_profile_span_t span;pn_profile_begin(&span,pool,"font.open");
-    pn_status_t status=pn_font_open_impl(font,pool,source,pixels);pn_profile_end(&span,status);return status;
+    pn_status_t status=pn_font_open_impl(font,pool,source,pixels,false);pn_profile_end(&span,status);return status;
+}
+pn_status_t pn_font_open_direct(pn_font_t *font,pn_pool_t *pool,const pn_text_source_t *source,int pixels){
+    pn_profile_span_t span;pn_profile_begin(&span,pool,"font.open");
+    pn_status_t status=pn_font_open_impl(font,pool,source,pixels,true);pn_profile_end(&span,status);return status;
 }
 pn_status_t pn_font_size(pn_font_t *font,int pixels) {
     if(!font || !font->impl || pixels<8 || pixels>128)return PN_INVALID;
@@ -296,7 +317,7 @@ static uint8_t clarity_curve(unsigned level,unsigned c){
     return (uint8_t)(level==0?(curve*3u+t)/4u:curve);
 }
 static void clarity(FT_Bitmap *b,unsigned level){
-    static uint8_t tables[4][256];static bool ready_table;
+    static uint8_t tables[4][256] PN_EXT_BSS_ATTR;static bool ready_table;
     if(!ready_table){for(unsigned l=0;l<4u;l++)for(unsigned i=0;i<256u;i++)tables[l][i]=clarity_curve(l,i);ready_table=true;}
     const uint8_t *table=tables[level<4u?level:0u];
     if(b->pixel_mode!=FT_PIXEL_MODE_GRAY || !b->buffer)return;
@@ -380,6 +401,15 @@ static void composite(pn_frame_t *frame,int64_t left,int64_t top,unsigned width,
         pn_font_composite(frame,left+(baseline-row)/5,row,width,1,data+(size_t)y*pitch,pitch,mode==PN_FONT_BINARY,ink);
     }
 }
+// 以实际位图为准，仅平移越界的竖排字形，缓存命中和首次渲染一致。
+// Shift only overhanging vertical glyphs using actual bitmap bounds on both cache paths.
+static int cell_baseline(const pn_font_t *font,int baseline,int bearing,int rows){
+    if(!font->vertical_cell_end || rows>font->pixels)return baseline;
+    int top=font->vertical_cell_end-font->pixels;
+    int bottom=font->vertical_cell_end-rows;
+    int y=baseline-bearing;
+    return (y<top?top:y>bottom?bottom:y)+bearing;
+}
 static pn_status_t draw_impl(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32_t x_64,int baseline,pn_font_render_t mode,bool warm,bool slant) {
     pn_status_t cancel=pn_cancel_checkpoint();if(cancel!=PN_OK)return cancel;
     if(!font || !font->impl || (!warm && (!frame || !frame->pixels)) || (mode!=PN_FONT_GRAY && mode!=PN_FONT_BINARY))return PN_INVALID;
@@ -397,6 +427,7 @@ static pn_status_t draw_impl(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32
             if(entry && entry->cp==cp && entry->pixels==font->pixels && entry->delta==offset && entry->weight==e->weight && entry->clarity==e->clarity){
                 pn_status_t checked=ready(e);if(checked!=PN_OK)return checked;
                 pn_cache_observe(e->pool,PN_CACHE_GLYPH,true);entry->age=bitmap_stamp(e);
+                baseline=cell_baseline(font,baseline,entry->top,entry->rows);
                 if(!warm)composite(frame,(int64_t)x_64/64+entry->left,(int64_t)baseline-entry->top,entry->width,entry->rows,entry->data,entry->width,mode,font->ink>15?15u:font->ink,slant,baseline);
                 return PN_OK;
             }
@@ -420,6 +451,7 @@ static pn_status_t draw_impl(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32
     int64_t pitch=b->pitch;if(pitch<0)pitch=-pitch;
     if(pitch<b->width)return PN_CORRUPT;
     clarity(b,(unsigned)e->clarity);
+    baseline=cell_baseline(font,baseline,glyph->bitmap_top,(int)b->rows);
     int64_t left=(int64_t)x_64/64+glyph->bitmap_left,top=(int64_t)baseline-glyph->bitmap_top;
     // 先画再缓存；缓存失败（预算或内存）只是下次重新渲染，不影响本次结果。/ Draw first, then cache; a failed insert only means re-rendering next time and never changes this result.
     size_t bytes=(size_t)b->width*b->rows;
@@ -496,13 +528,12 @@ pn_status_t pn_font_warm(pn_font_t *font,uint32_t cp,int32_t x_64){
     e->warming=false;e->pool->speculative_kind=kind;pn_cache_speculate(e->pool,false);pn_cache_unpin(&e->cache);return status;
 }
 static pn_status_t harmony_read(void *ctx,uint64_t offset,uint8_t *out,size_t cap,size_t *n){
-    (void)ctx;if(!out || !n || offset>pn_harmony_font_size)return PN_INVALID;
-    size_t count=pn_harmony_font_size-(size_t)offset;if(count>cap)count=cap;
-    memcpy(out,pn_harmony_font_bytes+offset,count);*n=count;return PN_OK;
+    (void)ctx;return pn_harmony_font_read(offset,out,cap,n);
 }
 static pn_status_t reading_ui_read(void *ctx,uint64_t off,uint8_t *out,size_t cap,size_t *n){
     (void)ctx;return pn_font_blob_read(&pn_ui_font_blob,off,out,cap,n);
 }
+pn_text_source_t pn_font_latin_source(void){return (pn_text_source_t){NULL,pn_harmony_font_size,harmony_read,NULL};}
 pn_text_source_t pn_font_resident_ui_source(void){return (pn_text_source_t){NULL,pn_ui_font_size,reading_ui_read,NULL};}
 pn_text_source_t pn_font_builtin_source(void){
     if(system_source.read_at && system_source.validate && system_source.validate(system_source.ctx)==PN_OK)return system_source;

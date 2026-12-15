@@ -44,13 +44,29 @@ static const char *style_name(const char *value){
     return value;
 }
 pn_status_t pn_font_preview_draw(pn_font_t *ui,pn_font_t *body,const pn_font_info_t *info,uint64_t bytes,unsigned checked,unsigned missing,pn_frame_t *frame){
-    return pn_font_preview_draw_bounded(ui,body,info,bytes,checked,missing,1068,frame);
+    return pn_font_preview_draw_bounded(ui,body,info,bytes,checked,missing,frame && frame->height<800?620:1068,frame);
 }
 pn_status_t pn_font_preview_draw_bounded(pn_font_t *ui,pn_font_t *body,const pn_font_info_t *info,uint64_t bytes,unsigned checked,unsigned missing,int bottom,pn_frame_t *frame){
-    if(bottom<540 || bottom>1068)return PN_INVALID;
-    if(!ui || !ui->impl || !body || !body->impl || !info || !frame || !frame->pixels || frame->width!=684 || frame->height!=1216 || frame->stride<342 || checked>128 || missing>checked)return PN_INVALID;
+    bool land=(frame && frame->width==1216 && frame->height==684 && frame->stride>=608);
+    if(!land && (bottom<540 || bottom>1068))return PN_INVALID;
+    if(land && (bottom<320 || bottom>684))return PN_INVALID;
+    if(!ui || !ui->impl || !body || !body->impl || !info || !frame || !frame->pixels || (!land && (frame->width!=684 || frame->height!=1216 || frame->stride<342)) || checked>128 || missing>checked)return PN_INVALID;
     if(!memchr(info->family,0,sizeof info->family) || !memchr(info->style,0,sizeof info->style))return PN_INVALID;
-    pn_frame_clear(frame,15);pn_status_t status=draw_string(ui,NULL,frame,"字体预览",32,24,620,72);if(status!=PN_OK)return status;pn_frame_rect(frame,32,110,620,1,8);
+    pn_frame_clear(frame,15);
+    if(land){
+        pn_status_t status=draw_string(ui,NULL,frame,"字体预览",32,20,1152,64);if(status!=PN_OK)return status;pn_frame_rect(frame,32,96,1152,1,8);
+        int original=body->pixels;status=pn_font_size(body,ui->pixels);
+        if(status==PN_OK)status=draw_string(ui,body,frame,*info->family?pn_brand_label(info->family):"未提供名称",32,120,460,96);
+        pn_status_t restored=pn_font_size(body,original);if(status==PN_OK)status=restored;if(status!=PN_OK)return status;
+        char label[256];snprintf(label,sizeof label,"样式：%s",style_name(info->style));status=draw_string(ui,NULL,frame,label,32,228,460,56);if(status!=PN_OK)return status;
+        if(info->weight)snprintf(label,sizeof label,"%s  字重 %u  字形 %" PRIu32,info->variable?"可变字体":"静态字体",info->weight,info->glyphs);else snprintf(label,sizeof label,"%s  字重未知  字形 %" PRIu32,info->variable?"可变字体":"静态字体",info->glyphs);
+        status=draw_string(ui,NULL,frame,label,32,288,460,56);if(status!=PN_OK)return status;
+        snprintf(label,sizeof label,"文件 %llu 字节",(unsigned long long)bytes);status=draw_string(ui,NULL,frame,label,32,348,460,56);if(status!=PN_OK)return status;
+        snprintf(label,sizeof label,"样例检测：缺字 %u / %u",missing,checked);status=draw_string(ui,NULL,frame,label,32,408,460,56);if(status!=PN_OK)return status;
+        pn_frame_rect(frame,516,116,1,bottom-132,10);
+        status=draw_string(body,NULL,frame,sample,540,120,644,bottom-136);
+        return status;
+    }pn_status_t status=draw_string(ui,NULL,frame,"字体预览",32,24,620,72);if(status!=PN_OK)return status;pn_frame_rect(frame,32,110,620,1,8);
     int original=body->pixels;status=pn_font_size(body,ui->pixels);
     if(status==PN_OK)status=draw_string(ui,body,frame,*info->family?pn_brand_label(info->family):"未提供名称",32,136,620,96);
     pn_status_t restored=pn_font_size(body,original);if(status==PN_OK)status=restored;if(status!=PN_OK)return status;

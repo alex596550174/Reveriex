@@ -1,5 +1,6 @@
 /* 矩形控件释放、滑出、多点取消。/ Rectangle-control release, leave and multitouch cancellation. */
 #include "pn_tap.h"
+#include "pn_orientation.h"
 bool pn_tap_press_feed(pn_tap_press_t *p,unsigned count,int eligible,bool valid,int *selected){
     if(!p || !selected)return false;
     bool owned=p->claimed;
@@ -14,7 +15,8 @@ bool pn_tap_feed(pn_tap_t *t,unsigned count,int hit,bool valid,int *out){
     if(!valid || count>1){t->cancelled=true;t->blocked=true;t->empty=0;return false;}
     if(!count){if(t->empty<2)t->empty++;if(t->empty<2)return false;bool commit=t->down && !t->cancelled && !t->blocked && t->held>=0;int held=t->held;t->down=false;t->cancelled=false;t->blocked=false;if(commit){*out=held;return true;}return false;}
     t->empty=0;if(t->blocked)return false;
-    if(!t->down){t->down=true;t->held=hit;t->cancelled=hit<0;}else if(t->held!=hit)t->cancelled=true;
+    if(!t->down){t->down=true;t->held=hit;t->cancelled=hit<0;}else if(pn_tap_track(t->held) && pn_tap_track(hit))t->held=hit;
+    else if(t->held!=hit)t->cancelled=true;
     return false;
 }
 
@@ -26,7 +28,7 @@ static bool tap_near(int x,int y,int origin_x,int origin_y,int radius){
 }
 bool pn_double_tap_feed(pn_double_tap_t *t,int count,int x,int y,bool ending,uint64_t now){
     if(!t)return false;
-    if(count<0 || count>1 || ((count || ending) && (x<0 || x>=684 || y<0 || y>=1216))){
+    if(count<0 || count>1 || ((count || ending) && (x<0 || x>=pn_ui_width() || y<0 || y>=pn_ui_height()))){
         *t=(pn_double_tap_t){.blocked=true};
         return false;
     }

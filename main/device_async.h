@@ -7,6 +7,7 @@
 #include "pn_input_prefs.h"
 #include "pn_key.h"
 #include "pn_feedback.h"
+#include "pn_jump_ui.h"
 #include "read_pico.h"
 #ifdef ESP_PLATFORM
 #include "sdkconfig.h"
@@ -21,6 +22,7 @@ typedef struct {
     pn_device_input_kind_t kind; ///< 归一输入种类 / Normalized input kind
     uint64_t at; ///< 捕获时刻 / Capture time
     unsigned count;int x,y;bool valid,ending,tap; ///< 活动触点、显式UP终点与正文轻点标志 / Active contacts, explicit UP endpoint and body-tap flag
+    pn_jui_pointer_t pointer; ///< 跳转面板专用接触边沿 / Contact edge owned by the jump panel
     int key;pn_key_event_t key_event;pn_reader_action_t action; ///< 三键/阅读动作 / Key/reader action
 } pn_device_input_event_t;
 #if PN_DEVICE_TEST_CONSOLE
@@ -91,6 +93,8 @@ bool pn_device_async_pause(pn_device_async_t *port,bool paused);
 void pn_device_async_bind_product(pn_device_async_t *port);
 /// 产品任务空闲等待：输入到达立即返回，否则最多timeout_ms。/ Product idle wait: returns at once when input arrives, otherwise after at most timeout_ms.
 void pn_device_async_wait(pn_device_async_t *port,unsigned timeout_ms);
+/// 从其他任务唤醒正在空闲等待的产品任务（用于蓝牙等异步事件低延迟交付）。/ Wake an idle product task from another task (for low-latency BLE/async event delivery).
+void pn_device_async_wake(pn_device_async_t *port);
 /// 显示owner断轨屏障。/ Display-owner rail-off barrier.
 bool pn_device_async_off(pn_device_async_t *port);
 /// 输入已暂停时，由显示owner停车/恢复锁屏外设；失败由控制层退避重试。/ With input paused, park/restore lock peripherals on the display owner; the controller retries failures with backoff.

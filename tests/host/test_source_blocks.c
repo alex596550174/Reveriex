@@ -39,7 +39,15 @@ int main(void){
     pn_media_t media,state;pn_media_init(&media);pn_media_init(&state);assert(pn_media_attach(&media,1)==PN_OK && pn_media_attach(&state,1)==PN_OK);
     pn_media_lease_t guard,trust;assert(pn_media_acquire(&media,PN_MEDIA_READ,&guard)==PN_OK && pn_media_acquire(&state,PN_MEDIA_WRITE,&trust)==PN_OK);
     pn_text_file_t file={0};pn_text_source_t raw,source;assert(pn_text_file_open(&file,&media,&guard,file_path,&raw)==PN_OK);
-    pn_source_blocks_t capture={0};assert(pn_source_blocks_capture(&capture,&pool,&media,&guard,&raw,&source)==PN_OK);
+    // 大书保持最多 4096 条摘要，超过上传上限拒绝捕获。/ Limit large files to 4096 digests and reject oversized sources.
+    pn_source_blocks_t capture={0};
+    pn_text_source_t large=raw;
+    large.size=307857246u;
+    assert(pn_source_blocks_capture(&capture,&pool,&media,&guard,&large,&source)==PN_OK);
+    pn_source_blocks_close(&capture);
+    large.size=512ull*1024*1024+1;
+    assert(pn_source_blocks_capture(&capture,&pool,&media,&guard,&large,&source)==PN_EMPTY);
+    assert(pn_source_blocks_capture(&capture,&pool,&media,&guard,&raw,&source)==PN_OK);
     capture_t tap={raw,&capture};pn_book_id_t book;assert(pn_identity_stream_pooled(&pool,&tap,raw.size,capture_read,&book)==PN_OK);
     assert(!pn_source_blocks_ready(&capture));pn_source_blocks_finish(&capture,&book);assert(pn_source_blocks_ready(&capture) && pn_source_blocks_dirty(&capture) && !file.identity_known);
     pn_reading_store_space_ports(space,space,NULL);pn_status_t s;unsigned steps=0;

@@ -30,6 +30,11 @@
 #define PN_SUI_BACKGROUND_EXTERNAL 96 ///< 96..101为当前六张外部背景 / 96..101 select the six current external papers
 #define PN_SUI_INDENT 14 ///< 切换首行缩进（0或2字）/ Toggle the first-line indent (0 or 2 characters)
 #define PN_SUI_FIELD 16
+#define PN_SUI_TONE_PRESET 650 ///< 五个画质档位 / Five tone presets
+#define PN_SUI_TONE_ADJUST 655 ///< 三对减加键 / Three minus-plus pairs
+#define PN_SUI_SOURCE_LAYOUT 649 ///< 还原书籍排版 / Restore book layout
+#define PN_SUI_COMIC_OPTIONS 640 ///< 漫画选项页 / Comic options
+#define PN_SUI_COMIC_ROW 641 ///< 五个独立选项 / Five independent choices
 #define PN_SUI_FIELDS 13 ///< 0字号…11背景、12书内图片 / 0 size ... 11 paper, 12 book images
 #define PN_SUI_DIRECTION 850 ///< 切换阅读方向 / Toggle reading direction
 #define PN_SUI_DIRECTION_H 851 ///< 设为横排阅读 / Set horizontal reading direction
@@ -55,7 +60,7 @@
 #define PN_SUI_CHAPTER_ADJ 128 ///< 128..143：8项阅读线与章节/页脚减加 / 128..143: dec/inc for 8 guide/chapter/footer controls
 #define PN_SUI_GUIDE_STYLE 144 ///< 144..147：半屏阅读线样式（关闭/虚线/点线/实线）/ 144..147: live half-sheet style (off/dash/dot/solid)
 #define PN_SUI_GUIDE_ADJ 150 ///< 150..161：半屏阅读线微调（粗细/深浅/长度/间隔/偏移/跟随）/ 150..161: live half-sheet steppers (thick/shade/dash/gap/offset/follow)
-#define PN_SUI_MARGIN_STEP 162 ///< 162..164：边距步进倍率（×1=4px / ×5=20px / ×10=40px）/ 162..164: margin step multiplier (x1 / x5 / x10)
+#define PN_SUI_MARGIN_STEP 162 ///< 162..164：边距步进倍率（×1=2px / ×5=10px / ×10=20px）/ 162..164: margin step multiplier (x1 / x5 / x10)
 #define PN_SUI_SBAR_ACTION 400 ///< 可视化状态栏编辑动作 / Status-bar editor action offset
 #define PN_SUI_STYLE_FONT 226 ///< 选择标题或引号字体 / Pick a title or quote font
 #define PN_SUI_DESIGNS 289 ///< 打开章节样式图览 / Open chapter design gallery
@@ -63,17 +68,22 @@
 #define PN_SUI_FONT_PICK 260 ///< 字体选择页命令 / Font picker commands
 #define PN_SUI_TYPE_ADJ 210 ///< 210..225：章节与引号新控件减加 / 210..225: chapter and quote control steppers
 typedef struct {
+    bool comic_options; ///< 漫画选项页 / Comic options panel
     pn_epub_app_t *epub; ///< 可选EPUB会话，与reader互斥 / Optional EPUB session, exclusive with reader
     pn_reader_app_t *reader; ///< 借用会话 / Borrowed session
     pn_layout_picker_t profiles; ///< 本书与全局共用的方案选择器 / Shared layout picker
     bool profile_reload; ///< 已提交新布局，控制层按原位置重开 / Reopen at the saved position after a committed layout switch
+    uint8_t *comic_gray; ///< 本次设置页独占的原始缩图 / Original gray thumbnail owned by this sheet
+    unsigned comic_w,comic_h; ///< 缩图尺寸 / Thumbnail dimensions
+    uint16_t old_comic,old_tone; ///< 进入设置时的草稿 / Draft on entry
+    bool old_hide,comic_dirty; ///< 原正文图片状态与待合并刷新 / Previous image visibility and queued redraw
     pn_style_t draft; ///< 未保存配置 / Uncommitted configuration
     bool request_fonts,did_preview,application_failed; ///< 字体请求及预览/失败应用状态 / Font request, preview and failed-apply states
     bool active,preview,presented; ///< 活动、正文预览与呈现确认 / Active, body preview and presentation confirmation
     bool backgrounds; ///< 正显示背景选择页，仅修改草稿 / Background picker is showing, modifying the draft only
     bool margins; ///< 正显示正文与背景四周边距页，仅修改草稿 / Body and background margins page is showing, modifying the draft only
     bool margins_from_bg; ///< 从阅读背景页进入边距页，返回时回阅读背景 / Entered margins from the background picker, so Back returns there
-    uint8_t margin_step_mult; ///< 边距步进倍率（0/1=×1即4px，5=×5即20px，10=×10即40px）/ Margin step multiplier (1=4px, 5=20px, 10=40px)
+    uint8_t margin_step_mult; ///< 边距步进倍率（0/1=×1即2px，5=×5即10px，10=×10即20px）/ Margin step multiplier (1=2px, 5=10px, 10=20px)
     uint8_t chapter_gallery_page; ///< 标题图选的当前页 / Current page of chapter designs
     bool chapter_gallery; ///< 章节样式图览 / Chapter design gallery
     bool chapter_page; ///< 正显示“阅读线与章节”详调页，仅修改草稿 / Reading-guide and chapter sub-page is showing, modifying the draft only

@@ -10,14 +10,18 @@
 #include "pn_font.h"
 #include "pn_input_prefs.h"
 #include "pn_network_store.h"
+#include "pn_ble_turner.h"
 #include "pn_shelf_prefs.h"
 #include "pn_home_prefs.h"
+#include "pn_landscape_prefs.h"
+#include "pn_orientation.h"
 #include "pn_style.h"
 #define PN_SETUI_BACK 1
 #define PN_SETUI_WALLPAPER 2
 #define PN_SETUI_FONTS 3
 #define PN_SETUI_LAN 4 ///< 局域网传书（仅已保存家庭网络时出现）/ LAN transfer (shown only when a home network is saved)
 #define PN_SETUI_KEYS 5 ///< 打开“按键与手势” / Open "keys and gestures"
+#define PN_SETUI_QUICK_OPEN 1200 ///< 首页配置 / Home shortcuts
 #define PN_SETUI_REFRESH 6 ///< 打开“刷新与屏幕” / Open "refresh and screen"
 #define PN_SETUI_ABOUT 7 ///< 打开“存储与关于” / Open "storage and about"
 #define PN_SETUI_TOGGLE 8 ///< 加0–3对应左手/滑动/边缘点按/三键（在“按键与手势”页）/ Plus 0–3 for hand/swipe/edge taps/keys (on the keys page)
@@ -28,6 +32,8 @@
 #define PN_SETUI_SYSTEM_DEPTH 903 ///< 903..905 系统文字深浅 / Interface darkness presets
 #define PN_SETUI_CHAPTER_PERCENT 906 ///< 本章百分比 / Chapter percentage
 #define PN_SETUI_CHAPTER_PAGES 907 ///< 本章页码 / Chapter pages
+#define PN_SETUI_BANNER_DEPTH 908 ///< 908..911 首页横幅颜色深浅（浅/标准/深/原图）/ 908..911 Home banner shade (light/standard/dark/raw)
+#define PN_SETUI_BANNER_HIDE_TEXT 912 ///< 切换隐藏首页横幅文字 / Toggle Home banner text visibility
 #define PN_SETUI_SYSTEM_SIZE 900 ///< 900..902 系统字号 / System text size presets
 #define PN_SETUI_APPEARANCE 18 ///< 打开书架外观 / Open shelf appearance
 #define PN_SETUI_COLUMNS 19 ///< 加0或1选择3或4列 / Plus zero or one for three or four columns
@@ -87,7 +93,7 @@
 #define PN_SETUI_BANNER_DEFAULT 89 ///< 移除首页自定义横幅 / Remove the custom Home banner
 #define PN_SETUI_BANNER_PREV 90 ///< 背景图列表上一页 / Previous banner image page
 #define PN_SETUI_BANNER_NEXT 91 ///< 背景图列表下一页 / Next banner image page
-#define PN_SETUI_BANNER_ITEM 92 ///< 92..97对应本页6张可选背景图 / 92..97 for 6 banner image choices on current page
+#define PN_SETUI_BANNER_ITEM 92 ///< 92..96对应本页5张可选背景图 / 92..96 for 5 banner image choices on current page
 #define PN_SETUI_GSTYLE_IMAGES 98 ///< 全局书内图片开关 / Toggle global hide book images
 #define PN_SETUI_GSTYLE_MARGINS 99 ///< 打开全局边距详调子页 / Open global 4-side margins sub-page
 #define PN_SETUI_GSTYLE_MARGINS_RESET 100 ///< 重置全局四周边距 / Reset global 4-side margins
@@ -110,16 +116,19 @@
 #define PN_SETUI_SBAR_FONT_DEC 396 ///< 状态栏字号减1px / Decrease bar font size by 1 px
 #define PN_SETUI_SBAR_FONT_INC 397 ///< 状态栏字号加1px / Increase bar font size by 1 px
 #define PN_SETUI_SBAR_PROG 398 ///< 398..400进度条模式（全书/本章/关闭）/ 398..400 progress bar (book/chapter/off)
-#define PN_SETUI_SBAR_MARGIN_DEC 401 ///< 状态栏距屏间距减一步 / Decrease bar edge margin by one step
-#define PN_SETUI_SBAR_MARGIN_INC 402 ///< 状态栏距屏间距加一步 / Increase bar edge margin by one step
+#define PN_SETUI_SBAR_MARGIN_DEC 401 ///< 上栏屏边距减一步 / Decrease upper edge spacing by one step
+#define PN_SETUI_SBAR_MARGIN_INC 402 ///< 上栏屏边距加一步 / Increase upper edge spacing by one step
+#define PN_SETUI_SBAR_BOTTOM_MARGIN_DEC 1058 ///< 下栏屏边距减 / Decrease lower edge spacing
+#define PN_SETUI_SBAR_BOTTOM_MARGIN_INC 1059 ///< 下栏屏边距加 / Increase lower edge spacing
+#define PN_SETUI_SBAR_SIDE 1050 ///< 1050..1057 上栏再下栏，各左减/加、右减/加 / Left and right decrease/increase for upper then lower bar
 #define PN_SETUI_SBAR_RESET 403 ///< 恢复默认经典双栏 / Restore default dual-bar status layout
 #define PN_SETUI_SBAR_STEP 405 ///< 405..407 状态栏距屏倍率 / Status bar edge step multipliers
 #define PN_SETUI_SBAR_MODAL_CLOSE 404 ///< 关闭状态栏插槽选择弹窗 / Dismiss slot picker modal
 #define PN_SETUI_GESTURES 410 ///< 打开可视化“屏幕手势”线框页 / Open visual screen-gesture wireframe sub-page
 #define PN_SETUI_GSLOT 411 ///< 411..419点击9个手势方位胶囊 / 411..419 tap one of 9 gesture wireframe slots
-#define PN_SETUI_GACT_PICK 420 ///< 420..429在弹窗中选择手势动作 / 420..429 pick gesture action in modal
+#define PN_SETUI_GACT_PICK 420 ///< 420..432在弹窗中选择手势动作 / 420..432 pick gesture action in modal
 #define PN_SETUI_GMODAL_CLOSE 459 ///< 关闭手势动作选择弹窗 / Dismiss gesture action modal
-#define PN_SETUI_TAP_ZONES 431 ///< 打开“阅读触控区域”可视化选择页 / Open visual tap-zone picker sub-page
+#define PN_SETUI_TAP_ZONES 433 ///< 打开“阅读触控区域”可视化选择页 / Open visual tap-zone picker sub-page
 #define PN_SETUI_TAP_ZONE_PICK 480 ///< 480..486选择7种触控区方案 / 480..486 pick 7 tap-zone schemes
 #define PN_SETUI_KEY_HIGHLIGHT 437 ///< 打开“三键、摘录与自动翻页”子页 / Open bottom keys, highlight & auto-turn sub-page
 #define PN_SETUI_KEY_MAP 438 ///< 438..441底部三键映射（默认/反手/双下页/关闭）/ 438..441 bottom 3-key map
@@ -153,8 +162,54 @@
 #define PN_SETUI_MOTTO_EXCERPT_ITEM 453 ///< 453..458 选择本页第 0..5 条摘录设为左上角文案 / 453..458 apply excerpt 0..5 as top-left motto
 #define PN_SETUI_SBAR_POS_DUAL 460 ///< 选择自定义上下双栏模式 / Select customizable dual top+bottom status bars
 #define PN_SETUI_SBAR_BSLOT 461 ///< 461..465 点击双栏模式底栏的5个插槽 / 461..465 tap one of 5 bottom-bar slots in dual mode
-#define PN_SETUI_GSTYLE_MSTEP 466 ///< 466..468 全局边距步进倍率（×1=4px / ×5=20px / ×10=40px）/ 466..468 global margin step multiplier (x1/x5/x10)
+#define PN_SETUI_GSTYLE_MSTEP 466 ///< 466..468 全局边距步进倍率（×1=2px / ×5=10px / ×10=20px）/ 466..468 global margin step multiplier (x1/x5/x10)
 #define PN_SETUI_CHAR 128 ///< 加可打印ASCII（32–126）输入一个字符 / Plus printable ASCII (32–126) types one character
+#define PN_SETUI_NET_TAB 1000 ///< 1000..1001 切换「网络与蓝牙」双页签（0 WiFi 网络 / 1 蓝牙翻页器）/ Switch Network & Bluetooth 2 tabs (0 WiFi / 1 BLE)
+#define PN_SETUI_BLE_TOGGLE 1002 ///< 切换「启用蓝牙翻页器」总开关 / Toggle master BLE page-turner switch
+#define PN_SETUI_BLE_PEER 1004 ///< 1004..1007 选中已配对设备槽 0..3 / Select paired peer slot 0..3
+#define PN_SETUI_BLE_CONNECT 1008 ///< 连接或断开当前选中的已配对设备 / Connect or disconnect selected paired peer
+#define PN_SETUI_BLE_LEARN 1009 ///< 进入当前 READY 设备的 16 B 按键配置向导 / Open 16 B key-config wizard for selected READY peer
+#define PN_SETUI_BLE_FORGET 1010 ///< 打开忘记设备二次确认弹窗 / Open forget confirmation modal
+#define PN_SETUI_BLE_FORGET_OK 1011 ///< 确认忘记选中设备 / Confirm forgetting selected peer
+#define PN_SETUI_BLE_FORGET_CANCEL 1012 ///< 取消忘记弹窗 / Dismiss forget modal
+#define PN_SETUI_BLE_SCAN 1013 ///< 进入或重启 15 秒扫描附近翻页器 / Enter or restart 15 s nearby scan
+#define PN_SETUI_BLE_SCAN_STOP 1014 ///< 停止进行中的扫描 / Stop active scan
+#define PN_SETUI_BLE_SCAN_FILTER 1015 ///< 1015 翻页器优先 / 1016 所有设备 / Scan filter (0 turner-first / 1 all)
+#define PN_SETUI_BLE_SCAN_PICK 1018 ///< 1018..1023 点选当前页扫描结果 0..5 / Pick visible scan row 0..5
+#define PN_SETUI_BLE_SCAN_PREV 1024 ///< 扫描列表上一组 / Previous scan page
+#define PN_SETUI_BLE_SCAN_NEXT 1025 ///< 扫描列表下一组 / Next scan page
+#define PN_SETUI_BLE_PAIR_ACCEPT 1026 ///< 确认 Just Works 配对弹窗 / Accept Just Works pairing prompt
+#define PN_SETUI_BLE_PAIR_REJECT 1027 ///< 拒绝或取消当前配对弹窗 / Reject or cancel active pairing prompt
+#define PN_SETUI_BLE_LEARN_RETRY 1028 ///< 按键配置：重新录入当前步骤 / Key config: retry current step
+#define PN_SETUI_BLE_LEARN_NEXT 1029 ///< 按键配置：继续 / 跳过 / 保存 / Key config: continue / skip / save
+#define PN_SETUI_BLE_LEARN_DEFAULT 1034 ///< 打开「恢复本设备默认解码」确认弹窗 / Open restore-default confirmation
+#define PN_SETUI_BLE_LEARN_DEFAULT_OK 1035 ///< 确认恢复默认解码 / Confirm restoring default decoding
+#define PN_SETUI_BLE_LEARN_DEFAULT_CANCEL 1036 ///< 取消恢复默认或放弃草稿弹窗 / Cancel restore-default or discard modal
+#define PN_SETUI_BLE_LEARN_DISCARD_OK 1037 ///< 确认放弃未保存的学习草稿并返回 / Confirm discarding unsaved learning draft
+#define PN_SETUI_BLE_LEARN_OPT 1038 ///< 1038..1043 可选扩展动作，控制层接收基值 / Optional learning actions, controller receives the base value
+#define PN_SETUI_HOME_RECENT_STYLE 1044 ///< 1044..1047 选择首页最近阅读样式 / Select Home recent reading style
+#define PN_SETUI_HOME_RHYTHM 1048 ///< 1048..1049 选择首页阅读节奏样式 / Select Home reading rhythm style
+#define PN_SETUI_ORIENT_PORTRAIT 1060 ///< 请求切换屏幕方向为竖屏 / Request portrait screen orientation
+#define PN_SETUI_ORIENT_LAND_R 1061 ///< 请求切换屏幕方向为横屏·右手 / Request right-hand landscape orientation
+#define PN_SETUI_ORIENT_CONFIRM 1062 ///< 确认切换屏幕方向并落盘重启 / Confirm orientation change, persist, and restart
+#define PN_SETUI_ORIENT_CANCEL 1063 ///< 取消切换屏幕方向弹窗 / Dismiss orientation switch confirmation modal
+#define PN_SETUI_COLUMN_SINGLE 1064 ///< 横屏分栏布局：单栏 / Landscape column layout: single column
+#define PN_SETUI_COLUMN_DUAL 1065 ///< 横屏分栏布局：双栏 / Landscape column layout: dual column
+#define PN_SETUI_DIVIDER 1066 ///< 1066..1068 双栏中缝线（0细线/1古籍双线/2隐藏）/ Dual-column divider (thin/classic/none)
+#define PN_SETUI_ORIENT_LAND_L 1069 ///< 请求切换屏幕方向为横屏·左手（180°）/ Request left-hand landscape orientation (180 deg)
+#define PN_SETUI_VERT_FLIP_TURN 1070 ///< 切换竖排顺向翻页开关 / Toggle vertical natural-order page turns
+#define PN_SETUI_LAND_COLUMNS 1071 ///< 1071..1072 横屏书架每行本数（5列/6列）/ Landscape shelf columns (5 or 6)
+#define PN_SETUI_GUTTER_DEC 1073 ///< 减小双栏间距（步进 8px，最小 16px）/ Decrease dual-column gutter (-8 px, min 16 px)
+#define PN_SETUI_GUTTER_INC 1074 ///< 增大双栏间距（步进 8px，最大 120px）/ Increase dual-column gutter (+8 px, max 120 px)
+
+/// 蓝牙设置页向控制层提交的目标参数（只读副本，无内部指针）。/ Target parameters emitted by BLE settings to the controller.
+typedef struct {
+    uint8_t peer_slot;             ///< 目标已配对槽（0..3，0xFF 无）/ Target paired slot (0..3, 0xFF none)
+    pn_bt_addr_t addr;             ///< 扫描点选设备的稳定地址 / Stable address of picked scan item
+    char name[PN_BT_NAME_MAX];     ///< 扫描点选设备名称 / Name of picked scan item
+    bool has_hid;                  ///< 扫描项是否广播 HID / Whether picked scan item advertises HID
+    pn_bt_action_t opt_action;     ///< 学习可选动作 / Selected optional learning action
+} pn_settings_ble_req_t;
 typedef struct {
     char message[160]; ///< 端口提供的真实阶段/错误 / Actual phase/error supplied by the port
     char version[32]; ///< 已签名校验的候选版本 / Signature-verified candidate version
@@ -185,6 +240,7 @@ typedef struct {
     bool has_home;pn_home_prefs_t home;
     bool has_global_style;pn_style_t global_style;
     bool has_about;pn_settings_about_t about;
+    bool global_from_home; ///< 从首页直达全局排版 / Global typesetting opened from Home
     bool has_initial_screen;int initial_screen;uint8_t initial_tab; ///< 可选直达子页命令与分页，避免跨页签切换时闪现主页 / Optional direct-entry screen command and tab to avoid flashing root
 } pn_settings_snapshot_t;
 /// 可选设置主屏整页帧缓存适配器（由控制层挂接到 pn_menu_cache，不引入跨组件依赖）。
@@ -209,6 +265,8 @@ typedef struct {
     uint8_t flags; ///< 当前已保存翻页标志 / Saved page-turn flags
     pn_shelf_prefs_t shelf; ///< 当前已保存书架外观 / Saved shelf appearance
     pn_home_prefs_t home; ///< 当前已保存主页个性化（左上角文案与顶部背景）/ Saved Home personalization (top-left motto and top banner)
+    pn_landscape_prefs_t landscape; ///< 当前已保存横屏阅读与布局偏好 / Saved landscape reading and layout preferences
+    pn_orientation_t pending_orientation; ///< 已确认待重启生效的新屏幕方向 / Confirmed orientation awaiting restart
     bool network_changed; ///< 本页保存或忘记了WiFi，调用方刷新网络名后清零 / WiFi was saved or forgotten here; callers refresh the network name and clear it
 } pn_settings_ui_t;
 /// 打开并读取翻页记录；state_media为NULL时只读默认且不能保存。/ Open and read the page-turn record; NULL state_media shows defaults without saving.
@@ -243,13 +301,19 @@ void pn_settings_ui_set_about(pn_settings_ui_t *ui,const pn_settings_about_t *ab
 void pn_settings_ui_set_time(pn_settings_ui_t *,const pn_settings_time_t *);
 /// 只复制升级快照；不联网、不写Flash或触发重启。 / Copy an update snapshot without networking, flash writes or restarting.
 void pn_settings_ui_set_update(pn_settings_ui_t *,const pn_settings_update_t *);
+/// 注入冻结的蓝牙视图快照；只读存储到 UI 状态，不访问射频、NVS 或 LittleFS。/ Supply a frozen BLE view model for paint-only rendering without radio or storage side effects.
+void pn_settings_ui_set_ble(pn_settings_ui_t *ui,const pn_bt_view_model_t *ble);
+/// 读取最近一次蓝牙 UI 请求附带的槽位/目标地址参数。/ Read the peer slot or scan target attached to the latest BLE UI request.
+bool pn_settings_ui_ble_request(const pn_settings_ui_t *ui,pn_settings_ble_req_t *out);
+/// 当前是否正在显示蓝牙翻页器主页签、扫描模式或学习模式。/ Whether the BLE tab, scan mode, or learning mode is currently shown.
+bool pn_settings_ui_showing_ble(const pn_settings_ui_t *ui);
 /// 测试中复制候选凭据；调用方用后pn_network_wipe。非测试中返回EMPTY。/ Copy the candidate credentials while testing; callers wipe them after use. EMPTY when not testing.
 pn_status_t pn_settings_ui_wifi_candidate(const pn_settings_ui_t *,pn_network_credentials_t *);
 /// 交回连接测试结果：OK则保存并回网络页；EMPTY找不到网络、INVALID认证失败、IO超时、BUSY无线占用、UNSUPPORTED不能测试、CANCELLED已取消，均保留输入，除取消外可选择仍然保存。
 /// Report the connection test: OK saves and returns to the network page; EMPTY no network, INVALID authentication, IO timeout, BUSY radio in use, UNSUPPORTED untestable, CANCELLED; all keep the input and, except cancellation, offer saving anyway.
 pn_status_t pn_settings_ui_scan_result(pn_settings_ui_t *,pn_status_t,const pn_network_scan_t *,pn_settings_present_fn,void *); ///< 交付扫描结果 / Deliver a completed scan
 pn_status_t pn_settings_ui_wifi_result(pn_settings_ui_t *,pn_status_t result,pn_settings_present_fn present,void *ctx);
-/// 当前子页：0首页，1翻页与按键，2屏幕刷新，3时间更新与关于，4界面与书架，5锁屏与唤醒等。/ Current screen: 0 root, 1 keys, 2 refresh, 3 about/time/update, 4 appearance, 5 lock & wake, etc.
+/// 当前子页：0首页，1翻页与按键，2屏幕刷新与方向，3时间更新与关于，4界面与书架，5锁屏与唤醒等。/ Current screen: 0 root, 1 keys, 2 refresh & orientation, 3 about/time/update, 4 appearance, 5 lock & wake, etc.
 int pn_settings_ui_screen(const pn_settings_ui_t *ui);
 /// 当前分页序号（带页签子页返回0..3，其余返回0）。/ Active tab index on tabbed sub-pages (0 otherwise).
 int pn_settings_ui_tab(const pn_settings_ui_t *ui);
@@ -281,6 +345,8 @@ pn_status_t pn_settings_save_status_bar(pn_media_t *state_media,const char *stat
 /// Load/save gesture, tap-zone, key-map & highlight preferences (absent returns default).
 pn_status_t pn_settings_load_gestures(pn_media_t *state_media,const char *state_dir,pn_gesture_prefs_t *prefs);
 pn_status_t pn_settings_save_gestures(pn_media_t *state_media,const char *state_dir,const pn_gesture_prefs_t *prefs);
+/// 保存晃动翻页开关，保存成功后替换手势快照。/ Toggle shake-to-turn in storage, then replace the gesture snapshot on success.
+pn_status_t pn_settings_toggle_shake(pn_media_t *state_media,const char *state_dir,pn_gesture_prefs_t *prefs);
 /// 可选注入壁纸介质与目录，用于兼容历史回退路径（不持长期租约）。/ Optionally provide wallpaper media and directory for legacy fallback (no long-lived leases).
 /// 绑定已安装字体目录。/ Bind the installed font directory.
 void pn_settings_ui_set_font_catalog(pn_settings_ui_t *,pn_media_t *,const char *);

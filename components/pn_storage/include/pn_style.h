@@ -11,10 +11,14 @@
 #include "pn_progress.h"
 #include "pn_reading_background.h"
 #include "pn_input_prefs.h"
+#include "pn_landscape_prefs.h"
+#include "pn_orientation.h"
 #include <stddef.h>
 #include <string.h>
 
 #define PN_STYLE_BODY_MAX_PIXELS 128 ///< 最大正文字号，与字体引擎上限一致 / Maximum body size supported by the font engine
+#define PN_STYLE_BG_VERTICAL_MIN (-200) ///< 背景上下边距下限 / Minimum vertical paper margin
+#define PN_STYLE_BG_HORIZONTAL_MIN (-160) ///< 背景左右边距下限 / Minimum horizontal paper margin
 #define PN_STYLE_VERTICAL_MARGIN_MAX 400 ///< 正文和背景上下边距上限 / Maximum vertical text and paper margins
 #define PN_WEIGHT_MIN (-4) ///< 最细字重 / Lightest weight
 #define PN_WEIGHT_MAX 12 ///< 最粗字重 / Heaviest weight
@@ -25,6 +29,13 @@ static inline int pn_style_bold_weight(int base){
     return base+PN_WEIGHT_COARSE_STEP>PN_WEIGHT_MAX?PN_WEIGHT_MAX:base+PN_WEIGHT_COARSE_STEP;
 }
 #define PN_STYLE_MIN_BODY_HEIGHT 200 ///< 阅读区最小高度 / Minimum reading viewport height
+enum {
+    PN_COMIC_ON=1, ///< 漫画开启 / Comic enabled
+    PN_COMIC_ORIGINAL=2, ///< 原始色阶 / Original tones
+    PN_COMIC_BLACK=4, ///< 黑色留白 / Black margins
+    PN_COMIC_QUALITY=8, ///< 每页清屏 / Full refresh per page
+    PN_COMIC_MASK=15 ///< 有效位 / Valid flags
+};
 typedef struct {
     uint16_t pixels; ///< 正文28..128px / Body 28..128 px
     uint16_t line_percent; ///< 行距100..220百分比 / Line spacing 100..220 percent
@@ -39,18 +50,22 @@ typedef struct {
     int16_t weight; ///< 数值字重 -4..12，0 为字体原笔画 / Numeric weight -4..12, zero for the original outline
     uint16_t clarity; ///< 清晰度0标准、1清晰、2锐利、3黑白；只改字形边缘灰阶，不改分页，旧记录为0 / Sharpness: standard, clear, sharp or black-and-white; changes glyph edge grays only, never pagination; legacy records load as 0
     bool vertical; ///< 从右向左直排 / Vertical right-to-left flow
+    uint8_t explicit_edges; ///< 位0/1表示手动指定上/下边距，含零 / Bits 0/1 mark explicit top/bottom margins, including zero
     uint16_t background; ///< 持久背景ID：0无、4竹影、7纯色中；旧1..8读取时仅移除款回退无，不改变分页 / Persistent paper ID: None 0, bamboo 4, texture 7; retired legacy IDs 1..8 load as None without changing pagination
     char background_name[PN_BACKGROUND_NAME_MAX]; ///< 外部背景单文件名，内置时全零 / External paper basename, all zero for built-ins
     pn_book_id_t background_identity; ///< 外部背景完整源摘要，内置时全零 / Full external-source digest, all zero for built-ins
+    uint16_t comic_tone; ///< 0 清晰，1 黑白，2 扫描，3 起自定义 / Clear, monochrome, scan or packed custom from 3
+    uint8_t simple_epub; ///< 关闭书籍组件排版，旧记录为零 / Disable source components, zero in legacy records
+    uint16_t comic; ///< 漫画开关与显示选项 / Comic enable and display flags
     uint16_t hide_images; ///< 0默认显示书内图片，1仅保留占位，不解码图片 / Zero shows book images by default; one keeps placeholders without image decoding
     uint16_t hide_bars; ///< 0默认显示上下栏，1隐藏状态栏与页脚 / Zero shows top/bottom bars by default; one hides status bar and footer
     uint16_t margin_top; ///< 正文上边距0..400偶数像素 / Even body top margin 0..400 px
     uint16_t margin_bottom; ///< 正文下边距0..400偶数像素 / Even body bottom margin 0..400 px
     int16_t margin_right_delta; ///< 正文右边距相对左边距偏移（偶数，0表示与左边距相同）/ Even right-margin delta relative to left margin (zero means symmetric)
-    uint16_t bg_margin_top; ///< 阅读背景上边距0..400偶数像素 / Even reading-background top margin 0..400 px
-    uint16_t bg_margin_bottom; ///< 阅读背景下边距0..400偶数像素 / Even reading-background bottom margin 0..400 px
-    uint16_t bg_margin_left; ///< 阅读背景左边距0..160偶数像素 / Even reading-background left margin 0..160 px
-    uint16_t bg_margin_right; ///< 阅读背景右边距0..160偶数像素 / Even reading-background right margin 0..160 px
+    int16_t bg_margin_top; ///< 阅读背景上边距（偶数像素） / Even reading-background top margin in pixels
+    int16_t bg_margin_bottom; ///< 阅读背景下边距（偶数像素） / Even reading-background bottom margin in pixels
+    int16_t bg_margin_left; ///< 阅读背景左边距（偶数像素） / Even reading-background left margin in pixels
+    int16_t bg_margin_right; ///< 阅读背景右边距（偶数像素） / Even reading-background right margin in pixels
     uint8_t reading_line_thickness_extra; ///< 阅读线额外粗细0..2（有效粗细1..3px）/ Extra guide thickness 0..2 (effective 1..3 px)
     uint8_t reading_line_follow; ///< 阅读线跟随字体：0通栏固定、1随文字起止与字底/字号自适应 / Guide font-follow: 0 full-width, 1 follow ink span and font metrics
     uint8_t chapter_scale_percent; ///< 正文章节标题相对字号：0默认（EPUB 125%/TXT同正文），或100..180（步进5）/ Chapter heading relative scale: 0 default, or 100..180 in 5% steps
@@ -96,34 +111,50 @@ static inline int pn_style_footer_pixels(const pn_style_t *s){return (s && s->fo
 static inline bool pn_style_has_chapter_body(const pn_style_t *s){return s && (s->chapter_scale_percent || s->chapter_align || s->chapter_bold || s->chapter_gap || s->chapter_style || s->chapter_italic || s->chapter_face || pn_style_font_selected(&s->chapter_font));}
 static inline bool pn_style_has_extended_v2(const pn_style_t *s){return s && (s->tracking_percent<0 || s->reading_line_thickness_extra || s->reading_line_follow || s->chapter_scale_percent || s->chapter_align || s->chapter_bold || s->chapter_gap || s->footer_title_mode || s->footer_font_pixels);}
 static inline bool pn_style_has_extended_v3(const pn_style_t *s){return s && (s->reading_line==3u || s->reading_line_dash || s->reading_line_gap);}
+/// 当前样式是否使用竖排左右侧轨状态栏（仅竖屏竖排使用；横屏下横/竖排统一使用上下状态栏）。
+/// Whether this style uses vertical side-rail status bars (portrait vertical only; landscape always uses unified top/bottom status bars).
+static inline bool pn_style_uses_side_rails(const pn_style_t *s){return s && s->vertical && !pn_ui_landscape();}
 /// 有效四周边距与正文区域几何辅助。/ Helpers for effective four-side margins and body viewport geometry.
 static inline int pn_style_margin_left(const pn_style_t *s){return s?(int)s->margin:32;}
 static inline int pn_style_margin_right(const pn_style_t *s){return s?(int)s->margin+(int)s->margin_right_delta:32;}
-static inline int pn_style_margin_top(const pn_style_t *s){return s && s->vertical && !s->margin_top?64:s?(int)s->margin_top:0;}
-static inline int pn_style_margin_bottom(const pn_style_t *s){if(!s)return 0;
-    if(s->vertical && !s->margin_bottom)return 64;
-    return s->vertical && s->margin_bottom<40?40:(int)s->margin_bottom;}
+/// 旧档未设的零值沿用竖屏竖排默认；手动设定优先于横屏覆写。/ Legacy unset zeros keep portrait vertical defaults. Manual edges take priority over landscape overrides.
+static inline int pn_style_vertical_margin(const pn_style_t *s,bool bottom){
+    int m=s?(bottom?s->margin_bottom:s->margin_top):0;
+    bool specified=s && (s->explicit_edges&(bottom?2u:1u));
+    if(pn_ui_landscape()){
+        pn_landscape_prefs_t lp=pn_landscape_prefs_active();
+        uint16_t override=bottom?lp.margin_bottom:lp.margin_top;
+        if(!specified && override!=PN_LAND_MARGIN_INHERIT)m=override;
+        return m>(int)PN_LAND_MARGIN_MAX?(int)PN_LAND_MARGIN_MAX:m;
+    }
+    return s && s->vertical && !specified && !m?64:m;
+}
+static inline int pn_style_margin_top(const pn_style_t *s){return pn_style_vertical_margin(s,false);}
+static inline int pn_style_margin_bottom(const pn_style_t *s){return pn_style_vertical_margin(s,true);}
+/// 按上下左右顺序调整正文或背景边距，达到边界返回 false。/ Adjust body or paper in top/bottom/left/right order, returning false at a limit.
+bool pn_style_adjust_margin(pn_style_t *s,unsigned item,int delta);
 static inline void pn_style_set_margin_left(pn_style_t *s,int left){if(!s)return;int right=pn_style_margin_right(s);s->margin=(uint16_t)left;s->margin_right_delta=(int16_t)(right-left);}
 static inline void pn_style_set_margin_right(pn_style_t *s,int right){if(!s)return;s->margin_right_delta=(int16_t)(right-(int)s->margin);}
 static inline void pn_style_set_margins_lr(pn_style_t *s,int lr){if(!s)return;s->margin=(uint16_t)lr;s->margin_right_delta=0;}
 /// 返回结合生效状态栏后的正文起点与高度。/ Resolve the body origin and height with the effective status bar.
 static inline void pn_style_body_vertical(const pn_style_t *s,int *top,int *height){
-    int header,footer;pn_status_bar_insets(s && (s->hide_bars || s->vertical),&header,&footer);
+    int header,footer;pn_status_bar_insets(s && (s->hide_bars || pn_style_uses_side_rails(s)),&header,&footer);
     int first=pn_style_margin_top(s),last=pn_style_margin_bottom(s);
     int sum=first+last;
-    int available=1216-header-footer,limit=available-PN_STYLE_MIN_BODY_HEIGHT;
+    int available=pn_ui_height()-header-footer,limit=available-PN_STYLE_MIN_BODY_HEIGHT;
+    if(limit<0)limit=0;
     // 栏距和正文边距可分别设置，组合过大时按比例缩小实际留白。/ Independently saved margins share the remaining space proportionally on crowded pages.
-    if(sum>limit){first=first*limit/sum;sum=limit;}
+    if(sum>limit){first=sum?first*limit/sum:0;sum=limit;}
     *top=header+first;*height=available-sum;
 }
 static inline int pn_style_body_top(const pn_style_t *s){int top,height;pn_style_body_vertical(s,&top,&height);return top;}
 static inline int pn_style_body_height(const pn_style_t *s){int top,height;pn_style_body_vertical(s,&top,&height);return height;}
-static inline int pn_style_body_width(const pn_style_t *s){return 684-pn_style_margin_left(s)-pn_style_margin_right(s);}
+static inline int pn_style_body_width(const pn_style_t *s){return pn_ui_width()-pn_style_margin_left(s)-pn_style_margin_right(s);}
 static inline bool pn_style_has_bg_margins(const pn_style_t *s){return s && (s->bg_margin_top || s->bg_margin_bottom || s->bg_margin_left || s->bg_margin_right);}
 static inline bool pn_style_has_extended_layout(const pn_style_t *s){return s && (s->hide_bars || s->margin_top || s->margin_bottom || s->margin_right_delta || s->margin<16 || s->margin>80 || pn_style_has_bg_margins(s));}
 /// 比较排版字段、去上下栏、四周边距、阅读线扩展、章节标题与图片策略；仅改背景或背景边距不丢语义邻页。
 /// Compare typesetting, bar visibility, body margins, guide/chapter extensions and image policy; changing paper or paper margins preserves semantic neighbors.
-static inline bool pn_style_same_typesetting(const pn_style_t *a,const pn_style_t *b){return a && b && a->vertical==b->vertical && a->hide_images==b->hide_images && a->hide_bars==b->hide_bars && a->margin_top==b->margin_top && a->margin_bottom==b->margin_bottom && a->margin_right_delta==b->margin_right_delta && a->reading_line_thickness_extra==b->reading_line_thickness_extra && a->reading_line_follow==b->reading_line_follow && a->chapter_scale_percent==b->chapter_scale_percent && a->chapter_align==b->chapter_align && a->chapter_bold==b->chapter_bold && a->chapter_gap==b->chapter_gap && a->footer_title_mode==b->footer_title_mode && a->footer_font_pixels==b->footer_font_pixels && a->reading_line_dash==b->reading_line_dash && a->reading_line_gap==b->reading_line_gap && pn_style_type_options(a)==pn_style_type_options(b) && !memcmp(&a->chapter_font,&b->chapter_font,sizeof a->chapter_font) && !memcmp(&a->quote_font,&b->quote_font,sizeof a->quote_font) && !memcmp(a,b,offsetof(pn_style_t,background));}
+static inline bool pn_style_same_typesetting(const pn_style_t *a,const pn_style_t *b){return a && b && a->simple_epub==b->simple_epub && a->comic_tone==b->comic_tone && a->comic==b->comic && a->vertical==b->vertical && a->hide_images==b->hide_images && a->hide_bars==b->hide_bars && a->margin_top==b->margin_top && a->margin_bottom==b->margin_bottom && a->margin_right_delta==b->margin_right_delta && a->reading_line_thickness_extra==b->reading_line_thickness_extra && a->reading_line_follow==b->reading_line_follow && a->chapter_scale_percent==b->chapter_scale_percent && a->chapter_align==b->chapter_align && a->chapter_bold==b->chapter_bold && a->chapter_gap==b->chapter_gap && a->footer_title_mode==b->footer_title_mode && a->footer_font_pixels==b->footer_font_pixels && a->reading_line_dash==b->reading_line_dash && a->reading_line_gap==b->reading_line_gap && pn_style_type_options(a)==pn_style_type_options(b) && !memcmp(&a->chapter_font,&b->chapter_font,sizeof a->chapter_font) && !memcmp(&a->quote_font,&b->quote_font,sizeof a->quote_font) && !memcmp(a,b,offsetof(pn_style_t,background));}
 /// 产品默认舒适模式字号。/ Product default comfortable-mode body size.
 enum { PN_STYLE_DEFAULT_PIXELS = 44, PN_STYLE_PARAGRAPH_MAX_LINES = 5 };
 /// 默认间距：160%行距、0行段距、缩进2字、32px边距。/ Default spacing: 160% line height, 0 extra paragraph lines, two-em indent, 32px margins.

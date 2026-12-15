@@ -5,6 +5,7 @@
 #include "pn_identity.h"
 typedef pn_status_t (*pn_reading_space_fn)(void *,const char *,uint64_t *); ///< 实际卷容量 / Actual volume capacity
 /// 注册原TF/内部卷容量端口，设备缺失时禁止可选写入。/ Register original TF/state capacity ports; missing device ports disable optional writes.
+pn_status_t pn_reading_tf_space(const char *directory,uint64_t *available); ///< TF 实际可用量 / Real TF free bytes
 void pn_reading_store_space_ports(pn_reading_space_fn,pn_reading_space_fn,void *);
 typedef struct {
     pn_media_t *media; ///< 目录所属介质 / Medium owning the directory

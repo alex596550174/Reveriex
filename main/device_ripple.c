@@ -3,6 +3,7 @@
  * English: each tick builds one original GC16 phase LUT per arc level; lookup derives the physical row from the input pointer and picks a table per run, with not-yet-started or finished levels holding. */
 #include "device_ripple.h"
 #include "pn_brand.h"
+#include "pn_orientation.h"
 #include <string.h>
 #if defined(ESP_PLATFORM)
 #include "esp_attr.h"
@@ -158,7 +159,61 @@ bool pn_device_ripple_end(void){
     return ok;
 }
 
-#if defined(ESP_PLATFORM)
+// 旋转只影响上游帧转换。向量查表只处理对齐的前段，最后 16 个像素按字节写到行末。
+// Rotation happens upstream. Vectorize the aligned prefix and finish the last 16 pixels with byte stores.
+_Static_assert(PN_RIPPLE_COLUMNS/4==304 && PN_RIPPLE_COLUMNS%64==0,"aligned E0470 scan row");
+#if defined(ESP_PLATFORM) || defined(PN_TEST_ROW_VECTOR)
+extern void calc_epd_input_1ppB_1k_S3_VE_aligned(const uint32_t *,uint8_t *,const uint8_t *,uint32_t);
+#endif
+_Static_assert(PN_RIPPLE_COLUMNS%(4*PN_RIPPLE_BANDS)==0,"whole packed groups per strip");
+void IRAM_ATTR pn_device_pack_reader_bands(const uint8_t *src,uint8_t *out,uint8_t *const tables[PN_RIPPLE_BANDS],bool ascending){
+    // 每带 152 像素，独立打包，避免跨带向量读取。/ Pack 152 pixels per band without vector reads across boundaries.
+    for(unsigned strip=0;strip<PN_RIPPLE_BANDS;strip++){
+        const uint32_t *t=(const uint32_t *)tables[ascending?strip:PN_RIPPLE_BANDS-1u-strip];
+        for(unsigned group=0;group<PN_RIPPLE_COLUMNS/(4u*PN_RIPPLE_BANDS);group++,src+=4)
+            *out++=(uint8_t)(t[src[0]]|(t[src[1]]<<2)|(t[src[2]]<<4)|(t[src[3]]<<6));
+    }
+}
+void IRAM_ATTR pn_device_pack_line(const uint32_t *line,uint8_t *out,const uint8_t *lut,uint32_t width){
+    const uint8_t *src=(const uint8_t *)line;
+    const uint32_t *actions=(const uint32_t *)lut;
+    if(width!=PN_RIPPLE_COLUMNS)return;
+#if defined(ESP_PLATFORM) || defined(PN_TEST_ROW_VECTOR)
+    if(!(((uintptr_t)line|(uintptr_t)out)&15u)){
+        const uint32_t prefix=PN_RIPPLE_COLUMNS-16u;
+        calc_epd_input_1ppB_1k_S3_VE_aligned(line,out,lut,prefix);
+        src+=prefix;out+=prefix/4u;width-=prefix;
+    }
+#endif
+    for(uint32_t i=0;i<width/4u;i++,src+=4){
+        out[i]=(uint8_t)(actions[src[0]]|(actions[src[1]]<<2)|(actions[src[2]]<<4)|(actions[src[3]]<<6));
+    }
+}
+
+#if defined(ESP_PLATFORM) || defined(PN_TEST_ROW_VECTOR)
+#include "output_common/line_queue.h"
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+#define PN_ROW_ALLOC(n) heap_caps_calloc((n),sizeof(uint8_t *),MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)
+#else
+extern uint8_t **pn_test_row_alloc(int count);
+#define PN_ROW_ALLOC(n) pn_test_row_alloc(n)
+#endif
+#include <stdlib.h>
+/// 行指针表由供数任务和中断共享，按指针数放入片内，驱动仍负责原有行分配和队列销毁。
+/// Keep the producer/ISR pointer array in internal RAM. The driver still owns row allocation and queue teardown.
+LineQueue_t __real_lq_init(int count,int size);
+LineQueue_t __wrap_lq_init(int count,int size){
+    LineQueue_t queue=__real_lq_init(count,size);
+    uint8_t **rows=PN_ROW_ALLOC(count);
+    if(!rows)return queue;
+    memcpy(rows,queue.bufs,count*sizeof(*rows));
+    free(queue.bufs);
+    queue.bufs=rows;
+    return queue;
+}
+#endif
+#ifdef ESP_PLATFORM
 #include "output_common/lut.h"
 #include "e0470_epaper_waveform.h"
 #include "esp_heap_caps.h"
@@ -172,7 +227,7 @@ static struct {
     uint8_t *tables[PN_RIPPLE_BANDS];
     uint8_t row_band[PN_RIPPLE_ROWS];
     pn_ripple_lookup_fn lookup;
-    bool armed,selected,invalid;
+    bool armed,selected,invalid,landscape,ascending;
 } reader_stagger;
 static uint8_t reader_text_luts[E0470_GC16_FRAMES*64u] PN_EXT_BSS;
 
@@ -185,6 +240,10 @@ static void IRAM_ATTR reader_stagger_lookup(const uint32_t *line,uint8_t *out,co
         return;
     }
     unsigned row=(unsigned)((at-base)/PN_RIPPLE_COLUMNS);
+    if(reader_stagger.landscape){
+        pn_device_pack_reader_bands((const uint8_t *)line,out,reader_stagger.tables,reader_stagger.ascending);
+        return;
+    }
     reader_stagger.lookup(line,out,reader_stagger.tables[reader_stagger.row_band[row]],width);
 }
 
@@ -224,6 +283,8 @@ bool pn_device_reader_ripple(EpdiyHighlevelState *hl,const EpdWaveform *wave,int
     unsigned ticks=(unsigned)original->phases+(PN_RIPPLE_BANDS-1u)*PN_READER_RIPPLE_BAND_GAP;
     int prefill=epd_lcd_prefill_lines();
     epd_lcd_set_prefill_lines(127);
+    reader_stagger.landscape=pn_ui_landscape();
+    reader_stagger.ascending=reverse!=(pn_ui_orientation()==PN_ORIENT_LANDSCAPE_L);
     reader_stagger.difference=hl->difference_fb;
     reader_stagger.armed=true;reader_stagger.invalid=false;
     bool attempted=false;
@@ -237,7 +298,7 @@ bool pn_device_reader_ripple(EpdiyHighlevelState *hl,const EpdWaveform *wave,int
             if(enabled[b])epd_build_1ppB_lut_1k(reader_stagger.tables[b],&text,phase);
             else memset(reader_stagger.tables[b],0,table_size);
         }
-        for(unsigned row=0;row<PN_RIPPLE_ROWS;row++)hl->dirty_lines[row]=enabled[reader_stagger.row_band[row]];
+        for(unsigned row=0;row<PN_RIPPLE_ROWS;row++)hl->dirty_lines[row]=reader_stagger.landscape || enabled[reader_stagger.row_band[row]];
         reader_stagger.selected=false;
         *result=epd_draw_base(area,hl->difference_fb,area,MODE_PACKING_1PPB_DIFFERENCE|MODE_GC16,
             temperature,hl->dirty_lines,hl->dirty_columns,&scan);
@@ -261,17 +322,20 @@ bool pn_device_reader_ripple(EpdiyHighlevelState *hl,const EpdWaveform *wave,int
 }
 /// 链接包装：仅render.c对外部选表函数的引用被替换，非水波纹任务原样返回。
 /// Link wrapper: only render.c's external selector reference is replaced; non-ripple jobs return unchanged.
+/// 仅普通 1K 差分表走定长打包，波纹与其他打包方式保留各自的查表函数。
+/// Only ordinary 1K difference tables use bounded packing. Keep ripple and other packing modes separate.
 LutFunctionPair __real_find_lut_functions(enum EpdDrawMode mode,uint32_t size);
 LutFunctionPair __wrap_find_lut_functions(enum EpdDrawMode mode,uint32_t size){
     LutFunctionPair pair=__real_find_lut_functions(mode,size);
     if(size<1024u)return pair;
     if(reader_stagger.armed && (mode&MODE_PACKING_1PPB_DIFFERENCE) && (mode&0x3f)==MODE_GC16 && pair.lookup_func){
-        reader_stagger.lookup=pair.lookup_func;reader_stagger.selected=true;
+        reader_stagger.lookup=pair.build_func==epd_build_1ppB_lut_1k?pn_device_pack_line:pair.lookup_func;reader_stagger.selected=true;
         pair.lookup_func=reader_stagger_lookup;
         return pair;
     }
     pn_ripple_build_fn build=pair.build_func;pn_ripple_lookup_fn lookup=pair.lookup_func;
     if(pn_device_ripple_select((int)mode,&build,&lookup)){pair.build_func=build;pair.lookup_func=lookup;}
+    else if(pair.build_func==epd_build_1ppB_lut_1k && pair.lookup_func)pair.lookup_func=pn_device_pack_line;
     return pair;
 }
 #endif

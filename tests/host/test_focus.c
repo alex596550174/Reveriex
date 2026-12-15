@@ -5,7 +5,7 @@
  * English: focus scanning, ordering, wrap-around movement and the focus ring.
  */
 #include <assert.h>
-#include "pn_focus.h"
+#include "../../main/device_focus.h"
 /* 四个区域：左上返回、同一行的两个步进键、整行宽的按钮，以及整屏的“关闭”区（被跳过）。/ Four areas: a top-left back, two steppers on one row, a full-width button and a full-screen close area (skipped). */
 static int hit(void *ctx,int x,int y){
     (void)ctx;
@@ -36,5 +36,13 @@ int main(void){
     pn_focus_draw(&frame,&focus.items[1]);
     int mid_y=focus.items[1].y+focus.items[1].height/2;
     assert(pn_frame_get(&frame,focus.items[1].x-2,mid_y)<15 && pn_frame_get(&frame,focus.items[1].x+focus.items[1].width/2,mid_y)==15);
+    // 同页重绘保留焦点，锁屏及回首页不得再画旧框。/ Retain focus on redraw, never on lock or return home.
+    pn_device_focus_transition(&focus,0x50011,17);
+    assert(pn_focus_current(&focus)!=NULL);
+    pn_device_focus_transition(&focus,0x50011,1);
+    assert(!focus.count && pn_focus_current(&focus)==NULL);
+    pn_focus_scan(&focus,hit,NULL,skip,1);pn_focus_move(&focus,1);
+    pn_device_focus_transition(&focus,0x60011,16);
+    assert(!focus.count && pn_focus_current(&focus)==NULL);
     pn_free(bytes);assert(!pool.live && !pool.used);return 0;
 }

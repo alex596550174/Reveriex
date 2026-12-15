@@ -42,7 +42,12 @@ static pn_upload_request_t request(unsigned id,const char *name,size_t size){pn_
 static void absent(const char *root,const char *name){char path[384];snprintf(path,sizeof path,"%s/piconano/books/%s",root,name);assert(access(path,F_OK)!=0);}
 int main(int argc,char **argv){
     assert(argc==4);
-    char root[]="/tmp/pn-receive-XXXXXX";assert(mkdtemp(root));
+    #ifdef __APPLE__
+ char root[]="/private/tmp/pn-receive-XXXXXX";
+#else
+ char root[]="/tmp/pn-receive-XXXXXX";
+#endif
+ assert(mkdtemp(root));
     pn_pool_t pool;assert(!pn_pool_init(&pool,6u*1024u*1024u,NULL,NULL,NULL));
     pn_media_t media;pn_media_init(&media);assert(pn_media_attach(&media,44)==PN_OK);
     pn_transfer_service_t service={0};pn_upload_files_options_t options={.root=root};assert(pn_transfer_service_open(&service,&pool,&media,&options)==PN_OK);

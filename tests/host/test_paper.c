@@ -19,6 +19,24 @@
 #include <utime.h>
 static uint8_t saved[PN_WALLPAPER_BYTES],shown[PN_WALLPAPER_BYTES];
 static const char *font_path;
+static void same_name_backgrounds(pn_pool_t *pool,pn_media_t *media,const pn_media_lease_t *lease){
+    pn_background_gallery_t gallery={0};
+    assert(pn_background_gallery_open(&gallery,pool,media)==PN_OK);
+    assert(pn_background_gallery_count(&gallery)==6 && pn_background_gallery_can_page(&gallery,false));
+    pn_style_t root=pn_style_default(44),nested=root;
+    assert(pn_background_gallery_choose(&gallery,5,&root)==PN_OK);
+    assert(pn_background_gallery_page(&gallery,false)==PN_OK);
+    assert(pn_background_gallery_count(&gallery)==2 && !pn_background_gallery_can_page(&gallery,false));
+    assert(pn_background_gallery_choose(&gallery,0,&nested)==PN_OK);
+    assert(!strcmp(root.background_name,nested.background_name));
+    assert(memcmp(&root.background_identity,&nested.background_identity,sizeof root.background_identity));
+    assert(pn_background_gallery_page(&gallery,true)==PN_OK && !pn_background_gallery_can_page(&gallery,true));
+    pn_background_gallery_close(&gallery);
+    pn_paper_t paper={0};
+    assert(pn_paper_open(&paper,pool,media,lease,&nested)==PN_OK);
+    assert(pn_frame_get(&paper.frame,0,0)==12);
+    pn_paper_close(&paper);
+}
 typedef struct {bool fail;unsigned calls;} screen_t;
 static pn_status_t present(void *ctx,const pn_frame_t *f,pn_refresh_t refresh){screen_t *s=ctx;assert(refresh==PN_REFRESH_GC16 || refresh==PN_REFRESH_GL16);s->calls++;if(s->fail)return PN_IO;memcpy(shown,f->pixels,sizeof shown);return PN_OK;}
 static void reading(pn_pool_t *pool,const char *book,const char *state,const pn_style_t *paper,bool epub){
@@ -99,8 +117,14 @@ static void check_rail_values(pn_pool_t *pool,pn_font_t *font,pn_frame_t *frame,
     }
 }
 int main(int argc,char **argv){
-    assert(argc==6);font_path=getenv("PN_PAPER_FONT");pn_pool_t pool;assert(!pn_pool_init(&pool,6u*1024u*1024u,NULL,NULL,NULL));
+    pn_pool_t pool;assert(!pn_pool_init(&pool,6u*1024u*1024u,NULL,NULL,NULL));
     pn_media_t media;pn_media_init(&media);assert(pn_media_attach(&media,1)==PN_OK);pn_media_lease_t lease;assert(pn_media_acquire(&media,PN_MEDIA_READ,&lease)==PN_OK);
+    if(argc==2 && !strcmp(argv[1],"same-name")){
+        same_name_backgrounds(&pool,&media,&lease);
+        assert(pn_media_release(&media,&lease)==PN_OK && !pool.used);
+        return 0;
+    }
+    assert(argc==6);font_path=getenv("PN_PAPER_FONT");
     pn_background_gallery_t gallery={0};assert(pn_background_gallery_open(&gallery,&pool,&media)==PN_OK && pn_background_gallery_count(&gallery)==6);
     unsigned steps=0;pn_status_t s;while((s=pn_background_gallery_tick(&gallery))!=PN_EMPTY){assert(s==PN_OK || s==PN_BUSY);assert(++steps<20000);}
     assert(pn_background_gallery_can_page(&gallery,false));assert(pn_background_gallery_page(&gallery,false)==PN_OK && pn_background_gallery_count(&gallery)==1);assert(pn_background_gallery_can_page(&gallery,true));assert(pn_background_gallery_page(&gallery,true)==PN_OK);
@@ -118,6 +142,12 @@ int main(int argc,char **argv){
     pn_text_source_t key_source=pn_font_builtin_source();pn_font_chain_t key_chain={.pool=&pool};
     pn_book_id_t book={{1}},identity={{2}},dual_key,single_key,horizontal_key;
     assert(pn_page_index_key_known(&book,&vertical,&key_source,&key_chain,1,&identity,&dual_key)==PN_OK);
+    dual.bottom_margin_px=20;pn_status_bar_set_active(&dual);
+    pn_reading_rails_t split=pn_reading_rails(&vertical,dual);
+    assert(split.left_x==pn_style_margin_left(&vertical)+20);
+    assert(split.right_x+split.right_w==684-pn_style_margin_right(&vertical)-8);
+    assert(pn_page_index_key_known(&book,&vertical,&key_source,&key_chain,1,&identity,&single_key)==PN_OK);
+    assert(memcmp(&dual_key,&single_key,sizeof dual_key));
     dual.position=PN_SBAR_POS_TOP;pn_status_bar_set_active(&dual);
     assert(pn_page_index_key_known(&book,&vertical,&key_source,&key_chain,1,&identity,&single_key)==PN_OK);
     assert(memcmp(&dual_key,&single_key,sizeof dual_key));
@@ -126,7 +156,7 @@ int main(int argc,char **argv){
     assert(memcmp(&single_key,&horizontal_key,sizeof single_key));
     pn_status_bar_set_active(&prior_bar);
     for(int position=0;position<=PN_SBAR_POS_DUAL;position++){
-        dual.position=position;dual.margin_px=400;
+        dual.position=position;dual.margin_px=400;dual.bottom_margin_px=398;
         pn_reading_rails_t r=pn_reading_rails(&vertical,dual);
         assert((r.left_w>0)==(position==PN_SBAR_POS_BOTTOM || position==PN_SBAR_POS_DUAL));
         assert((r.right_w>0)==(position==PN_SBAR_POS_TOP || position==PN_SBAR_POS_DUAL));
@@ -137,7 +167,7 @@ int main(int argc,char **argv){
     vertical.margin_top=84;vertical.margin_bottom=96;
     assert(pn_style_body_top(&vertical)==84 && pn_style_body_height(&vertical)==1036);
     vertical.margin_top=8;vertical.margin_bottom=8;
-    assert(pn_style_body_top(&vertical)==8 && pn_style_body_height(&vertical)==1168);
+    assert(pn_style_body_top(&vertical)==8 && pn_style_body_height(&vertical)==1200);
     // 点线仅出现在实际文字旁，实线可以按整列铺满。/ A following dotted guide hugs the text; a full-column solid guide spans the sample.
     pn_font_t sample={0};pn_text_source_t built=pn_font_builtin_source();assert(pn_font_open(&sample,&pool,&built,28)==PN_OK);
     check_rail_values(&pool,&sample,&frame,&vertical);
@@ -216,6 +246,38 @@ int main(int argc,char **argv){
      assert(pn_paper_draw_style(&paper,&margined,&frame)==PN_OK && !memcmp(shown,full_copy,sizeof full_copy));
      memset(shown,0,sizeof shown);assert(pn_paper_region_style(&paper,&margined,&frame,20,40)==PN_OK);
      assert(!memcmp(shown+20*342,full_copy+20*342,40*342));}
+    // 用独立坐标映射校验内置/TF四边裁切，重绘奇数边界区域时保留相邻像素。
+    // Check built-in/TF clipping against independent coordinates, preserving neighbors on odd clip edges.
+    for(unsigned builtin=0;builtin<2;builtin++){
+        pn_style_t crop=builtin?pn_style_default(44):style;
+        if(builtin)crop.background=PN_READING_BACKGROUND_BAMBOO;
+        assert(pn_paper_draw_style(&paper,&crop,&frame)==PN_OK);
+        uint8_t source_pixels[PN_WALLPAPER_BYTES];
+        memcpy(source_pixels,frame.pixels,sizeof source_pixels);
+        pn_frame_t source={source_pixels,684,1216,342};
+        const int cases[][4]={{-200,0,0,0},{0,-198,0,0},{0,0,-160,0},{0,0,0,-158},{-80,36,32,-106},{-200,-200,-160,-160}};
+        for(unsigned i=0;i<sizeof cases/sizeof cases[0];i++){
+            int t=cases[i][0],b=cases[i][1],l=cases[i][2],r=cases[i][3];
+            crop.bg_margin_top=t;crop.bg_margin_bottom=b;crop.bg_margin_left=l;crop.bg_margin_right=r;
+            crop.vertical=i%2;
+            size_t attempts=pool.attempts;
+            assert(pn_paper_draw_style(&paper,&crop,&frame)==PN_OK && pool.attempts==attempts);
+            for(int y=0;y<1216;y++)for(int x=0;x<684;x++){
+                uint8_t shade=x<l || x>=684-r || y<t || y>=1216-b?15:
+                    pn_frame_get(&source,(x-l)*684/(684-l-r),(y-t)*1216/(1216-t-b));
+                assert(pn_frame_get(&frame,x,y)==shade);
+            }
+            pn_frame_t expected=frame;
+            uint8_t row_pixels[342*32];
+            memcpy(row_pixels,frame.pixels,sizeof row_pixels);
+            pn_frame_clear(&frame,6);
+            assert(pn_paper_clip_style(&paper,&crop,&frame,13,0,615,32)==PN_OK && pool.attempts==attempts);
+            expected.pixels=row_pixels;
+            for(int y=0;y<32;y++)for(int x=0;x<684;x++)
+                assert(pn_frame_get(&frame,x,y)==(x>=13 && x<628?pn_frame_get(&expected,x,y):6));
+            assert(pn_frame_get(&frame,20,32)==6);
+        }
+    }
     assert(pn_paper_draw(&paper,style.background,&frame)==PN_OK);
     char hidden[512];snprintf(hidden,sizeof hidden,"%s.hidden",argv[1]);assert(!rename(argv[1],hidden));size_t attempts=pool.attempts;
     memset(shown,0,sizeof shown);assert(pn_paper_draw(&paper,style.background,&frame)==PN_OK && !memcmp(shown,saved,sizeof saved));assert(pn_paper_region(&paper,style.background,&frame,0,32)==PN_OK && pool.attempts==attempts);assert(!rename(hidden,argv[1]));

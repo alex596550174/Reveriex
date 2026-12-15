@@ -108,7 +108,7 @@ static pn_status_t epub_cover(pn_pool_t *pool,pn_media_t *media,const pn_media_l
     pn_status_t status=pn_text_file_open(&file,media,lease,path,&source);
     if(status==PN_OK)status=pn_text_file_cache_bind(&source,pool);
     if(status==PN_OK)status=pn_zip_open(&zip,pool,&source);
-    if(status==PN_OK)status=pn_epub_open(&epub,pool,&zip,salt);
+    if(status==PN_OK)status=pn_cbz_path(path)?pn_cbz_open(&epub,pool,&zip):pn_epub_open(&epub,pool,&zip,salt);
     if(status==PN_OK)status=pn_epub_info(&epub,info);
     if(status==PN_OK && display){snprintf(display->title,sizeof display->title,"%s",info->title);snprintf(display->author,sizeof display->author,"%s",info->creator);}
     if(status==PN_OK && out && !*info->cover_path)status=PN_EMPTY;
@@ -169,13 +169,13 @@ static pn_status_t cover_render_display(pn_pool_t *pool,pn_media_t *media,const 
     const uint8_t salt[16],size_t budget,pn_frame_t *thumb,pn_book_display_t *display){
     if(!pool || !media || !lease || !item || !salt || !budget || !thumb || !thumb->pixels || thumb->width<=0 || thumb->height<=0 || thumb->width>684 || thumb->height>1216)return PN_INVALID;
     if(strnlen(item->path,sizeof item->path)>=sizeof item->path || !*item->path)return PN_INVALID;
-    if(item->format!=PN_BOOK_TXT && item->format!=PN_BOOK_EPUB)return PN_UNSUPPORTED;
+    if(item->format!=PN_BOOK_TXT && !pn_book_is_archive(item->format))return PN_UNSUPPORTED;
     pn_status_t status=pn_media_validate(media,lease);if(status!=PN_OK)return status;
     if(lease->access==PN_MEDIA_USB)return PN_INVALID;
     pn_pool_t sub;cover_allocator_t allocator;if(cover_pool_init(&sub,pool,budget,&allocator)!=PN_OK)return PN_INVALID;
     size_t bytes=((size_t)thumb->width+1)/2*(size_t)thumb->height;uint8_t *pixels=pn_alloc_tagged(&sub,PN_MEM_UI,bytes);if(!pixels)return PN_NO_MEMORY;
     pn_frame_t out;(void)pn_frame_bind(&out,pixels,bytes,thumb->width,thumb->height);
-    if(item->prefer_embedded && item->format==PN_BOOK_EPUB){
+    if(item->prefer_embedded && pn_book_is_archive(item->format)){
         status=epub_cover(&sub,media,lease,item->path,salt,&out,display);
         if(can_try_other_cover(status)){
             pn_status_t external=external_cover(&sub,media,lease,item->path,&out);
@@ -183,7 +183,7 @@ static pn_status_t cover_render_display(pn_pool_t *pool,pn_media_t *media,const 
         }
     }else{
         status=external_cover(&sub,media,lease,item->path,&out);
-        if(item->format==PN_BOOK_EPUB){
+        if(pn_book_is_archive(item->format)){
             if(status==PN_EMPTY)status=epub_cover(&sub,media,lease,item->path,salt,&out,display);
             else if(display)(void)epub_cover(&sub,media,lease,item->path,salt,NULL,display);
         }
@@ -195,11 +195,11 @@ static pn_status_t cover_render_display(pn_pool_t *pool,pn_media_t *media,const 
 pn_status_t pn_cover_render(pn_pool_t *pool,pn_media_t *media,const pn_media_lease_t *lease,const pn_catalog_item_t *item,const uint8_t salt[16],size_t budget,pn_frame_t *thumb){
     return cover_render_display(pool,media,lease,item,salt,budget,thumb,NULL);
 }
-static bool coverable(const pn_catalog_item_t *item){return item && (item->format==PN_BOOK_TXT || item->format==PN_BOOK_EPUB);}
+static bool coverable(const pn_catalog_item_t *item){return item && (item->format==PN_BOOK_TXT || pn_book_is_archive(item->format));}
 /* 槽对应的书：0..5为本页条目，PN_COVER_SLOT_LAST为继续阅读的书。/ The book behind a slot: 0..5 are page entries, PN_COVER_SLOT_LAST is the continue-reading book. */
 static const pn_catalog_item_t *page_slot_item(const pn_catalog_page_t *page,size_t slot){
     if(slot>=pn_shelf_page_cover_count(page))return NULL;
-    size_t index=page->per_page==PN_CATALOG_PAGE_MAX?page->face_indices[slot]:slot;
+    size_t index=pn_shelf_face_cover_slots(page)?page->face_indices[slot]:slot;
     return index<page->count?&page->items[index]:NULL;
 }
 static const pn_catalog_item_t *slot_item(const pn_shelf_covers_t *covers,const pn_catalog_page_t *page,size_t slot){
@@ -299,7 +299,7 @@ static void resident_remember(pn_shelf_covers_t *c,pn_media_t *m,const pn_catalo
     if(c->resident_media!=m || c->resident_epoch!=m->epoch || c->resident_media_id!=m->media_id)c->resident_valid=c->resident_deferred=0;
     c->resident_media=m;c->resident_epoch=m->epoch;c->resident_media_id=m->media_id;c->resident_valid&=(uint16_t)~(1u<<slot);
     if(c->state[slot]==PN_COVER_PENDING || (c->reason[slot]!=PN_OK && c->reason[slot]!=PN_EMPTY && c->reason[slot]!=PN_UNSUPPORTED && c->reason[slot]!=PN_CORRUPT))return;
-    if(item->format==PN_BOOK_EPUB && c->reason[slot]!=PN_OK && !*c->display[slot].title)return;
+    if(pn_book_is_archive(item->format) && c->reason[slot]!=PN_OK && !*c->display[slot].title)return;
     pn_book_id_t path;if(pn_cover_path_id(item,&path)!=PN_OK)return;
     memcpy(c->resident_path_hash[slot],path.sha256,sizeof path.sha256);c->resident_format[slot]=item->format;encode_key(c->cache_key[slot],key);c->resident_writes[slot]=m->writes;c->resident_valid|=(uint16_t)(1u<<slot);
 }
@@ -381,7 +381,7 @@ static void cover_publish(pn_cover_write_t *write,pn_shelf_covers_t *covers,pn_p
     covers->reason[i]=status;covers->state[i]=status==PN_OK?PN_COVER_READY:status==PN_EMPTY || status==PN_UNSUPPORTED?PN_COVER_NONE:PN_COVER_FAILED;
     if(keyed)resident_remember(covers,media,item,key,i);else covers->resident_valid&=(uint16_t)~(1u<<i);
     *changed=status==PN_OK || *covers->display[i].title;
-    if(keyed && (item->format!=PN_BOOK_EPUB || *covers->display[i].title) && (status==PN_OK || status==PN_EMPTY || status==PN_UNSUPPORTED || status==PN_CORRUPT || status==PN_NO_MEMORY)){
+    if(keyed && (!pn_book_is_archive(item->format) || *covers->display[i].title) && (status==PN_OK || status==PN_EMPTY || status==PN_UNSUPPORTED || status==PN_CORRUPT || status==PN_NO_MEMORY)){
         // 产品先补齐可见封面，写盘稍后从槽重新快照；无需额外持有每本缓存包。/ Fill visible covers first, snapshot slots for persistence later, without retaining a packet per book.
         if(defer && write){covers->cache_dirty|=(uint16_t)(1u<<i);encode_key(covers->cache_key[i],key);covers->cache_budget[i]=budget;return;}
         pn_cover_write_t local={0};pn_cover_write_t *target=write?write:&local;pn_profile_span_t span;pn_profile_begin(&span,pool,"cover.cache-snapshot");

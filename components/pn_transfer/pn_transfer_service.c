@@ -109,9 +109,9 @@ static pn_status_t metadata(service_t *s,const pn_upload_request_t *request,pn_t
 /// 可管理的资源类别，书籍删除仍留给书库控制层。/ Manageable resource kinds; book deletion remains in the library controller.
 static bool resource_kind(pn_upload_kind_t kind){return kind==PN_UPLOAD_FONT || kind==PN_UPLOAD_COVER || kind==PN_UPLOAD_WALLPAPER || kind==PN_UPLOAD_BACKGROUND || kind==PN_UPLOAD_BANNER || kind==PN_UPLOAD_MASK || kind==PN_UPLOAD_DICT;}
 /// 固定资源目录绝对路径。/ Absolute path of the fixed resource directory.
-static pn_status_t resource_directory(service_t *s,pn_upload_kind_t kind,char *dir){
+static pn_status_t resource_directory(service_t *s,pn_upload_kind_t kind,unsigned layout,char *dir){
  if(!resource_kind(kind))return PN_INVALID;
- int n=snprintf(dir,PN_JOURNAL_PATH_MAX,"%s/%s",s->root,pn_upload_directory(kind));
+ int n=snprintf(dir,PN_JOURNAL_PATH_MAX,"%s/%s",s->root,pn_upload_install_directory(kind,layout));
  return n<0 || (size_t)n>=PN_JOURNAL_PATH_MAX?PN_LIMIT:PN_OK;
 }
 /// 与上传相同的名称规则：只有能被上传的名称才会被列出或删除。/ Same name rules as uploads: only names that could be uploaded are listed or deleted.
@@ -145,14 +145,18 @@ static pn_status_t list_resources(service_t *s,const pn_upload_request_t *cursor
  pn_transfer_reply_t *candidate=pn_alloc_tagged(s->pool,PN_MEM_TRANSFER,sizeof *candidate);
  if(!candidate){(void)pn_media_release(s->media,&lease);return PN_NO_MEMORY;}
  memset(candidate,0,sizeof *candidate);candidate->has_list=true;
- status=resource_directory(s,cursor->kind,dir);
+ // 同名时方向目录优先，旧目录只补缺。/ Prefer the current orientation and fill missing names from the legacy directory.
+ unsigned layout=pn_upload_layout(cursor->kind);
+ size_t seen=0;
+ for(unsigned pass=0;pass<=(layout!=0) && status==PN_OK;pass++){
+ status=resource_directory(s,cursor->kind,pass?0:layout,dir);
  if(status==PN_OK)status=directory(dir);
  if(status==PN_EMPTY)status=PN_OK; // 目录尚不存在即没有资源。/ A missing directory means no resources.
  else if(status==PN_OK){
   DIR *folder=opendir(dir);
   if(!folder)status=PN_IO;
   else{
-   size_t seen=0;struct dirent *entry;
+   struct dirent *entry;
    for(;;){
     status=pn_media_validate(s->media,&lease);if(status!=PN_OK)break;
     errno=0;entry=readdir(folder);if(!entry){if(errno)status=PN_IO;break;}
@@ -161,10 +165,19 @@ static pn_status_t list_resources(service_t *s,const pn_upload_request_t *cursor
     char path[PN_JOURNAL_PATH_MAX];struct stat info;
     int n=snprintf(path,sizeof path,"%s/%s",dir,name);
     if(n<0 || (size_t)n>=sizeof path || inspect(path,&info)!=PN_OK || !S_ISREG(info.st_mode) || info.st_size<0)continue;
+    if(pass){
+     n=snprintf(path,sizeof path,"%s/%s/%s",s->root,pn_upload_install_directory(cursor->kind,layout),name);
+     if(n<0 || (size_t)n>=sizeof path){status=PN_LIMIT;break;}
+     struct stat other;
+     pn_status_t found=inspect(path,&other);
+     if(found==PN_OK)continue;
+     if(found!=PN_EMPTY){status=found;break;}
+    }
     seen++;list_insert(candidate,name,(uint64_t)info.st_size);
    }
    if(closedir(folder)!=0 && status==PN_OK)status=PN_IO;
    candidate->more=seen>candidate->count;
+  }
   }
  }
  pn_status_t current=pn_media_validate(s->media,&lease);if(current!=PN_OK)status=current;
@@ -195,10 +208,15 @@ static pn_status_t delete_resource(service_t *s,const pn_transfer_command_t *com
  status=pn_media_acquire(s->media,PN_MEDIA_WRITE,&lease);
  if(status!=PN_OK)return status;
  char dir[PN_JOURNAL_PATH_MAX],path[PN_JOURNAL_PATH_MAX];struct stat info;
- status=resource_directory(s,command->request.kind,dir);
+ // 身份不匹配不得回退删除旧图。/ Never fall back on an identity mismatch.
+ unsigned layout=pn_upload_layout(command->request.kind);
+ for(unsigned pass=0;pass<=(layout!=0);pass++){
+ status=resource_directory(s,command->request.kind,pass?0:layout,dir);
  if(status==PN_OK)status=directory(dir);
  if(status==PN_OK){int n=snprintf(path,sizeof path,"%s/%s",dir,command->request.name);if(n<0 || (size_t)n>=sizeof path)status=PN_LIMIT;}
  if(status==PN_OK)status=inspect(path,&info);
+ if(status!=PN_EMPTY)break;
+ }
  if(status==PN_OK && (!S_ISREG(info.st_mode) || info.st_size<0))status=PN_INVALID;
  if(status==PN_OK && (uint64_t)info.st_size!=command->old_size)status=PN_STALE_JOB; // 身份已变化，拒绝删除。/ Identity changed; refuse to delete.
  pn_book_id_t digest={0};

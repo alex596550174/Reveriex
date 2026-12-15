@@ -2,7 +2,7 @@
  * 中文：嵌套局部峰值、分类释放与禁用端口。/ English: nested local peaks, classified frees and disabled ports. */
 #include "pn_profile.h"
 #include <assert.h>
-static uint64_t tick;static unsigned emitted;static pn_profile_event_t events[3];
+static uint64_t tick;static unsigned emitted;static pn_profile_event_t events[5];
 static uint64_t clock_us(void *ctx){(void)ctx;return tick;}
 static void emit(void *ctx,const pn_profile_event_t *e){(void)ctx;events[emitted++]=*e;}
 int main(void){
@@ -19,6 +19,26 @@ int main(void){
     pn_profile_io_t io={4096,1,2,3};size_t attempts=p.attempts;
     assert(pn_profile_time()==50);pn_profile_observe(&p,"job.wall",PN_CANCELLED,40,&io);
     assert(emitted==3 && events[2].elapsed_us==40 && events[2].io.bytes==4096 && events[2].io.hits==3 && p.attempts==attempts);
+    // 模拟内层提前返回，随后在同一线程继续分配。/ Simulate early child exit followed by more allocations on the same thread.
+    pn_profile_begin(&outer,&p,"parent");
+    {pn_profile_span_t abandoned;pn_profile_begin(&abandoned,&p,"child");}
+    a=pn_alloc(&p,64);assert(a);size_t after=p.used;pn_free(a);pn_profile_end(&outer,PN_OK);
+    assert(emitted==4 && events[3].peak_bytes==after);
+    pn_profile_begin(&outer,&p,"again");pn_profile_end(&outer,PN_OK);
     pn_profile_port(NULL,NULL,NULL);pn_profile_begin(&outer,&p,"off");pn_profile_end(&outer,PN_IO);pn_profile_observe(&p,"off",PN_IO,10,&io);
+    assert(!pn_profile_time() && emitted==5 && !p.used && !p.live);
+    // 模拟设备常驻计数区，跨越嵌套上限并复用旧槽。/ Exercise device storage across the nesting limit and slot reuse.
+    static pn_profile_workspace_t storage;
+    pn_profile_bind(&storage,clock_us,emit,NULL);emitted=0;
+    pn_profile_span_t nested[17];
+    for(unsigned i=0;i<17;i++){pn_profile_begin(&nested[i],&p,"nested");assert(nested[i].active==(i<16));}
+    pn_profile_bind(NULL,NULL,NULL,NULL);
+    a=pn_alloc(&p,64);assert(a);after=p.used;pn_free(a);
+    pn_profile_end(&nested[16],PN_OK);pn_profile_end(&nested[0],PN_OK);
+    assert(emitted==1 && events[0].peak_bytes==after);
+    pn_profile_begin(&outer,&p,"again");pn_profile_begin(&inner,&p,"reused");
+    pn_profile_end(&nested[1],PN_OK);assert(emitted==1);
+    pn_profile_end(&inner,PN_OK);pn_profile_end(&outer,PN_OK);
+    pn_profile_bind(NULL,NULL,NULL,NULL);
     assert(!pn_profile_time() && emitted==3 && !p.used && !p.live);return 0;
 }

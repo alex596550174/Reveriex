@@ -41,7 +41,9 @@ static const char *TAG = "pn_online";
 #define ONLINE_PREVIEW_IMG_MAX (2u * 1024u * 1024u)
 #define ONLINE_PAGE_RAW_MAX (512u * 1024u) ///< 当前页单图原字节缓存上限（点开详情与下载零二次拉取）/ Per-slot raw cache cap for instant detail & install
 #define ONLINE_DECODE_POOL_LIMIT (3u * 1024u * 1024u)
-#define ONLINE_UPLOAD_POOL_LIMIT (512u * 1024u)
+// 全字集 CJK TTF 校验阶段需在 PSRAM 池中加载字表，保持 3 MiB 预算避免大字体误报内存不足。
+// Full-charset CJK TTF validation loads SFNT tables in the PSRAM pool; keep a 3 MiB budget to prevent false OOM.
+#define ONLINE_UPLOAD_POOL_LIMIT (3u * 1024u * 1024u)
 #define ONLINE_THUMB_MAGIC 0x31544E50u ///< "PNT1"
 #define ONLINE_THUMB_CACHE_DIR PN_SD_PRIVATE "/online_thumbs"
 
@@ -49,6 +51,9 @@ typedef struct {
     const char *base_url;
     const char *label;
 } mirror_t;
+
+static const char *const GITEE_MANIFEST_URL =
+    "https://gitee.com/windssea/pico_nano/releases/download/share-assets/share-manifest.json";
 
 static const mirror_t MIRRORS[] = {
     {"https://cdn.jsdelivr.net/gh/windssea/pico_nano@main/", "国内 CDN 镜像"},
@@ -174,7 +179,9 @@ static esp_http_client_handle_t http_open_https(online_t *s, const char *url, ui
             .url = s->cur_url,
             .crt_bundle_attach = esp_crt_bundle_attach,
             .timeout_ms = ONLINE_HTTP_TIMEOUT_MS,
-            .buffer_size = 16384,
+            // HTTP 客户端用 malloc，32 KiB 接收缓冲在本板优先使用 PSRAM，留出内部 DMA 给 TLS。
+            // The HTTP client uses malloc. A 32 KiB receive buffer prefers PSRAM on this board, leaving internal DMA for TLS.
+            .buffer_size = 32 * 1024,
             .buffer_size_tx = 1024,
             .disable_auto_redirect = true,
             .user_agent = PN_BRAND_NAME "/OnlineAssets",
@@ -449,7 +456,16 @@ static void do_fetch_manifest(online_t *s) {
 
     uint8_t *json = NULL;
     size_t len = 0;
-    pn_status_t st = fetch_buffer_with_fallback(s, "assets/share/manifest.json", ONLINE_MANIFEST_MAX, false, 0, &json, &len);
+    bool from_gitee = false;
+    // 优先拉取 Gitee share-assets 清单（国内直连且实时同步补字字体与素材），不可达时自动回退 CDN/官方站点。
+    // Prefer Gitee share-assets manifest first (domestic speed + live font/asset sync), falling back to CDN/Pages/Raw.
+    ESP_LOGI(TAG, "GET [Gitee] share-manifest.json");
+    pn_status_t st = fetch_buffer_url(s, GITEE_MANIFEST_URL, ONLINE_MANIFEST_MAX, false, 0, &json, &len);
+    if (st == PN_OK) {
+        from_gitee = true;
+    } else if (st != PN_CANCELLED) {
+        st = fetch_buffer_with_fallback(s, "assets/share/manifest.json", ONLINE_MANIFEST_MAX, false, 0, &json, &len);
+    }
     if (st != PN_OK) {
         if (st == PN_CANCELLED) return;
         xSemaphoreTake(s->lock, portMAX_DELAY);
@@ -480,7 +496,8 @@ static void do_fetch_manifest(online_t *s) {
         return;
     }
 
-    snprintf(parsed->source_label, sizeof parsed->source_label, "%s", MIRRORS[s->active_mirror].label);
+    snprintf(parsed->source_label, sizeof parsed->source_label, "%s",
+             from_gitee ? "Gitee 国内镜像" : MIRRORS[s->active_mirror].label);
     pn_media_lease_t lease;
     if (pn_media_acquire(s->sd_media, PN_MEDIA_READ, &lease) == PN_OK) {
         pn_online_mark_installed(parsed, s->sd_root);
@@ -836,13 +853,20 @@ static void do_download_item(online_t *s) {
             }
         }
     } else if (st == PN_OK) {
-        // 流式拉取远端文件并按 64 KiB 块写入共享上传事务。/ Stream remote bytes in 64 KiB chunks into pn_upload_chunk.
+        // 流式拉取远端文件并按 64 KiB 块写入共享上传事务；有官方 Gitee 直链时优先走国内直链，失败自动回退镜像。
+        // Stream remote bytes in 64 KiB chunks into pn_upload_chunk; prefer pinned Gitee URL when present, falling back to mirrors.
         esp_http_client_handle_t h = NULL;
+        if (s->work_item.gitee_url[0]) {
+            int code = 0;
+            ESP_LOGI(TAG, "GET [Gitee] %s", s->work_item.name);
+            h = http_open_https(s, s->work_item.gitee_url, 0, &code);
+        }
         unsigned start = s->active_mirror < MIRROR_COUNT ? s->active_mirror : 0u;
         for (unsigned step = 0; step < MIRROR_COUNT && !h; step++) {
             unsigned idx = (start + step) % MIRROR_COUNT;
             if (!build_mirror_url(s, idx, s->work_item.path)) continue;
             int code = 0;
+            ESP_LOGI(TAG, "GET [%s] %s", MIRRORS[idx].label, s->work_item.path);
             h = http_open_https(s, s->mirror_url, 0, &code);
             if (h) s->active_mirror = idx;
         }
@@ -855,7 +879,7 @@ static void do_download_item(online_t *s) {
             while (st == PN_OK) {
                 if (atomic_load(&s->stop) || atomic_load(&s->cancel_dl)) { st = PN_CANCELLED; break; }
                 int n = esp_http_client_read(h, (char *)chunk + fill, (int)(PN_UPLOAD_CHUNK - fill));
-                if (n == -ESP_ERR_HTTP_EAGAIN && ++stalls <= 3u) continue;
+                if (n == -ESP_ERR_HTTP_EAGAIN && ++stalls <= 6u) continue;
                 if (n < 0) { st = PN_IO; break; }
                 if (n > 0) {
                     fill += (size_t)n;
@@ -892,6 +916,11 @@ static void do_download_item(online_t *s) {
     }
 
     if (st == PN_OK) {
+        xSemaphoreTake(s->lock, portMAX_DELAY);
+        s->download_percent = 100;
+        snprintf(s->status_line, sizeof s->status_line, "正在校验完整性与文件格式…");
+        s->dirty = true;
+        xSemaphoreGive(s->lock);
         st = s->work_item.has_sha256 ? pn_upload_complete(&upload, &s->work_req.digest) : pn_upload_complete_stream(&upload);
     } else if (upload_open) {
         (void)pn_upload_cancel(&upload);
@@ -909,7 +938,11 @@ static void do_download_item(online_t *s) {
         if (ci < s->catalog.cat_count && ii < s->catalog.categories[ci].count) {
             s->catalog.items[s->catalog.categories[ci].first_item + ii].installed = true;
         }
-        snprintf(s->status_line, sizeof s->status_line, "下载完成！%s", pn_online_apply_hint(s->work_item.kind));
+        if (s->work_item.kind == PN_UPLOAD_FONT && (s->work_item.is_system_fallback || !strcmp(s->work_item.name, "HarmonyOS_Sans_SC_Regular.ttf"))) {
+            snprintf(s->status_line, sizeof s->status_line, "安装完成！退出后自动用于系统与阅读缺字兜底，也可在字体管理选用");
+        } else {
+            snprintf(s->status_line, sizeof s->status_line, "下载完成！%s", pn_online_apply_hint(s->work_item.kind));
+        }
         ESP_LOGI(TAG, "Installed online asset: %s/%s (%lu B) stack_hwm=%u",
                  pn_upload_directory(s->work_item.kind), s->work_item.name, (unsigned long)s->work_item.size,
                  (unsigned)uxTaskGetStackHighWaterMark(NULL));
@@ -917,6 +950,8 @@ static void do_download_item(online_t *s) {
         snprintf(s->status_line, sizeof s->status_line, "已取消下载。");
     } else if (st == PN_CORRUPT) {
         snprintf(s->status_line, sizeof s->status_line, "下载校验未通过（摘要或格式异常），未写入文件。");
+    } else if (st == PN_NO_MEMORY) {
+        snprintf(s->status_line, sizeof s->status_line, "临时内存不足，未能完成校验，原文件未改动。");
     } else if (st == PN_LIMIT) {
         snprintf(s->status_line, sizeof s->status_line, "存储卡剩余空间不足或文件超出限制。");
     } else {

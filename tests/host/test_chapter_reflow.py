@@ -1,5 +1,7 @@
 """改字号与多章翻页夹具 / Build identical multi-chapter reflow fixtures."""
 from pathlib import Path
+import struct
+import zlib
 import subprocess
 import sys
 import tempfile
@@ -43,3 +45,34 @@ with tempfile.TemporaryDirectory() as work:
         z.writestr("a.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>春雨。</p></body></html>')
     for book in (short, single):
         subprocess.run([sys.argv[1], str(book), "single"], check=True)
+
+    # 两个等权节，长段跨页、中文、粗体和内嵌图片。/ Equal-weight sections with long CJK runs, bold and an inline image.
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 96, 64, 8, 0, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress((b"\0" + bytes(range(96))) * 64)) + chunk(b"IEND", b""))
+    for mode in range(5):
+        jump = root / f"jump{mode}.epub"
+        with ZipFile(multi) as original, ZipFile(jump, "w") as z:
+            for name in ("mimetype", "META-INF/container.xml", "nav.xhtml"):
+                z.writestr(name, original.read(name))
+            z.writestr("book.opf", original.read("book.opf").replace(
+                b"</manifest>", b'<item id="pic" href="pic.png" media-type="image/png"/></manifest>'))
+            z.writestr("pic.png", png)
+            for i, name in enumerate(("a.xhtml", "b.xhtml")):
+                z.writestr(name, '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+                           + f'<h1 id="c{i}">{titles[i]}</h1><p><strong>{line*50}</strong>'
+                           + f'<img src="pic.png"/>{line*54}</p></body></html>')
+        subprocess.run([sys.argv[1], str(jump), f"j{mode}"], check=True)
+
+    # 同一 XHTML 内的两个目录章共用一张跨章页。/ Two TOC chapters share a page within one XHTML resource.
+    shared = root / "shared.epub"
+    with ZipFile(epub) as original, ZipFile(shared, "w") as z:
+        for name in ("mimetype", "META-INF/container.xml", "book.opf", "nav.xhtml"):
+            z.writestr(name, original.read(name))
+        z.writestr("a.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml"><body>' +
+                   "".join(f'<h1 id="c{i}">{t}</h1><p><strong>{line*50}</strong>{line*54}</p>'
+                           for i, t in enumerate(titles)) + "</body></html>")
+    subprocess.run([sys.argv[1], str(shared), "j0"], check=True)

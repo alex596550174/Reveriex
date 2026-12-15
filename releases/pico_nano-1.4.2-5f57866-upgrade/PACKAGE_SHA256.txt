@@ -1,0 +1,2 @@
+7eebead5fd897b2f7c49c52fa8d94e184b4c5165260a81eeb7cd74b0bc16c52f  PicoNano-5f57866-upgrade.zip
+7859fa60f1f5175d60baf6c10d4927d1da45b7593fb51605edc0e5e36d272b20  PicoNano-web-installer-5f57866.zip

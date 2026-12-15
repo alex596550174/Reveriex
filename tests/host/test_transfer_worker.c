@@ -24,7 +24,12 @@ static pn_status_t sync_directory(void *ctx,const char *path){
 typedef struct {pn_transfer_worker_t *worker;pn_transfer_command_t command;pn_transfer_reply_t reply;pn_status_t status;} call_t;
 static void *caller(void *arg){call_t *call=arg;call->status=pn_transfer_worker_execute(call->worker,&call->command,&call->reply);return NULL;}
 int main(void){
- char root[]="/tmp/pn-transfer-worker-XXXXXX";assert(mkdtemp(root));
+ #ifdef __APPLE__
+ char root[]="/private/tmp/pn-transfer-worker-XXXXXX";
+#else
+ char root[]="/tmp/pn-transfer-worker-XXXXXX";
+#endif
+ assert(mkdtemp(root));
  pn_media_t media;pn_media_init(&media);assert(pn_media_attach(&media,123)==PN_OK);
  pn_upload_files_options_t options={.root=root,.sync_directory=sync_directory};pn_transfer_worker_t worker={0};
  pn_media_lease_t read;assert(pn_media_acquire(&media,PN_MEDIA_READ,&read)==PN_OK);

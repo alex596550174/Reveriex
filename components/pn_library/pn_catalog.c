@@ -8,6 +8,8 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include "pn_catalog.h"
+#include "pn_orientation.h"
+#include "pn_sd_layout.h"
 #include "pn_cancel.h"
 #include "pn_text.h"
 #include "pn_pinyin.generated.h"
@@ -135,7 +137,10 @@ static pn_status_t walk_catalog(pn_media_t *media,const pn_media_lease_t *lease,
 #endif
             if(sr!=0){if(skipped_out)(*skipped_out)++;cur[base_len]=0;continue;}
             if(S_ISDIR(info.st_mode)){
-                if(!is_ignored_subdir(name) && depth<(int)PN_SCAN_MAX_DEPTH){
+                // 旧根目录继续共享，方向子目录仅在对应屏幕列出。/ Share legacy roots and filter orientation folders.
+                bool other=filter==2 && depth==0 && matched_cat!=PN_SCAN_CAT_BANNERS &&
+                    !strcasecmp(name,pn_ui_landscape()?PN_SD_PORTRAIT:PN_SD_LANDSCAPE);
+                if(!other && !is_ignored_subdir(name) && depth<(int)PN_SCAN_MAX_DEPTH){
                     DIR *sub=opendir(cur);
                     if(sub){
                         depth++;
@@ -167,6 +172,7 @@ static pn_status_t walk_catalog(pn_media_t *media,const pn_media_lease_t *lease,
 typedef struct {
     pn_catalog_page_t *page;
     const char *after;
+    const char *cursor_path;
     const char *query;
     bool reverse;
     char from;
@@ -180,8 +186,11 @@ static void scan_visit(const walked_file_t *wf,void *vctx){
     if(c->query && !pn_catalog_match(wf->name,c->query))return;
     if(!*c->greatest || pn_catalog_compare(wf->name,c->greatest)>0)strcpy(c->greatest,wf->name);
     c->total++;
-    {int order=pn_catalog_compare(wf->name,c->after);if(order<=0)c->at_or_before++;if(order<0)c->before++;}
-    if(c->reverse?pn_catalog_compare(wf->name,c->after)>=0:pn_catalog_compare(wf->name,c->after)<=0)return;
+    int order=pn_catalog_compare(wf->name,c->after);
+    if(order==0 && c->cursor_path)order=strcmp(wf->path,c->cursor_path);
+    if(order<=0)c->at_or_before++;
+    if(order<0)c->before++;
+    if(c->reverse?order>=0:order<=0)return;
     if(c->from){char initial=pn_catalog_initial(wf->name);if(initial=='#' || (initial!='~' && initial<c->from)){c->skipped_by_letter++;return;}}
     pn_catalog_item_t item={.format=wf->kind,.size=wf->size,.mtime=wf->mtime};
     strcpy(item.name,wf->name);strcpy(item.path,wf->path);
@@ -203,23 +212,28 @@ static void scan_visit(const walked_file_t *wf,void *vctx){
     page->items[index]=item;page->count=count;
 }
 
-static pn_status_t scan(pn_media_t *media,const pn_media_lease_t *lease,const char *directory,
-    const char *after,pn_catalog_page_t *page,bool reverse,int filter,char from,const char *query,size_t limit){
+static pn_status_t scan_cursor(pn_media_t *media,const pn_media_lease_t *lease,const char *directory,
+    const char *after,pn_catalog_page_t *page,bool reverse,int filter,char from,const char *query,size_t limit,const char *cursor_path){
     if(!media || !lease || !directory || !*directory || !after || !page)return PN_INVALID;
     if(strlen(directory)>=PN_CATALOG_PATH_MAX || strlen(after)>=PN_CATALOG_NAME_MAX)return PN_LIMIT;
     pn_status_t status=pn_media_validate(media,lease);if(status!=PN_OK)return status;
     if(lease->access==PN_MEDIA_USB)return PN_INVALID;
     if(!limit || limit>PN_CATALOG_PAGE_MAX)limit=PN_CATALOG_PAGE_DEFAULT; // 0表示旧默认6项 / Zero retains the legacy six-item default
     memset(page,0,sizeof *page);page->per_page=limit;
-    scan_ctx_t sctx={.page=page,.after=after,.query=query,.reverse=reverse,.from=from,.limit=limit};
+    scan_ctx_t sctx={.page=page,.after=after,.cursor_path=cursor_path,.query=query,.reverse=reverse,.from=from,.limit=limit};
     status=walk_catalog(media,lease,directory,filter,&page->skipped,scan_visit,&sctx);
     if(status!=PN_OK){page->count=0;page->more=false;return status;}
-    page->more=page->count && pn_catalog_compare(sctx.greatest,page->items[page->count-1].name)>0;
     page->total=sctx.total;
     page->index=reverse?(sctx.before>=page->count?sctx.before-page->count:0):sctx.at_or_before+sctx.skipped_by_letter;
+    page->more=page->count && (cursor_path?page->total-page->index>page->count:
+        pn_catalog_compare(sctx.greatest,page->items[page->count-1].name)>0);
     return PN_OK;
 }
 
+static pn_status_t scan(pn_media_t *media,const pn_media_lease_t *lease,const char *directory,
+    const char *after,pn_catalog_page_t *page,bool reverse,int filter,char from,const char *query,size_t limit){
+    return scan_cursor(media,lease,directory,after,page,reverse,filter,from,query,limit,NULL);
+}
 pn_status_t pn_catalog_page(pn_media_t *m,const pn_media_lease_t *l,const char *d,const char *a,pn_catalog_page_t *p){return scan(m,l,d,a,p,false,0,0,NULL,0);}
 pn_status_t pn_catalog_page_before(pn_media_t *m,const pn_media_lease_t *l,const char *d,const char *a,pn_catalog_page_t *p){return scan(m,l,d,a,p,true,0,0,NULL,0);}
 pn_status_t pn_catalog_recent_item(const pn_recent_item_t *r,pn_catalog_item_t *item){
@@ -229,7 +243,7 @@ pn_status_t pn_catalog_recent_item(const pn_recent_item_t *r,pn_catalog_item_t *
     memcpy(item->path,r->path,length+1);const char *name=r->path;for(const char *p=r->path;*p;p++)if(*p=='/' || *p=='\\')name=p+1;
     size_t n=strlen(name);if(n<sizeof item->name)memcpy(item->name,name,n+1);
     else{n=sizeof item->name-4;while(n && ((unsigned char)name[n]&0xc0)==0x80)n--;memcpy(item->name,name,n);strcpy(item->name+n,"...");}
-    item->size=r->source_size;item->format=(pn_book_format_t)r->format;item->expected=r->book;item->progress=r->progress;item->identified=true;item->has_progress=true;
+    item->size=r->source_size;item->format=format(name)==PN_BOOK_CBZ?PN_BOOK_CBZ:(pn_book_format_t)r->format;item->expected=r->book;item->progress=r->progress;item->identified=true;item->has_progress=true;
     return PN_OK;
 }
 pn_status_t pn_catalog_recent_page_n(const pn_recent_snapshot_t *snapshot,size_t start,size_t limit,pn_catalog_page_t *page){
@@ -247,6 +261,14 @@ pn_status_t pn_catalog_font_page(pn_media_t *m,const pn_media_lease_t *l,const c
 pn_status_t pn_catalog_font_page_before(pn_media_t *m,const pn_media_lease_t *l,const char *d,const char *a,pn_catalog_page_t *p){return scan(m,l,d,a,p,true,1,0,NULL,0);}
 pn_status_t pn_catalog_image_page(pn_media_t *m,const pn_media_lease_t *l,const char *d,const char *a,pn_catalog_page_t *p){return scan(m,l,d,a,p,false,2,0,NULL,0);}
 pn_status_t pn_catalog_image_page_before(pn_media_t *m,const pn_media_lease_t *l,const char *d,const char *a,pn_catalog_page_t *p){return scan(m,l,d,a,p,true,2,0,NULL,0);}
+pn_status_t pn_catalog_image_page_n(pn_media_t *m,const pn_media_lease_t *l,const char *d,
+    const char *cursor,bool previous,size_t limit,pn_catalog_page_t *p){
+    return scan(m,l,d,cursor,p,previous,2,0,NULL,limit);
+}
+pn_status_t pn_catalog_image_page_from_item(pn_media_t *m,const pn_media_lease_t *l,const char *d,
+    const pn_catalog_item_t *cursor,bool previous,pn_catalog_page_t *p){
+    return scan_cursor(m,l,d,cursor?cursor->name:"",p,previous,2,0,NULL,0,cursor?cursor->path:"");
+}
 
 typedef struct {pn_catalog_image_visit_fn visit;void *ctx;} image_visit_t;
 static void visit_image(const walked_file_t *file,void *ctx){

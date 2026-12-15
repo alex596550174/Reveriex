@@ -29,15 +29,27 @@ typedef struct {
 typedef uint64_t (*pn_profile_clock_fn)(void *); ///< 单调微秒时钟 / Monotonic microsecond clock
 typedef void (*pn_profile_emit_fn)(void *,const pn_profile_event_t *); ///< 同步只读回调，不得递归产品操作 / Synchronous read-only callback without recursive product operations
 typedef struct pn_profile_span {
-    struct pn_profile_span *previous; ///< 借用上层栈scope / Borrowed parent stack scope
+    unsigned slot,token; ///< 线程内峰值槽与代次 / Thread-local peak slot and generation
     pn_pool_t *pool; ///< 当前owner池，可为空 / Owner pool, optionally NULL
     const char *phase; ///< 静态阶段名 / Static phase name
     uint64_t started; ///< 起始微秒 / Starting microseconds
     size_t begin_bytes,peak_bytes,attempts; ///< 起始记账与局部峰值 / Initial accounting and local peak
     bool active; ///< 已启用的配对scope / Enabled paired scope
 } pn_profile_span_t;
-/// 当前线程装配诊断，NULL禁用；只在无活动scope时修改。/ Configure this thread while no scopes are active; NULL disables diagnostics.
+typedef struct {
+    uintptr_t owner; ///< 仅比较池地址 / Pool address for comparison only
+    size_t peak; ///< 局部峰值 / Local peak
+    unsigned token; ///< 槽代次 / Slot generation
+} pn_profile_peak_t;
+typedef struct {
+    pn_profile_peak_t peaks[16]; ///< 当前线程独占的计数槽 / Counters exclusive to the profiling thread
+} pn_profile_workspace_t;
+/// 仅在无活动阶段时绑定线程独占的常驻工作区，NULL 解除绑定。/ Bind persistent thread-exclusive storage outside scopes. NULL detaches.
+void pn_profile_bind(pn_profile_workspace_t *,pn_profile_clock_fn,pn_profile_emit_fn,void *);
+#ifndef ESP_PLATFORM
+/// 主机端使用线程本地工作区，NULL 禁用。/ Host convenience port using thread-local storage. NULL disables it.
 void pn_profile_port(pn_profile_clock_fn,pn_profile_emit_fn,void *);
+#endif
 /// 仅诊断启用时读取微秒时钟；禁用为0，不作为产品调度时钟。/ Read microseconds only with diagnostics enabled; zero when disabled, never a product scheduling clock.
 uint64_t pn_profile_time(void);
 /// 输出跨让出的累计诊断，不保留栈scope、不分配；IO可NULL。/ Emit a cumulative observation across yields without retaining stack scopes or allocating; I/O may be NULL.

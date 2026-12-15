@@ -7,7 +7,7 @@
 #include "device_test_console.h"
 #if PN_DEVICE_TEST_CONSOLE
 #include "pn_test_console.h"
-#include "device_workbench.h"
+#include "device_ble.h"
 #include "pn_crc32.h"
 #include "pn_brand.h"
 #include "driver/usb_serial_jtag.h"
@@ -29,6 +29,22 @@
 #define STALL_MS 3000u ///< 手势超过按住时长后仍未完成即报停滞 / Report a stall when a gesture outlives its hold by this margin
 
 static const char *TAG="pn_test";
+static portMUX_TYPE failure_lock=portMUX_INITIALIZER_UNLOCKED;
+static struct {
+    unsigned count;
+    size_t bytes;
+    uint32_t caps;
+    const char *allocator;
+} failure;
+
+// 回调可能在内存紧张或中断时执行，仅保存第一笔，串口任务稍后取走。
+// Save the first failure without allocating or logging in the allocator's context.
+static void allocation_failed(size_t bytes,uint32_t caps,const char *allocator){
+    portENTER_CRITICAL_SAFE(&failure_lock);
+    if(!failure.count){failure.bytes=bytes;failure.caps=caps;failure.allocator=allocator;}
+    failure.count++;
+    portEXIT_CRITICAL_SAFE(&failure_lock);
+}
 typedef struct {unsigned kind;uint64_t start,end;pn_status_t status;} record_t;
 typedef enum {GESTURE_IDLE,GESTURE_ARMED,GESTURE_DONE} gesture_state_t;
 static struct {
@@ -37,6 +53,7 @@ static struct {
     atomic_bool power; ///< 待注入电源短按 / Pending synthetic power press
     record_t ring[RING];atomic_uint head,tail,dropped; ///< 显示任务单生产者，控制台单消费者 / Single display-task producer and single console consumer
     atomic_uint shot_seq,heap_seq; ///< 非0为待处理截屏/堆统计序号 / Nonzero is a pending screenshot/heap sequence
+    atomic_uint anchor; ///< 章节加一和元素 / One-based spine and element
     atomic_uint cache_fault; ///< owner待处理读故障加1 / Owner-pending read fault plus one
     char line[640];
 } console;
@@ -104,17 +121,68 @@ static void status(uint32_t seq){
     reply("PNT %lu status t=%llu view=%08x body=%d paused=%d events=%u touch_reads=%u touch_errors=%u gesture=%u dropped=%u",(unsigned long)seq,(unsigned long long)now_ms(),
         (unsigned)atomic_load(&p->input.view),(int)atomic_load(&p->body),(int)atomic_load(&p->paused),atomic_load(&p->events_sent),atomic_load(&p->touch_reads),atomic_load(&p->touch_errors),atomic_load(&console.gesture_state),atomic_load(&console.dropped));
 }
-// 显示任务两job之间执行：遍历堆持自旋锁并屏蔽中断，扫描中执行会饿死行DMA造成欠载（真机已复现）。
-// Runs between display jobs on the display task: heap walks hold a spinlock with interrupts masked, which starved line DMA into underruns when done mid-scan (reproduced on hardware).
+// 只取计数器，避免诊断请求触发 TLSF 全堆遍历。/ Read counters only, avoiding a full TLSF walk on diagnostic requests.
 static void heap_report(unsigned seq){
     pn_device_async_t *p=console.port;
-    reply("PNT %u heap internal=%u internal_largest=%u internal_min=%u dma=%u dma_largest=%u dma_min=%u psram=%u psram_largest=%u psram_min=%u",seq,
-        (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),(unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),(unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
-        (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA|MALLOC_CAP_8BIT),(unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA|MALLOC_CAP_8BIT),(unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_DMA|MALLOC_CAP_8BIT),
-        (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),(unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),(unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
-    if(p->input_task_handle && p->display_task_handle)reply("PNT %u stack input=%u display=%u",seq,(unsigned)uxTaskGetStackHighWaterMark(p->input_task_handle),(unsigned)uxTaskGetStackHighWaterMark(p->display_task_handle));
+    reply("PNT %u heap internal=%u internal_min=%u dma=%u dma_min=%u psram=%u psram_min=%u",seq,
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),(unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA|MALLOC_CAP_8BIT),(unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_DMA|MALLOC_CAP_8BIT),
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),(unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
+    if(p->input_task_handle && p->display_task_handle){
+        pn_device_ble_diag_t bdiag;pn_device_ble_diag_snapshot(&bdiag);
+        reply("PNT %u stack input=%u display=%u ble_host=%u",seq,(unsigned)uxTaskGetStackHighWaterMark(p->input_task_handle),(unsigned)uxTaskGetStackHighWaterMark(p->display_task_handle),(unsigned)bdiag.host_stack_hwm);
+    }
+}
+static const char *ble_state_name(pn_bt_state_t s){
+    switch(s){
+    case PN_BT_OFF:return "off";case PN_BT_STARTING:return "starting";case PN_BT_IDLE:return "idle";
+    case PN_BT_SCANNING:return "scanning";case PN_BT_CONNECTING:return "connecting";case PN_BT_SECURING:return "securing";
+    case PN_BT_DISCOVERING:return "discovering";case PN_BT_SUBSCRIBING:return "subscribing";case PN_BT_READY:return "ready";
+    case PN_BT_STOPPING:return "stopping";case PN_BT_SUSPENDED:return "suspended";case PN_BT_ERROR:return "error";
+    default:return "?";
+    }
+}
+static const char *ble_block_name(pn_bt_block_reason_t b){
+    switch(b){
+    case PN_BT_BLOCK_NONE:return "none";case PN_BT_BLOCK_WIFI:return "wifi";
+    case PN_BT_BLOCK_SLEEP:return "sleep";case PN_BT_BLOCK_LOW_BATTERY:return "low_battery";
+    case PN_BT_BLOCK_LOW_MEMORY:return "low_memory";case PN_BT_BLOCK_ERROR:return "error";
+    case PN_BT_BLOCK_USER_DISCONNECTED:return "user_disconnected";default:return "?";
+    }
+}
+static const char *ble_rf_name(pn_bt_rf_owner_t r){return r==PN_BT_RF_BLE?"ble":r==PN_BT_RF_WIFI?"wifi":"none";}
+static void ble_report(unsigned long seq){
+    pn_device_ble_diag_t d;pn_device_ble_diag_snapshot(&d);
+    reply("PNT %lu ble compiled=%d stack=%d wanted=%d state=%s block=%s rf=%s active=%u peers=%u scan=%u pair=%d",
+          seq,(int)d.compiled,(int)d.stack_running,(int)d.wanted,ble_state_name(d.state),ble_block_name(d.block_reason),
+          ble_rf_name(d.rf_owner),(unsigned)d.active_slot,(unsigned)d.peer_count,(unsigned)d.scan_count,(int)d.pair_kind);
+    reply("PNT %lu ble-meta enc=%d hid=%d sub=%d ch=%u act=%lu stale=%lu unready=%lu starts=%lu stops=%lu mem_ref=%lu hwm=%lu",
+          seq,(int)d.encrypted,(int)d.hid_verified,(int)d.input_subscribed,(unsigned)d.channel_count,
+          (unsigned long)d.emitted_actions,(unsigned long)d.dropped_stale,(unsigned long)d.dropped_unready,
+          (unsigned long)d.start_count,(unsigned long)d.stop_count,(unsigned long)d.mem_refusals,(unsigned long)d.host_stack_hwm);
+    reply("PNT %lu ble-gate int=%lu/%lu dma=%lu/%lu psram=%lu/%lu",
+          seq,(unsigned long)d.gate_internal_free,(unsigned long)d.gate_internal_largest,
+          (unsigned long)d.gate_dma_free,(unsigned long)d.gate_dma_largest,
+          (unsigned long)d.gate_psram_free,(unsigned long)d.gate_psram_largest);
+}
+static void ble_scan_report(unsigned long seq){
+    static pn_device_ble_scan_copy_t copy;
+    pn_device_ble_diag_scan_copy(&copy);
+    reply("PNT %lu ble-scan count=%u",seq,(unsigned)copy.count);
+    for(size_t i=0;i<copy.count;i++){
+        const pn_bt_scan_item_t *it=&copy.items[i];
+        reply("PNT %lu ble-scan-item idx=%u addr=%02X:%02X:%02X:%02X:%02X:%02X t=%u rssi=%d hid=%d conn=%d paired=%d name=%.24s",
+              seq,(unsigned)i,(unsigned)it->addr.val[5],(unsigned)it->addr.val[4],(unsigned)it->addr.val[3],
+              (unsigned)it->addr.val[2],(unsigned)it->addr.val[1],(unsigned)it->addr.val[0],
+              (unsigned)it->addr.type,(int)it->rssi,(int)it->has_hid,(int)it->connectable,(int)it->paired,it->name);
+    }
 }
 static void execute(const char *text){
+    {unsigned long bseq=0;char verb[16]={0};char extra=0;
+     if(sscanf(text,"%lu %15s %c",&bseq,verb,&extra)==2 && bseq>0u){
+         if(!strcmp(verb,"ble")){ble_report(bseq);return;}
+         if(!strcmp(verb,"ble-scan")){ble_scan_report(bseq);return;}
+     }}
     pn_tc_command_t c;if(pn_tc_parse(text,&c)!=PN_OK){reply("PNT 0 err invalid");return;}
     unsigned long seq=(unsigned long)c.seq;
     switch(c.kind){
@@ -145,13 +213,22 @@ static void poll_events(void){
         unsigned armed=GESTURE_ARMED;if(atomic_compare_exchange_strong(&console.gesture_state,&armed,GESTURE_IDLE)){vTaskDelay(pdMS_TO_TICKS(60));reply("PNT %lu err stalled started=%d",(unsigned long)console.gesture_seq,(int)console.gesture.started);}}
 }
 static void console_task(void *ctx){
-    (void)ctx;char input[PN_WB_LINE];size_t used=0;bool overflow=false;
+    (void)ctx;char input[384];size_t used=0;bool overflow=false;
     reply("PNT 0 ready product=%s",PN_PRODUCT_VERSION);
     for(;;){uint8_t bytes[64];int n=usb_serial_jtag_read_bytes(bytes,sizeof bytes,pdMS_TO_TICKS(10));
         for(int i=0;i<n;i++){char ch=(char)bytes[i];
-            if(ch=='\n' || ch=='\r'){if(used && !overflow){input[used]=0;if(!strncmp(input,"PNW1",4) || !strncmp(input,"PNW2 ",5))pn_device_workbench_diag_line(input);else execute(input);}else if(overflow)reply("PNT 0 err invalid");used=0;overflow=false;continue;}
+            if(ch=='\n' || ch=='\r'){if(used && !overflow){input[used]=0;execute(input);}else if(overflow)reply("PNT 0 err invalid");used=0;overflow=false;continue;}
             if(ch && used<sizeof input-1)input[used++]=ch;else overflow=true;}
-        poll_events();}
+        poll_events();
+        portENTER_CRITICAL(&failure_lock);
+        unsigned count=failure.count;
+        size_t size=failure.bytes;
+        uint32_t caps=failure.caps;
+        const char *allocator=failure.allocator;
+        failure.count=0;
+        portEXIT_CRITICAL(&failure_lock);
+        if(count)reply("PNT 0 alloc-failed bytes=%u caps=0x%x allocator=%s count=%u",(unsigned)size,(unsigned)caps,allocator,count);
+    }
 }
 void pn_device_test_console_start(pn_device_async_t *port,pn_test_console_shown_fn shown){
     if(!port || console.port)return;
@@ -160,6 +237,7 @@ void pn_device_test_console_start(pn_device_async_t *port,pn_test_console_shown_
     // 日志也改走驱动，与控制台共用同一发送环，整行写入不被拆开。/ Route logs through the driver too so they share the console's transmit ring and whole lines stay intact.
     usb_serial_jtag_vfs_use_driver();
     (void)esp_log_set_vprintf(log_line);
+    (void)heap_caps_register_failed_alloc_callback(allocation_failed);
 #if CONFIG_PM_ENABLE
     // 自动浅睡会让USB串口停止响应；诊断镜像常持禁浅睡锁，DFS降频保留。因此诊断镜像不能用于功耗测量。
     // Automatic light sleep stops the USB serial port; the diagnostic image permanently holds a no-light-sleep lock while keeping DFS, so it is unfit for power measurement.

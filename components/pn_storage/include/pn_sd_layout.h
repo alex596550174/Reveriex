@@ -15,6 +15,8 @@
 #define PN_SD_SYSTEM_FONT PN_SD_FONTS "/HarmonyOS_Sans_SC_Regular.ttf" ///< 固定完整系统中文字体，缺失时内置应急 / Fixed complete system CJK face, with resident emergency fallback when missing
 #define PN_SD_COVERS PN_SD_APP "/covers" ///< 封面原图 / Original covers
 #define PN_SD_BANNERS PN_SD_APP "/banners" ///< 首页顶部横幅原图 / Home top banner originals
+#define PN_SD_PORTRAIT "portrait" ///< 竖屏素材 / Portrait artwork
+#define PN_SD_LANDSCAPE "landscape" ///< 横屏素材 / Landscape artwork
 #define PN_SD_WALLPAPERS PN_SD_APP "/wallpapers" ///< 锁屏壁纸原图 / Lock-screen wallpaper originals
 #define PN_SD_MASKS PN_SD_APP "/masks" ///< 阅读遮罩原图（支持透明PNG）/ Reading lock-mask originals (transparent PNG supported)
 #define PN_SD_BACKGROUNDS PN_SD_APP "/backgrounds" ///< 外部阅读背景 / External reading backgrounds
@@ -25,6 +27,7 @@
 #define PN_SD_INDEX_CACHE PN_SD_PRIVATE "/indexes" ///< 可重建书库索引 / Rebuildable catalog indexes
 #define PN_SD_READING_CACHE PN_SD_PRIVATE "/reading" ///< 可重建阅读派生数据，页表位于pages子目录 / Rebuildable reading data, with page tables in the pages subdirectory
 #define PN_SD_RESUME_LEAF "resume" ///< 续读帧子目录 / Resume-frame subdirectory
+#define PN_SD_COMIC_LEAF "comic-v1" ///< 漫画灰度槽目录 / Comic gray slot directory
 #define PN_SD_RESUME_CACHE PN_SD_READING_CACHE "/" PN_SD_RESUME_LEAF ///< 可重建当前页与邻页原生帧 / Rebuildable native current/neighbor frames
 #define PN_SD_BANNER_CACHE PN_SD_PRIVATE "/banners" ///< 可重建横幅缩略图缓存 / Rebuildable banner thumbnail cache
 #define PN_SD_MASK_CACHE PN_SD_PRIVATE "/masks" ///< 可重建透明锁屏平面与缩略图 / Rebuildable transparent lock-screen planes and thumbnails

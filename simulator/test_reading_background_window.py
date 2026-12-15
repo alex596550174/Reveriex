@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory() as folder:
     z.writestr('a.xhtml','<html xmlns="http://www.w3.org/1999/xhtml"><body><p>'+text+'</p></body></html>')
   def run(name,script):
    frames=root/(kind+'-'+name);frames.mkdir()
-   result=subprocess.run([sys.argv[1],'--library',str(books),'--state-dir',str(state)],env=dict(os.environ,SDL_VIDEODRIVER='dummy',PN_SIM_LIBRARY_SCRIPT='library,enter,'+script+'window-close',PN_SIM_FRAME_DIR=str(frames)),capture_output=True,text=True,timeout=120)
+   result=subprocess.run([sys.argv[1],'--library',str(books),'--state-dir',str(state)],env=dict(os.environ,SDL_VIDEODRIVER='dummy',PN_SIM_CLOCK='12:34',PN_SIM_LIBRARY_SCRIPT='library,enter,'+script+'window-close',PN_SIM_FRAME_DIR=str(frames)),capture_output=True,text=True,timeout=120)
    assert result.returncode==0 and 'used=0 live=0' in result.stdout,(result.stdout,result.stderr)
    captures=sorted(frames.glob('frame-*.pgm'));assert 'library_return status=0' in result.stdout,result.stdout
    return captures[-2].read_bytes().split(b'255\n',1)[1],result.stdout
@@ -45,15 +45,27 @@ with tempfile.TemporaryDirectory() as folder:
   run('final-none','styles,tap:500:420,tap:500:560,tap:100:220,style-apply,')
   # 去上下栏、四向正文边距与阅读背景四向边距：从背景页进入“边距与栏位”调大背景四向边距并隐藏上下栏，验证白边、重开保持及复位。
   # Bar-less mode, 4-side body margins and 4-side background margins: open from background gallery, verify outer white border, persistence and reset.
-  margined,out=run('bg-margins','styles,tap:500:420,tap:500:560,tap:312:220,tap:500:560,tap:340:1140,tap:300:440,tap:280:550,tap:280:820,tap:600:820,tap:280:930,tap:600:930,tap:500:1150,')
+  margined,out=run('bg-margins','styles,tap:500:420,tap:500:560,tap:312:220,tap:500:560,tap:340:1140,tap:300:440,tap:280:550,tap:280:550,tap:280:820,tap:280:820,tap:600:820,tap:600:820,tap:280:930,tap:280:930,tap:600:930,tap:600:930,tap:500:1150,')
   assert 'style_ui command=2 status=0 active=0' in out,out
   assert all(b==255 for b in margined[:4*684]) and all(b==255 for b in margined[1212*684:]) and all(margined[y*684]==255 and margined[y*684+683]==255 for y in range(1216)),kind
   assert run('bg-margins-reopen','')[0]==margined,kind
   # 400 px 的上下正文和背景留白，保存后从书库重开核对整帧。/ Reopen 400 px text and paper margins and compare the entire reading frame.
   margin_page='styles,tap:500:775,tap:590:1030,'
-  run('text-margins-400',margin_page+'tap:280:550,'*10+'tap:600:550,'*10+'tap:500:1150,')
-  tall,_=run('bg-margins-400',margin_page+'tap:280:820,'*10+'tap:600:820,'*10+'tap:500:1150,')
+  run('text-top-400',margin_page+'tap:280:550,'*20+'tap:500:1150,')
+  run('text-bottom-400',margin_page+'tap:600:550,'*20+'tap:500:1150,')
+  run('bg-top-400',margin_page+'tap:280:820,'*20+'tap:500:1150,')
+  tall,_=run('bg-margins-400',margin_page+'tap:600:820,'*20+'tap:500:1150,')
   assert tall[:400*684]==bytes([255])*(400*684) and tall[816*684:]==bytes([255])*(400*684),kind
   assert min(tall[400*684:816*684])<128 and run('bg-margins-400-reopen','')[0]==tall,kind
   run('bg-margins-reset','styles,tap:500:775,tap:600:90,tap:500:1150,')
+  ink_mask,_=run('crop-ink-mask','styles,tap:500:420,tap:500:560,tap:100:220,style-apply,')
+  zero,_=run('zero','styles,tap:500:420,tap:500:560,tap:312:220,style-apply,')
+  crop_script='styles,tap:500:775,tap:590:1030,tap:68:820,tap:400:820,tap:68:930,tap:400:930,'
+  cancelled,out=run('crop-cancel',crop_script+'tap:170:1150,tap:340:1140,tap:70:90,style-cancel,')
+  assert cancelled==zero,(kind,out)
+  negative,out=run('crop-apply',crop_script+'tap:500:1150,')
+  assert 'style_ui command=2 status=0 active=0' in out and negative!=zero,kind
+  assert all(b==0 for a,b in zip(body(ink_mask),body(negative)) if a==0),kind
+  assert run('crop-warm','lock,lock,wait:200,')[0]==negative,kind
+  assert run('crop-turn','next,wait:300,previous,')[0]==negative,kind
   print(kind,'paper: IDs 4/7, preview/apply/reopen/turns, bar-less & 4-side body/bg margins; all eight legacy IDs preserve nondefault typesetting and original journal bytes')

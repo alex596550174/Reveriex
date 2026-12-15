@@ -3,11 +3,16 @@
  * Go Tsumego engine: full liberties/capture/suicide/Ko rules, variation-tree grading and bounded A/B saves. */
 #include "pn_tsumego_internal.h"
 #include "pn_crc32.h"
+#include "pn_zbank.h"
 #include <stdio.h>
 #include <string.h>
 
-extern const uint8_t pn_tsumego_bank_bytes[];
+extern const uint8_t pn_tsumego_bank_zbytes[];
+extern const size_t pn_tsumego_bank_zsize;
 extern const size_t pn_tsumego_bank_size;
+static const uint8_t *tsumego_bank(void) {
+    return pn_library_zbank_unpack(pn_tsumego_bank_zbytes, pn_tsumego_bank_zsize, pn_tsumego_bank_size);
+}
 
 #define TG_BANK_HDR 16u
 #define TG_BANK_REC 56u
@@ -122,7 +127,8 @@ static bool board_has_no_dead_groups(const uint8_t board[PN_TG_CELLS]) {
 
 static bool bank_valid(uint32_t *out_crc) {
     if (pn_tsumego_bank_size < TG_BANK_HDR + (size_t)PN_TG_LEVELS * TG_BANK_REC) return false;
-    const uint8_t *b = pn_tsumego_bank_bytes;
+    const uint8_t *b = tsumego_bank();
+    if (!b) return false;
     if (memcmp(b, "PNTG", 4) != 0) return false;
     uint16_t ver = rd16(b + 4), count = rd16(b + 6);
     uint32_t crc = rd32(b + 8), res = rd32(b + 12);
@@ -140,10 +146,12 @@ uint32_t pn_tg_bank_crc(void) {
 pn_status_t pn_tsumego_level(unsigned id, pn_tg_level_t *out) {
     if (!out || id >= PN_TG_LEVELS) return PN_INVALID;
     if (!bank_valid(NULL)) return PN_CORRUPT;
-    const uint8_t *rec = pn_tsumego_bank_bytes + TG_BANK_HDR + (size_t)id * TG_BANK_REC;
+    const uint8_t *b = tsumego_bank();
+    if (!b) return PN_CORRUPT;
+    const uint8_t *rec = b + TG_BANK_HDR + (size_t)id * TG_BANK_REC;
     size_t pool_off = TG_BANK_HDR + (size_t)PN_TG_LEVELS * TG_BANK_REC;
     size_t total_nodes = (pn_tsumego_bank_size - pool_off) / 4u;
-    const uint8_t *pool = pn_tsumego_bank_bytes + pool_off;
+    const uint8_t *pool = b + pool_off;
 
     pn_tg_level_t lv;
     memset(&lv, 0, sizeof lv);

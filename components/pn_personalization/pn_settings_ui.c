@@ -28,9 +28,9 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
-#define W 684
-#define H 1216
-enum {SCREEN_MAIN=0,SCREEN_KEYS,SCREEN_REFRESH,SCREEN_ABOUT,SCREEN_APPEARANCE,SCREEN_LOCK,SCREEN_WIFI,SCREEN_WIFI_EDIT,SCREEN_WIFI_SCAN,SCREEN_GLOBAL_STYLE,SCREEN_GLOBAL_MARGINS,SCREEN_GLOBAL_BG,SCREEN_GLOBAL_CHAPTER,SCREEN_GLOBAL_GUIDE,SCREEN_GLOBAL_PREVIEW,SCREEN_GLOBAL_QUOTE,SCREEN_HOME_MOTTO,SCREEN_HOME_MOTTO_EDIT,SCREEN_HOME_MOTTO_EXCERPTS,SCREEN_HOME_BANNER,SCREEN_STATUS_BAR};
+#define W pn_ui_width()
+#define H pn_ui_height()
+enum {SCREEN_MAIN=0,SCREEN_KEYS,SCREEN_REFRESH,SCREEN_ABOUT,SCREEN_APPEARANCE,SCREEN_LOCK,SCREEN_WIFI,SCREEN_WIFI_EDIT,SCREEN_WIFI_SCAN,SCREEN_GLOBAL_STYLE,SCREEN_GLOBAL_MARGINS,SCREEN_GLOBAL_BG,SCREEN_GLOBAL_CHAPTER,SCREEN_GLOBAL_GUIDE,SCREEN_GLOBAL_PREVIEW,SCREEN_GLOBAL_QUOTE,SCREEN_QUICK,SCREEN_HOME_MOTTO,SCREEN_HOME_MOTTO_EDIT,SCREEN_HOME_MOTTO_EXCERPTS,SCREEN_HOME_BANNER,SCREEN_STATUS_BAR,SCREEN_BLE_SCAN,SCREEN_BLE_LEARN};
 typedef struct {pn_pool_t *pool;pn_media_t *state;char dir[PN_JOURNAL_PATH_MAX];pn_font_t font;uint8_t *pixels;pn_frame_t canvas;char message[96];char lan[40];int screen;pn_settings_about_t about;pn_settings_time_t time;
     pn_settings_update_t update; ///< 控制层升级快照 / Controller update snapshot
     pn_font_t *return_font; ///< 单owner移交的空槽，close归还或正常释放 / Empty slot transferred by the single owner, returned on close or normally released
@@ -69,21 +69,35 @@ typedef struct {pn_pool_t *pool;pn_media_t *state;char dir[PN_JOURNAL_PATH_MAX];
     pn_style_t global_style; ///< 全局默认排版配置 / Global default typesetting configuration
     bool global_style_known; ///< 全局排版存储可读 / Global style storage readable
     uint8_t global_style_tab; ///< 全局排版当前分页（0基础排版，1样式与显示）/ Active global typesetting tab (0 basic, 1 style & display)
-    uint8_t margin_step_mult; ///< 全局边距步进倍率（0/1=×1即4px，5=×5即20px，10=×10即40px）/ Global margin step multiplier (1/5/10)
+    uint8_t margin_step_mult; ///< 全局边距步进倍率（0/1=×1即2px，5=×5即10px，10=×10即20px）/ Global margin step multiplier (1=2px, 5=10px, 10=20px)
+    bool global_from_home; ///< 首页排版返回来源 / Home typesetting return route
+    unsigned quick_slot; ///< 当前快捷位置 / Active shortcut slot
     char motto_draft[PN_HOME_HEADER_MAX]; ///< 编辑中的主页左上角文案 / Draft custom Home top-left text
     pn_media_t *wallpaper_media; ///< 可选壁纸介质，不持长期租约 / Optional wallpaper media without long-lived leases
     char wallpaper_dir[PN_JOURNAL_PATH_MAX]; ///< 壁纸目录路径 / Wallpaper directory path
     char banner_dir[PN_JOURNAL_PATH_MAX]; ///< 独立首页横幅目录路径 / Dedicated Home banner directory path
-    char banner_names[6][PN_HOME_BANNER_MAX]; ///< 当前页最多6张可选背景文件名 / Up to 6 banner image basenames on current page
+    char banner_names[5][PN_HOME_BANNER_MAX]; ///< 当前页最多5张可选背景文件名 / Up to 5 banner image basenames on current page
     size_t banner_count; ///< 当前页图片数 / Banner image count on current page
     bool banner_more,banner_has_prev; ///< 是否有下一页/上一页 / Whether next/previous banner pages exist
-    uint8_t *banner_preview_px; ///< 正在阅读上方背景页的实时预览缓冲（684×146）/ Live banner preview buffer for Home banner picker
+    uint8_t *banner_preview_px; ///< 正在阅读上方背景页的实时预览缓冲（684×146 / 1216×72）/ Live banner preview buffer for Home banner picker
     pn_frame_t banner_preview; ///< 预览画布视图 / Preview frame view
     char banner_preview_name[PN_HOME_BANNER_MAX]; ///< 当前预览缓冲对应的文件名 / Filename currently loaded in preview buffer
     pn_highlight_t *motto_excerpts; ///< 按需加载的摘录候选数组（离开子页即释放）/ On-demand excerpt candidates for top-left motto
     size_t motto_excerpt_count; ///< 摘录候选条数 / Number of loaded excerpt candidates
     unsigned motto_excerpt_page; ///< 摘录文案列表当前页 / Current page of excerpt motto picker
     pn_settings_frame_cache_t frame_cache; ///< 可选主屏整页帧缓存适配器 / Optional Settings-root frame cache adapter
+    uint8_t net_tab; ///< 「网络与蓝牙」当前页签（0 WiFi 网络，1 蓝牙翻页器）/ Active tab in Network & Bluetooth (0 WiFi, 1 BLE)
+    pn_bt_view_model_t ble; ///< 冻结的蓝牙翻页器视图快照（只读绘制）/ Frozen BLE page-turner view model (paint-only)
+    uint8_t ble_selected_slot; ///< 蓝牙已配对列表当前选中槽位（0..3 或 0xFF）/ Selected paired BLE slot (0..3 or 0xFF)
+    uint8_t ble_scan_filter; ///< 扫描过滤（0 翻页器优先，1 所有设备）/ Scan filter (0 turners first, 1 all devices)
+    uint8_t ble_scan_page; ///< 扫描结果分页索引 / Scan result page index
+    bool ble_forget_modal; ///< 忘记已配对设备二次确认弹窗 / Confirm modal for forgetting paired BLE peer
+    bool ble_default_modal; ///< 恢复默认解码二次确认弹窗 / Confirm modal for restoring default BLE decoding
+    bool ble_discard_modal; ///< 放弃未保存学习草稿确认弹窗 / Confirm modal for discarding unsaved BLE learning draft
+    pn_settings_ble_req_t ble_req; ///< 最近一次蓝牙控制请求附带参数 / Payload attached to the latest BLE control request
+    bool landscape_known; ///< 横屏偏好日志可读才允许保存 / Landscape prefs journal readable
+    bool orient_modal; ///< 切换屏幕方向二次确认弹窗 / Confirmation modal for switching screen orientation
+    pn_orientation_t orient_pending; ///< 弹窗待确认的目标方向 / Target orientation awaiting confirmation
 } su_t;
 static const uint8_t bits[]={PN_INPUT_LEFT_HAND,PN_INPUT_NO_SWIPE,PN_INPUT_NO_EDGE_TAP,PN_INPUT_NO_KEYS};
 /* 刷新策略：标志位4–5，0均衡、1清晰、2省电。/ Refresh policy in flag bits 4–5: 0 balanced, 1 crisp, 2 saver. */
@@ -109,7 +123,7 @@ uint64_t pn_settings_auto_lock_ms(uint16_t minutes){
 #define SYS_CARD_Y 828
 #define TAB_Y 1104
 #define TAB_H 112
-/* 屏幕刷新页坐标（职责纯化，专注墨水屏刷新）。/ Screen Refresh page coordinates (dedicated to e-ink refresh). */
+/* 屏幕刷新与方向页坐标。/ Screen Refresh & Orientation page coordinates. */
 #define FULL_X 456
 #define FULL_Y 144
 #define FULL_W (PN_UI_WIDTH-PN_UI_MARGIN-FULL_X)
@@ -122,6 +136,36 @@ uint64_t pn_settings_auto_lock_ms(uint16_t minutes){
 #define EFFECT_H 76
 #define REF_TIP_Y 638
 #define REF_TIP_H 132
+#define ORIENT_GROUP_Y 808
+#define ORIENT_SEG_Y 822
+#define ORIENT_SEG_H 76
+/* 横屏设置一级页与屏幕刷新与方向页双栏坐标。/ Landscape Settings root and Screen Refresh & Orientation two-column coordinates. */
+#define LM_LEFT_X 32
+#define LM_RIGHT_X 620
+#define LM_COL_W 564
+#define LM_ROW_H 80
+#define LM_TOP_GROUP_Y 138
+#define LM_TOP_CARD_Y 150
+#define LM_BOT_GROUP_Y 414
+#define LM_BOT_CARD_Y 426
+#define LM_BOT_ROW_H 76
+#define LR_LEFT_X 32
+#define LR_RIGHT_X 620
+#define LR_COL_W 564
+#define LR_FULL_X 426
+#define LR_FULL_Y 142
+#define LR_FULL_W 170
+#define LR_FULL_H 46
+#define LR_LEVEL_Y 200
+#define LR_LEVEL_H 86
+#define LR_TURN_Y 346
+#define LR_TURN_H 86
+#define LR_EFFECT_Y 200
+#define LR_EFFECT_H 76
+#define LR_ORIENT_Y 336
+#define LR_ORIENT_H 76
+#define LR_TIP_Y 444
+#define LR_TIP_H 120
 /* 锁屏与唤醒页坐标（Tab 0：自动锁屏 + 唤醒开关 + 统一引导条）。/ Lock & Wake page coordinates (Tab 0). */
 #define LOCK_Y 266
 #define LOCK_H 86
@@ -167,19 +211,22 @@ static void short_version_token(const char *src,char *out,size_t cap){
     }
     out[n]=0;
 }
-#define WIFI_CARD_Y 188
-#define WIFI_ADD_Y 524
-#define WIFI_EDIT_Y 616
-#define WIFI_FORGET_Y 708
+#define WIFI_CARD_Y 252
+#define WIFI_ADD_Y 576
+#define WIFI_EDIT_Y 668
+#define WIFI_FORGET_Y 760
 #define WIFI_BTN_H 76
 #define FIELD_Y 152
 #define FIELD_H 96
 #define EDIT_BTN_Y 588
 #define FORCE_Y 500
-#define KB_Y (H-PN_KB_HEIGHT-24)
+#define KB_Y (pn_ui_height()-pn_keyboard_height()-(pn_ui_landscape()?12:24))
+static pn_status_t show(pn_settings_ui_t *ui,pn_settings_present_fn present,void *ctx);
+static void ble_root_subtitle(const su_t *u,char *out,size_t cap);
+static pn_status_t draw_ble_tab(su_t *u);
 static pn_status_t note(su_t *u,const char *text,int baseline){
     int original=u->font.pixels;pn_status_t s=pn_font_size(&u->font,24);
-    if(s==PN_OK)s=pn_w_text_lines_ex(&u->font,&u->canvas,text,PN_UI_MARGIN+8,baseline,604,3,34,PN_UI_MUTED,false);
+    if(s==PN_OK)s=pn_w_text_lines_ex(&u->font,&u->canvas,text,PN_UI_MARGIN+8,baseline,W-2*PN_UI_MARGIN-16,3,34,PN_UI_MUTED,false);
     pn_status_t restored=pn_font_size(&u->font,original);return s==PN_OK?restored:s;
 }
 /* 卡片绘制和触控命中共用行高。/ Card painting and touch hit testing share the row height. */
@@ -201,7 +248,109 @@ static pn_status_t draw_main_row(pn_font_t *font,pn_frame_t *f,const char *label
     if(!last)pn_frame_rect(f,text_x,y+MAIN_ROW_H-1,PN_UI_WIDTH-PN_UI_MARGIN-24-text_x,1,PN_UI_SELECT);
     pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;
 }
+static pn_status_t draw_inline_seg(pn_font_t *font,pn_frame_t *f,const char *const *labels,unsigned count,int selected,int x,int y,int w,int h);
+static pn_status_t draw_orient_modal(su_t *u){
+    pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
+    int mw=pn_ui_landscape()?600:560,mh=268,mx=(f->width-mw)/2,my=(f->height-mh)/2;
+    pn_w_round_fill(f,mx+4,my+6,mw-8,mh,20,PN_UI_SELECT);
+    pn_w_round_fill(f,mx,my,mw,mh,20,PN_UI_PAPER);
+    pn_w_round_stroke(f,mx,my,mw,mh,20,2.5f,PN_UI_INK);
+    int orig=font->pixels;
+    pn_status_t s=pn_font_size(font,30);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,"切换屏幕方向",mx+28,my+54,mw-56,PN_ALIGN_CENTER,PN_UI_INK,true);
+    pn_frame_rect(f,mx+28,my+72,mw-56,1,PN_UI_SELECT);
+    char body[160];
+    const char *orient_label=u->orient_pending==PN_ORIENT_LANDSCAPE_R?"横屏·右手":u->orient_pending==PN_ORIENT_LANDSCAPE_L?"横屏·左手":"竖屏";
+    snprintf(body,sizeof body,"将切换到「%s」。切换屏幕方向将自动重启设备以应用新布局。",orient_label);
+    if(s==PN_OK){s=pn_font_size(font,23);if(s==PN_OK)s=pn_w_text_lines_centered_ex(font,f,body,mx+28,my+116,mw-56,2u,34,PN_UI_MUTED,false,NULL);}
+    int bw=(mw-72)/2,by=my+mh-84;
+    if(s==PN_OK){s=pn_font_size(font,26);if(s==PN_OK)s=pn_w_button(font,f,"取消",mx+28,by,bw,60,0u);}
+    if(s==PN_OK)s=pn_w_button(font,f,"确认并重启",mx+44+bw,by,bw,60,PN_W_SELECTED);
+    pn_status_t r=pn_font_size(font,orig);return s==PN_OK?r:s;
+}
+static int hit_orient_modal(const su_t *u,int x,int y){
+    int mw=pn_ui_landscape()?600:560,mh=268,mx=(W-mw)/2,my=(H-mh)/2;
+    int bw=(mw-72)/2,by=my+mh-84;
+    if(y>=by && y<by+60){
+        if(x>=mx+28 && x<mx+28+bw)return PN_SETUI_ORIENT_CANCEL;
+        if(x>=mx+44+bw && x<mx+44+bw+bw)return PN_SETUI_ORIENT_CONFIRM;
+    }
+    (void)u;
+    return -1;
+}
+static pn_status_t draw_main_landscape_row(pn_font_t *font,pn_frame_t *f,const char *label,const char *subtitle,pn_icon_t icon,int x,int y,int w,int rh,bool last){
+    return pn_w_card_row_rect(font,f,label,subtitle,NULL,(int)icon,PN_ROW_CHEVRON,x,y,w,rh,last);
+}
+static pn_status_t draw_main_landscape(pn_settings_ui_t *ui,su_t *u){
+    pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
+    pn_status_t s=pn_w_status(font,f);
+    if(s==PN_OK){int orig=font->pixels;s=pn_font_size(font,36);if(s==PN_OK)s=pn_w_text_ex(font,f,"设置",PN_UI_MARGIN,102,280,PN_ALIGN_LEFT,PN_UI_INK,true);pn_status_t r=pn_font_size(font,orig);if(s==PN_OK)s=r;}
+    // 左上分组：阅读（3行）/ Top-left group: Reading (3 rows)
+    pn_w_round_fill(f,LM_LEFT_X,LM_TOP_GROUP_Y-18,4,18,2,PN_UI_INK);
+    if(s==PN_OK){int orig=font->pixels;s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,f,"阅读",LM_LEFT_X+12,LM_TOP_GROUP_Y,200,PN_ALIGN_LEFT,PN_UI_MUTED,true);pn_status_t r=pn_font_size(font,orig);if(s==PN_OK)s=r;}
+    pn_w_card_rect(f,LM_LEFT_X,LM_TOP_CARD_Y,LM_COL_W,3*LM_ROW_H);
+    char gstyle[96];
+    snprintf(gstyle,sizeof gstyle,"%s · %s · 字号 %u · 行距 %u%%",
+        u->global_style.vertical?"竖排":"横排",
+        ui->landscape.columns==PN_LAND_COL_DUAL?"双栏":"单栏",
+        (unsigned)u->global_style.pixels,(unsigned)u->global_style.line_percent);
+    if(s==PN_OK)s=draw_main_landscape_row(font,f,"全局排版",gstyle,PN_ICON_TYPESET,LM_LEFT_X,LM_TOP_CARD_Y,LM_COL_W,LM_ROW_H,false);
+    char keys_sub[96];
+    const char *k2l=ui->gestures.key2_long_action<PN_KEY2_LONG_COUNT?key2_long_names[ui->gestures.key2_long_action]:"锁屏";
+    const char *tz=ui->gestures.tap_zone<PN_TAP_ZONE_COUNT?tap_zone_names[ui->gestures.tap_zone]:"左右两分";
+    snprintf(keys_sub,sizeof keys_sub,"三键(长按%s) · 手势 · %s",k2l,tz);
+    if(s==PN_OK)s=draw_main_landscape_row(font,f,"翻页与按键",keys_sub,PN_ICON_SETTINGS,LM_LEFT_X,LM_TOP_CARD_Y+LM_ROW_H,LM_COL_W,LM_ROW_H,false);
+    char sbar_sub[80];
+    snprintf(sbar_sub,sizeof sbar_sub,"%s",!ui->status_bar.enabled?"经典双栏":ui->status_bar.position==PN_SBAR_POS_OFF?"已关闭阅读状态栏":"自定义阅读状态栏");
+    if(s==PN_OK)s=draw_main_landscape_row(font,f,"阅读状态栏",sbar_sub,PN_ICON_LIST,LM_LEFT_X,LM_TOP_CARD_Y+2*LM_ROW_H,LM_COL_W,LM_ROW_H,true);
+
+    // 左下分组：设备与系统（2行）/ Bottom-left group: Device & System (2 rows)
+    pn_w_round_fill(f,LM_LEFT_X,LM_BOT_GROUP_Y-18,4,18,2,PN_UI_INK);
+    if(s==PN_OK){int orig=font->pixels;s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,f,"设备与系统",LM_LEFT_X+12,LM_BOT_GROUP_Y,240,PN_ALIGN_LEFT,PN_UI_MUTED,true);pn_status_t r=pn_font_size(font,orig);if(s==PN_OK)s=r;}
+    pn_w_card_rect(f,LM_LEFT_X,LM_BOT_CARD_Y,LM_COL_W,2*LM_BOT_ROW_H);
+    char wifi[88];ble_root_subtitle(u,wifi,sizeof wifi);
+    if(s==PN_OK)s=draw_main_landscape_row(font,f,"网络与蓝牙",wifi,PN_ICON_WIFI,LM_LEFT_X,LM_BOT_CARD_Y,LM_COL_W,LM_BOT_ROW_H,false);
+    char ver[24],about_sub[88];short_version_token(u->about.version,ver,sizeof ver);
+    if(*ver)snprintf(about_sub,sizeof about_sub,"%s · 校时 · 更新 · 设备与存储",ver);
+    else snprintf(about_sub,sizeof about_sub,"联网校时 · 系统更新 · 设备与存储");
+    if(s==PN_OK)s=draw_main_landscape_row(font,f,"时间、更新与关于",about_sub,PN_ICON_INFO,LM_LEFT_X,LM_BOT_CARD_Y+LM_BOT_ROW_H,LM_COL_W,LM_BOT_ROW_H,true);
+
+    // 右上分组：外观与屏幕（3行）/ Top-right group: Appearance & Screen (3 rows)
+    pn_w_round_fill(f,LM_RIGHT_X,LM_TOP_GROUP_Y-18,4,18,2,PN_UI_INK);
+    if(s==PN_OK){int orig=font->pixels;s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,f,"外观与屏幕",LM_RIGHT_X+12,LM_TOP_GROUP_Y,240,PN_ALIGN_LEFT,PN_UI_MUTED,true);pn_status_t r=pn_font_size(font,orig);if(s==PN_OK)s=r;}
+    pn_w_card_rect(f,LM_RIGHT_X,LM_TOP_CARD_Y,LM_COL_W,3*LM_ROW_H);
+    static const char *const ui_sz_names[3]={"标准字号","小字号","大字号"};
+    char font_sub[80];
+    snprintf(font_sub,sizeof font_sub,"系统/阅读字体 · %s · %s书架",
+        ui_sz_names[ui->home.ui_size<3?ui->home.ui_size:0],
+        style_names[ui->shelf.style<PN_SHELF_STYLE_COUNT?ui->shelf.style:0]);
+    if(s==PN_OK)s=draw_main_landscape_row(font,f,"字体与界面",font_sub,PN_ICON_FONT,LM_RIGHT_X,LM_TOP_CARD_Y,LM_COL_W,LM_ROW_H,false);
+    char lock_sub[88];
+    if(ui->auto_lock_minutes==PN_AUTO_LOCK_NEVER)snprintf(lock_sub,sizeof lock_sub,"壁纸遮罩 · 不自动锁屏");
+    else snprintf(lock_sub,sizeof lock_sub,"壁纸遮罩 · %u 分钟锁屏",(unsigned)ui->auto_lock_minutes);
+    if(s==PN_OK)s=draw_main_landscape_row(font,f,"锁屏与唤醒",lock_sub,PN_ICON_LOCK,LM_RIGHT_X,LM_TOP_CARD_Y+LM_ROW_H,LM_COL_W,LM_ROW_H,false);
+    static const char *const turn_short[4]={"直接翻页","高清翻页","极速翻页","水波纹翻页"};
+    unsigned ts=turn_style_of(ui->flags);
+    char ref_sub[96];
+    snprintf(ref_sub,sizeof ref_sub,"%s(每 %u 页全刷) · %s",level_names[level_of(ui->flags)],pn_settings_refresh_pages(ui->flags),turn_short[ts<4u?ts:0u]);
+    if(s==PN_OK)s=draw_main_landscape_row(font,f,"屏幕刷新与方向",ref_sub,PN_ICON_REFRESH,LM_RIGHT_X,LM_TOP_CARD_Y+2*LM_ROW_H,LM_COL_W,LM_ROW_H,true);
+
+    // 右下直达卡：屏幕方向（竖屏 / 横屏·右手 / 横屏·左手）。/ Bottom-right quick card: Screen Orientation (Portrait / Landscape Right / Landscape Left).
+    pn_w_round_fill(f,LM_RIGHT_X,LM_BOT_GROUP_Y-18,4,18,2,PN_UI_INK);
+    if(s==PN_OK){int orig=font->pixels;s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,f,"屏幕方向",LM_RIGHT_X+12,LM_BOT_GROUP_Y,240,PN_ALIGN_LEFT,PN_UI_MUTED,true);pn_status_t r=pn_font_size(font,orig);if(s==PN_OK)s=r;}
+    pn_w_card_rect(f,LM_RIGHT_X,LM_BOT_CARD_Y,LM_COL_W,2*LM_BOT_ROW_H);
+    static const char *const orient_opts[3]={"竖屏","横屏·右手","横屏·左手"};
+    int cur_orient=(int)pn_ui_orientation();
+    if(s==PN_OK)s=draw_inline_seg(font,f,orient_opts,3u,cur_orient,LM_RIGHT_X+20,LM_BOT_CARD_Y+22,LM_COL_W-40,64);
+    if(s==PN_OK){int orig=font->pixels;s=pn_font_size(font,20);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,*u->message?u->message:"切换方向将自动重启设备以应用新布局",LM_RIGHT_X+20,LM_BOT_CARD_Y+124,LM_COL_W-40,PN_ALIGN_CENTER,5,false);
+        pn_status_t r=pn_font_size(font,orig);if(s==PN_OK)s=r;}
+    if(s==PN_OK){int orig=font->pixels;s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_navigation(font,f,PN_NAV_SETTINGS);pn_status_t r=pn_font_size(font,orig);if(s==PN_OK)s=r;}
+    if(s==PN_OK && u->orient_modal)s=draw_orient_modal(u);
+    return s;
+}
 static pn_status_t draw_main(pn_settings_ui_t *ui,su_t *u){
+    if(pn_ui_landscape())return draw_main_landscape(ui,u);
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;pn_profile_span_t span;
     pn_profile_begin(&span,NULL,"ui.settings.status");pn_status_t s=pn_w_status(font,f);pn_profile_end(&span,s);
     pn_profile_begin(&span,NULL,"ui.settings.title");
@@ -224,20 +373,23 @@ static pn_status_t draw_main(pn_settings_ui_t *ui,su_t *u){
     if(s==PN_OK)s=draw_main_row(font,f,"翻页与按键",keys_sub,PN_ICON_SETTINGS,READ_CARD_Y+MAIN_ROW_H,false);
     char sbar_sub[80];
     if(!ui->status_bar.enabled){
-        snprintf(sbar_sub,sizeof sbar_sub,"双栏（默认）· 点击自定义上下内容");
+        snprintf(sbar_sub,sizeof sbar_sub,"经典双栏 · 可调横排左右边距");
     }else if(ui->status_bar.position==PN_SBAR_POS_OFF){
         snprintf(sbar_sub,sizeof sbar_sub,"自定义 · 已关闭阅读状态栏");
     }else{
         static const char *const prog_s[3]={"全书进度条","本章进度条","无进度条"};
         const char *pos_lbl=ui->status_bar.position==PN_SBAR_POS_DUAL?"自定义双栏":ui->status_bar.position==PN_SBAR_POS_BOTTOM?"自定义底栏":"自定义顶栏";
-        snprintf(sbar_sub,sizeof sbar_sub,"%s · %s · 间距 %u px",
+        if(ui->status_bar.position==PN_SBAR_POS_DUAL && ui->status_bar.margin_px!=ui->status_bar.bottom_margin_px)
+            snprintf(sbar_sub,sizeof sbar_sub,"双栏 · 上 %u px / 下 %u px",
+                (unsigned)ui->status_bar.margin_px,(unsigned)ui->status_bar.bottom_margin_px);
+        else snprintf(sbar_sub,sizeof sbar_sub,"%s · %s · 间距 %d px",
             pos_lbl,
             prog_s[ui->status_bar.progress_bar<3?ui->status_bar.progress_bar:0],
-            (unsigned)ui->status_bar.margin_px);
+            pn_status_bar_edge_margin(&ui->status_bar,ui->status_bar.position==PN_SBAR_POS_BOTTOM));
     }
     if(s==PN_OK)s=draw_main_row(font,f,"阅读状态栏",sbar_sub,PN_ICON_LIST,READ_CARD_Y+2*MAIN_ROW_H,true);
 
-    /* 分组 2：外观与屏幕（字体与界面 / 锁屏与唤醒 / 屏幕刷新）。/ Group 2: Look & Screen. */
+    /* 分组 2：外观与屏幕（字体与界面 / 锁屏与唤醒 / 屏幕刷新与方向）。/ Group 2: Look & Screen. */
     if(s==PN_OK)s=pn_w_group(font,f,"外观与屏幕",LOOK_GROUP_Y);
     draw_main_card(f,LOOK_CARD_Y,3);
     static const char *const ui_sz_names[3]={"标准字号","小字号","大字号"};
@@ -263,14 +415,14 @@ static pn_status_t draw_main(pn_settings_ui_t *ui,su_t *u){
         pn_settings_refresh_pages(ui->flags),
         turn_short[ts<4u?ts:0u],
         ui->gestures.root_ripple?"波纹切页":"切换动效");
-    if(s==PN_OK)s=draw_main_row(font,f,"屏幕刷新",ref_sub,PN_ICON_REFRESH,LOOK_CARD_Y+2*MAIN_ROW_H,true);
+    if(s==PN_OK)s=draw_main_row(font,f,"屏幕刷新与方向",ref_sub,PN_ICON_REFRESH,LOOK_CARD_Y+2*MAIN_ROW_H,true);
 
-    /* 分组 3：设备与系统（WiFi 网络 / 时间、更新与关于）。/ Group 3: Device & System. */
+    /* 分组 3：设备与系统（网络与蓝牙 / 时间、更新与关于）。/ Group 3: Device & System. */
     if(s==PN_OK)s=pn_w_group(font,f,"设备与系统",SYS_GROUP_Y);
     draw_main_card(f,SYS_CARD_Y,2);
-    char wifi[64];
-    if(*u->lan)snprintf(wifi,sizeof wifi,"已保存：%s",u->lan);else snprintf(wifi,sizeof wifi,"未设置 · 用于传书、对时与更新");
-    if(s==PN_OK)s=draw_main_row(font,f,"WiFi 网络",wifi,PN_ICON_WIFI,SYS_CARD_Y,false);
+    char wifi[88];
+    ble_root_subtitle(u,wifi,sizeof wifi);
+    if(s==PN_OK)s=draw_main_row(font,f,"网络与蓝牙",wifi,PN_ICON_WIFI,SYS_CARD_Y,false);
     char ver[24],about_sub[88];
     short_version_token(u->about.version,ver,sizeof ver);
     if(*ver)snprintf(about_sub,sizeof about_sub,"%s · 联网校时 · 系统更新 · 存储",ver);
@@ -288,6 +440,7 @@ static pn_status_t draw_main(pn_settings_ui_t *ui,su_t *u){
 }
 /* 锁屏与唤醒（Tab 0：自动锁屏时间 + 锁屏唤醒方式 + 统一引导条；Tab 1 由 pn_wallpaper_ui 承接）。
  * Lock & Wake (Tab 0: auto-lock timeout + wake toggles + unified guidance callout; Tab 1 is served by pn_wallpaper_ui). */
+static int auto_lock_slot_of(uint16_t minutes);
 static pn_status_t draw_auto_lock(pn_settings_ui_t *ui,su_t *u);
 static pn_status_t draw_lock_callout(pn_settings_ui_t *ui,su_t *u){
     char text[224];
@@ -302,6 +455,31 @@ static pn_status_t draw_lock(pn_settings_ui_t *ui,su_t *u){
     static const char *const tabs[2]={"锁屏与唤醒","壁纸与遮罩"};
     pn_status_t s=pn_w_header(font,f,"< 设置","锁屏与唤醒",NULL);
     if(s==PN_OK)s=pn_w_tabs(font,f,tabs,2u,0u,PN_W_TABS_Y,PN_W_TABS_H);
+    if(pn_ui_landscape()){
+        // 横屏双栏：左列自动锁屏时间+引导说明，右列锁屏唤醒方式开关。/ Landscape 2-column: timeout/callout left, wake toggles right.
+        if(s==PN_OK)s=pn_w_group(font,f,"自动锁屏时间",236);
+        static const char *const llabels[5]={"1","5","10","30","从不"},*const lnotes[5]={"分钟","分钟","分钟","分钟","不锁屏"};
+        if(s==PN_OK)s=pn_w_segments_in(font,f,llabels,lnotes,5,auto_lock_slot_of(ui->auto_lock_minutes),32,250,564,86,false);
+        char tip[224];
+        if(ui->auto_lock_minutes==PN_AUTO_LOCK_NEVER)
+            snprintf(tip,sizeof tip,"已关闭自动锁屏，随时可按电源键手动锁屏。阅读中长按中键动作可在「翻页与按键 → 屏下三键」调整。");
+        else
+            snprintf(tip,sizeof tip,"无操作 %u 分钟后自动锁屏，按电源键随时唤醒。阅读中长按中键动作可在「翻页与按键 → 屏下三键」调整。",(unsigned)ui->auto_lock_minutes);
+        pn_w_round_fill(f,32,364,564,148,16,PN_UI_SURFACE);
+        pn_w_round_stroke(f,32,364,564,148,16,1.0f,12);
+        pn_w_round_fill(f,44,382,4,112,2,4);
+        int orig=font->pixels;
+        if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_lines_ex(font,f,tip,62,404,518,3u,32,4,false);}
+        pn_w_round_fill(f,620,217,4,20,2,PN_UI_INK);
+        if(s==PN_OK){s=pn_font_size(font,23);if(s==PN_OK)s=pn_w_text_ex(font,f,"锁屏唤醒方式",634,236,540,PN_ALIGN_LEFT,PN_UI_MUTED,true);}
+        pn_w_card_rect(f,620,250,564,2*ROW_H);
+        if(s==PN_OK)s=pn_w_card_row_rect(font,f,"双击屏幕唤醒","锁屏时双击屏幕解锁，开启后更耗电",NULL,-1,
+            ui->gestures.double_tap_wake?PN_ROW_ON:PN_ROW_OFF,620,250,564,ROW_H,false);
+        if(s==PN_OK)s=pn_w_card_row_rect(font,f,"长按中键唤醒","锁屏时长按中键并松手解锁，开启后更耗电",NULL,-1,
+            ui->gestures.middle_hold_wake?PN_ROW_ON:PN_ROW_OFF,620,250+ROW_H,564,ROW_H,true);
+        if(s==PN_OK && *u->message){s=pn_font_size(font,21);if(s==PN_OK)s=pn_w_text_ex(font,f,u->message,32,560,1152,PN_ALIGN_LEFT,4,false);}
+        pn_status_t r=pn_font_size(font,orig);return s==PN_OK?r:s;
+    }
     if(s==PN_OK)s=pn_w_group(font,f,"自动锁屏时间",LOCK_Y-14);
     if(s==PN_OK)s=draw_auto_lock(ui,u);
     if(s==PN_OK)s=pn_w_group(font,f,"锁屏唤醒方式",LOCK_WAKE_Y-14);
@@ -354,7 +532,42 @@ static pn_status_t draw_root_effect(pn_settings_ui_t *ui,su_t *u){
 }
 static pn_status_t draw_refresh(pn_settings_ui_t *ui,su_t *u){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
-    pn_status_t s=pn_w_header(font,f,"< 设置","屏幕刷新",NULL);
+    static const char *const orient_opts[3]={"竖屏","横屏·右手","横屏·左手"};
+    int cur_orient=(int)pn_ui_orientation();
+    if(pn_ui_landscape()){
+        pn_status_t s=pn_w_header(font,f,"< 设置","屏幕刷新与方向",NULL);
+        pn_w_round_fill(f,LR_LEFT_X,LR_FULL_Y+12,4,18,2,PN_UI_INK);
+        if(s==PN_OK){int orig=font->pixels;s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,f,"自动清残影",LR_LEFT_X+12,LR_FULL_Y+29,240,PN_ALIGN_LEFT,PN_UI_MUTED,true);
+            if(s==PN_OK)s=pn_font_size(font,22);
+            if(s==PN_OK)s=pn_w_button(font,f,"立即整屏刷新",LR_FULL_X,LR_FULL_Y,LR_FULL_W,LR_FULL_H,0);
+            pn_status_t r=pn_font_size(font,orig);if(s==PN_OK)s=r;}
+        static const char *const lv[3]={"清晰(6页)","均衡(14页)","省电(24页)"};
+        static const int order[3]={1,0,2};
+        int chosen=0;for(int i=0;i<3;i++)if(order[i]==(int)level_of(ui->flags))chosen=i;
+        if(s==PN_OK)s=draw_inline_seg(font,f,lv,3u,chosen,LR_LEFT_X,LR_LEVEL_Y,LR_COL_W,LR_LEVEL_H);
+        pn_w_round_fill(f,LR_LEFT_X,LR_TURN_Y-32,4,18,2,PN_UI_INK);
+        if(s==PN_OK){int orig=font->pixels;s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,f,"阅读翻页刷新方式",LR_LEFT_X+12,LR_TURN_Y-14,320,PN_ALIGN_LEFT,PN_UI_MUTED,true);pn_status_t r=pn_font_size(font,orig);if(s==PN_OK)s=r;}
+        static const char *const tlbl[4]={"直接","高清","水波纹","极速"};
+        if(s==PN_OK)s=draw_inline_seg(font,f,tlbl,4u,turn_segment_of(ui->flags),LR_LEFT_X,LR_TURN_Y,LR_COL_W,LR_TURN_H);
+        // 右栏：主界面切换效果 + 屏幕方向 + 提示。/ Right column: root effect, screen orientation, and tip.
+        pn_w_round_fill(f,LR_RIGHT_X,LR_EFFECT_Y-32,4,18,2,PN_UI_INK);
+        if(s==PN_OK){int orig=font->pixels;s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,f,"主界面切换效果",LR_RIGHT_X+12,LR_EFFECT_Y-14,320,PN_ALIGN_LEFT,PN_UI_MUTED,true);pn_status_t r=pn_font_size(font,orig);if(s==PN_OK)s=r;}
+        static const char *const eff[2]={"直接","柔和水波纹"};
+        if(s==PN_OK)s=draw_inline_seg(font,f,eff,2u,ui->gestures.root_ripple,LR_RIGHT_X,LR_EFFECT_Y,LR_COL_W,LR_EFFECT_H);
+        pn_w_round_fill(f,LR_RIGHT_X,LR_ORIENT_Y-32,4,18,2,PN_UI_INK);
+        if(s==PN_OK){int orig=font->pixels;s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,f,"屏幕方向",LR_RIGHT_X+12,LR_ORIENT_Y-14,320,PN_ALIGN_LEFT,PN_UI_MUTED,true);pn_status_t r=pn_font_size(font,orig);if(s==PN_OK)s=r;}
+        if(s==PN_OK)s=draw_inline_seg(font,f,orient_opts,3u,cur_orient,LR_RIGHT_X,LR_ORIENT_Y,LR_COL_W,LR_ORIENT_H);
+        if(s==PN_OK){
+            pn_w_round_fill(f,LR_RIGHT_X,LR_TIP_Y,LR_COL_W,LR_TIP_H,14,PN_UI_SURFACE);
+            pn_w_round_stroke(f,LR_RIGHT_X,LR_TIP_Y,LR_COL_W,LR_TIP_H,14,1.0f,12);
+            int orig=font->pixels;s=pn_font_size(font,21);
+            if(s==PN_OK)s=pn_w_text_lines_ex(font,f,*u->message?u->message:turn_note_text(ui->flags),LR_RIGHT_X+20,LR_TIP_Y+42,LR_COL_W-40,3u,30,4,false);
+            pn_status_t r=pn_font_size(font,orig);if(s==PN_OK)s=r;
+        }
+        if(s==PN_OK && u->orient_modal)s=draw_orient_modal(u);
+        return s;
+    }
+    pn_status_t s=pn_w_header(font,f,"< 设置","屏幕刷新与方向",NULL);
     if(s==PN_OK)s=pn_w_group(font,f,"自动清残影",FULL_Y+FULL_H/2+8);
     if(s==PN_OK){
         int original=font->pixels;s=pn_font_size(font,24);
@@ -366,7 +579,10 @@ static pn_status_t draw_refresh(pn_settings_ui_t *ui,su_t *u){
     if(s==PN_OK)s=draw_turns(ui,u);
     if(s==PN_OK)s=draw_root_effect(ui,u);
     if(s==PN_OK)s=draw_refresh_callout(ui,u);
-    if(s==PN_OK && *u->message)s=note(u,u->message,REF_TIP_Y+REF_TIP_H+42);
+    if(s==PN_OK)s=pn_w_group(font,f,"屏幕方向（切换将自动重启）",ORIENT_GROUP_Y);
+    if(s==PN_OK)s=pn_w_segments(font,f,orient_opts,NULL,3u,cur_orient,ORIENT_SEG_Y,ORIENT_SEG_H);
+    if(s==PN_OK && *u->message)s=note(u,u->message,ORIENT_SEG_Y+ORIENT_SEG_H+42);
+    if(s==PN_OK && u->orient_modal)s=draw_orient_modal(u);
     return s;
 }
 /* 时间、更新与关于（2 页签直达：Tab 0 时间与更新，Tab 1 设备与存储；OTA 激活期锁定页签与退出）。
@@ -375,6 +591,63 @@ static pn_status_t draw_about_time_update(su_t *u){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
     int orig=font->pixels;
     bool locked=ota_locked(u);
+    const char *time_msg=u->time.running
+        ?(*u->time.message?u->time.message:"正在连接已保存的 WiFi 获取北京时间…")
+        :(*u->time.message?u->time.message:(u->time.available?"使用已保存的家庭 WiFi 校准设备时钟。":"未保存家庭 WiFi，请先在「网络与蓝牙」设置后再校时。"));
+    bool time_btn_on=!locked && (u->time.running || u->time.available);
+    char ver_badge[36];short_version_token(u->about.version,ver_badge,sizeof ver_badge);
+    char cur_lbl[48];snprintf(cur_lbl,sizeof cur_lbl,"当前 %s",*ver_badge?ver_badge:"Reveriex");
+    const char *upd_title=*u->update.version?u->update.version:(u->update.running?"正在处理固件更新":"Reveriex 固件更新");
+    const char *upd_msg=*u->update.message?u->update.message:(u->update.running?"正在连接 Gitee 检查或写入签名固件…":"连接已保存的家庭 WiFi，检查 Gitee 签名正式更新。");
+    const char *primary_lbl=u->update.running?"正在处理…":u->update.reboot?"重启并完成升级":u->update.install?"安装这个版本":"检查更新";
+    bool primary_on=!u->update.running && (u->update.available || u->update.install || u->update.reboot);
+    const char *foot=locked?"更新流程进行中，需先点击「取消更新」才可切换或离开。":"对时期间可操作其他设置；更新前请先联网校时。";
+    if(pn_ui_landscape()){
+        // 横屏双栏：左卡日期与时间+底部提示，右卡系统更新与进度。/ Landscape 2-column: Time card left, OTA update card right.
+        pn_w_round_fill(f,34,224,560,298,18,PN_UI_SELECT);
+        pn_w_round_fill(f,32,222,564,298,18,PN_UI_PAPER);
+        pn_w_round_stroke(f,32,222,564,298,18,1.5f,9);
+        pn_w_round_fill(f,52,242,4,18,2,PN_UI_INK);
+        pn_status_t s=pn_font_size(font,22);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,"日期与时间",66,258,240,PN_ALIGN_LEFT,PN_UI_MUTED,true);
+        if(s==PN_OK){s=pn_font_size(font,19);if(s==PN_OK)s=pn_w_text_ex(font,f,"北京时间 · UTC+8",316,258,260,PN_ALIGN_RIGHT,5,false);}
+        pn_frame_rect(f,52,272,524,1,PN_UI_SELECT);
+        if(s==PN_OK){s=pn_font_size(font,32);if(s==PN_OK)s=pn_w_text_ex(font,f,*u->time.datetime?u->time.datetime:"时间尚未校准",52,326,524,PN_ALIGN_CENTER,PN_UI_INK,true);}
+        if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_lines_centered_ex(font,f,time_msg,52,366,524,2,28,u->time.running?PN_UI_INK:5,u->time.running,NULL);}
+        if(s==PN_OK){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_button(font,f,u->time.running?"结束对时":"立即联网校时",52,440,524,60,time_btn_on?PN_W_SELECTED:PN_W_DISABLED);}
+        pn_w_round_fill(f,32,538,564,116,16,PN_UI_SURFACE);
+        pn_w_round_stroke(f,32,538,564,116,16,1.0f,12);
+        pn_w_round_fill(f,44,556,4,80,2,4);
+        if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_lines_ex(font,f,foot,62,584,518,2u,32,4,false);}
+
+        pn_w_round_fill(f,622,224,560,432,18,PN_UI_SELECT);
+        pn_w_round_fill(f,620,222,564,432,18,PN_UI_PAPER);
+        pn_w_round_stroke(f,620,222,564,432,18,1.5f,9);
+        pn_w_round_fill(f,640,242,4,18,2,PN_UI_INK);
+        if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,f,"系统更新",654,258,220,PN_ALIGN_LEFT,PN_UI_MUTED,true);}
+        if(s==PN_OK){s=pn_font_size(font,19);if(s==PN_OK)s=pn_w_text_ex(font,f,cur_lbl,880,258,284,PN_ALIGN_RIGHT,5,false);}
+        pn_frame_rect(f,640,272,524,1,PN_UI_SELECT);
+        if(s==PN_OK){s=pn_font_size(font,26);if(s==PN_OK)s=pn_w_text_ex(font,f,upd_title,640,316,524,PN_ALIGN_LEFT,PN_UI_INK,true);}
+        if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_lines_ex(font,f,upd_msg,640,356,524,3u,30,u->update.running?PN_UI_INK:4,false);}
+        if(s==PN_OK && u->update.running){
+            int bar_x=640,bar_y=448,bar_w=524,bar_h=12;
+            pn_w_round_fill(f,bar_x,bar_y,bar_w,bar_h,6,PN_UI_SELECT);
+            if(u->update.determinate){
+                unsigned pct=u->update.percent>100u?100u:u->update.percent;
+                int fill=(int)((uint64_t)bar_w*pct/100u);
+                if(fill>0)pn_w_round_fill(f,bar_x,bar_y,fill,bar_h,6,PN_UI_INK);
+                char pct_txt[24];snprintf(pct_txt,sizeof pct_txt,"写入进度 %u%%",pct);
+                s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,f,pct_txt,bar_x,bar_y+36,bar_w,PN_ALIGN_RIGHT,PN_UI_INK,true);
+            }else{
+                pn_w_round_fill(f,bar_x+160,bar_y,204,bar_h,6,PN_UI_STROKE);
+                s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,f,"正在处理中，请保持供电…",bar_x,bar_y+36,bar_w,PN_ALIGN_CENTER,5,false);
+            }
+        }
+        if(s==PN_OK){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_button(font,f,primary_lbl,640,502,524,60,primary_on?PN_W_SELECTED:PN_W_DISABLED);}
+        if(s==PN_OK && locked){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_button(font,f,"取消更新",640,572,524,50,0u);}
+        else if(s==PN_OK){s=pn_font_size(font,19);if(s==PN_OK)s=pn_w_text_ex(font,f,"更新会保留阅读记录与设置，请保持供电。",640,612,524,PN_ALIGN_CENTER,5,false);}
+        pn_status_t r=pn_font_size(font,orig);return s==PN_OK?r:s;
+    }
     /* 卡片 1：日期与时间。/ Card 1: Date & Time. */
     pn_w_round_fill(f,PN_UI_MARGIN+2,TU_TIME_CARD_Y+2,616,TU_TIME_CARD_H,18,PN_UI_SELECT);
     pn_w_round_fill(f,PN_UI_MARGIN,TU_TIME_CARD_Y,620,TU_TIME_CARD_H,18,PN_UI_PAPER);
@@ -385,13 +658,9 @@ static pn_status_t draw_about_time_update(su_t *u){
     if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,f,"北京时间 · UTC+8",340,TU_TIME_CARD_Y+37,290,PN_ALIGN_RIGHT,5,false);}
     pn_frame_rect(f,54,TU_TIME_CARD_Y+52,576,1,PN_UI_SELECT);
     if(s==PN_OK){s=pn_font_size(font,34);if(s==PN_OK)s=pn_w_text_ex(font,f,*u->time.datetime?u->time.datetime:"时间尚未校准",54,TU_TIME_CARD_Y+104,576,PN_ALIGN_CENTER,PN_UI_INK,true);}
-    const char *time_msg=u->time.running
-        ?(*u->time.message?u->time.message:"正在连接已保存的 WiFi 获取北京时间…")
-        :(*u->time.message?u->time.message:(u->time.available?"使用已保存的家庭 WiFi 校准设备时钟。":"未保存家庭 WiFi，请先在「WiFi 网络」设置后再校时。"));
     if(s==PN_OK){s=pn_font_size(font,21);if(s==PN_OK)s=pn_w_text_lines_centered_ex(font,f,time_msg,54,TU_TIME_CARD_Y+142,576,2,28,u->time.running?PN_UI_INK:5,u->time.running,NULL);}
     if(s==PN_OK){
         s=pn_font_size(font,26);
-        bool time_btn_on=!locked && (u->time.running || u->time.available);
         if(s==PN_OK)s=pn_w_button(font,f,u->time.running?"结束对时":"立即联网校时",TU_TIME_BTN_X,TU_TIME_BTN_Y,TU_TIME_BTN_W,TU_TIME_BTN_H,time_btn_on?PN_W_SELECTED:PN_W_DISABLED);
     }
 
@@ -401,13 +670,9 @@ static pn_status_t draw_about_time_update(su_t *u){
     pn_w_round_stroke(f,PN_UI_MARGIN,TU_UPD_CARD_Y,620,TU_UPD_CARD_H,18,1.5f,9);
     pn_w_round_fill(f,54,TU_UPD_CARD_Y+20,4,18,2,PN_UI_INK);
     if(s==PN_OK){s=pn_font_size(font,23);if(s==PN_OK)s=pn_w_text_ex(font,f,"系统更新",68,TU_UPD_CARD_Y+37,240,PN_ALIGN_LEFT,PN_UI_MUTED,true);}
-    char ver_badge[36];short_version_token(u->about.version,ver_badge,sizeof ver_badge);
-    char cur_lbl[48];snprintf(cur_lbl,sizeof cur_lbl,"当前 %s",*ver_badge?ver_badge:PN_BRAND_NAME);
     if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,f,cur_lbl,310,TU_UPD_CARD_Y+37,320,PN_ALIGN_RIGHT,5,false);}
     pn_frame_rect(f,54,TU_UPD_CARD_Y+52,576,1,PN_UI_SELECT);
-    const char *upd_title=*u->update.version?u->update.version:(u->update.running?"正在处理固件更新":PN_BRAND_NAME " 固件更新");
     if(s==PN_OK){s=pn_font_size(font,27);if(s==PN_OK)s=pn_w_text_ex(font,f,upd_title,54,TU_UPD_CARD_Y+96,576,PN_ALIGN_LEFT,PN_UI_INK,true);}
-    const char *upd_msg=*u->update.message?u->update.message:(u->update.running?"正在连接 Gitee 检查或写入签名固件…":"连接已保存的家庭 WiFi，检查 Gitee 签名正式更新。");
     if(s==PN_OK){
         s=pn_font_size(font,22);
         if(s==PN_OK)s=pn_w_text_lines_ex(font,f,upd_msg,54,TU_UPD_CARD_Y+144,576,u->update.running?3u:4u,32,u->update.running?PN_UI_INK:4,false);
@@ -428,26 +693,41 @@ static pn_status_t draw_about_time_update(su_t *u){
             if(s==PN_OK)s=pn_w_text_ex(font,f,"正在处理中，请保持供电…",bar_x,bar_y+40,bar_w,PN_ALIGN_CENTER,5,false);
         }
     }
-    const char *primary_lbl=u->update.running?"正在处理…":u->update.reboot?"重启并完成升级":u->update.install?"安装这个版本":"检查更新";
-    bool primary_on=!u->update.running && (u->update.available || u->update.install || u->update.reboot);
     if(s==PN_OK){s=pn_font_size(font,26);if(s==PN_OK)s=pn_w_button(font,f,primary_lbl,TU_UPD_BTN_X,TU_UPD_BTN_Y,TU_UPD_BTN_W,TU_UPD_BTN_H,primary_on?PN_W_SELECTED:PN_W_DISABLED);}
     if(s==PN_OK && locked){s=pn_font_size(font,25);if(s==PN_OK)s=pn_w_button(font,f,"取消更新",TU_UPD_BTN_X,TU_UPD_CANCEL_Y,TU_UPD_BTN_W,TU_UPD_CANCEL_H,0u);}
     if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,f,"更新会保留阅读记录与设置，请保持供电。",54,TU_UPD_CARD_Y+TU_UPD_CARD_H-18,576,PN_ALIGN_CENTER,5,false);}
-    if(s==PN_OK){
-        const char *foot=locked?"更新流程进行中，需先点击「取消更新」才可切换或离开。":"对时期间可操作其他设置；更新前请先联网校时。";
-        s=pn_w_callout(font,f,foot,1074,96,2u);
-    }
+    if(s==PN_OK)s=pn_w_callout(font,f,foot,1074,96,2u);
     pn_status_t r=pn_font_size(font,orig);return s==PN_OK?r:s;
 }
 static pn_status_t draw_about_device(su_t *u){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
-    pn_status_t s=pn_w_group(font,f,"设备与存储信息",ABOUT_Y-14);
     const char *rows[4][2]={
         {PN_BRAND_NAME,*u->about.version?u->about.version:"版本未知"},
-        {"屏幕规格",*u->about.screen?u->about.screen:"4.7 英寸 · 684×1216 · 16 级灰阶"},
+        {"屏幕规格",*u->about.screen?u->about.screen:(pn_ui_landscape()?"4.7 英寸 · 1216×684（横屏）· 16 级灰阶":"4.7 英寸 · 684×1216 · 16 级灰阶")},
         {"TF 存储卡",*u->about.storage?u->about.storage:"未读取到存储卡"},
         {"内部存储",*u->about.internal?u->about.internal:(u->state?"可用":"不可用")}
     };
+    if(pn_ui_landscape()){
+        pn_status_t s=pn_w_group(font,f,"设备与存储信息",236);
+        int rh=94;
+        pn_w_round_fill(f,34,250,688,4*rh,18,PN_UI_SELECT);
+        pn_w_round_fill(f,32,248,692,4*rh,18,PN_UI_PAPER);
+        pn_w_round_stroke(f,32,248,692,4*rh,18,1.5f,9);
+        for(int i=0;i<4 && s==PN_OK;i++)s=pn_w_card_row_rect(font,f,rows[i][0],rows[i][1],NULL,-1,0u,32,248+i*rh,692,rh,i==3);
+        pn_w_round_fill(f,748,248,436,204,16,PN_UI_SURFACE);
+        pn_w_round_stroke(f,748,248,436,204,16,1.0f,12);
+        pn_w_round_fill(f,760,266,4,168,2,4);
+        int orig=font->pixels;
+        if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,f,"关于 " PN_BRAND_NAME,778,294,392,PN_ALIGN_LEFT,PN_UI_INK,true);}
+        if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_lines_ex(font,f,"独立墨水屏阅读器，采用 HarmonyOS Sans 字体。阅读记录、排版方案与偏好设置仅保存在本机，不上传云端。",778,332,392,4u,30,4,false);}
+        pn_w_round_fill(f,748,472,436,152,16,PN_UI_PAPER);
+        pn_w_round_stroke(f,748,472,436,152,16,1.5f,9);
+        const char *om=pn_ui_orientation()==PN_ORIENT_LANDSCAPE_L?"当前模式：横屏 · 左手（180°）":"当前模式：横屏 · 右手（0°）";
+        if(s==PN_OK){s=pn_font_size(font,21);if(s==PN_OK)s=pn_w_text_ex(font,f,om,770,520,392,PN_ALIGN_LEFT,PN_UI_INK,true);}
+        if(s==PN_OK){s=pn_font_size(font,19);if(s==PN_OK)s=pn_w_text_lines_ex(font,f,"可在「设置 → 屏幕刷新与方向」或设置首页右下角随时切换横竖屏方向。",770,556,392,2u,28,5,false);}
+        pn_status_t r=pn_font_size(font,orig);return s==PN_OK?r:s;
+    }
+    pn_status_t s=pn_w_group(font,f,"设备与存储信息",ABOUT_Y-14);
     pn_w_card(f,ABOUT_Y,4);
     for(int i=0;i<4 && s==PN_OK;i++)s=pn_w_card_row(font,f,rows[i][0],rows[i][1],NULL,-1,0u,ABOUT_Y+i*ROW_H,i==3);
     if(s==PN_OK)s=pn_w_callout(font,f,PN_BRAND_NAME " 独立墨水屏阅读器。默认字体为 " PN_FONT_DEFAULT_NAME "，亦内置 HarmonyOS Sans。阅读记录与设置保存在本机。",ABOUT_INFO_Y,ABOUT_INFO_H,3u);
@@ -464,10 +744,43 @@ static pn_status_t draw_about(pn_settings_ui_t *ui,su_t *u){
     return s;
 }
 static pn_status_t draw_wifi(su_t *u){
+    if(u->net_tab==1u)return draw_ble_tab(u);
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
-    pn_status_t s=pn_w_header(font,f,"< 设置","WiFi 网络",NULL);
-    if(s==PN_OK)s=pn_w_group(font,f,"已保存的网络",WIFI_CARD_Y-14);
+    static const char *const net_tabs[2]={"WiFi 网络","蓝牙翻页器"};
+    pn_status_t s=pn_w_header(font,f,"< 设置","网络与蓝牙",NULL);
+    if(s==PN_OK)s=pn_w_tabs(font,f,net_tabs,2u,0u,PN_W_TABS_Y,PN_W_TABS_H);
     unsigned rows=u->networks.count;
+    if(pn_ui_landscape()){
+        // 横屏双栏：左列已保存网络+提示，右列扫描/手动/编辑/忘记操作。/ Landscape 2-column WiFi page.
+        if(s==PN_OK)s=pn_w_group(font,f,"已保存的网络",234);
+        int rh=92,list_y=248;
+        pn_w_round_fill(f,34,list_y+2,616,(int)(rows?rows:1u)*rh,18,PN_UI_SELECT);
+        pn_w_round_fill(f,32,list_y,620,(int)(rows?rows:1u)*rh,18,PN_UI_PAPER);
+        pn_w_round_stroke(f,32,list_y,620,(int)(rows?rows:1u)*rh,18,1.5f,9);
+        if(!rows && s==PN_OK)s=pn_w_card_row_rect(font,f,"尚未保存",NULL,NULL,PN_ICON_WIFI,0u,32,list_y,620,rh,true);
+        for(unsigned i=0;i<rows && s==PN_OK;i++){
+            bool active=i==u->networks.active;
+            int ry=list_y+(int)i*rh;
+            s=pn_w_card_row_rect(font,f,u->networks.names[i],active?"传书、对时、更新使用此网络":"点按切换到此网络",NULL,PN_ICON_WIFI,0u,32,ry,620,rh,i+1==rows);
+            if(s==PN_OK && active){
+                pn_w_round_fill(f,560,ry+28,68,36,10,PN_UI_INK);
+                int orig=font->pixels;s=pn_font_size(font,20);
+                if(s==PN_OK)s=pn_w_text_ex(font,f,"当前",560,ry+53,68,PN_ALIGN_CENTER,PN_UI_PAPER,true);
+                pn_status_t r=pn_font_size(font,orig);if(s==PN_OK)s=r;
+            }
+        }
+        pn_w_round_fill(f,32,546,620,96,16,PN_UI_SURFACE);
+        pn_w_round_stroke(f,32,546,620,96,16,1.0f,12);
+        int orig=font->pixels;
+        if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_lines_ex(font,f,*u->message?u->message:"最多保存 3 个网络。密码仅保存在本机内部存储。",52,584,580,2u,30,4,false);}
+        if(s==PN_OK)s=pn_font_size(font,24);
+        if(s==PN_OK)s=pn_w_button(font,f,"扫描附近网络",680,248,244,76,rows==PN_NETWORK_MAX?PN_W_DISABLED:PN_W_SELECTED);
+        if(s==PN_OK)s=pn_w_button(font,f,"手动输入",940,248,244,76,rows==PN_NETWORK_MAX?PN_W_DISABLED:0);
+        if(s==PN_OK && rows)s=pn_w_button(font,f,"编辑当前网络",680,342,504,76,0u);
+        if(s==PN_OK && rows)s=pn_w_button(font,f,u->forget_armed?"再点一次确认忘记":"忘记当前网络",680,436,504,76,0u);
+        pn_status_t r=pn_font_size(font,orig);return s==PN_OK?r:s;
+    }
+    if(s==PN_OK)s=pn_w_group(font,f,"已保存的网络",WIFI_CARD_Y-14);
     pn_w_card(f,WIFI_CARD_Y,rows?(int)rows:1);
     if(!rows && s==PN_OK)s=pn_w_card_row(font,f,"尚未保存",NULL,NULL,PN_ICON_WIFI,0u,WIFI_CARD_Y,true);
     for(unsigned i=0;i<rows && s==PN_OK;i++){
@@ -488,13 +801,26 @@ static pn_status_t draw_wifi(su_t *u){
     if(s==PN_OK)s=pn_w_button(font,f,"手动输入",350,WIFI_ADD_Y,302,WIFI_BTN_H,rows==PN_NETWORK_MAX?PN_W_DISABLED:0);
     if(s==PN_OK && rows)s=pn_w_button(font,f,"编辑当前网络",PN_UI_MARGIN,WIFI_EDIT_Y,620,WIFI_BTN_H,0u);
     if(s==PN_OK && rows)s=pn_w_button(font,f,u->forget_armed?"再点一次确认忘记":"忘记当前网络",PN_UI_MARGIN,WIFI_FORGET_Y,620,WIFI_BTN_H,0u);
-    if(s==PN_OK)s=pn_w_callout(font,f,*u->message?u->message:"最多保存 3 个网络。密码仅保存在本机内部存储。",820,92,2u);
+    if(s==PN_OK)s=pn_w_callout(font,f,*u->message?u->message:"最多保存 3 个网络。密码仅保存在本机内部存储。",860,92,2u);
     return s;
 }
 static pn_status_t draw_scan(su_t *u){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
     pn_status_t s=pn_w_header(font,f,"< 返回","附近的 Wi-Fi",NULL);
     if(u->scanning)return s==PN_OK?note(u,"正在扫描 2.4 GHz 网络…",230):s;
+    if(pn_ui_landscape()){
+        for(unsigned i=0;i<u->nearby.count && i<8u && s==PN_OK;i++){
+            int col=(int)(i/4u),row=(int)(i%4u);
+            int rx=col?620:32,ry=148+row*98;
+            pn_w_round_fill(f,rx,ry,564,86,14,PN_UI_PAPER);
+            pn_w_round_stroke(f,rx,ry,564,86,14,1.5f,9);
+            s=pn_w_card_row_rect(font,f,u->nearby.names[i],NULL,NULL,PN_ICON_WIFI,PN_ROW_CHEVRON,rx,ry,564,86,true);
+        }
+        if(s==PN_OK && !u->nearby.count)s=note(u,*u->message?u->message:"未发现可用网络",230);
+        if(s==PN_OK)s=pn_w_button(font,f,"重新扫描",32,580,564,72,0);
+        if(s==PN_OK)s=pn_w_button(font,f,"手动输入",620,580,564,72,0);
+        return s;
+    }
     for(unsigned i=0;i<u->nearby.count && s==PN_OK;i++)
         s=pn_w_card_row(font,f,u->nearby.names[i],NULL,NULL,PN_ICON_WIFI,PN_ROW_CHEVRON,166+(int)i*96,i!=0);
     if(s==PN_OK && !u->nearby.count)s=note(u,*u->message?u->message:"未发现可用网络",230);
@@ -505,6 +831,30 @@ static pn_status_t draw_scan(su_t *u){
 static pn_status_t draw_wifi_edit(su_t *u,const pn_keyboard_t *before){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;bool pw=u->password_step;const char *value=pw?u->password:u->ssid;
     pn_status_t s=pn_w_header(font,f,"< 返回",pw?"WiFi 密码":"网络名称",NULL);
+    if(pn_ui_landscape()){
+        pn_w_round_fill(f,32,130,1152,74,PN_UI_RADIUS,14);pn_w_round_stroke(f,32,130,1152,74,PN_UI_RADIUS,2.0f,PN_UI_INK);
+        if(s==PN_OK)s=pn_font_size(font,32);
+        if(s==PN_OK){
+            if(!*value)s=pn_w_text_ex(font,f,pw?"输入密码，开放网络留空":"输入网络名称",52,180,1112,PN_ALIGN_LEFT,PN_UI_MUTED,false);
+            else if(pw && !u->reveal){char stars[PN_NETWORK_PASSWORD_MAX+1];size_t n=strlen(value);memset(stars,'*',n);stars[n]=0;s=pn_w_input_text(font,f,stars,52,180,1112);}
+            else s=pn_w_input_text(font,f,value,52,180,1112);
+        }
+        char info[128],count[16];
+        if(*u->message)snprintf(info,sizeof info,"%s",u->message);
+        else if(pw)snprintf(info,sizeof info,"第 2/2 步 · 网络：%s · 密码 8–63 位，区分大小写",u->ssid);
+        else snprintf(info,sizeof info,"第 1/2 步 · 名称需与路由器显示一致，最多 32 字节");
+        snprintf(count,sizeof count,"%u/%u",(unsigned)strlen(value),pw?PN_NETWORK_PASSWORD_MAX:PN_NETWORK_SSID_MAX);
+        if(s==PN_OK){s=pn_font_size(font,21);if(s==PN_OK)s=pn_w_text_ex(font,f,info,36,236,960,PN_ALIGN_LEFT,PN_UI_MUTED,false);}
+        if(s==PN_OK)s=pn_w_text_ex(font,f,count,1020,236,160,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
+        if(s==PN_OK)s=pn_font_size(font,25);
+        if(s==PN_OK)s=pn_w_button(font,f,"清空",32,258,248,68,(*value || *u->kb.pinyin) && !u->testing?0u:PN_W_DISABLED);
+        if(s==PN_OK && pw)s=pn_w_button(font,f,u->testing?"取消测试":u->reveal?"隐藏密码":"显示密码",296,258,264,68,0u);
+        if(s==PN_OK && pw && u->test_failed)s=pn_w_button(font,f,"仍然保存（不验证）",576,258,284,68,0u);
+        if(s==PN_OK)s=pn_w_button(font,f,u->testing?"连接中…":pw?"测试并保存":"下一步",876,258,308,68,u->testing?PN_W_DISABLED:PN_W_SELECTED);
+        if(s==PN_OK && u->testing)s=pn_w_wait_status(font,f,"正在连接网络",u->message,-1,-1);
+        if(s==PN_OK && !u->testing)s=pn_keyboard_render_changed(&u->kb,before,font,f,KB_Y);
+        return s;
+    }
     pn_w_round_fill(f,PN_UI_MARGIN,FIELD_Y,620,FIELD_H,PN_UI_RADIUS,14);pn_w_round_stroke(f,PN_UI_MARGIN,FIELD_Y,620,FIELD_H,PN_UI_RADIUS,2.0f,PN_UI_INK);
     if(s==PN_OK)s=pn_font_size(font,38);
     if(s==PN_OK){
@@ -530,12 +880,28 @@ static pn_status_t draw_wifi_edit(su_t *u,const pn_keyboard_t *before){
     return s;
 }
 /* 设置中直接预览静态样式；无贴图、无动画或额外封面解码。/ Preview static styles in settings without textures, animation or extra cover decoding. */
-enum { AP_SIZE_Y=258, AP_DEPTH_Y=322, AP_DENSITY_Y=430, AP_CONTROL_H=52, AP_STYLE_H=138, AP_HOME_Y=850 };
+enum { AP_SIZE_Y=258, AP_DEPTH_Y=322, AP_DENSITY_Y=430, AP_CONTROL_H=52, AP_STYLE_H=138, AP_HOME_Y=850,
+       AP_RECENT_Y=1062, AP_RHYTHM_Y=1124, AP_SEG_X=206, AP_SEG_W=446, AP_SEG_PAD=4 };
 typedef struct { int x,y,w; } style_tile_t;
 static const style_tile_t style_tiles[PN_SHELF_STYLE_COUNT]={
     [PN_SHELF_DEFAULT]={32,502,196},[PN_SHELF_MINIMAL]={244,502,196},[PN_SHELF_WOOD]={456,502,196},
     [PN_SHELF_SPINES]={32,654,302},[PN_SHELF_PAPER]={350,654,302}
 };
+/* 横屏「界面与书架」两栏布局常量（1216×684：左系统文字与主页个性，右书架密度与全部5款样式卡）。
+ * Landscape "UI & Shelf" two-column layout constants (1216x684: system font & home left, shelf density & all 5 style cards right). */
+enum { APL_LEFT_X=32, APL_LEFT_W=544, APL_LSEG_X=168, APL_LSEG_W=408, APL_RIGHT_X=608, APL_RIGHT_W=576,
+       APL_RSEG_X=744, APL_RSEG_W=440, APL_GRP_Y=230, APL_SIZE_Y=246, APL_DEPTH_Y=304, APL_CTL_H=46,
+       APL_HOME_GRP_Y=380, APL_HOME_Y=394, APL_HOME_ROW_H=68, APL_RECENT_Y=542, APL_RHYTHM_Y=598, APL_SCTL_H=46,
+       APL_DENS_Y=246, APL_STYLE_H=134 };
+static const style_tile_t land_style_tiles[PN_SHELF_STYLE_COUNT]={
+    [PN_SHELF_DEFAULT]={608,316,182},[PN_SHELF_MINIMAL]={805,316,182},[PN_SHELF_WOOD]={1002,316,182},
+    [PN_SHELF_SPINES]={608,464,280},[PN_SHELF_PAPER]={904,464,280}
+};
+static int seg_hit_in(int x,int seg_x,int seg_w,unsigned count){
+    int rel=x-seg_x-AP_SEG_PAD,inner_w=seg_w-2*AP_SEG_PAD;
+    for(unsigned i=1;i<count;i++)if(rel<inner_w*(int)i/(int)count)return (int)i-1;
+    return (int)count-1;
+}
 static bool shelf_control(int command){
     return (command>=PN_SETUI_COLUMNS && command<=PN_SETUI_STYLE+PN_SHELF_SPINES) || command==PN_SETUI_STYLE_PAPER;
 }
@@ -544,7 +910,7 @@ static pn_status_t draw_inline_seg(pn_font_t *font,pn_frame_t *f,const char *con
     int orig=font->pixels;
     pn_w_round_fill(f,x,y,w,h,14,PN_UI_SURFACE);
     pn_w_round_stroke(f,x,y,w,h,14,1.5f,10);
-    int pad=4,inner_w=w-2*pad,inner_h=h-2*pad;
+    int pad=AP_SEG_PAD,inner_w=w-2*pad,inner_h=h-2*pad;
     pn_status_t s=pn_font_size(font,24);
     int baseline=y+h/2+9;
     for(unsigned i=0;i<count && s==PN_OK;i++){
@@ -558,6 +924,7 @@ static pn_status_t draw_inline_seg(pn_font_t *font,pn_frame_t *f,const char *con
     }
     pn_status_t r=pn_font_size(font,orig);return s==PN_OK?r:s;
 }
+#include "pn_settings_ble.inc"
 static pn_status_t draw_columns(pn_settings_ui_t *ui,su_t *u){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
     pn_status_t s=pn_font_size(font,26);
@@ -566,34 +933,157 @@ static pn_status_t draw_columns(pn_settings_ui_t *ui,su_t *u){
         pn_w_round_fill(f,206,AP_DENSITY_Y,446,AP_CONTROL_H,14,PN_UI_SURFACE);
         pn_w_round_stroke(f,206,AP_DENSITY_Y,446,AP_CONTROL_H,14,1.0f,12);
         if(s==PN_OK)s=pn_font_size(font,22);
-        if(s==PN_OK)s=pn_w_text_ex(font,f,"书脊模式固定 8 本",214,AP_DENSITY_Y+34,430,PN_ALIGN_CENTER,5,false);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,pn_ui_landscape()?"横屏书脊固定 12 本/层":"书脊模式固定 8 本",214,AP_DENSITY_Y+34,430,PN_ALIGN_CENTER,5,false);
         return s;
+    }
+    if(pn_ui_landscape()){
+        static const char *const lcols[2]={"5 本","6 本"};
+        return s==PN_OK?draw_inline_seg(font,f,lcols,2u,ui->landscape.shelf_columns==6u?1:0,206,AP_DENSITY_Y,446,AP_CONTROL_H):s;
     }
     static const char *const cols[2]={"3 本","4 本"};
     return s==PN_OK?draw_inline_seg(font,f,cols,2u,ui->shelf.columns==4?1:0,206,AP_DENSITY_Y,446,AP_CONTROL_H):s;
 }
-static pn_status_t draw_style(pn_settings_ui_t *ui,su_t *u,unsigned i){
+static pn_status_t draw_style_at(pn_settings_ui_t *ui,su_t *u,unsigned i,style_tile_t tile,int tile_h){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
-    style_tile_t tile=style_tiles[i];bool selected=ui->shelf.style==i;
-    pn_w_round_fill(f,tile.x+2,tile.y+2,tile.w-4,AP_STYLE_H,16,PN_UI_SELECT);
-    pn_w_round_fill(f,tile.x,tile.y,tile.w,AP_STYLE_H,16,PN_UI_PAPER);
-    pn_w_round_stroke(f,tile.x,tile.y,tile.w,AP_STYLE_H,16,selected?2.5f:1.5f,selected?PN_UI_INK:9);
-    int preview_w=i==PN_SHELF_SPINES?tile.w-32:156;
-    pn_shelf_style_preview(f,i,ui->shelf.columns,tile.x+(tile.w-preview_w)/2,tile.y+12,preview_w,82);
+    bool selected=ui->shelf.style==i;
+    pn_w_round_fill(f,tile.x+2,tile.y+2,tile.w-4,tile_h,16,PN_UI_SELECT);
+    pn_w_round_fill(f,tile.x,tile.y,tile.w,tile_h,16,PN_UI_PAPER);
+    pn_w_round_stroke(f,tile.x,tile.y,tile.w,tile_h,16,selected?2.5f:1.5f,selected?PN_UI_INK:9);
+    int preview_w=i==PN_SHELF_SPINES?tile.w-32:(tile.w-28<156?tile.w-28:156);
+    pn_shelf_style_preview(f,i,ui->shelf.columns,tile.x+(tile.w-preview_w)/2,tile.y+10,preview_w,tile_h-54);
     if(selected){
-        pn_w_dot(f,(float)(tile.x+tile.w-22),(float)(tile.y+114),12.5f,PN_UI_INK);
-        pn_w_icon(f,PN_ICON_CHECK,tile.x+tile.w-30,tile.y+106,16,PN_UI_PAPER);
+        pn_w_dot(f,(float)(tile.x+tile.w-22),(float)(tile.y+tile_h-22),12.5f,PN_UI_INK);
+        pn_w_icon(f,PN_ICON_CHECK,tile.x+tile.w-30,tile.y+tile_h-30,16,PN_UI_PAPER);
     }
-    pn_status_t s=pn_font_size(font,24);
-    if(s==PN_OK)s=pn_w_text_ex(font,f,style_names[i],tile.x+12,tile.y+122,tile.w-24,PN_ALIGN_CENTER,PN_UI_INK,true);
+    pn_status_t s=pn_font_size(font,23);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,style_names[i],tile.x+12,tile.y+tile_h-14,tile.w-24,PN_ALIGN_CENTER,PN_UI_INK,true);
     return s;
 }
+static pn_status_t draw_style(pn_settings_ui_t *ui,su_t *u,unsigned i){
+    return draw_style_at(ui,u,i,style_tiles[i],AP_STYLE_H);
+}
 static const char *const motto_presets[6]={"腹有诗书气自华","开卷有益","行万里路，读万卷书","静以修身，俭以养德","且将新火试新茶","山高月小，水落石出"};
-static pn_status_t draw_appearance(pn_settings_ui_t *ui,su_t *u){
+static pn_status_t draw_home_choices(pn_settings_ui_t *ui,su_t *u){
+    static const char *const styles[PN_HOME_RECENT_COUNT]={"列表","书脊","封面","极简"};
+    static const char *const rhythms[PN_HOME_RHYTHM_COUNT]={"周统计","月度热力图"};
+    pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
+    pn_status_t s=pn_font_size(font,26);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,"最近阅读",32,AP_RECENT_Y+35,164,PN_ALIGN_LEFT,PN_UI_INK,true);
+    if(s==PN_OK)s=draw_inline_seg(font,f,styles,PN_HOME_RECENT_COUNT,ui->home.recent_style,AP_SEG_X,AP_RECENT_Y,AP_SEG_W,AP_CONTROL_H);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,"阅读节奏",32,AP_RHYTHM_Y+35,164,PN_ALIGN_LEFT,PN_UI_INK,true);
+    if(s==PN_OK)s=draw_inline_seg(font,f,rhythms,PN_HOME_RHYTHM_COUNT,ui->home.rhythm,AP_SEG_X,AP_RHYTHM_Y,AP_SEG_W,AP_CONTROL_H);
+    return s;
+}
+static int home_choice_hit(int x,unsigned count){
+    int rel=x-AP_SEG_X-AP_SEG_PAD,inner_w=AP_SEG_W-2*AP_SEG_PAD;
+    // 与绘制共用向下取整的分隔线，边缘留白仍可点。/ Match the drawn floor-rounded boundaries and keep the end padding tappable.
+    for(unsigned i=1;i<count;i++)if(rel<inner_w*(int)i/(int)count)return (int)i-1;
+    return (int)count-1;
+}
+// 四字操作在大字号下也留足边距。/ Reserve room for four glyphs at the largest UI scale.
+static pn_status_t home_header(pn_font_t *font,pn_frame_t *f,const char *back,const char *title,const char *action){
+    int original=font->pixels;
+    pn_status_t s=pn_w_header(font,f,back,title,NULL);
+    if(s==PN_OK)s=pn_font_size(font,23);
+    if(s==PN_OK)s=pn_w_button(font,f,action,f->width-184,64,152,52,PN_W_SELECTED);
+    pn_status_t restored=pn_font_size(font,original);
+    return s==PN_OK?restored:s;
+}
+enum { QUICK_OPEN=PN_SETUI_QUICK_OPEN, QUICK_RESET, QUICK_SLOT, QUICK_PICK=QUICK_SLOT+4 };
+static pn_status_t draw_quick(pn_settings_ui_t *ui,su_t *u){
+    pn_font_t *font=&u->font;
+    pn_frame_t *f=&u->canvas;
+    int pitch=(f->width-64)/4;
+    pn_status_t s=home_header(font,f,"< 返回","首页快捷菜单","恢复默认");
+    if(s==PN_OK)s=pn_font_size(font,f->width==684?20:23);
+    if(s==PN_OK)s=pn_w_text(font,f,"先选位置，再选功能。选择已有功能可交换位置。",32,182,f->width-64,PN_ALIGN_CENTER);
+    for(unsigned i=0;i<4 && s==PN_OK;i++)
+        s=pn_w_button(font,f,pn_home_quick_label(pn_home_quick(ui->home.shortcuts,i)),
+                      32+(int)i*pitch,206,pitch-8,74,i==u->quick_slot?PN_W_SELECTED:0);
+    for(unsigned i=0;i<PN_QUICK_COUNT && s==PN_OK;i++)
+        s=pn_w_button(font,f,pn_home_quick_label(i),32+(int)(i%4)*pitch,332+92*(int)(i/4),pitch-8,76,
+                      i==pn_home_quick(ui->home.shortcuts,u->quick_slot)?PN_W_SELECTED:0);
+    return s;
+}
+static pn_status_t draw_appearance_landscape(pn_settings_ui_t *ui,su_t *u){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
     static const char *const tabs[2]={"字体管理","界面与书架"};
     static const char *const sizes[3]={"小","标准","大"},*const depths[3]={"浅","标准","深"};
-    pn_status_t s=pn_w_header(font,f,"< 设置","字体与界面",NULL);
+    static const char *const lcols[2]={"5 本","6 本"};
+    static const char *const rstyles[PN_HOME_RECENT_COUNT]={"列表","书脊","封面","极简"};
+    static const char *const rhythms[PN_HOME_RHYTHM_COUNT]={"周统计","月度热力图"};
+    pn_status_t s=home_header(font,f,"< 设置","字体与界面","首页配置");
+    if(s==PN_OK)s=pn_w_tabs(font,f,tabs,2u,1u,PN_W_TABS_Y,PN_W_TABS_H);
+    int orig=font->pixels;
+    /* 左栏：系统界面文字 + 主页个性设置 / Left column: system UI text & home personalization */
+    pn_frame_rect(f,APL_LEFT_X,APL_GRP_Y-18,3,20,PN_UI_INK);
+    if(s==PN_OK)s=pn_font_size(font,22);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,"系统界面文字",APL_LEFT_X+12,APL_GRP_Y,APL_LEFT_W-12,PN_ALIGN_LEFT,PN_UI_MUTED,true);
+    for(int row=0;row<2 && s==PN_OK;row++){
+        int y=row?APL_DEPTH_Y:APL_SIZE_Y;
+        uint8_t value=row?ui->home.ui_depth:ui->home.ui_size;
+        int sel=value==1?0:value==2?2:1;
+        s=pn_font_size(font,24);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,row?"文字深浅":"字号",APL_LEFT_X,y+32,128,PN_ALIGN_LEFT,PN_UI_INK,true);
+        if(s==PN_OK)s=draw_inline_seg(font,f,row?depths:sizes,3u,sel,APL_LSEG_X,y,APL_LSEG_W,APL_CTL_H);
+    }
+    pn_frame_rect(f,APL_LEFT_X,APL_HOME_GRP_Y-18,3,20,PN_UI_INK);
+    if(s==PN_OK)s=pn_font_size(font,22);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,"主页个性设置",APL_LEFT_X+12,APL_HOME_GRP_Y,APL_LEFT_W-12,PN_ALIGN_LEFT,PN_UI_MUTED,true);
+    pn_w_round_fill(f,APL_LEFT_X,APL_HOME_Y,APL_LEFT_W,2*APL_HOME_ROW_H,16,PN_UI_PAPER);
+    pn_w_round_stroke(f,APL_LEFT_X,APL_HOME_Y,APL_LEFT_W,2*APL_HOME_ROW_H,16,1.5f,9);
+    pn_frame_rect(f,APL_LEFT_X+16,APL_HOME_Y+APL_HOME_ROW_H,APL_LEFT_W-32,1,PN_UI_RULE);
+    char banner_sub[PN_HOME_BANNER_MAX+32];
+    snprintf(banner_sub,sizeof banner_sub,"%s · %s · %s",ui->home.banner_hide_text?"隐藏文字":"显示文字",
+        pn_home_banner_depth_label(ui->home.banner_depth),*ui->home.banner?ui->home.banner:"无横幅");
+    const char *htitles[2]={"左上角文案","首页横幅"};
+    const char *hsubs[2]={*ui->home.header?ui->home.header:"默认：Reveriex",banner_sub};
+    const pn_icon_t hicons[2]={PN_ICON_FONT,PN_ICON_IMAGE};
+    for(int r=0;r<2 && s==PN_OK;r++){
+        int ry=APL_HOME_Y+r*APL_HOME_ROW_H;
+        pn_w_round_fill(f,APL_LEFT_X+14,ry+16,40,40,10,13);
+        pn_w_icon(f,hicons[r],APL_LEFT_X+22,ry+24,24,PN_UI_INK);
+        s=pn_font_size(font,24);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,htitles[r],APL_LEFT_X+66,ry+32,APL_LEFT_W-108,PN_ALIGN_LEFT,PN_UI_INK,true);
+        if(s==PN_OK)s=pn_font_size(font,19);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,hsubs[r],APL_LEFT_X+66,ry+58,APL_LEFT_W-108,PN_ALIGN_LEFT,PN_UI_MUTED,false);
+        pn_w_icon(f,PN_ICON_CHEVRON,APL_LEFT_X+APL_LEFT_W-34,ry+24,24,PN_UI_MUTED);
+    }
+    if(s==PN_OK)s=pn_font_size(font,24);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,"最近阅读",APL_LEFT_X,APL_RECENT_Y+31,128,PN_ALIGN_LEFT,PN_UI_INK,true);
+    if(s==PN_OK)s=draw_inline_seg(font,f,rstyles,PN_HOME_RECENT_COUNT,ui->home.recent_style,APL_LSEG_X,APL_RECENT_Y,APL_LSEG_W,APL_SCTL_H);
+    if(s==PN_OK)s=pn_font_size(font,24);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,"阅读节奏",APL_LEFT_X,APL_RHYTHM_Y+31,128,PN_ALIGN_LEFT,PN_UI_INK,true);
+    if(s==PN_OK)s=draw_inline_seg(font,f,rhythms,PN_HOME_RHYTHM_COUNT,ui->home.rhythm,APL_LSEG_X,APL_RHYTHM_Y,APL_LSEG_W,APL_SCTL_H);
+    /* 右栏：书架外观（每行本数 + 5款样式卡完整呈现）/ Right column: shelf density & all 5 style cards */
+    pn_frame_rect(f,APL_RIGHT_X,APL_GRP_Y-18,3,20,PN_UI_INK);
+    if(s==PN_OK)s=pn_font_size(font,22);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,"书架外观",APL_RIGHT_X+12,APL_GRP_Y,APL_RIGHT_W-12,PN_ALIGN_LEFT,PN_UI_MUTED,true);
+    if(s==PN_OK)s=pn_font_size(font,24);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,"每行本数",APL_RIGHT_X,APL_DENS_Y+32,128,PN_ALIGN_LEFT,PN_UI_INK,true);
+    if(s==PN_OK){
+        if(ui->shelf.style==PN_SHELF_SPINES){
+            pn_w_round_fill(f,APL_RSEG_X,APL_DENS_Y,APL_RSEG_W,APL_CTL_H,14,PN_UI_SURFACE);
+            pn_w_round_stroke(f,APL_RSEG_X,APL_DENS_Y,APL_RSEG_W,APL_CTL_H,14,1.0f,12);
+            s=pn_font_size(font,21);
+            if(s==PN_OK)s=pn_w_text_ex(font,f,"横屏书脊固定 12 本/层",APL_RSEG_X+8,APL_DENS_Y+32,APL_RSEG_W-16,PN_ALIGN_CENTER,5,false);
+        }else{
+            s=draw_inline_seg(font,f,lcols,2u,ui->landscape.shelf_columns==6u?1:0,APL_RSEG_X,APL_DENS_Y,APL_RSEG_W,APL_CTL_H);
+        }
+    }
+    for(unsigned i=0;i<PN_SHELF_STYLE_COUNT && s==PN_OK;i++)s=draw_style_at(ui,u,i,land_style_tiles[i],APL_STYLE_H);
+    if(s==PN_OK && *u->message){
+        s=pn_font_size(font,21);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,u->message,APL_RIGHT_X,646,APL_RIGHT_W,PN_ALIGN_LEFT,4,false);
+    }
+    pn_status_t r=pn_font_size(font,orig);return s==PN_OK?r:s;
+}
+static pn_status_t draw_appearance(pn_settings_ui_t *ui,su_t *u){
+    if(pn_ui_landscape())return draw_appearance_landscape(ui,u);
+    pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
+    static const char *const tabs[2]={"字体管理","界面与书架"};
+    static const char *const sizes[3]={"小","标准","大"},*const depths[3]={"浅","标准","深"};
+    pn_status_t s=home_header(font,f,"< 设置","字体与界面","首页配置");
     if(s==PN_OK)s=pn_w_tabs(font,f,tabs,2u,1u,PN_W_TABS_Y,PN_W_TABS_H);
     if(s==PN_OK)s=pn_w_group(font,f,"系统界面文字",AP_SIZE_Y-14);
     for(int row=0;row<2 && s==PN_OK;row++){
@@ -609,42 +1099,98 @@ static pn_status_t draw_appearance(pn_settings_ui_t *ui,su_t *u){
     for(unsigned i=0;i<PN_SHELF_STYLE_COUNT && s==PN_OK;i++)s=draw_style(ui,u,i);
     if(s==PN_OK)s=pn_w_group(font,f,"主页个性设置",AP_HOME_Y-14);
     pn_w_card(f,AP_HOME_Y,2);
-    if(s==PN_OK)s=pn_w_card_row(font,f,"左上角文案",*ui->home.header?ui->home.header:"默认：" PN_BRAND_NAME,NULL,PN_ICON_FONT,PN_ROW_CHEVRON,AP_HOME_Y,false);
-    if(s==PN_OK)s=pn_w_card_row(font,f,"首页横幅",*ui->home.banner?ui->home.banner:"无横幅",NULL,PN_ICON_IMAGE,PN_ROW_CHEVRON,AP_HOME_Y+ROW_H,true);
-    if(s==PN_OK && *u->message)s=note(u,u->message,AP_HOME_Y+2*ROW_H+48);
+    if(s==PN_OK)s=pn_w_card_row(font,f,"左上角文案",*ui->home.header?ui->home.header:"默认：Reveriex",NULL,PN_ICON_FONT,PN_ROW_CHEVRON,AP_HOME_Y,false);
+    char banner_sub[PN_HOME_BANNER_MAX+32];
+    snprintf(banner_sub,sizeof banner_sub,"%s · %s · %s",ui->home.banner_hide_text?"隐藏文字":"显示文字",
+        pn_home_banner_depth_label(ui->home.banner_depth),*ui->home.banner?ui->home.banner:"无横幅");
+    if(s==PN_OK)s=pn_w_card_row(font,f,"首页横幅",banner_sub,NULL,PN_ICON_IMAGE,PN_ROW_CHEVRON,AP_HOME_Y+ROW_H,true);
+    if(s==PN_OK)s=draw_home_choices(ui,u);
+    if(s==PN_OK && *u->message)s=note(u,u->message,1204);
     return s;
 }
 static pn_status_t draw_global_style(pn_settings_ui_t *ui,su_t *u){
     pn_typeset_panel_t panel={.body=pn_font_asset_font(&u->sample_body),.sample_fallback=pn_font_asset_font(&u->sample_fallback),.bar_summary=pn_status_bar_ui_summary(&ui->status_bar,false),.font_label="管理全局字体",.selected_command=-1,.tab=u->global_style_tab};
     pn_status_t status=pn_typeset_panel_draw(&u->font,&u->canvas,&u->global_style,&panel);
     if(status==PN_OK){
-        status=pn_w_callout(&u->font,&u->canvas,*u->message?u->message:"全局排版自动保存，对未单独设置的书籍生效。",1118,70,2u);
+        const char *msg=*u->message?u->message:"全局排版自动保存，对未单独设置的书籍生效。";
+        if(pn_ui_landscape()){
+            pn_frame_t *f=&u->canvas;
+            pn_w_round_fill(f,32,592,440,72,12,PN_UI_SURFACE);
+            pn_w_round_stroke(f,32,592,440,72,12,1.0f,12);
+            int orig=u->font.pixels;
+            status=pn_font_size(&u->font,19);
+            if(status==PN_OK)status=pn_w_text_lines_ex(&u->font,f,msg,48,622,408,2u,26,4,false);
+            pn_status_t r=pn_font_size(&u->font,orig);if(status==PN_OK)status=r;
+        }else status=pn_w_callout(&u->font,&u->canvas,msg,1118,70,2u);
     }
     return status;
 }
-static pn_status_t draw_global_margin_cell(pn_font_t *font,pn_frame_t *f,const char *label,int px,int x,int y){
+static pn_status_t draw_global_margin_box(pn_font_t *font,pn_frame_t *f,const char *label,int px,int x,int y,int cw,int ch){
     char val[24];snprintf(val,sizeof val,"%d px",px);
-    pn_w_round_stroke(f,x,y,300,108,12,1.5f,9);
-    pn_status_t s=pn_font_size(font,22);
-    if(s==PN_OK)s=pn_w_text_ex(font,f,label,x+14,y+28,272,PN_ALIGN_CENTER,5,false);
-    pn_w_round_fill(f,x+8,y+36,96,64,10,PN_UI_SURFACE);pn_w_round_stroke(f,x+8,y+36,96,64,10,1.5f,9);
-    pn_w_icon(f,PN_ICON_MINUS,x+42,y+54,28,PN_UI_INK);
-    pn_w_round_fill(f,x+196,y+36,96,64,10,PN_UI_SURFACE);pn_w_round_stroke(f,x+196,y+36,96,64,10,1.5f,9);
-    pn_w_icon(f,PN_ICON_PLUS,x+230,y+54,28,PN_UI_INK);
-    if(s==PN_OK)s=pn_font_size(font,26);
-    if(s==PN_OK)s=pn_w_text_ex(font,f,val,x+104,y+78,92,PN_ALIGN_CENTER,PN_UI_INK,true);
+    pn_w_round_stroke(f,x,y,cw,ch,12,1.5f,9);
+    pn_status_t s=pn_font_size(font,cw<240?20:22);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,label,x+10,y+28,cw-20,PN_ALIGN_CENTER,5,false);
+    int bw=cw<240?58:96,bh=ch-44,by=y+36,lx=x+8,rx=x+cw-8-bw;
+    pn_w_round_fill(f,lx,by,bw,bh,10,PN_UI_SURFACE);pn_w_round_stroke(f,lx,by,bw,bh,10,1.5f,9);
+    pn_w_icon(f,PN_ICON_MINUS,lx+(bw-24)/2,by+(bh-24)/2,24,PN_UI_INK);
+    pn_w_round_fill(f,rx,by,bw,bh,10,PN_UI_SURFACE);pn_w_round_stroke(f,rx,by,bw,bh,10,1.5f,9);
+    pn_w_icon(f,PN_ICON_PLUS,rx+(bw-24)/2,by+(bh-24)/2,24,PN_UI_INK);
+    if(s==PN_OK)s=pn_font_size(font,cw<240?21:26);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,val,lx+bw,by+bh/2+9,rx-(lx+bw),PN_ALIGN_CENTER,PN_UI_INK,true);
+    return s;
+}
+static pn_status_t draw_global_margin_cell(pn_font_t *font,pn_frame_t *f,const char *label,int px,int x,int y){
+    return draw_global_margin_box(font,f,label,px,x,y,300,108);
+}
+static pn_status_t draw_global_margins_landscape(su_t *u){
+    pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;const pn_style_t *st=&u->global_style;
+    pn_status_t s=pn_w_header(font,f,"< 返回","全局边距与栏位",NULL);
+    if(s==PN_OK){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_text_ex(font,f,"重置边距",1012,100,172,PN_ALIGN_RIGHT,5,false);}
+    const int px=58,py=144,pw=224,ph=126;
+    pn_w_round_fill(f,px,py,pw,ph,8,PN_UI_PAPER);pn_w_round_stroke(f,px,py,pw,ph,8,2.0f,PN_UI_INK);
+    if(st->background)pn_typeset_paper_diagram(f,st,px,py,pw,ph);
+    int tx=px+pn_style_margin_left(st)*pw/1216,ty=py+pn_style_body_top(st)*ph/684;
+    int tw=pn_style_body_width(st)*pw/1216,th=pn_style_body_height(st)*ph/684;
+    if(tw>4 && th>4)pn_w_outline(f,tx,ty,tw,th,1,PN_UI_INK);
+    if(s==PN_OK){s=pn_font_size(font,21);if(s==PN_OK)s=pn_w_text_ex(font,f,"正文与背景四周边距",32,304,276,PN_ALIGN_LEFT,PN_UI_INK,true);}
+    if(s==PN_OK){s=pn_font_size(font,19);if(s==PN_OK)s=pn_w_text_lines_ex(font,f,"分别精调正文与阅读背景四向边距，自动保存为全局默认。",32,338,276,3u,28,5,false);}
+    int mult=pn_margin_step_mult(u->margin_step_mult);
+    char lbl[32];snprintf(lbl,sizeof lbl,"步进 %d px",2*mult);
+    if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,f,lbl,32,456,276,PN_ALIGN_LEFT,mult>1?PN_UI_INK:5,mult>1);}
+    pn_w_round_fill(f,32,468,276,56,12,PN_UI_SURFACE);pn_w_round_stroke(f,32,468,276,56,12,1.5f,10);
+    static const char *const ml[3]={"×1","×5","×10"};
+    static const int mv[3]={1,5,10};
+    if(s==PN_OK)s=pn_font_size(font,22);
+    for(int i=0;i<3 && s==PN_OK;i++){
+        int cx=32+i*92;bool sel=(mult==mv[i]);
+        if(sel)pn_w_round_fill(f,cx+4,472,84,48,9,PN_UI_INK);
+        s=pn_w_text_ex(font,f,ml[i],cx+4,504,84,PN_ALIGN_CENTER,sel?PN_UI_PAPER:2,sel);
+    }
+    pn_w_round_fill(f,332,146,4,18,2,PN_UI_INK);
+    if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,f,"正文边距",344,163,240,PN_ALIGN_LEFT,PN_UI_MUTED,true);}
+    if(s==PN_OK)s=draw_global_margin_box(font,f,"上边距",pn_style_margin_top(st),332,182,198,122);
+    if(s==PN_OK)s=draw_global_margin_box(font,f,"下边距",pn_style_margin_bottom(st),546,182,198,122);
+    if(s==PN_OK)s=draw_global_margin_box(font,f,"左边距",pn_style_margin_left(st),332,322,198,122);
+    if(s==PN_OK)s=draw_global_margin_box(font,f,"右边距",pn_style_margin_right(st),546,322,198,122);
+    pn_w_round_fill(f,768,146,4,18,2,PN_UI_INK);
+    if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,f,"背景边距",780,163,240,PN_ALIGN_LEFT,PN_UI_MUTED,true);}
+    if(s==PN_OK)s=draw_global_margin_box(font,f,"背景上",st->bg_margin_top,768,182,200,122);
+    if(s==PN_OK)s=draw_global_margin_box(font,f,"背景下",st->bg_margin_bottom,984,182,200,122);
+    if(s==PN_OK)s=draw_global_margin_box(font,f,"背景左",st->bg_margin_left,768,322,200,122);
+    if(s==PN_OK)s=draw_global_margin_box(font,f,"背景右",st->bg_margin_right,984,322,200,122);
+    if(s==PN_OK && *u->message)s=note(u,u->message,566);
+    if(s==PN_OK){s=pn_font_size(font,26);if(s==PN_OK)s=pn_w_button(font,f,"整页预览",332,596,852,72,PN_W_SELECTED);}
     return s;
 }
 static pn_status_t draw_global_margins(su_t *u){
+    if(pn_ui_landscape())return draw_global_margins_landscape(u);
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;const pn_style_t *st=&u->global_style;
     pn_status_t s=pn_w_header(font,f,"< 返回","全局边距与栏位",NULL);
     if(s==PN_OK){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_text_ex(font,f,"重置边距",480,100,172,PN_ALIGN_RIGHT,5,false);}
     const int px=44,py=138,pw=132,ph=222;
     pn_w_round_fill(f,px,py,pw,ph,8,PN_UI_PAPER);pn_w_round_stroke(f,px,py,pw,ph,8,2.0f,PN_UI_INK);
     if(st->background){
-        int bx=px+st->bg_margin_left*pw/684,by=py+st->bg_margin_top*ph/1216;
-        int bw=(684-(int)st->bg_margin_left-(int)st->bg_margin_right)*pw/684,bh=(1216-(int)st->bg_margin_top-(int)st->bg_margin_bottom)*ph/1216;
-        if(bw>2 && bh>2){pn_frame_rect(f,bx,by,bw,bh,13);pn_w_outline(f,bx,by,bw,bh,1,8);}
+        pn_typeset_paper_diagram(f,st,px,py,pw,ph);
     }
     int tx=px+pn_style_margin_left(st)*pw/684,ty=py+pn_style_body_top(st)*ph/1216;
     int tw=pn_style_body_width(st)*pw/684,th=pn_style_body_height(st)*ph/1216;
@@ -661,7 +1207,7 @@ static pn_status_t draw_global_margins(su_t *u){
     if(s==PN_OK)s=draw_global_margin_cell(font,f,"背景下",st->bg_margin_bottom,352,732);
     if(s==PN_OK)s=draw_global_margin_cell(font,f,"背景左",st->bg_margin_left,32,850);
     if(s==PN_OK)s=draw_global_margin_cell(font,f,"背景右",st->bg_margin_right,352,850);
-    if(s==PN_OK)s=pn_margin_step_bar(font,f,992,4,u->margin_step_mult);
+    if(s==PN_OK)s=pn_margin_step_bar(font,f,992,2,u->margin_step_mult);
     if(s==PN_OK){s=pn_font_size(font,28);if(s==PN_OK)s=pn_w_button(font,f,"整页预览",32,1086,620,80,PN_W_SELECTED);}
     if(s==PN_OK && *u->message)s=note(u,u->message,1194);
     return s;
@@ -682,18 +1228,36 @@ static pn_status_t draw_global_quote(su_t *u){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;const pn_style_t *st=&u->global_style;
     pn_status_t s=pn_w_header(font,f,"< 返回","全局引号格式",NULL);
     if(s==PN_OK)s=pn_font_size(font,24);
-    if(s==PN_OK)s=pn_w_text_ex(font,f,"恢复默认",480,100,172,PN_ALIGN_RIGHT,5,false);
-    pn_w_round_stroke(f,32,138,620,168,14,1.5f,9);
-    if(s==PN_OK)s=pn_font_size(font,26);
-    if(s==PN_OK)s=pn_w_text_ex(font,f,"窗边传来一句轻声问候。",56,194,568,PN_ALIGN_LEFT,PN_UI_INK,false);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,"恢复默认",W-204,100,172,PN_ALIGN_RIGHT,5,false);
     bool enabled=(st->quote_flags&PN_STYLE_QUOTE_ENABLED)!=0;
     int px=enabled && st->quote_scale_percent?(26*st->quote_scale_percent+50)/100:26;
-    if(s==PN_OK)s=pn_font_size(font,px);
-    if(s==PN_OK)s=pn_w_text_slant_ex(font,f,"“今天也读几页吧。”",56,260,568,PN_ALIGN_LEFT,PN_UI_INK,
-        enabled && (st->quote_flags&PN_STYLE_QUOTE_BOLD),enabled && (st->quote_flags&PN_STYLE_QUOTE_ITALIC));
     char value[24];
     if(st->quote_scale_percent)snprintf(value,sizeof value,"%u%%",(unsigned)st->quote_scale_percent);
     else snprintf(value,sizeof value,"跟随正文");
+    if(pn_ui_landscape()){
+        // 横屏双栏：左预览与说明+整页预览，右 2×2 步进格+引号字体。/ Landscape 2-column quote style editor.
+        pn_w_round_fill(f,32,152,516,196,14,PN_UI_PAPER);pn_w_round_stroke(f,32,152,516,196,14,1.5f,9);
+        if(s==PN_OK)s=pn_font_size(font,26);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,"窗边传来一句轻声问候。",54,216,472,PN_ALIGN_LEFT,PN_UI_INK,false);
+        if(s==PN_OK)s=pn_font_size(font,px);
+        if(s==PN_OK)s=pn_w_text_slant_ex(font,f,"“今天也读几页吧。”",54,284,472,PN_ALIGN_LEFT,PN_UI_INK,
+            enabled && (st->quote_flags&PN_STYLE_QUOTE_BOLD),enabled && (st->quote_flags&PN_STYLE_QUOTE_ITALIC));
+        pn_w_round_fill(f,32,370,516,120,14,PN_UI_SURFACE);pn_w_round_stroke(f,32,370,516,120,14,1.0f,12);
+        if(s==PN_OK){s=pn_font_size(font,21);if(s==PN_OK)s=pn_w_text_lines_ex(font,f,*u->message?u->message:"支持跨段的中英文双引号，以及 EPUB 标注的引用。",52,416,476,3u,32,4,false);}
+        if(s==PN_OK){s=pn_font_size(font,26);if(s==PN_OK)s=pn_w_button(font,f,"整页预览",32,576,516,76,PN_W_SELECTED);}
+        if(s==PN_OK)s=draw_global_chapter_cell(font,f,"引号格式",enabled?"开启":"关闭",true,572,152);
+        if(s==PN_OK)s=draw_global_chapter_cell(font,f,"相对字号",value,false,884,152);
+        if(s==PN_OK)s=draw_global_chapter_cell(font,f,"加粗",st->quote_flags&PN_STYLE_QUOTE_BOLD?"开启":"关闭",true,572,276);
+        if(s==PN_OK)s=draw_global_chapter_cell(font,f,"斜体",st->quote_flags&PN_STYLE_QUOTE_ITALIC?"开启":"关闭",true,884,276);
+        if(s==PN_OK)s=pn_style_font_entry(font,f,"引号字体",u->style_font_picker.labels[1],572,400);
+        return s;
+    }
+    pn_w_round_stroke(f,32,138,620,168,14,1.5f,9);
+    if(s==PN_OK)s=pn_font_size(font,26);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,"窗边传来一句轻声问候。",56,194,568,PN_ALIGN_LEFT,PN_UI_INK,false);
+    if(s==PN_OK)s=pn_font_size(font,px);
+    if(s==PN_OK)s=pn_w_text_slant_ex(font,f,"“今天也读几页吧。”",56,260,568,PN_ALIGN_LEFT,PN_UI_INK,
+        enabled && (st->quote_flags&PN_STYLE_QUOTE_BOLD),enabled && (st->quote_flags&PN_STYLE_QUOTE_ITALIC));
     if(s==PN_OK)s=draw_global_chapter_cell(font,f,"引号格式",enabled?"开启":"关闭",true,32,356);
     if(s==PN_OK)s=draw_global_chapter_cell(font,f,"相对字号",value,false,352,356);
     if(s==PN_OK)s=draw_global_chapter_cell(font,f,"加粗",st->quote_flags&PN_STYLE_QUOTE_BOLD?"开启":"关闭",true,32,482);
@@ -710,15 +1274,46 @@ static pn_status_t draw_global_chapter(su_t *u){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;const pn_style_t *st=&u->global_style;
     if(u->chapter_gallery){
         pn_status_t shown=pn_chapter_gallery(font,f,st,u->chapter_gallery_page);
-        if(shown==PN_OK && *u->message)shown=note(u,u->message,1068);
+        if(shown==PN_OK && *u->message)shown=note(u,u->message,pn_ui_landscape()?582:1068);
         return shown;
     }
     pn_status_t s=pn_w_header(font,f,"< 返回","全局章节标题",NULL);
-    if(s==PN_OK){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_text_ex(font,f,"恢复默认",480,100,172,PN_ALIGN_RIGHT,5,false);}
-    const int px=32,py=138,pw=620,ph=168;
-    pn_w_round_fill(f,px,py,pw,ph,14,PN_UI_PAPER);pn_w_round_stroke(f,px,py,pw,ph,14,1.5f,9);
+    if(s==PN_OK){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_text_ex(font,f,"恢复默认",W-204,100,172,PN_ALIGN_RIGHT,5,false);}
     int bpx=24,cscale=pn_style_chapter_scale(st);
     int cpx=(bpx*cscale+50)/100;if(cpx<22)cpx=22;if(cpx>40)cpx=40;
+    char val[32];
+    if(st->chapter_scale_percent)snprintf(val,sizeof val,"%u%%",(unsigned)st->chapter_scale_percent);
+    else snprintf(val,sizeof val,"默认");
+    if(pn_ui_landscape()){
+        // 横屏双栏：左实时章节预览与说明，右 7 项调节格+整页预览。/ Landscape 2-column chapter heading editor.
+        const int px=32,py=152,pw=516,ph=240;
+        pn_w_round_fill(f,px,py,pw,ph,14,PN_UI_PAPER);pn_w_round_stroke(f,px,py,pw,ph,14,1.5f,9);
+        int sample_height=0;
+        if(s==PN_OK)s=pn_chapter_sample(font,f,st,px+20,py+18,pw-40,cpx,ph-28,false,&sample_height);
+        int body_y=py+18+sample_height+bpx+(st->chapter_gap==1?4:st->chapter_gap==2?16:st->chapter_gap==3?24:10);
+        if(s==PN_OK)s=pn_font_size(font,bpx);
+        if(s==PN_OK && body_y<=py+ph-14)s=pn_w_text_ex(font,f,"    字与字之间，留出恰好的距离。",px+20,body_y,pw-40,PN_ALIGN_LEFT,PN_UI_INK,false);
+        if(s==PN_OK && body_y<=py+ph-14 && st->reading_line){
+            bool follow=st->reading_line_follow!=0;int thick=pn_style_guide_thickness(st);
+            int text_w=0,ind_w=0;(void)pn_w_text_width(font,"字与字之间，留出恰好的距离。",&text_w);(void)pn_w_text_width(font,"    ",&ind_w);
+            int gx0=px+20+(follow?ind_w:0),gw=follow?text_w:(pw-40);
+            int gy=body_y+(follow?6:10)+st->reading_line_offset/2;
+            if(gy>py+20 && gy<py+ph-14)pn_typeset_preview_guide(f,st->reading_line,st->reading_line_shade,gx0,gw,gy,thick,st->reading_line_dash,st->reading_line_gap,st->pixels,follow);
+        }
+        pn_w_round_fill(f,32,414,516,134,14,PN_UI_SURFACE);pn_w_round_stroke(f,32,414,516,134,14,1.0f,12);
+        if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_lines_ex(font,f,*u->message?u->message:"点按右侧「标题样式 · 图选」中间标签可打开 20 款章节艺术图览，点两侧箭头逐款切换。",52,456,476,3u,30,4,false);}
+        if(s==PN_OK)s=draw_global_chapter_cell(font,f,"章节字号",val,false,572,152);
+        if(s==PN_OK)s=draw_global_chapter_cell(font,f,"章节对齐",aligns[st->chapter_align<4?st->chapter_align:0],true,884,152);
+        if(s==PN_OK)s=draw_global_chapter_cell(font,f,"章节加粗",st->chapter_bold?"加粗":"跟随正文",true,572,276);
+        if(s==PN_OK)s=draw_global_chapter_cell(font,f,"章节段距",gaps[st->chapter_gap<4?st->chapter_gap:0],true,884,276);
+        if(s==PN_OK)s=draw_global_chapter_cell(font,f,"标题样式 · 图选",pn_chapter_name(st->chapter_style),true,572,400);
+        if(s==PN_OK)s=pn_style_font_entry(font,f,"标题字体",u->style_font_picker.labels[0],884,400);
+        if(s==PN_OK)s=draw_global_chapter_cell(font,f,"标题斜体",st->chapter_italic?"开启":"关闭",true,572,524);
+        if(s==PN_OK){s=pn_font_size(font,26);if(s==PN_OK)s=pn_w_button(font,f,"整页预览",884,540,300,80,PN_W_SELECTED);}
+        return s;
+    }
+    const int px=32,py=138,pw=620,ph=168;
+    pn_w_round_fill(f,px,py,pw,ph,14,PN_UI_PAPER);pn_w_round_stroke(f,px,py,pw,ph,14,1.5f,9);
     int sample_height=0;
     if(s==PN_OK)s=pn_chapter_sample(font,f,st,px+20,py+14,pw-40,cpx,ph-20,false,&sample_height);
     int body_y=py+14+sample_height+bpx+(st->chapter_gap==1?4:st->chapter_gap==2?16:st->chapter_gap==3?24:10);
@@ -731,10 +1326,7 @@ static pn_status_t draw_global_chapter(su_t *u){
         int gy=body_y+(follow?6:10)+st->reading_line_offset/2;
         if(gy>py+20 && gy<py+ph-38)pn_typeset_preview_guide(f,st->reading_line,st->reading_line_shade,gx0,gw,gy,thick,st->reading_line_dash,st->reading_line_gap,st->pixels,follow);
     }
-    char val[32];
     if(s==PN_OK)s=pn_w_group(font,f,"章节标题",340);
-    if(st->chapter_scale_percent)snprintf(val,sizeof val,"%u%%",(unsigned)st->chapter_scale_percent);
-    else snprintf(val,sizeof val,"默认");
     if(s==PN_OK)s=draw_global_chapter_cell(font,f,"章节字号",val,false,32,356);
     if(s==PN_OK)s=draw_global_chapter_cell(font,f,"章节对齐",aligns[st->chapter_align<4?st->chapter_align:0],true,352,356);
     if(s==PN_OK)s=draw_global_chapter_cell(font,f,"章节加粗",st->chapter_bold?"加粗":"跟随正文",true,32,482);
@@ -748,33 +1340,6 @@ static pn_status_t draw_global_chapter(su_t *u){
 }
 /* 全局排版 1:1 样页绘制（供「整页预览」与半屏「全局阅读线微调」共用，纯绘制零额外内存）。
  * 1:1 global typesetting sample page renderer shared by Full-Screen Preview and Half-Screen Guide Micro-Editor (pure draw, zero extra RAM). */
-static pn_status_t draw_preview_sbar_slots(pn_font_t *font,pn_frame_t *f,const uint8_t *slots,int bar_y,int bar_h,int fpx){
-    static const pn_align_t aligns[5]={PN_ALIGN_LEFT,PN_ALIGN_LEFT,PN_ALIGN_CENTER,PN_ALIGN_RIGHT,PN_ALIGN_RIGHT};
-    int sx[5]={24,134,234,450,540},sw[5]={104,96,216,86,120};
-    if(slots[0]!=PN_SBAR_SLOT_NONE && slots[1]==PN_SBAR_SLOT_NONE && slots[2]==PN_SBAR_SLOT_NONE)sw[0]=360;
-    else if(slots[0]!=PN_SBAR_SLOT_NONE && slots[1]==PN_SBAR_SLOT_NONE)sw[0]=200;
-    if(slots[1]==PN_SBAR_SLOT_NONE && slots[3]==PN_SBAR_SLOT_NONE){sx[2]=140;sw[2]=392;}
-    else if(slots[1]==PN_SBAR_SLOT_NONE){sx[2]=140;sw[2]=304;}
-    else if(slots[3]==PN_SBAR_SLOT_NONE)sw[2]=304;
-    pn_status_t s=pn_font_size(font,fpx);
-    int baseline=bar_y+(bar_h+fpx)/2-2;
-    for(unsigned i=0;i<5 && s==PN_OK;i++){
-        uint8_t k=slots[i];if(k==PN_SBAR_SLOT_NONE)continue;
-        if(k==PN_SBAR_SLOT_BATTERY){
-            int bw=32,bh=18,by=bar_y+(bar_h-bh)/2;
-            int bx=(aligns[i]==PN_ALIGN_RIGHT)?(sx[i]+sw[i]-bw):(aligns[i]==PN_ALIGN_CENTER)?(sx[i]+(sw[i]-bw)/2):sx[i];
-            pn_w_battery_status(f,bx,by,bw,bh,76,false,PN_UI_MUTED);
-            if(sw[i]>=bw+44){
-                if(aligns[i]==PN_ALIGN_RIGHT)s=pn_w_text_ex(font,f,"76%",sx[i],baseline,bx-sx[i]-6,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
-                else if(aligns[i]==PN_ALIGN_LEFT)s=pn_w_text_ex(font,f,"76%",bx+bw+6,baseline,sx[i]+sw[i]-(bx+bw+6),PN_ALIGN_LEFT,PN_UI_MUTED,false);
-            }
-            continue;
-        }
-        const char *txt=k==PN_SBAR_SLOT_TIME?"12:00":k==PN_SBAR_SLOT_CHAPTER?"第一章 拾起阅读":k==PN_SBAR_SLOT_BOOK?"全局排版示例":k==PN_SBAR_SLOT_PROGRESS?"书42%":k==PN_SBAR_SLOT_SECTION?"1/12":k==PN_SBAR_SLOT_CHAPTER_PERCENT?"章68%":k==PN_SBAR_SLOT_CHAPTER_PAGES?"3/8":"";
-        if(*txt)s=pn_w_text_ex(font,f,txt,sx[i],baseline,sw[i],aligns[i],PN_UI_MUTED,false);
-    }
-    return s;
-}
 static void close_sample_body(su_t *u){
     (void)pn_font_asset_close(&u->sample_body);
     (void)pn_font_asset_close(&u->sample_fallback);
@@ -837,40 +1402,35 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
     pn_font_t *prior_fallback=pn_w_reading_fallback(pn_font_asset_font(&u->sample_fallback));
     int orig_px=font->pixels,orig_w=pn_font_weight_level(font),orig_c=pn_font_clarity_level(font);
     pn_status_t s=PN_OK;
-    if(st->vertical && !st->background){s=pn_paper_region_style(&u->sample_paper,st,f,0,clip_y_max<H?clip_y_max:H);}
-    else if(full_preview && st->background==PN_READING_BACKGROUND_EXTERNAL){
+    if((st->vertical && !st->background) || (st->background && (full_preview || st->background!=PN_READING_BACKGROUND_EXTERNAL))){
         int height=clip_y_max<H?clip_y_max:H;
         if(height>0)s=pn_paper_region_style(&u->sample_paper,st,f,0,height);
-    }else if(st->background && st->background!=PN_READING_BACKGROUND_EXTERNAL){
-        int bx=(int)st->bg_margin_left,by=(int)st->bg_margin_top;
-        int bw=W-(int)st->bg_margin_left-(int)st->bg_margin_right;
-        int bh=H-(int)st->bg_margin_top-(int)st->bg_margin_bottom;
-        if(by+bh>clip_y_max)bh=clip_y_max-by;
-        if(bw>0 && bh>0 && bx>=0 && by>=0)s=pn_reading_background_rect(st->background,f,bx,by,bw,bh);
     }
     int left=pn_style_margin_left(st),bw=pn_style_body_width(st);
+    if(!full_preview && pn_ui_landscape() && bw>520)bw=520;
     int top=pn_style_body_top(st),bottom=top+pn_style_body_height(st);
     if(bottom>clip_y_max-8)bottom=clip_y_max-8;
-    int pill_y=1138;
+    int pill_y=H-78;
     if(full_preview){
         const pn_status_bar_prefs_t *sb=&ui->status_bar;
         bool has_bottom=!st->hide_bars && (!sb->enabled || sb->position==PN_SBAR_POS_DUAL || sb->position==PN_SBAR_POS_BOTTOM);
-        if(has_bottom && !sb->enabled)pill_y=1064;
-        else if(has_bottom && sb->margin_px<78){
+        if(has_bottom && !sb->enabled)pill_y=H-152;
+        else if(has_bottom && sb->bottom_margin_px<78){
             int progress_h=sb->progress_bar==PN_SBAR_PROG_OFF?0:6;
-            pill_y=H-sb->margin_px-pn_status_bar_text_height(sb->font_px)-progress_h-64;
-            if(pill_y>1064)pill_y=1064;
+            pill_y=H-sb->bottom_margin_px-pn_status_bar_text_height(sb->font_px)-progress_h-64;
+            if(pill_y>H-152)pill_y=H-152;
         }
         if(bottom>pill_y-16)bottom=pill_y-16;
     }
-    if(!st->vertical && top<12)top=12;
+    if(!full_preview && !st->vertical && top<12)top=12;
     int y=top;
     // 1:1 章节标题 / 1:1 chapter heading.
     int bpx=(int)st->pixels;if(bpx<28)bpx=28;if(bpx>PN_STYLE_BODY_MAX_PIXELS)bpx=PN_STYLE_BODY_MAX_PIXELS;
     int cpx=(bpx*pn_style_chapter_scale(st)+50)/100;if(cpx<24)cpx=24;if(cpx>84)cpx=84;
     if(st->vertical){
-        pn_reading_rails_t rails=pn_reading_rails(st,ui->status_bar);
-        if(full_preview && s==PN_OK){
+        bool use_rails=pn_style_uses_side_rails(st);
+        pn_reading_rails_t rails=use_rails?pn_reading_rails(st,ui->status_bar):(pn_reading_rails_t){0};
+        if(full_preview && s==PN_OK && use_rails){
             pn_reader_bar_info_t sample={.chapter="第三章 山中来信",.book="全局排版示例",.section="3/12",.book_basis=4200,.chapter_basis=2500,.chapter_page=2,.chapter_pages=8};
             pn_w_status_snapshot_t status={.clock="12:00",.battery=76};
             s=pn_reading_rails_draw(u->pool,font,body,f,st,ui->status_bar,&sample,&status,&u->sample_paper,false);
@@ -979,36 +1539,35 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
         const pn_status_bar_prefs_t *sb=&ui->status_bar;
         if(!st->hide_bars && !st->vertical){
             if(sb->enabled){
-                int fpx=sb->font_px,bar_h=pn_status_bar_text_height(fpx),mg=(int)sb->margin_px;
-                int progress_h=sb->progress_bar==PN_SBAR_PROG_OFF?0:6;
-                if(sb->position==PN_SBAR_POS_DUAL){
-                    s=draw_preview_sbar_slots(font,f,sb->slots,mg,bar_h,fpx);
-                }
-                if(s==PN_OK && sb->position!=PN_SBAR_POS_OFF){
-                    int y0=sb->position==PN_SBAR_POS_TOP?mg:H-mg-bar_h-progress_h;
-                    if(progress_h){pn_frame_rect(f,24,y0+1,W-48,2,12);pn_frame_rect(f,24,y0+1,260,3,PN_UI_INK);}
-                    const uint8_t *slots=sb->position==PN_SBAR_POS_DUAL?sb->bottom_slots:sb->slots;
-                    s=draw_preview_sbar_slots(font,f,slots,y0+progress_h,bar_h,fpx);
-                }
+                pn_reader_bar_info_t sample={.chapter="第一章 拾起阅读",.book="全局排版示例",.section="1/12",
+                    .book_basis=4200,.chapter_basis=6800,.chapter_page=3,.chapter_pages=8};
+                pn_w_status_snapshot_t live={.clock="12:00",.battery=76};
+                s=pn_sbar_horizontal(font,f,sb,&sample,&live);
             }else{
-                pn_w_battery_status(f,620,6,32,18,76,false,PN_UI_MUTED);
+                int left=PN_UI_MARGIN+sb->bottom_left_px,right=W-PN_UI_MARGIN-sb->bottom_right_px;
+                int top_right=W-PN_UI_MARGIN-sb->top_right_px;
+                int top_x=top_right-242,top_left=PN_UI_MARGIN+sb->top_left_px;
+                if(top_x<top_left)top_x=top_left;
+                pn_w_battery_status(f,top_right-32,6,32,18,76,false,PN_UI_MUTED);
                 s=pn_font_size(font,20);
-                if(s==PN_OK)s=pn_w_text_ex(font,f,"12:00   76%",410,24,202,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
-                int track=W-2*PN_UI_MARGIN,fill=track*42/100;
-                pn_w_round_fill(f,PN_UI_MARGIN,1138,track,4,2,10);
-                pn_w_round_fill(f,PN_UI_MARGIN,1138,fill,4,2,PN_UI_INK);
-                pn_w_dot(f,(float)(PN_UI_MARGIN+fill),1140.0f,7.0f,PN_UI_INK);
+                if(s==PN_OK)s=pn_w_text_ex(font,f,"12:00   76%",top_x,24,top_right-40-top_x,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
+                int track=right-left,fill=track*42/100;
+                int bar_y=H-78;
+                pn_w_round_fill(f,left,bar_y,track,4,2,10);
+                pn_w_round_fill(f,left,bar_y,fill,4,2,PN_UI_INK);
+                pn_w_dot(f,(float)(left+fill),(float)(bar_y+2),7.0f,PN_UI_INK);
                 int fpx=pn_style_footer_pixels(st);
                 if(s==PN_OK)s=pn_font_size(font,fpx);
                 const char *fl=st->footer_title_mode==1?"第一章 拾起阅读":st->footer_title_mode==2?"全局排版示例":st->footer_title_mode==3?"":"第 1/12 节";
-                int base=1192+(fpx-26)/3;
-                if(s==PN_OK && *fl)s=pn_w_text(font,f,fl,PN_UI_MARGIN,base,480,PN_ALIGN_LEFT);
-                if(s==PN_OK)s=pn_w_text(font,f,"42%",PN_UI_MARGIN+480,base,140,PN_ALIGN_RIGHT);
+                int base=H-24+(fpx-26)/3;
+                if(s==PN_OK && *fl)s=pn_w_text(font,f,fl,left,base,track-140,PN_ALIGN_LEFT);
+                if(s==PN_OK)s=pn_w_text(font,f,"42%",right-140,base,140,PN_ALIGN_RIGHT);
             }
         }
-        pn_w_round_fill(f,122,pill_y,440,52,26,PN_UI_PAPER);
-        pn_w_round_stroke(f,122,pill_y,440,52,26,2.0f,PN_UI_INK);
-        if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,f,"全局排版全屏预览 · 轻点任意处返回",134,pill_y+34,416,PN_ALIGN_CENTER,PN_UI_INK,true);}
+        int pill_x=(W-440)/2;
+        pn_w_round_fill(f,pill_x,pill_y,440,52,26,PN_UI_PAPER);
+        pn_w_round_stroke(f,pill_x,pill_y,440,52,26,2.0f,PN_UI_INK);
+        if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,f,"全局排版全屏预览 · 轻点任意处返回",pill_x+12,pill_y+34,416,PN_ALIGN_CENTER,PN_UI_INK,true);}
     }
     pn_status_t r=pn_font_size(font,orig_px);font->interface_text=ui_sizes;return s==PN_OK?r:s;
 }
@@ -1036,6 +1595,52 @@ static pn_status_t draw_global_guide_stepper(pn_font_t *font,pn_frame_t *f,const
 }
 static pn_status_t draw_global_guide(pn_settings_ui_t *ui,su_t *u){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;const pn_style_t *st=&u->global_style;
+    static const unsigned style_vals[4]={0,3,1,2};
+    static const char *const style_labels[4]={"关闭","实线","虚线","点线"};
+    static const char *const shades[4]={"浅","中","深","黑"};
+    char val[32];
+    bool off=st->reading_line==0;
+    bool dash_active=st->reading_line==1 || st->reading_line==2;
+    if(pn_ui_landscape()){
+        // 横屏分栏：左半 1:1 实时样页，右半 648px 完整控制面板。/ Landscape split: left live 1:1 sample, right control panel.
+        pn_status_t s=draw_global_sample_page(ui,u,H,false);
+        int orig=font->pixels;
+        const int px=568;
+        pn_frame_rect(f,px,0,W-px,H,PN_UI_PAPER);
+        pn_frame_rect(f,px,0,2,H,PN_UI_INK);
+        pn_w_icon(f,PN_ICON_BACK,px+20,24,28,PN_UI_INK);
+        if(s==PN_OK){s=pn_font_size(font,25);if(s==PN_OK)s=pn_w_text_ex(font,f,"返回",px+52,48,88,PN_ALIGN_LEFT,PN_UI_MUTED,false);}
+        if(s==PN_OK){s=pn_font_size(font,28);if(s==PN_OK)s=pn_w_text_ex(font,f,"全局阅读线微调",px+144,49,360,PN_ALIGN_CENTER,PN_UI_INK,true);}
+        pn_w_round_stroke(f,1092,16,104,48,12,1.5f,PN_UI_INK);
+        if(s==PN_OK){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_text_ex(font,f,"重置",1092,48,104,PN_ALIGN_CENTER,PN_UI_INK,true);}
+        pn_frame_rect(f,px+20,76,W-px-40,1,12);
+        for(unsigned i=0;i<4 && s==PN_OK;i++){
+            int sx=588+(int)i*156,sw=144,sy=94,sh=78;
+            bool active=st->reading_line==style_vals[i];
+            pn_w_round_fill(f,sx,sy,sw,sh,12,active?PN_UI_INK:PN_UI_PAPER);
+            pn_w_round_stroke(f,sx,sy,sw,sh,12,active?2.0f:1.5f,active?PN_UI_INK:8);
+            uint8_t lc=active?PN_UI_PAPER:PN_UI_INK;
+            int ly=sy+22;
+            if(style_vals[i]==3)pn_frame_rect(f,sx+22,ly,sw-44,2,lc);
+            else if(style_vals[i]==1){for(int dx=sx+20;dx<sx+sw-20;dx+=18){int seg=10;if(dx+seg>sx+sw-20)seg=sx+sw-20-dx;pn_frame_rect(f,dx,ly,seg,2,lc);}}
+            else if(style_vals[i]==2){for(int dx=sx+22;dx<sx+sw-22;dx+=10)pn_frame_rect(f,dx,ly,3,2,lc);}
+            else pn_frame_rect(f,sx+50,ly,sw-100,2,active?12:10);
+            s=pn_font_size(font,23);
+            if(s==PN_OK)s=pn_w_text_ex(font,f,style_labels[i],sx+6,sy+60,sw-12,PN_ALIGN_CENTER,active?PN_UI_PAPER:PN_UI_INK,active);
+        }
+        snprintf(val,sizeof val,"%d px",pn_style_guide_thickness(st));
+        if(s==PN_OK)s=draw_global_guide_stepper(font,f,"粗细",val,false,off,588,188);
+        if(s==PN_OK)s=draw_global_guide_stepper(font,f,"深浅",shades[st->reading_line_shade<4?st->reading_line_shade:0],true,off,900,188);
+        snprintf(val,sizeof val,"%u px",(unsigned)pn_style_guide_dash(st));
+        if(s==PN_OK)s=draw_global_guide_stepper(font,f,"线段长度",val,false,!dash_active,588,308);
+        snprintf(val,sizeof val,"%u px",(unsigned)pn_style_guide_gap(st));
+        if(s==PN_OK)s=draw_global_guide_stepper(font,f,"线段间隔",val,false,!dash_active,900,308);
+        snprintf(val,sizeof val,"%+d px",(int)st->reading_line_offset);
+        if(s==PN_OK)s=draw_global_guide_stepper(font,f,"上下偏移",val,false,off,588,428);
+        if(s==PN_OK)s=draw_global_guide_stepper(font,f,"对齐范围",st->reading_line_follow?"跟随字体":"通栏固定",true,off,900,428);
+        if(s==PN_OK){s=pn_font_size(font,21);if(s==PN_OK)s=pn_w_text_ex(font,f,*u->message?u->message:"点左侧样页全屏预览 · 所有微调自动保存",588,588,612,PN_ALIGN_CENTER,*u->message?PN_UI_INK:PN_UI_MUTED,*u->message!=0);}
+        pn_status_t r=pn_font_size(font,orig);return s==PN_OK?r:s;
+    }
     pn_status_t s=draw_global_sample_page(ui,u,GG_SHEET_Y,false);
     int orig=font->pixels;
     pn_frame_rect(f,0,GG_SHEET_Y,W,H-GG_SHEET_Y,PN_UI_PAPER);
@@ -1046,8 +1651,6 @@ static pn_status_t draw_global_guide(pn_settings_ui_t *ui,su_t *u){
     pn_w_round_stroke(f,548,GG_SHEET_Y+16,104,48,12,1.5f,PN_UI_INK);
     if(s==PN_OK){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_text_ex(font,f,"重置",548,GG_SHEET_Y+48,104,PN_ALIGN_CENTER,PN_UI_INK,true);}
     pn_frame_rect(f,32,GG_SHEET_Y+76,620,1,12);
-    static const unsigned style_vals[4]={0,3,1,2};
-    static const char *const style_labels[4]={"关闭","实线","虚线","点线"};
     for(unsigned i=0;i<4 && s==PN_OK;i++){
         int sx=32+(int)i*158,sw=146;
         bool active=st->reading_line==style_vals[i];
@@ -1062,10 +1665,6 @@ static pn_status_t draw_global_guide(pn_settings_ui_t *ui,su_t *u){
         s=pn_font_size(font,24);
         if(s==PN_OK)s=pn_w_text_ex(font,f,style_labels[i],sx+6,GG_STYLE_Y+64,sw-12,PN_ALIGN_CENTER,active?PN_UI_PAPER:PN_UI_INK,active);
     }
-    static const char *const shades[4]={"浅","中","深","黑"};
-    char val[32];
-    bool off=st->reading_line==0;
-    bool dash_active=st->reading_line==1 || st->reading_line==2;
     snprintf(val,sizeof val,"%d px",pn_style_guide_thickness(st));
     if(s==PN_OK)s=draw_global_guide_stepper(font,f,"粗细",val,false,off,32,GG_ROW0_Y);
     if(s==PN_OK)s=draw_global_guide_stepper(font,f,"深浅",shades[st->reading_line_shade<4?st->reading_line_shade:0],true,off,352,GG_ROW0_Y);
@@ -1085,6 +1684,32 @@ static pn_status_t draw_global_preview(pn_settings_ui_t *ui,su_t *u){
 static pn_status_t draw_global_bg(su_t *u){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;const pn_style_t *st=&u->global_style;
     pn_status_t s=pn_w_header(font,f,"< 返回","全局阅读背景",NULL);
+    if(pn_ui_landscape()){
+        if(s==PN_OK)s=pn_w_group(font,f,"选图后应用到跟随全局排版的书籍",166);
+        for(unsigned i=0;i<=PN_READING_BACKGROUND_COUNT && s==PN_OK;i++){
+            unsigned id=pn_reading_background_id(i);
+            bool chosen=st->background==id;
+            int x=32,y=182+(int)i*138;
+            pn_w_round_fill(f,x,y,348,126,12,PN_UI_SURFACE);
+            pn_w_round_stroke(f,x,y,348,126,12,chosen?3.0f:1.5f,chosen?PN_UI_INK:9);
+            s=pn_reading_background_rect(id,f,x+14,y+18,160,90);
+            pn_w_outline(f,x+13,y+17,162,92,1,11);
+            if(s==PN_OK)s=pn_font_size(font,23);
+            if(s==PN_OK)s=pn_w_text_ex(font,f,pn_reading_background_name(id),x+188,y+64,148,PN_ALIGN_LEFT,PN_UI_INK,chosen);
+            if(s==PN_OK && chosen){s=pn_font_size(font,18);if(s==PN_OK)s=pn_w_text_ex(font,f,"当前选用",x+188,y+96,148,PN_ALIGN_LEFT,5,false);}
+        }
+        pn_frame_rect(f,396,186,1,394,12);
+        pn_background_gallery_paint_labeled(&u->paper_gallery,font,st,f);
+        if(s==PN_OK && !pn_background_gallery_count(&u->paper_gallery)){
+            s=pn_font_size(font,23);
+            if(s==PN_OK)s=pn_w_text_ex(font,f,"TF 卡 /piconano/backgrounds/ 中的阅读背景会显示在这里",412,380,772,PN_ALIGN_CENTER,PN_UI_MUTED,false);
+        }
+        if(s==PN_OK && *u->message)s=note(u,u->message,588);
+        if(s==PN_OK)s=pn_font_size(font,24);
+        if(s==PN_OK)s=pn_w_button(font,f,"上一页",32,596,220,72,pn_background_gallery_can_page(&u->paper_gallery,true)?0:PN_W_DISABLED);
+        if(s==PN_OK)s=pn_w_button(font,f,"下一页",964,596,220,72,pn_background_gallery_can_page(&u->paper_gallery,false)?0:PN_W_DISABLED);
+        return s;
+    }
     if(s==PN_OK)s=pn_w_group(font,f,"选图后应用到跟随全局排版的书籍",174);
     for(unsigned i=0;i<=PN_READING_BACKGROUND_COUNT && s==PN_OK;i++){
         unsigned id=pn_reading_background_id(i);
@@ -1108,6 +1733,31 @@ static pn_status_t draw_global_bg(su_t *u){
 static pn_status_t draw_home_motto(pn_settings_ui_t *ui,su_t *u){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
     pn_status_t s=pn_w_header(font,f,"< 返回","左上角文案",NULL);
+    if(pn_ui_landscape()){
+        // 横屏双栏：左当前显示+三个操作按钮，右 2×3 精选名言。/ Landscape 2-column motto screen.
+        if(s==PN_OK)s=pn_w_group(font,f,"当前显示",172);
+        pn_w_round_fill(f,32,186,540,92,16,PN_UI_SURFACE);pn_w_round_stroke(f,32,186,540,92,16,2.0f,PN_UI_INK);
+        if(s==PN_OK)s=pn_font_size(font,28);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,*ui->home.header?ui->home.header:PN_BRAND_NAME,48,242,508,PN_ALIGN_CENTER,PN_UI_INK,true);
+        if(s==PN_OK)s=pn_font_size(font,26);
+        if(s==PN_OK)s=pn_w_button(font,f,"自定义键盘输入",32,300,540,74,PN_W_SELECTED);
+        if(s==PN_OK)s=pn_w_button(font,f,"恢复默认（Reveriex）",32,388,540,74,0u);
+        if(s==PN_OK)s=pn_w_button(font,f,"从我的摘录中选择",32,476,540,74,0u);
+        if(s==PN_OK){
+            int orig=font->pixels;s=pn_font_size(font,20);
+            if(s==PN_OK)s=pn_w_text_lines_ex(font,f,*u->message?u->message:"所有页面状态栏左上角同步显示此文案，支持选用阅读摘录或键盘输入。",36,590,532,2u,28,PN_UI_MUTED,false);
+            pn_status_t r=pn_font_size(font,orig);if(s==PN_OK)s=r;
+        }
+        pn_w_round_fill(f,600,153,4,20,2,PN_UI_INK);
+        if(s==PN_OK){int orig=font->pixels;s=pn_font_size(font,23);if(s==PN_OK)s=pn_w_text_ex(font,f,"精选名言（轻点即生效）",614,172,560,PN_ALIGN_LEFT,PN_UI_MUTED,true);pn_status_t r=pn_font_size(font,orig);if(s==PN_OK)s=r;}
+        for(unsigned i=0;i<6 && s==PN_OK;i++){
+            int x=600+(int)(i%2)*298,y=186+(int)(i/2)*114;bool active=!strcmp(ui->home.header,motto_presets[i]);
+            pn_w_round_fill(f,x,y,286,98,14,active?PN_UI_INK:PN_UI_SURFACE);
+            pn_w_round_stroke(f,x,y,286,98,14,active?2.0f:1.0f,active?PN_UI_INK:PN_UI_STROKE);
+            s=pn_font_size(font,23);if(s==PN_OK)s=pn_w_text_ex(font,f,motto_presets[i],x+12,y+58,262,PN_ALIGN_CENTER,active?PN_UI_PAPER:PN_UI_INK,active);
+        }
+        return s;
+    }
     if(s==PN_OK)s=pn_w_group(font,f,"当前显示",176);
     pn_w_round_fill(f,32,190,620,96,16,PN_UI_SURFACE);pn_w_round_stroke(f,32,190,620,96,16,2.0f,PN_UI_INK);
     if(s==PN_OK)s=pn_font_size(font,30);
@@ -1145,10 +1795,42 @@ static pn_status_t draw_home_motto_excerpts(pn_settings_ui_t *ui,su_t *u){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
     pn_status_t s=pn_w_header(font,f,"< 返回","选用摘录文案",NULL);
     int orig=font->pixels;
+    unsigned pages=u->motto_excerpt_count?(unsigned)((u->motto_excerpt_count+5u)/6u):1u;
     if(s==PN_OK){
         char sub[80];snprintf(sub,sizeof sub,"共 %zu 条高亮摘录 · 点按即设为左上角文案",u->motto_excerpt_count);
         s=pn_font_size(font,22);
-        if(s==PN_OK)s=pn_w_text_ex(font,f,sub,PN_UI_MARGIN,158,620,PN_ALIGN_LEFT,PN_UI_MUTED,false);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,sub,PN_UI_MARGIN,158,W-2*PN_UI_MARGIN,PN_ALIGN_LEFT,PN_UI_MUTED,false);
+    }
+    if(pn_ui_landscape()){
+        if(s==PN_OK && u->motto_excerpt_count==0u){
+            pn_w_icon(f,PN_ICON_LIST,(W-64)/2,248,64,PN_UI_INK);
+            s=pn_font_size(font,30);
+            if(s==PN_OK)s=pn_w_text_ex(font,f,"还没有高亮摘录",32,356,W-64,PN_ALIGN_CENTER,PN_UI_INK,true);
+            if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_lines_centered_ex(font,f,"阅读时长按正文，或在词典弹窗点「摘录」即可保存整句。",180,400,W-360,2,34,PN_UI_MUTED,false,NULL);}
+        }else if(s==PN_OK){
+            size_t start=(size_t)u->motto_excerpt_page*6u;
+            for(unsigned i=0;i<6u && start+i<u->motto_excerpt_count && s==PN_OK;i++){
+                const char *txt=u->motto_excerpts[start+i].text;
+                char clipped[PN_HOME_HEADER_MAX];
+                size_t tlen=strlen(txt);if(tlen>=sizeof clipped){tlen=sizeof clipped-1u;while(tlen>0u && (((unsigned char)txt[tlen]&0xc0u)==0x80u))tlen--;}
+                memcpy(clipped,txt,tlen);clipped[tlen]=0;
+                bool active=(*ui->home.header && strcmp(ui->home.header,clipped)==0);
+                int x=32+(int)(i%2)*588,y=176+(int)(i/2)*130;
+                pn_w_round_fill(f,x,y,564,118,14,active?PN_UI_SURFACE:PN_UI_PAPER);
+                pn_w_round_stroke(f,x,y,564,118,14,active?2.5f:1.5f,active?PN_UI_INK:9);
+                s=pn_font_size(font,23);
+                if(s==PN_OK)s=pn_w_text_lines_ex(font,f,txt[0]?txt:"(无摘要)",x+18,y+42,active?492:528,2,36,PN_UI_INK,active);
+                if(active)pn_w_icon(f,PN_ICON_CHECK,x+522,y+46,24,PN_UI_INK);
+            }
+        }
+        if(s==PN_OK){
+            s=pn_font_size(font,25);
+            if(s==PN_OK)s=pn_w_button(font,f,"上一页",32,584,220,72,u->motto_excerpt_page?0u:PN_W_DISABLED);
+            char pg[24];snprintf(pg,sizeof pg,"%u / %u",u->motto_excerpt_page+1u,pages);
+            if(s==PN_OK){s=pn_font_size(font,23);if(s==PN_OK)s=pn_w_text_ex(font,f,pg,252,630,712,PN_ALIGN_CENTER,PN_UI_MUTED,false);}
+            if(s==PN_OK){s=pn_font_size(font,25);if(s==PN_OK)s=pn_w_button(font,f,"下一页",964,584,220,72,u->motto_excerpt_page+1u<pages?0u:PN_W_DISABLED);}
+        }
+        pn_status_t r=pn_font_size(font,orig);return s==PN_OK?r:s;
     }
     if(s==PN_OK && u->motto_excerpt_count==0u){
         pn_w_icon(f,PN_ICON_LIST,(W-72)/2,410,72,PN_UI_INK);
@@ -1171,7 +1853,6 @@ static pn_status_t draw_home_motto_excerpts(pn_settings_ui_t *ui,su_t *u){
             if(active)pn_w_icon(f,PN_ICON_CHECK,W-PN_UI_MARGIN-42,y+52,26,PN_UI_INK);
         }
     }
-    unsigned pages=u->motto_excerpt_count?(unsigned)((u->motto_excerpt_count+5u)/6u):1u;
     if(s==PN_OK){
         s=pn_font_size(font,28);
         if(s==PN_OK)s=pn_w_button(font,f,"上一页",32,1084,196,80,u->motto_excerpt_page?0u:PN_W_DISABLED);
@@ -1184,6 +1865,24 @@ static pn_status_t draw_home_motto_excerpts(pn_settings_ui_t *ui,su_t *u){
 static pn_status_t draw_home_motto_edit(su_t *u,const pn_keyboard_t *before){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
     pn_status_t s=pn_w_header(font,f,"< 返回","自定义文案",NULL);
+    if(pn_ui_landscape()){
+        pn_w_round_fill(f,32,130,1152,74,PN_UI_RADIUS,14);pn_w_round_stroke(f,32,130,1152,74,PN_UI_RADIUS,2.0f,PN_UI_INK);
+        if(s==PN_OK)s=pn_font_size(font,32);
+        if(s==PN_OK){
+            if(!*u->motto_draft)s=pn_w_text_ex(font,f,"输入自定义座右铭或签名",52,180,1112,PN_ALIGN_LEFT,PN_UI_MUTED,false);
+            else s=pn_w_input_text(font,f,u->motto_draft,52,180,1112);
+        }
+        if(s==PN_OK){
+            int orig=font->pixels;s=pn_font_size(font,21);
+            if(s==PN_OK)s=pn_w_text_ex(font,f,*u->message?u->message:"支持中文全拼、英文、数字与标点，留空保存将恢复默认 Reveriex。",36,236,1144,PN_ALIGN_LEFT,PN_UI_MUTED,false);
+            pn_status_t r=pn_font_size(font,orig);if(s==PN_OK)s=r;
+        }
+        if(s==PN_OK)s=pn_font_size(font,26);
+        if(s==PN_OK)s=pn_w_button(font,f,"清空",32,258,564,68,(*u->motto_draft || *u->kb.pinyin)?0u:PN_W_DISABLED);
+        if(s==PN_OK)s=pn_w_button(font,f,"保存",620,258,564,68,PN_W_SELECTED);
+        if(s==PN_OK)s=pn_keyboard_render_changed(&u->kb,before,font,f,KB_Y);
+        return s;
+    }
     pn_w_round_fill(f,PN_UI_MARGIN,FIELD_Y,620,FIELD_H,PN_UI_RADIUS,14);pn_w_round_stroke(f,PN_UI_MARGIN,FIELD_Y,620,FIELD_H,PN_UI_RADIUS,2.0f,PN_UI_INK);
     if(s==PN_OK)s=pn_font_size(font,34);
     if(s==PN_OK){
@@ -1208,16 +1907,17 @@ static const char *banner_active_dir(const su_t *u){
 }
 static void banner_preview_load(su_t *u,const char *name){
     if(!name || !*name){banner_preview_release(u);return;}
+    int width=pn_ui_landscape()?PN_HOME_BANNER_LAND_WIDTH:PN_HOME_BANNER_WIDTH;
+    int height=pn_ui_landscape()?PN_HOME_BANNER_LAND_HEIGHT:PN_HOME_BANNER_HEIGHT;
+    size_t bytes=(size_t)width/2u*(size_t)height;
+    if(u->banner_preview.width!=width)banner_preview_release(u);
     if(u->banner_preview_px && !strcmp(u->banner_preview_name,name))return;
     if(!u->banner_preview_px){
-        u->banner_preview_px=pn_alloc_optional(u->pool,PN_MEM_UI,PN_HOME_BANNER_BYTES);
+        u->banner_preview_px=pn_alloc_optional(u->pool,PN_MEM_UI,bytes);
         if(!u->banner_preview_px)return;
-        if(!pn_frame_bind(&u->banner_preview,u->banner_preview_px,PN_HOME_BANNER_BYTES,PN_HOME_BANNER_WIDTH,PN_HOME_BANNER_HEIGHT)){banner_preview_release(u);return;}
+        if(!pn_frame_bind(&u->banner_preview,u->banner_preview_px,bytes,width,height)){banner_preview_release(u);return;}
     }
     u->banner_preview_name[0]=0;
-    if(u->state && pn_home_banner_cache_load(u->state,u->dir,name,u->banner_preview_px,PN_HOME_BANNER_BYTES)==PN_OK){
-        strcpy(u->banner_preview_name,name);return;
-    }
     const char *bdir=banner_active_dir(u);
     if(!u->wallpaper_media || !u->wallpaper_media->available || !*bdir){banner_preview_release(u);return;}
     char path[PN_WALLPAPER_PATH_MAX];
@@ -1233,49 +1933,119 @@ static void banner_preview_load(su_t *u,const char *name){
     }
     if(!found){banner_preview_release(u);return;}
     pn_media_lease_t lease={0};pn_status_t st=pn_media_acquire(u->wallpaper_media,PN_MEDIA_READ,&lease);
-    if(st==PN_OK){st=pn_wallpaper_prepare_banner(u->pool,u->wallpaper_media,&lease,path,1024u*1024u,&u->banner_preview);(void)pn_media_release(u->wallpaper_media,&lease);}
+    if(st==PN_OK){st=pn_wallpaper_banner_cached(u->pool,u->wallpaper_media,&lease,path,&u->banner_preview,u->state,u->dir);(void)pn_media_release(u->wallpaper_media,&lease);}
     if(st==PN_OK){
         strcpy(u->banner_preview_name,name);
-        if(u->state)(void)pn_home_banner_cache_save(u->state,u->dir,name,u->banner_preview_px,PN_HOME_BANNER_BYTES);
     }else banner_preview_release(u);
+}
+enum {
+    HB_PREVIEW_Y=140, HB_PREVIEW_H=132,
+    HB_DEFAULT_Y=286, HB_DEFAULT_H=62,
+    HB_DEPTH_Y=364,   HB_DEPTH_H=52,
+    HB_HIDE_Y=432,
+    HB_GROUP_Y=570,   HB_LIST_Y=584,
+    HB_PAGER_Y=1098,  HB_PAGER_H=64
+};
+static int banner_depth_slot(uint8_t depth){
+    if(depth==PN_HOME_BANNER_DEPTH_LIGHT)return 0;
+    if(depth==PN_HOME_BANNER_DEPTH_DARK)return 2;
+    if(depth==PN_HOME_BANNER_DEPTH_RAW)return 3;
+    return 1;
 }
 static pn_status_t draw_home_banner(pn_settings_ui_t *ui,su_t *u){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
     pn_status_t s=pn_w_header(font,f,"< 返回","首页横幅",NULL);
-    // 顶部实时效果预览卡（620×132，按原图等比缩放并叠加主页标题效果）。/ Top live preview card (620x132, scaled from decoded banner with Home title overlay).
-    const int px=32,py=140,pw=620,ph=132;
+    static const char *const depth_labels[4]={"浅","标准","深","原图"};
+    uint8_t depth=ui->home.banner_depth;
+    bool land=pn_ui_landscape();
+    const int px=32,py=land?144:HB_PREVIEW_Y,pw=land?580:620,ph=HB_PREVIEW_H;
     pn_w_round_fill(f,px+2,py+2,pw-4,ph,16,PN_UI_SELECT);
     pn_w_round_fill(f,px,py,pw,ph,16,PN_UI_PAPER);
     if(*ui->home.banner && u->banner_preview_px && !strcmp(u->banner_preview_name,ui->home.banner)){
-        for(int y=0;y<ph;y++){
-            int sy=y*PN_HOME_BANNER_HEIGHT/ph;
-            for(int x=0;x<pw;x++){int sx=x*PN_HOME_BANNER_WIDTH/pw;pn_frame_pixel(f,px+x,py+y,pn_frame_get(&u->banner_preview,sx,sy));}
+        uint8_t lut[16];
+        for(unsigned i=0;i<16u;i++)lut[i]=pn_home_banner_shade((uint8_t)i,depth);
+        int h=land?pw*u->banner_preview.height/u->banner_preview.width:ph;
+        for(int y=0;y<h;y++){
+            int sy=y*u->banner_preview.height/h;
+            for(int x=0;x<pw;x++){int sx=x*u->banner_preview.width/pw;pn_frame_pixel(f,px+x,py+(ph-h)/2+y,lut[pn_frame_get(&u->banner_preview,sx,sy)&15u]);}
         }
         pn_w_mask_corners(f,px,py,pw,ph,16,PN_UI_PAPER);
     }
     pn_w_round_stroke(f,px,py,pw,ph,16,1.5f,9);
-    if(s==PN_OK){s=pn_font_size(font,34);if(s==PN_OK)s=pn_w_text_ex(font,f,"读书",px+24,py+74,260,PN_ALIGN_LEFT,PN_UI_INK,true);}
-    if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,f,"拾起上次的阅读",px+24,py+108,260,PN_ALIGN_LEFT,5,false);}
-    if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,f,*ui->home.banner?ui->home.banner:"无横幅",px+280,py+34,316,PN_ALIGN_RIGHT,4,true);}
+    if(s==PN_OK && !ui->home.banner_hide_text){
+        s=pn_font_size(font,34);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,"读书",px+24,py+74,240,PN_ALIGN_LEFT,PN_UI_INK,true);
+        if(s==PN_OK)s=pn_font_size(font,20);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,"拾起上次的阅读",px+24,py+108,240,PN_ALIGN_LEFT,5,false);
+        char badge[PN_HOME_BANNER_MAX+24];
+        snprintf(badge,sizeof badge,"%s · %s",*ui->home.banner?ui->home.banner:"无横幅",pn_home_banner_depth_label(depth));
+        if(s==PN_OK)s=pn_w_text_ex(font,f,badge,px+256,py+34,pw-280,PN_ALIGN_RIGHT,4,true);
+    }
+    if(land){
+        // 横屏双栏：左列预览/深浅/开关，右列横幅目录列表与翻页。/ Landscape 2-column Home banner settings.
+        if(s==PN_OK)s=pn_font_size(font,25);
+        if(s==PN_OK)s=pn_w_button(font,f,*ui->home.banner?"移除自定义横幅":"当前未使用横幅",32,292,580,62,*ui->home.banner?0u:PN_W_SELECTED);
+        if(s==PN_OK){
+            s=pn_font_size(font,24);
+            if(s==PN_OK)s=pn_w_text_ex(font,f,"横幅深浅",32,404,132,PN_ALIGN_LEFT,PN_UI_INK,true);
+            if(s==PN_OK)s=draw_inline_seg(font,f,depth_labels,4u,banner_depth_slot(depth),176,370,436,52);
+        }
+        if(s==PN_OK){
+            pn_w_card_rect(f,32,438,580,88);
+            s=pn_w_card_row_rect(font,f,"隐藏横幅文字",NULL,NULL,-1,ui->home.banner_hide_text?PN_ROW_ON:PN_ROW_OFF,32,438,580,88,true);
+        }
+        if(s==PN_OK && *u->message){
+            int orig=font->pixels;s=pn_font_size(font,20);
+            if(s==PN_OK)s=pn_w_text_lines_ex(font,f,u->message,36,568,572,2u,28,4,false);
+            pn_status_t r=pn_font_size(font,orig);if(s==PN_OK)s=r;
+        }
+        pn_w_round_fill(f,636,141,4,20,2,PN_UI_INK);
+        if(s==PN_OK){int orig=font->pixels;s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,f,"从横幅目录选择图片（点击即预览并应用）",650,160,534,PN_ALIGN_LEFT,PN_UI_MUTED,true);pn_status_t r=pn_font_size(font,orig);if(s==PN_OK)s=r;}
+        if(!u->banner_count){
+            pn_w_round_fill(f,636,174,548,148,16,PN_UI_SURFACE);pn_w_round_stroke(f,636,174,548,148,16,1.0f,12);
+            if(s==PN_OK){int orig=font->pixels;s=pn_font_size(font,21);if(s==PN_OK)s=pn_w_text_lines_ex(font,f,"横幅目录（piconano/banners）暂无可用图片（支持 PNG/JPG）。通过传书选择「首页横幅」上传即可在此选用。",656,222,508,3u,32,PN_UI_MUTED,false);pn_status_t r=pn_font_size(font,orig);if(s==PN_OK)s=r;}
+        }else{
+            int rh=78;
+            pn_w_card_rect(f,636,174,548,(int)u->banner_count*rh);
+            for(size_t i=0;i<u->banner_count && s==PN_OK;i++){
+                bool active=!strcmp(ui->home.banner,u->banner_names[i]);
+                s=pn_w_card_row_rect(font,f,u->banner_names[i],active?"当前已选用 · 左侧已预览":"轻点预览并设为主页顶部背景",NULL,PN_ICON_IMAGE,active?PN_ROW_ON:0u,636,174+(int)i*rh,548,rh,i+1==u->banner_count);
+            }
+        }
+        if(s==PN_OK && (u->banner_has_prev || u->banner_more)){
+            s=pn_font_size(font,25);
+            if(s==PN_OK)s=pn_w_button(font,f,"上一页",636,584,264,68,u->banner_has_prev?0u:PN_W_DISABLED);
+            if(s==PN_OK)s=pn_w_button(font,f,"下一页",920,584,264,68,u->banner_more?0u:PN_W_DISABLED);
+        }
+        return s;
+    }
     if(s==PN_OK)s=pn_font_size(font,26);
-    if(s==PN_OK)s=pn_w_button(font,f,*ui->home.banner?"移除自定义横幅":"当前未使用横幅",PN_UI_MARGIN,288,620,68,*ui->home.banner?0u:PN_W_SELECTED);
-    if(s==PN_OK)s=pn_w_group(font,f,"从横幅目录选择图片（点击即预览并应用）",394);
+    if(s==PN_OK)s=pn_w_button(font,f,*ui->home.banner?"移除自定义横幅":"当前未使用横幅",PN_UI_MARGIN,HB_DEFAULT_Y,620,HB_DEFAULT_H,*ui->home.banner?0u:PN_W_SELECTED);
+    if(s==PN_OK){
+        s=pn_font_size(font,26);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,"横幅深浅",32,HB_DEPTH_Y+35,164,PN_ALIGN_LEFT,PN_UI_INK,true);
+        if(s==PN_OK)s=draw_inline_seg(font,f,depth_labels,4u,banner_depth_slot(depth),206,HB_DEPTH_Y,446,HB_DEPTH_H);
+    }
+    if(s==PN_OK){
+        pn_w_card(f,HB_HIDE_Y,1);
+        s=pn_w_card_row(font,f,"隐藏横幅文字",NULL,NULL,-1,ui->home.banner_hide_text?PN_ROW_ON:PN_ROW_OFF,HB_HIDE_Y,true);
+    }
+    if(s==PN_OK)s=pn_w_group(font,f,"从横幅目录选择图片（点击即预览并应用）",HB_GROUP_Y);
     if(!u->banner_count){
-        if(s==PN_OK)s=note(u,"横幅目录（piconano/banners）暂无可用图片（支持 PNG/JPG）。通过传书选择「首页横幅」上传即可在此选用。",444);
+        if(s==PN_OK)s=note(u,"横幅目录（piconano/banners）暂无可用图片（支持 PNG/JPG）。通过传书选择「首页横幅」上传即可在此选用。",HB_LIST_Y+34);
     }else{
-        size_t visible=u->banner_count>5?5:u->banner_count;
-        pn_w_card(f,410,(int)visible);
-        for(size_t i=0;i<visible && s==PN_OK;i++){
+        pn_w_card(f,HB_LIST_Y,(int)u->banner_count);
+        for(size_t i=0;i<u->banner_count && s==PN_OK;i++){
             bool active=!strcmp(ui->home.banner,u->banner_names[i]);
-            s=pn_w_card_row(font,f,u->banner_names[i],active?"当前已选用 · 顶部已预览":"轻点预览并设为主页顶部背景",NULL,PN_ICON_IMAGE,active?PN_ROW_ON:0u,410+(int)i*ROW_H,i+1==visible);
+            s=pn_w_card_row(font,f,u->banner_names[i],active?"当前已选用 · 顶部已预览":"轻点预览并设为主页顶部背景",NULL,PN_ICON_IMAGE,active?PN_ROW_ON:0u,HB_LIST_Y+(int)i*ROW_H,i+1==u->banner_count);
         }
     }
     if(s==PN_OK && (u->banner_has_prev || u->banner_more)){
         s=pn_font_size(font,28);
-        if(s==PN_OK)s=pn_w_button(font,f,"上一页",32,960,296,80,u->banner_has_prev?0u:PN_W_DISABLED);
-        if(s==PN_OK)s=pn_w_button(font,f,"下一页",356,960,296,80,u->banner_more?0u:PN_W_DISABLED);
+        if(s==PN_OK)s=pn_w_button(font,f,"上一页",32,HB_PAGER_Y,296,HB_PAGER_H,u->banner_has_prev?0u:PN_W_DISABLED);
+        if(s==PN_OK)s=pn_w_button(font,f,"下一页",356,HB_PAGER_Y,296,HB_PAGER_H,u->banner_more?0u:PN_W_DISABLED);
     }
-    if(s==PN_OK && *u->message)s=note(u,u->message,1088);
+    if(s==PN_OK && *u->message)s=note(u,u->message,1198);
     return s;
 }
 // 将全局设置的命令映射到共用状态栏控件。/ Map global settings commands to the shared status bar controls.
@@ -1297,7 +2067,11 @@ static const int sbar_commands[PN_SBAR_UI_LAST+1]={
     [PN_SBAR_UI_RESET]=PN_SETUI_SBAR_RESET,
     [PN_SBAR_UI_MODAL_CLOSE]=PN_SETUI_SBAR_MODAL_CLOSE,
     [PN_SBAR_UI_USE_GLOBAL]=-1,
-    [PN_SBAR_UI_STEP_BASE]=PN_SETUI_SBAR_STEP,PN_SETUI_SBAR_STEP+1,PN_SETUI_SBAR_STEP+2
+    [PN_SBAR_UI_STEP_BASE]=PN_SETUI_SBAR_STEP,PN_SETUI_SBAR_STEP+1,PN_SETUI_SBAR_STEP+2,
+    [PN_SBAR_UI_TOP_LEFT_DEC]=PN_SETUI_SBAR_SIDE,PN_SETUI_SBAR_SIDE+1,PN_SETUI_SBAR_SIDE+2,PN_SETUI_SBAR_SIDE+3,
+    PN_SETUI_SBAR_SIDE+4,PN_SETUI_SBAR_SIDE+5,PN_SETUI_SBAR_SIDE+6,PN_SETUI_SBAR_SIDE+7,
+    [PN_SBAR_UI_BOTTOM_MARGIN_DEC]=PN_SETUI_SBAR_BOTTOM_MARGIN_DEC,
+    [PN_SBAR_UI_BOTTOM_MARGIN_INC]=PN_SETUI_SBAR_BOTTOM_MARGIN_INC
 };
 
 #include "pn_settings_visual.inc"
@@ -1305,6 +2079,9 @@ static uint64_t set_hash(uint64_t h,uint64_t v){h^=v+0x9e3779b97f4a7c15ull+(h<<6
 static uint64_t set_hash_str(uint64_t h,const char *s){if(!s)return set_hash(h,0);while(*s){h^=(unsigned char)*s++;h*=1099511628211ull;}return h;}
 static uint64_t settings_root_key(const pn_settings_ui_t *ui,const su_t *u){
     uint64_t h=0x504e53455432ull; // "PNSET2"
+    h=set_hash(h,(uint64_t)pn_ui_orientation());
+    h=set_hash(h,(uint64_t)ui->landscape.columns);
+    h=set_hash(h,(uint64_t)u->orient_modal);
     h=set_hash(h,u->frame_cache.font_epoch);
     h=set_hash(h,ui->home.ui_depth);h=set_hash(h,ui->home.ui_size);h=set_hash(h,ui->flags);h=set_hash(h,ui->auto_lock_minutes);
     h=set_hash(h,ui->shelf.style);h=set_hash(h,ui->shelf.columns);
@@ -1312,10 +2089,12 @@ static uint64_t settings_root_key(const pn_settings_ui_t *ui,const su_t *u){
     h=set_hash(h,ui->gestures.double_tap_wake);h=set_hash(h,ui->gestures.middle_hold_wake);
     h=set_hash(h,ui->gestures.root_ripple);
     h=set_hash(h,ui->status_bar.enabled);h=set_hash(h,ui->status_bar.position);
-    h=set_hash(h,ui->status_bar.font_px);h=set_hash(h,ui->status_bar.progress_bar);h=set_hash(h,ui->status_bar.margin_px);
+    h=set_hash(h,ui->status_bar.font_px);h=set_hash(h,ui->status_bar.progress_bar);h=set_hash(h,ui->status_bar.margin_px);h=set_hash(h,ui->status_bar.bottom_margin_px);
     h=set_hash(h,u->global_style.vertical);h=set_hash(h,u->global_style.pixels);h=set_hash(h,u->global_style.line_percent);
     h=set_hash(h,u->global_style.margin);h=set_hash(h,u->global_style.hide_bars);
     h=set_hash(h,u->state!=NULL);
+    h=set_hash(h,u->ble.wanted);h=set_hash(h,(uint64_t)u->ble.state);
+    h=set_hash(h,(uint64_t)u->ble.block_reason);h=set_hash(h,(uint64_t)u->ble.rf_owner);
     h=set_hash_str(h,u->lan);h=set_hash_str(h,u->about.version);h=set_hash_str(h,pn_w_brand());h=set_hash_str(h,u->message);
     return h?h:1u;
 }
@@ -1328,7 +2107,7 @@ static pn_status_t show_profile(pn_settings_ui_t *ui,pn_settings_present_fn pres
     su_t *u=ui->impl;pn_w_status_snapshot_t snapshot=pn_w_status_snapshot();ui->presented=false;
     // 设置一级页复用外部整页菜单缓存：从书库/首页切换或子页返回时零重绘，只按需补顶部状态带。
     // Settings root reuses the external whole-frame menu cache: zero redraw when switching tabs or returning from sub-pages, patching only the status band on clock/battery change.
-    if(u->screen==SCREEN_MAIN && profile==PN_REFRESH_GL16 && u->frame_cache.begin && u->frame_cache.commit && u->frame_cache.abort){
+    if(u->screen==SCREEN_MAIN && !u->orient_modal && profile==PN_REFRESH_GL16 && u->frame_cache.begin && u->frame_cache.commit && u->frame_cache.abort){
         uint64_t key=settings_root_key(ui,u),aux=settings_status_key(&snapshot);
         bool hit=false,same_aux=false;
         uint8_t *cached=u->frame_cache.begin(u->frame_cache.ctx,key,aux,&hit,&same_aux);
@@ -1374,11 +2153,11 @@ static pn_status_t show_profile(pn_settings_ui_t *ui,pn_settings_present_fn pres
     // Borrow the resident Chinese face only when rendering custom CJK text, Pinyin candidates or user filenames, avoiding redundant font opens on default Settings root.
     bool need_scope=*pn_w_brand()!=0 || u->screen==SCREEN_HOME_MOTTO || u->screen==SCREEN_HOME_MOTTO_EDIT || u->screen==SCREEN_HOME_MOTTO_EXCERPTS
         || u->screen==SCREEN_GLOBAL_STYLE || u->screen==SCREEN_GLOBAL_BG || u->screen==SCREEN_GLOBAL_CHAPTER || u->screen==SCREEN_GLOBAL_QUOTE || u->screen==SCREEN_GLOBAL_GUIDE || u->screen==SCREEN_GLOBAL_PREVIEW || u->screen==SCREEN_HOME_BANNER
-        || u->screen==SCREEN_STATUS_BAR || u->screen==SCREEN_KEYS;
+        || u->screen==SCREEN_STATUS_BAR || u->screen==SCREEN_KEYS || u->screen==SCREEN_WIFI || u->screen==SCREEN_BLE_SCAN || u->screen==SCREEN_BLE_LEARN;
     pn_w_font_scope_t scope={0};if(need_scope)(void)pn_w_font_scope_begin(&scope,u->pool,NULL);
     pn_status_t s=u->profiles.active?pn_layout_picker_draw(&u->profiles,&u->font,&u->canvas,false):u->style_font_picking?
         pn_style_font_picker_render(&u->style_font_picker,&u->global_style,u->screen==SCREEN_GLOBAL_QUOTE,&u->font,&u->canvas,*u->message?u->message:NULL):
-        u->screen==SCREEN_KEYS?draw_keys(ui,u):u->screen==SCREEN_REFRESH?draw_refresh(ui,u):u->screen==SCREEN_ABOUT?draw_about(ui,u):u->screen==SCREEN_LOCK?draw_lock(ui,u):u->screen==SCREEN_WIFI_SCAN?draw_scan(u):u->screen==SCREEN_WIFI?draw_wifi(u):u->screen==SCREEN_WIFI_EDIT?draw_wifi_edit(u,NULL):u->screen==SCREEN_APPEARANCE?draw_appearance(ui,u):u->screen==SCREEN_GLOBAL_STYLE?draw_global_style(ui,u):u->screen==SCREEN_GLOBAL_MARGINS?draw_global_margins(u):u->screen==SCREEN_GLOBAL_BG?draw_global_bg(u):u->screen==SCREEN_GLOBAL_CHAPTER?draw_global_chapter(u):u->screen==SCREEN_GLOBAL_QUOTE?draw_global_quote(u):u->screen==SCREEN_GLOBAL_GUIDE?draw_global_guide(ui,u):u->screen==SCREEN_GLOBAL_PREVIEW?draw_global_preview(ui,u):u->screen==SCREEN_HOME_MOTTO?draw_home_motto(ui,u):u->screen==SCREEN_HOME_MOTTO_EDIT?draw_home_motto_edit(u,NULL):u->screen==SCREEN_HOME_MOTTO_EXCERPTS?draw_home_motto_excerpts(ui,u):u->screen==SCREEN_HOME_BANNER?draw_home_banner(ui,u):u->screen==SCREEN_STATUS_BAR?draw_status_bar(ui,u):draw_main(ui,u);
+        u->screen==SCREEN_KEYS?draw_keys(ui,u):u->screen==SCREEN_REFRESH?draw_refresh(ui,u):u->screen==SCREEN_ABOUT?draw_about(ui,u):u->screen==SCREEN_LOCK?draw_lock(ui,u):u->screen==SCREEN_WIFI_SCAN?draw_scan(u):u->screen==SCREEN_WIFI?draw_wifi(u):u->screen==SCREEN_BLE_SCAN?draw_ble_scan(u):u->screen==SCREEN_BLE_LEARN?draw_ble_learn(u):u->screen==SCREEN_WIFI_EDIT?draw_wifi_edit(u,NULL):u->screen==SCREEN_QUICK?draw_quick(ui,u):u->screen==SCREEN_APPEARANCE?draw_appearance(ui,u):u->screen==SCREEN_GLOBAL_STYLE?draw_global_style(ui,u):u->screen==SCREEN_GLOBAL_MARGINS?draw_global_margins(u):u->screen==SCREEN_GLOBAL_BG?draw_global_bg(u):u->screen==SCREEN_GLOBAL_CHAPTER?draw_global_chapter(u):u->screen==SCREEN_GLOBAL_QUOTE?draw_global_quote(u):u->screen==SCREEN_GLOBAL_GUIDE?draw_global_guide(ui,u):u->screen==SCREEN_GLOBAL_PREVIEW?draw_global_preview(ui,u):u->screen==SCREEN_HOME_MOTTO?draw_home_motto(ui,u):u->screen==SCREEN_HOME_MOTTO_EDIT?draw_home_motto_edit(u,NULL):u->screen==SCREEN_HOME_MOTTO_EXCERPTS?draw_home_motto_excerpts(ui,u):u->screen==SCREEN_HOME_BANNER?draw_home_banner(ui,u):u->screen==SCREEN_STATUS_BAR?draw_status_bar(ui,u):draw_main(ui,u);
     if(need_scope)pn_w_font_scope_end(&scope);
     pn_profile_end(&span,s);
     if(s==PN_OK)s=present(ctx,&u->canvas,profile);
@@ -1389,7 +2168,7 @@ static pn_status_t show(pn_settings_ui_t *ui,pn_settings_present_fn present,void
 /* 只重画改变的控件；旧提示、外部快照变化或失败回执走完整路径。
  * Repaint only changed controls; old notices, changed external snapshots or failed receipts use the complete path. */
 static pn_status_t show_controls(pn_settings_ui_t *ui,su_t *u,uint8_t old_flags,pn_shelf_prefs_t old_shelf,uint16_t old_auto_lock,int command,bool local,pn_settings_present_fn present,void *ctx){
-    if(!local || !ui->presented || u->snapshot_dirty || *u->message)return show(ui,present,ctx);
+    if(pn_ui_landscape() || !local || !ui->presented || u->snapshot_dirty || *u->message)return show(ui,present,ctx);
     pn_status_t s=PN_OK;bool changed=false;
     if(u->screen==SCREEN_KEYS && ((command>=PN_SETUI_TOGGLE && command<PN_SETUI_TOGGLE+4) || command==PN_SETUI_VERTICAL_TURN)){
         return show(ui,present,ctx);
@@ -1628,7 +2407,7 @@ pn_status_t pn_settings_ui_open_fast(pn_settings_ui_t *ui,pn_pool_t *pool,pn_med
     pn_gesture_prefs_t gestures=pn_gesture_prefs_default();
     if(snapshot && snapshot->has_gestures){gestures=snapshot->gestures;u->gestures_known=true;}
     else u->gestures_known=!state || pn_settings_load_gestures(state,dir,&gestures)==PN_OK;
-    u->sbar_pick_slot=-1;u->gesture_pick_slot=-1;u->status_bar_return_screen=SCREEN_MAIN;u->global_preview_return_screen=SCREEN_GLOBAL_STYLE;
+    u->sbar_pick_slot=-1;u->gesture_pick_slot=-1;u->status_bar_return_screen=SCREEN_MAIN;u->global_preview_return_screen=SCREEN_GLOBAL_STYLE;u->ble_selected_slot=0xFFu;u->ble.active_slot=0xFFu;u->ble.recent_slot=0xFFu;u->ble.learn.peer_slot=0xFFu;
     pn_home_prefs_t home=pn_home_prefs_default();
     if(snapshot && snapshot->has_home)home=snapshot->home;
     else if(state)(void)pn_home_prefs_load_dir(state,dir,&home);
@@ -1637,12 +2416,16 @@ pn_status_t pn_settings_ui_open_fast(pn_settings_ui_t *ui,pn_pool_t *pool,pn_med
     if(snapshot && snapshot->has_global_style){u->global_style=snapshot->global_style;u->global_style_known=true;}
     else if(state){pn_style_t gs;pn_status_t gstatus=pn_style_global_load(state,dir,&gs);if(gstatus==PN_OK)u->global_style=gs;u->global_style_known=gstatus==PN_OK || gstatus==PN_EMPTY;}
     else u->global_style_known=false;
+    pn_landscape_prefs_t landscape=pn_landscape_prefs_active();
+    if(state){pn_landscape_prefs_t loaded=pn_landscape_prefs_default();pn_status_t ls=pn_landscape_prefs_load_dir(state,dir,&loaded);if(ls==PN_OK){landscape=loaded;pn_landscape_prefs_set_active(&landscape);}u->landscape_known=ls==PN_OK;}
+    else u->landscape_known=false;
     if(snapshot && snapshot->has_about){
         u->about=snapshot->about;
         u->about.version[sizeof u->about.version-1]=0;u->about.storage[sizeof u->about.storage-1]=0;
         u->about.internal[sizeof u->about.internal-1]=0;u->about.screen[sizeof u->about.screen-1]=0;
     }
     if(snapshot && snapshot->has_initial_screen){
+        u->global_from_home=snapshot->global_from_home;
         switch(snapshot->initial_screen){
             case PN_SETUI_APPEARANCE:u->screen=SCREEN_APPEARANCE;break;
             case PN_SETUI_LOCK:u->screen=SCREEN_LOCK;break;
@@ -1650,12 +2433,12 @@ pn_status_t pn_settings_ui_open_fast(pn_settings_ui_t *ui,pn_pool_t *pool,pn_med
             case PN_SETUI_REFRESH:u->screen=SCREEN_REFRESH;break;
             case PN_SETUI_ABOUT:u->screen=SCREEN_ABOUT;u->about_tab=snapshot->initial_tab<2u?snapshot->initial_tab:0u;break;
             case PN_SETUI_STATUS_BAR:u->screen=SCREEN_STATUS_BAR;u->status_bar_return_screen=SCREEN_MAIN;break;
-            case PN_SETUI_WIFI:u->screen=SCREEN_WIFI;break;
+            case PN_SETUI_WIFI:u->screen=SCREEN_WIFI;u->net_tab=snapshot->initial_tab<2u?snapshot->initial_tab:0u;break;
             case PN_SETUI_GLOBAL_STYLE:u->screen=SCREEN_GLOBAL_STYLE;u->global_style_tab=snapshot->initial_tab<PN_TYPESET_TAB_COUNT?snapshot->initial_tab:0u;break;
             default:break;
         }
     }
-    *ui=(pn_settings_ui_t){.impl=u,.active=true,.flags=flags,.shelf=shelf,.home=home,.index_wait=index_wait,.vertical_turn=vertical_turn,.auto_lock_minutes=auto_lock_minutes,.status_bar=status_bar,.gestures=gestures};
+    *ui=(pn_settings_ui_t){.impl=u,.active=true,.flags=flags,.shelf=shelf,.home=home,.landscape=landscape,.pending_orientation=pn_ui_orientation(),.index_wait=index_wait,.vertical_turn=vertical_turn,.auto_lock_minutes=auto_lock_minutes,.status_bar=status_bar,.gestures=gestures};
     (void)show(ui,present,ctx);return PN_OK;
 }
 pn_status_t pn_settings_ui_open_cached(pn_settings_ui_t *ui,pn_pool_t *pool,pn_media_t *state,const char *dir,pn_font_t *return_slot,pn_settings_present_fn present,void *ctx){
@@ -1742,6 +2525,14 @@ pn_status_t pn_settings_save_gestures(pn_media_t *state,const char *dir,const pn
     (void)pn_media_release(state,&lease);
     return s;
 }
+pn_status_t pn_settings_toggle_shake(pn_media_t *state,const char *dir,pn_gesture_prefs_t *prefs){
+    if(!prefs)return PN_INVALID;
+    pn_gesture_prefs_t next=*prefs;
+    next.shake_turn=!next.shake_turn;
+    pn_status_t status=pn_settings_save_gestures(state,dir,&next);
+    if(status==PN_OK)*prefs=next;
+    return status;
+}
 static pn_status_t commit_status_bar(pn_settings_ui_t *ui,su_t *u,const pn_status_bar_prefs_t *next){
     pn_status_t s=PN_UNSUPPORTED;
     if(u->state && u->status_bar_known){
@@ -1809,6 +2600,14 @@ static pn_status_t commit_global_style(su_t *u,const pn_style_t *next){
         snprintf(u->message,sizeof u->message,s==PN_UNSUPPORTED?"内部存储不可用，设置不能保存":"保存失败，请重试");}
     return s;
 }
+static pn_status_t commit_landscape(pn_settings_ui_t *ui,su_t *u,const pn_landscape_prefs_t *next){
+    if(pn_landscape_prefs_validate(next)!=PN_OK)return PN_INVALID;
+    pn_status_t s=u->state?pn_landscape_prefs_save_dir(u->state,u->dir,next):PN_UNSUPPORTED;
+    if(s==PN_OK){ui->landscape=*next;pn_landscape_prefs_set_active(&ui->landscape);u->landscape_known=true;u->message[0]=0;}
+    else{pn_landscape_prefs_t reread=pn_landscape_prefs_default();if(u->state && pn_landscape_prefs_load_dir(u->state,u->dir,&reread)==PN_OK){ui->landscape=reread;pn_landscape_prefs_set_active(&ui->landscape);}
+        snprintf(u->message,sizeof u->message,s==PN_UNSUPPORTED?"内部存储不可用，设置不能保存":"保存失败，请重试");}
+    return s;
+}
 static void banner_load_page(su_t *u,const char *cursor,bool previous){
     u->banner_count=0;u->banner_more=false;u->banner_has_prev=false;
     const char *bdir=banner_active_dir(u);
@@ -1816,10 +2615,11 @@ static void banner_load_page(su_t *u,const char *cursor,bool previous){
     pn_catalog_page_t *page=pn_alloc_tagged(u->pool,PN_MEM_UI,sizeof *page);if(!page)return;
     pn_media_lease_t lease={0};
     if(pn_media_acquire(u->wallpaper_media,PN_MEDIA_READ,&lease)==PN_OK){
-        pn_status_t s=previous?pn_catalog_image_page_before(u->wallpaper_media,&lease,bdir,cursor,page):pn_catalog_image_page(u->wallpaper_media,&lease,bdir,cursor,page);
+        size_t limit=sizeof u->banner_names/sizeof u->banner_names[0];
+        pn_status_t s=pn_catalog_image_page_n(u->wallpaper_media,&lease,bdir,cursor,previous,limit,page);
         (void)pn_media_release(u->wallpaper_media,&lease);
         if(s==PN_OK){
-            for(size_t i=0;i<page->count && u->banner_count<6;i++){
+            for(size_t i=0;i<page->count;i++){
                 if(strlen(page->items[i].name)<PN_HOME_BANNER_MAX){strcpy(u->banner_names[u->banner_count++],page->items[i].name);}
             }
             u->banner_more=page->more;u->banner_has_prev=page->index>0;
@@ -1856,7 +2656,7 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         pn_status_t shown=show(ui,present,ctx);return shown!=PN_OK?shown:s;
     }
     // 测试中忽略的输入不清掉“正在连接”提示。/ Inputs ignored during a test keep the connecting notice.
-    if((u->screen==SCREEN_WIFI || u->screen==SCREEN_WIFI_SCAN) && command==PN_SETUI_WIFI_SCAN && u->networks.count<PN_NETWORK_MAX && !u->scanning){
+    if(((u->screen==SCREEN_WIFI && u->net_tab==0u) || u->screen==SCREEN_WIFI_SCAN) && command==PN_SETUI_WIFI_SCAN && u->networks.count<PN_NETWORK_MAX && !u->scanning){
         u->scanning=true;u->nearby.count=0;u->message[0]=0;u->screen=SCREEN_WIFI_SCAN;
         ui->request=PN_SETUI_WIFI_SCAN;return show(ui,present,ctx);
     }
@@ -1921,9 +2721,40 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         if(status!=PN_OK)snprintf(u->message,sizeof u->message,"字体未保存，请重试");
         pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
     }
+    if(u->screen==SCREEN_BLE_SCAN || u->screen==SCREEN_BLE_LEARN ||
+       (u->screen==SCREEN_WIFI && (command==PN_SETUI_NET_TAB || command==PN_SETUI_NET_TAB+1 || u->net_tab==1u))){
+        pn_status_t bs=ble_handle_event(ui,u,command,present,ctx);
+        if(bs!=PN_EMPTY || u->screen==SCREEN_BLE_SCAN || u->screen==SCREEN_BLE_LEARN)return bs;
+    }
+    if(u->orient_modal){
+        if(command==PN_SETUI_ORIENT_CANCEL || command==PN_SETUI_BACK){u->orient_modal=false;return show(ui,present,ctx);}
+        if(command==PN_SETUI_ORIENT_CONFIRM){
+            pn_status_t s=u->state?pn_orientation_save_dir(u->state,u->dir,u->orient_pending):PN_UNSUPPORTED;
+            u->orient_modal=false;
+            if(s==PN_OK){ui->pending_orientation=u->orient_pending;ui->request=PN_SETUI_ORIENT_CONFIRM;return PN_OK;}
+            snprintf(u->message,sizeof u->message,s==PN_UNSUPPORTED?"内部存储不可用，无法保存屏幕方向":"保存屏幕方向失败，请重试");
+            pn_status_t shown=show(ui,present,ctx);return shown==PN_OK?s:shown;
+        }
+        return PN_EMPTY;
+    }
+    if(command==PN_SETUI_ORIENT_PORTRAIT || command==PN_SETUI_ORIENT_LAND_R || command==PN_SETUI_ORIENT_LAND_L){
+        pn_orientation_t target=command==PN_SETUI_ORIENT_LAND_R?PN_ORIENT_LANDSCAPE_R:command==PN_SETUI_ORIENT_LAND_L?PN_ORIENT_LANDSCAPE_L:PN_ORIENT_PORTRAIT;
+        if(target==pn_ui_orientation())return PN_OK;
+        u->orient_pending=target;u->orient_modal=true;return show(ui,present,ctx);
+    }
+    if(command==PN_SETUI_LAND_COLUMNS || command==PN_SETUI_LAND_COLUMNS+1){
+        pn_landscape_prefs_t next=ui->landscape;
+        next.shelf_columns=(command==PN_SETUI_LAND_COLUMNS+1)?6u:5u;
+        if(next.shelf_columns==ui->landscape.shelf_columns)return PN_OK;
+        status=commit_landscape(ui,u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
+    }
+    if(command==PN_SETUI_VERT_FLIP_TURN){
+        pn_landscape_prefs_t next=ui->landscape;next.vertical_flip_turn=next.vertical_flip_turn?0u:1u;
+        status=commit_landscape(ui,u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
+    }
     if(command==PN_SETUI_BACK){
         if(u->screen==SCREEN_GLOBAL_GUIDE || (u->screen==SCREEN_GLOBAL_PREVIEW && u->global_preview_return_screen!=SCREEN_GLOBAL_GUIDE)){pn_style_fonts_close(&u->sample_faces);}
-        if(u->screen==SCREEN_GLOBAL_STYLE)close_sample_body(u);
+        if(u->screen==SCREEN_GLOBAL_STYLE){close_sample_body(u);if(u->global_from_home){ui->request=PN_SETUI_HOME;return PN_OK;}}
         if(u->screen==SCREEN_GLOBAL_PREVIEW)pn_paper_close(&u->sample_paper);
         if(u->screen==SCREEN_GLOBAL_BG)pn_background_gallery_close(&u->paper_gallery);
         if(u->screen==SCREEN_STATUS_BAR && u->sbar_pick_slot>=0){u->sbar_pick_slot=-1;return show(ui,present,ctx);}
@@ -1934,7 +2765,7 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
                 :u->screen==SCREEN_GLOBAL_PREVIEW?u->global_preview_return_screen
                 :u->screen==SCREEN_STATUS_BAR?u->status_bar_return_screen
                 :(u->screen==SCREEN_HOME_MOTTO_EDIT || u->screen==SCREEN_HOME_MOTTO_EXCERPTS)?(motto_excerpts_release(u),SCREEN_HOME_MOTTO)
-                :(u->screen==SCREEN_HOME_MOTTO || u->screen==SCREEN_HOME_BANNER)?SCREEN_APPEARANCE
+                :(u->screen==SCREEN_HOME_MOTTO || u->screen==SCREEN_HOME_BANNER || u->screen==SCREEN_QUICK)?SCREEN_APPEARANCE
                 :SCREEN_MAIN;
             return show(ui,present,ctx);
         }
@@ -2014,7 +2845,7 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         if(handled){
             if(!memcmp(&prev_g,&next,sizeof next))return PN_OK;
             status=commit_gestures(ui,u,&next);
-            if(status==PN_OK && local && ui->presented && !u->snapshot_dirty && !*u->message){
+            if(status==PN_OK && local && ui->presented && !u->snapshot_dirty && !*u->message && !pn_ui_landscape()){
                 bool partial_ok=false;
                 pn_status_t ps=PN_OK;
                 pn_w_font_scope_t scope={0};(void)pn_w_font_scope_begin(&scope,u->pool,NULL);
@@ -2077,6 +2908,28 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
             pn_style_font_picker_labels(&u->style_font_picker,&u->global_style);return show(ui,present,ctx);
         }
         if(command==PN_SETUI_GSTYLE_GUIDE){status=prepare_global_sample_faces(u,false);if(status!=PN_OK)return status;u->screen=SCREEN_GLOBAL_GUIDE;return show(ui,present,ctx);}
+        if(command==PN_SETUI_COLUMN_SINGLE || command==PN_SETUI_COLUMN_DUAL){
+            pn_landscape_prefs_t next=ui->landscape;
+            next.columns=command==PN_SETUI_COLUMN_DUAL?PN_LAND_COL_DUAL:PN_LAND_COL_SINGLE;
+            if(next.columns==ui->landscape.columns)return PN_OK;
+            status=commit_landscape(ui,u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
+        }
+        if(command==PN_SETUI_GUTTER_DEC || command==PN_SETUI_GUTTER_INC){
+            pn_landscape_prefs_t next=ui->landscape;
+            int g=(int)next.gutter_px+(command==PN_SETUI_GUTTER_INC?(int)PN_LAND_GUTTER_STEP:-(int)PN_LAND_GUTTER_STEP);
+            if(g<(int)PN_LAND_GUTTER_MIN)g=(int)PN_LAND_GUTTER_MIN;
+            if(g>(int)PN_LAND_GUTTER_MAX)g=(int)PN_LAND_GUTTER_MAX;
+            g&=~1;
+            if((uint16_t)g==ui->landscape.gutter_px)return PN_OK;
+            next.gutter_px=(uint16_t)g;
+            status=commit_landscape(ui,u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
+        }
+        if(command>=PN_SETUI_DIVIDER && command<=PN_SETUI_DIVIDER+2){
+            pn_landscape_prefs_t next=ui->landscape;
+            next.divider_style=(uint8_t)(command-PN_SETUI_DIVIDER);
+            if(next.divider_style==ui->landscape.divider_style)return PN_OK;
+            status=commit_landscape(ui,u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
+        }
         pn_style_t next=u->global_style;bool handled=true;
         if(command==PN_SETUI_GSTYLE_RESET){next=pn_style_default(PN_STYLE_DEFAULT_PIXELS);}
         else if(command==PN_SETUI_DIRECTION){next.vertical=!next.vertical;}
@@ -2121,6 +2974,28 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
     }
     if(u->screen==SCREEN_GLOBAL_CHAPTER){
         if(command==PN_SETUI_GSTYLE_DESIGNS){u->chapter_gallery_page=pn_chapter_gallery_page(u->global_style.chapter_style);u->chapter_gallery=true;return show(ui,present,ctx);}
+        if(command==PN_SETUI_COLUMN_SINGLE || command==PN_SETUI_COLUMN_DUAL){
+            pn_landscape_prefs_t next=ui->landscape;
+            next.columns=command==PN_SETUI_COLUMN_DUAL?PN_LAND_COL_DUAL:PN_LAND_COL_SINGLE;
+            if(next.columns==ui->landscape.columns)return PN_OK;
+            status=commit_landscape(ui,u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
+        }
+        if(command==PN_SETUI_GUTTER_DEC || command==PN_SETUI_GUTTER_INC){
+            pn_landscape_prefs_t next=ui->landscape;
+            int g=(int)next.gutter_px+(command==PN_SETUI_GUTTER_INC?(int)PN_LAND_GUTTER_STEP:-(int)PN_LAND_GUTTER_STEP);
+            if(g<(int)PN_LAND_GUTTER_MIN)g=(int)PN_LAND_GUTTER_MIN;
+            if(g>(int)PN_LAND_GUTTER_MAX)g=(int)PN_LAND_GUTTER_MAX;
+            g&=~1;
+            if((uint16_t)g==ui->landscape.gutter_px)return PN_OK;
+            next.gutter_px=(uint16_t)g;
+            status=commit_landscape(ui,u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
+        }
+        if(command>=PN_SETUI_DIVIDER && command<=PN_SETUI_DIVIDER+2){
+            pn_landscape_prefs_t next=ui->landscape;
+            next.divider_style=(uint8_t)(command-PN_SETUI_DIVIDER);
+            if(next.divider_style==ui->landscape.divider_style)return PN_OK;
+            status=commit_landscape(ui,u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
+        }
         pn_style_t next=u->global_style;bool handled=true;
         if(command==PN_SETUI_GSTYLE_CHAPTER_RESET){
             next.chapter_scale_percent=0;next.chapter_align=0;next.chapter_bold=0;next.chapter_gap=0;
@@ -2157,6 +3032,28 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
     }
     if(u->screen==SCREEN_GLOBAL_GUIDE){
+        if(command==PN_SETUI_COLUMN_SINGLE || command==PN_SETUI_COLUMN_DUAL){
+            pn_landscape_prefs_t next=ui->landscape;
+            next.columns=command==PN_SETUI_COLUMN_DUAL?PN_LAND_COL_DUAL:PN_LAND_COL_SINGLE;
+            if(next.columns==ui->landscape.columns)return PN_OK;
+            status=commit_landscape(ui,u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
+        }
+        if(command==PN_SETUI_GUTTER_DEC || command==PN_SETUI_GUTTER_INC){
+            pn_landscape_prefs_t next=ui->landscape;
+            int g=(int)next.gutter_px+(command==PN_SETUI_GUTTER_INC?(int)PN_LAND_GUTTER_STEP:-(int)PN_LAND_GUTTER_STEP);
+            if(g<(int)PN_LAND_GUTTER_MIN)g=(int)PN_LAND_GUTTER_MIN;
+            if(g>(int)PN_LAND_GUTTER_MAX)g=(int)PN_LAND_GUTTER_MAX;
+            g&=~1;
+            if((uint16_t)g==ui->landscape.gutter_px)return PN_OK;
+            next.gutter_px=(uint16_t)g;
+            status=commit_landscape(ui,u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
+        }
+        if(command>=PN_SETUI_DIVIDER && command<=PN_SETUI_DIVIDER+2){
+            pn_landscape_prefs_t next=ui->landscape;
+            next.divider_style=(uint8_t)(command-PN_SETUI_DIVIDER);
+            if(next.divider_style==ui->landscape.divider_style)return PN_OK;
+            status=commit_landscape(ui,u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
+        }
         pn_style_t next=u->global_style;bool handled=true;
         if(command==PN_SETUI_GSTYLE_GUIDE_RESET){
             next.reading_line=0;next.reading_line_offset=0;next.reading_line_shade=0;
@@ -2186,36 +3083,36 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
             u->margin_step_mult=pn_margin_step_select(u->margin_step_mult,(unsigned)(command-PN_SETUI_GSTYLE_MSTEP));
             return show(ui,present,ctx);
         }
+        if(command==PN_SETUI_COLUMN_SINGLE || command==PN_SETUI_COLUMN_DUAL){
+            pn_landscape_prefs_t next=ui->landscape;
+            next.columns=command==PN_SETUI_COLUMN_DUAL?PN_LAND_COL_DUAL:PN_LAND_COL_SINGLE;
+            if(next.columns==ui->landscape.columns)return PN_OK;
+            status=commit_landscape(ui,u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
+        }
+        if(command==PN_SETUI_GUTTER_DEC || command==PN_SETUI_GUTTER_INC){
+            pn_landscape_prefs_t next=ui->landscape;
+            int g=(int)next.gutter_px+(command==PN_SETUI_GUTTER_INC?(int)PN_LAND_GUTTER_STEP:-(int)PN_LAND_GUTTER_STEP);
+            if(g<(int)PN_LAND_GUTTER_MIN)g=(int)PN_LAND_GUTTER_MIN;
+            if(g>(int)PN_LAND_GUTTER_MAX)g=(int)PN_LAND_GUTTER_MAX;
+            g&=~1;
+            if((uint16_t)g==ui->landscape.gutter_px)return PN_OK;
+            next.gutter_px=(uint16_t)g;
+            status=commit_landscape(ui,u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
+        }
+        if(command>=PN_SETUI_DIVIDER && command<=PN_SETUI_DIVIDER+2){
+            pn_landscape_prefs_t next=ui->landscape;
+            next.divider_style=(uint8_t)(command-PN_SETUI_DIVIDER);
+            if(next.divider_style==ui->landscape.divider_style)return PN_OK;
+            status=commit_landscape(ui,u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
+        }
         pn_style_t next=u->global_style;bool handled=true;
         if(command==PN_SETUI_GSTYLE_MARGINS_RESET){
-            next.margin_top=0;next.margin_bottom=0;pn_style_set_margins_lr(&next,32);
+            next.explicit_edges=0;next.margin_top=0;next.margin_bottom=0;pn_style_set_margins_lr(&next,32);
             next.bg_margin_top=0;next.bg_margin_bottom=0;next.bg_margin_left=0;next.bg_margin_right=0;
         }else if(command>=PN_SETUI_GSTYLE_MADJ && command<PN_SETUI_GSTYLE_MADJ+16){
             unsigned item=(unsigned)(command-PN_SETUI_GSTYLE_MADJ)/2;bool up=((command-PN_SETUI_GSTYLE_MADJ)&1)!=0;
-            int step=4*pn_margin_step_mult(u->margin_step_mult),delta=up?step:-step;
-            int cur=0,hi=(item==0 || item==1 || item==4 || item==5)?PN_STYLE_VERTICAL_MARGIN_MAX:160;
-            switch(item){
-                case 0:cur=pn_style_margin_top(&next);break;
-                case 1:cur=pn_style_margin_bottom(&next);break;
-                case 2:cur=pn_style_margin_left(&next);break;
-                case 3:cur=pn_style_margin_right(&next);break;
-                case 4:cur=(int)next.bg_margin_top;break;
-                case 5:cur=(int)next.bg_margin_bottom;break;
-                case 6:cur=(int)next.bg_margin_left;break;
-                default:cur=(int)next.bg_margin_right;break;
-            }
-            int low=next.vertical && item<2?(item==0?4:40):0;
-            int val=cur+delta;if(val<low)val=low;if(val>hi)val=hi;
-            switch(item){
-                case 0:next.margin_top=(uint16_t)val;break;
-                case 1:next.margin_bottom=(uint16_t)val;break;
-                case 2:pn_style_set_margin_left(&next,val);break;
-                case 3:pn_style_set_margin_right(&next,val);break;
-                case 4:next.bg_margin_top=(uint16_t)val;break;
-                case 5:next.bg_margin_bottom=(uint16_t)val;break;
-                case 6:next.bg_margin_left=(uint16_t)val;break;
-                default:next.bg_margin_right=(uint16_t)val;break;
-            }
+            int step=2*pn_margin_step_mult(u->margin_step_mult),delta=up?step:-step;
+            if(!pn_style_adjust_margin(&next,item,delta))return PN_OK;
         }else handled=false;
         if(handled){if(pn_style_validate(&next)==PN_OK)status=commit_global_style(u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;}
     }
@@ -2245,6 +3142,20 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         status=commit_global_style(u,&next);
         if(status==PN_OK){pn_background_gallery_close(&u->paper_gallery);u->screen=SCREEN_GLOBAL_STYLE;}
         pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
+    }
+    if(u->screen==SCREEN_APPEARANCE && command==QUICK_OPEN){
+        u->screen=SCREEN_QUICK;u->quick_slot=0;return show(ui,present,ctx);
+    }
+    if(u->screen==SCREEN_QUICK){
+        if(command>=QUICK_SLOT && command<QUICK_PICK){u->quick_slot=command-QUICK_SLOT;return show(ui,present,ctx);}
+        if(command==QUICK_RESET || (command>=QUICK_PICK && command<QUICK_PICK+PN_QUICK_COUNT)){
+            pn_home_prefs_t next=ui->home;
+            next.shortcuts=command==QUICK_RESET?0:pn_home_assign(next.shortcuts,u->quick_slot,command-QUICK_PICK);
+            status=commit_home(ui,u,&next);
+            pn_status_t shown=show(ui,present,ctx);
+            return status==PN_OK?shown:status;
+        }
+        return PN_OK;
     }
     if(command==PN_SETUI_HOME_MOTTO){u->screen=SCREEN_HOME_MOTTO;return show(ui,present,ctx);}
     if(u->screen==SCREEN_HOME_MOTTO){
@@ -2283,12 +3194,20 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
     if(command==PN_SETUI_HOME_BANNER){banner_load_page(u,"",false);banner_preview_load(u,ui->home.banner);u->screen=SCREEN_HOME_BANNER;return show(ui,present,ctx);}
     if(u->screen==SCREEN_HOME_BANNER){
         if(command==PN_SETUI_BANNER_DEFAULT){pn_home_prefs_t next=ui->home;next.banner[0]=0;status=commit_home(ui,u,&next);if(status==PN_OK){banner_preview_release(u);if(u->state)pn_home_banner_cache_clear(u->state,u->dir);}pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;}
+        if(command>=PN_SETUI_BANNER_DEPTH && command<=PN_SETUI_BANNER_HIDE_TEXT){
+            static const uint8_t presets[4]={PN_HOME_BANNER_DEPTH_LIGHT,PN_HOME_BANNER_DEPTH_STANDARD,PN_HOME_BANNER_DEPTH_DARK,PN_HOME_BANNER_DEPTH_RAW};
+            pn_home_prefs_t next=ui->home;
+            if(command==PN_SETUI_BANNER_HIDE_TEXT)next.banner_hide_text=!next.banner_hide_text;
+            else next.banner_depth=presets[command-PN_SETUI_BANNER_DEPTH];
+            status=commit_home(ui,u,&next);
+            pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
+        }
         if(command==PN_SETUI_BANNER_PREV && u->banner_has_prev && u->banner_count){char cur[PN_HOME_BANNER_MAX];strcpy(cur,u->banner_names[0]);banner_load_page(u,cur,true);return show(ui,present,ctx);}
-        if(command==PN_SETUI_BANNER_NEXT && u->banner_more && u->banner_count){size_t last_idx=u->banner_count>5?4:u->banner_count-1;char cur[PN_HOME_BANNER_MAX];strcpy(cur,u->banner_names[last_idx]);banner_load_page(u,cur,false);return show(ui,present,ctx);}
+        if(command==PN_SETUI_BANNER_NEXT && u->banner_more && u->banner_count){char cur[PN_HOME_BANNER_MAX];strcpy(cur,u->banner_names[u->banner_count-1]);banner_load_page(u,cur,false);return show(ui,present,ctx);}
         if(command>=PN_SETUI_BANNER_ITEM && command<PN_SETUI_BANNER_ITEM+(int)u->banner_count){pn_home_prefs_t next=ui->home;snprintf(next.banner,sizeof next.banner,"%s",u->banner_names[command-PN_SETUI_BANNER_ITEM]);status=commit_home(ui,u,&next);if(status==PN_OK)banner_preview_load(u,next.banner);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;}
     }
-    if(command==PN_SETUI_WIFI){reload_lan(u);u->forget_armed=false;u->screen=SCREEN_WIFI;return show(ui,present,ctx);}
-    if(u->screen==SCREEN_WIFI || u->screen==SCREEN_WIFI_EDIT){pn_status_t s=wifi_event(ui,u,command,present,ctx);if(s!=PN_EMPTY || u->screen==SCREEN_WIFI_EDIT)return s;}
+    if(command==PN_SETUI_WIFI){reload_lan(u);u->forget_armed=false;u->ble_forget_modal=false;u->net_tab=0u;u->screen=SCREEN_WIFI;return show(ui,present,ctx);}
+    if((u->screen==SCREEN_WIFI && u->net_tab==0u) || u->screen==SCREEN_WIFI_EDIT){pn_status_t s=wifi_event(ui,u,command,present,ctx);if(s!=PN_EMPTY || u->screen==SCREEN_WIFI_EDIT)return s;}
     if(command==PN_SETUI_UPDATE || command==PN_SETUI_TIME){u->about_tab=0u;u->screen=SCREEN_ABOUT;return show(ui,present,ctx);}
     if(u->screen==SCREEN_ABOUT && command>=PN_SETUI_ABOUT_TAB && command<PN_SETUI_ABOUT_TAB+2){
         uint8_t tab=(uint8_t)(command-PN_SETUI_ABOUT_TAB);
@@ -2310,6 +3229,14 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
     if(command==PN_SETUI_FONTS_TAB && u->screen==SCREEN_APPEARANCE)return PN_OK;
     if(command==PN_SETUI_LOCK_TAB && u->screen==SCREEN_LOCK)return PN_OK;
     if(command==PN_SETUI_WALLPAPER || command==PN_SETUI_FONTS || command==PN_SETUI_SHELF || command==PN_SETUI_TRANSFER || command==PN_SETUI_HOME){ui->request=command;return PN_OK;}
+    if(u->screen==SCREEN_APPEARANCE && command>=PN_SETUI_HOME_RECENT_STYLE && command<PN_SETUI_HOME_RHYTHM+PN_HOME_RHYTHM_COUNT){
+        pn_home_prefs_t next=ui->home;
+        if(command<PN_SETUI_HOME_RHYTHM)next.recent_style=(uint8_t)(command-PN_SETUI_HOME_RECENT_STYLE);
+        else next.rhythm=(uint8_t)(command-PN_SETUI_HOME_RHYTHM);
+        if(next.recent_style==ui->home.recent_style && next.rhythm==ui->home.rhythm)return PN_OK;
+        status=commit_home(ui,u,&next);
+        pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
+    }
     if(u->screen==SCREEN_APPEARANCE && command>=PN_SETUI_SYSTEM_SIZE && command<PN_SETUI_SYSTEM_DEPTH+3){
         const uint8_t presets[]={1,0,2};
         pn_home_prefs_t next=ui->home;
@@ -2377,17 +3304,37 @@ pn_status_t pn_settings_ui_present(pn_settings_ui_t *ui,pn_settings_present_fn p
 int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
     if(!ui || !ui->impl || x<0 || x>=W || y<0 || y>=H)return -1;
     const su_t *u=ui->impl;
+    int nav_y=pn_w_nav_y();
     // 首帧待重试时只接受持续可见的一级底栏，避免在旧画面上点到新控件。/ While a frame awaits retry, only the persistent root tabs can accept a touch.
-    if(!ui->presented && !(u->screen==SCREEN_MAIN && y>=TAB_Y))return -1;
+    if(!ui->presented && !(u->screen==SCREEN_MAIN && y>=nav_y))return -1;
+    if(u->orient_modal)return hit_orient_modal(u,x,y);
     if(u->profiles.active)return pn_layout_picker_hit(&u->profiles,x,y);
     if(u->screen==SCREEN_MAIN){
-        if(y>=TAB_Y){int tab=pn_w_navigation_hit(x,y);return tab==PN_NAV_HOME?PN_SETUI_HOME:tab==PN_NAV_LIBRARY?PN_SETUI_SHELF:tab==PN_NAV_TRANSFER?PN_SETUI_TRANSFER:-1;}
+        if(y>=nav_y){int tab=pn_w_navigation_hit(x,y);return tab==PN_NAV_HOME?PN_SETUI_HOME:tab==PN_NAV_LIBRARY?PN_SETUI_SHELF:tab==PN_NAV_TRANSFER?PN_SETUI_TRANSFER:-1;}
+        if(pn_ui_landscape()){
+            if(x>=LM_LEFT_X && x<LM_LEFT_X+LM_COL_W){
+                if(y>=LM_TOP_CARD_Y && y<LM_TOP_CARD_Y+LM_ROW_H)return PN_SETUI_GLOBAL_STYLE;
+                if(y>=LM_TOP_CARD_Y+LM_ROW_H && y<LM_TOP_CARD_Y+2*LM_ROW_H)return PN_SETUI_KEYS;
+                if(y>=LM_TOP_CARD_Y+2*LM_ROW_H && y<LM_TOP_CARD_Y+3*LM_ROW_H)return PN_SETUI_STATUS_BAR;
+                if(y>=LM_BOT_CARD_Y && y<LM_BOT_CARD_Y+LM_BOT_ROW_H)return PN_SETUI_WIFI;
+                if(y>=LM_BOT_CARD_Y+LM_BOT_ROW_H && y<LM_BOT_CARD_Y+2*LM_BOT_ROW_H)return PN_SETUI_ABOUT;
+            }else if(x>=LM_RIGHT_X && x<LM_RIGHT_X+LM_COL_W){
+                if(y>=LM_TOP_CARD_Y && y<LM_TOP_CARD_Y+LM_ROW_H)return PN_SETUI_FONTS;
+                if(y>=LM_TOP_CARD_Y+LM_ROW_H && y<LM_TOP_CARD_Y+2*LM_ROW_H)return PN_SETUI_WALLPAPER;
+                if(y>=LM_TOP_CARD_Y+2*LM_ROW_H && y<LM_TOP_CARD_Y+3*LM_ROW_H)return PN_SETUI_REFRESH;
+                if(y>=LM_BOT_CARD_Y+18 && y<LM_BOT_CARD_Y+90 && x>=LM_RIGHT_X+20 && x<LM_RIGHT_X+LM_COL_W-20){
+                    int idx=(int)((unsigned)(x-(LM_RIGHT_X+20))*3u/(unsigned)(LM_COL_W-40));
+                    return idx==0?PN_SETUI_ORIENT_PORTRAIT:idx==1?PN_SETUI_ORIENT_LAND_R:PN_SETUI_ORIENT_LAND_L;
+                }
+            }
+            return -1;
+        }
         if(x<32 || x>=652)return -1;
         /* 分组 1：阅读（全局排版 / 翻页与按键 / 阅读状态栏）。/ Group 1: Reading. */
         if(y>=READ_CARD_Y && y<READ_CARD_Y+MAIN_ROW_H)return PN_SETUI_GLOBAL_STYLE;
         if(y>=READ_CARD_Y+MAIN_ROW_H && y<READ_CARD_Y+2*MAIN_ROW_H)return PN_SETUI_KEYS;
         if(y>=READ_CARD_Y+2*MAIN_ROW_H && y<READ_CARD_Y+3*MAIN_ROW_H)return PN_SETUI_STATUS_BAR;
-        /* 分组 2：外观与屏幕（字体与界面 / 锁屏与唤醒 / 屏幕刷新）。/ Group 2: Look & Screen. */
+        /* 分组 2：外观与屏幕（字体与界面 / 锁屏与唤醒 / 屏幕刷新与方向）。/ Group 2: Look & Screen. */
         if(y>=LOOK_CARD_Y && y<LOOK_CARD_Y+MAIN_ROW_H)return PN_SETUI_FONTS;
         /* 「锁屏与唤醒」默认直达右侧「壁纸与遮罩」页签，顶部左页签仍可无缝切换至时间/唤醒设置。
          * "Lock & Wake" opens the right "Wallpaper & Mask" tab by default; the left tab switches seamlessly to timeout/wake settings. */
@@ -2400,6 +3347,31 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
     }
     if(u->screen==SCREEN_GLOBAL_PREVIEW)return PN_SETUI_BACK;
     if(u->screen==SCREEN_GLOBAL_GUIDE){
+        if(pn_ui_landscape()){
+            if(x<568)return PN_SETUI_GSTYLE_PREVIEW;
+            if(y<76){
+                if(x<716)return PN_SETUI_BACK;
+                if(x>=1080)return PN_SETUI_GSTYLE_GUIDE_RESET;
+                return -1;
+            }
+            if(y>=94 && y<172 && x>=588 && x<1200){
+                static const int style_cmds[4]={PN_SETUI_GSTYLE_GUIDE_STYLE+0,PN_SETUI_GSTYLE_GUIDE_STYLE+3,PN_SETUI_GSTYLE_GUIDE_STYLE+1,PN_SETUI_GSTYLE_GUIDE_STYLE+2};
+                int idx=(x-588)/156;
+                if(idx>=0 && idx<4 && (x-588)%156<144)return style_cmds[idx];
+                return -1;
+            }
+            for(unsigned row=0;row<3;row++){
+                int top=188+(int)row*120;
+                if(y>=top && y<top+GG_ROW_H){
+                    for(unsigned col=0;col<2;col++){
+                        int left=588+(int)col*312;unsigned item=row*2+col;
+                        if(x>=left && x<left+108)return PN_SETUI_GSTYLE_GUIDE_ADJ+(int)item*2;
+                        if(x>=left+192 && x<left+300)return PN_SETUI_GSTYLE_GUIDE_ADJ+(int)item*2+1;
+                    }
+                }
+            }
+            return -1;
+        }
         if(y<GG_SHEET_Y)return PN_SETUI_GSTYLE_PREVIEW;
         if(y<GG_SHEET_Y+76){
             if(x<176)return PN_SETUI_BACK;
@@ -2425,6 +3397,9 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
         return -1;
     }
     if((u->screen==SCREEN_STATUS_BAR && u->sbar_pick_slot>=0) || (u->screen==SCREEN_KEYS && u->keys_tab==KEYS_TAB_GESTURES && u->gesture_pick_slot>=0))return visual_settings_hit(u,ui,x,y);
+    if(u->screen==SCREEN_WIFI && u->net_tab==1u && u->ble_forget_modal)return ble_tab_hit(u,x,y);
+    if(u->screen==SCREEN_BLE_SCAN && u->ble.pair_kind!=PN_BT_PAIR_NONE)return ble_scan_hit(u,x,y);
+    if(u->screen==SCREEN_BLE_LEARN && (u->ble_default_modal || u->ble_discard_modal))return ble_learn_hit(u,x,y);
     if(u->chapter_gallery){
         if(pn_w_header_hit(x,y,false)==1)return PN_SETUI_BACK;
         int item=pn_chapter_gallery_hit(x,y,u->chapter_gallery_page);
@@ -2435,17 +3410,51 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
         return pick<0?-1:PN_SETUI_GSTYLE_FONT_PICK+pick;
     }
     if(pn_w_header_hit(x,y,false)==1)return PN_SETUI_BACK;
+    if(u->screen==SCREEN_APPEARANCE && pn_w_header_hit(x,y,true)==2)return QUICK_OPEN;
+    if(u->screen==SCREEN_QUICK){
+        if(pn_w_header_hit(x,y,true)==2)return QUICK_RESET;
+        int pitch=(pn_ui_width()-64)/4;
+        if(x<32 || x>=32+4*pitch || (x-32)%pitch>=pitch-8)return -1;
+        int col=(x-32)/pitch;
+        if(y>=206 && y<280)return QUICK_SLOT+col;
+        if(y>=332 && y<608 && (y-332)%92<76)return QUICK_PICK+4*((y-332)/92)+col;
+        return -1;
+    }
+    if(u->screen==SCREEN_BLE_SCAN)return ble_scan_hit(u,x,y);
+    if(u->screen==SCREEN_BLE_LEARN)return ble_learn_hit(u,x,y);
     if(u->screen==SCREEN_STATUS_BAR || u->screen==SCREEN_KEYS)return visual_settings_hit(u,ui,x,y);
-    if(u->screen==SCREEN_GLOBAL_STYLE && y<PN_W_HEADER_H && x>=480 && y>=44)return PN_SETUI_GSTYLE_RESET;
-    if(u->screen==SCREEN_GLOBAL_MARGINS && y<PN_W_HEADER_H && x>=480 && y>=44)return PN_SETUI_GSTYLE_MARGINS_RESET;
-    if(u->screen==SCREEN_GLOBAL_CHAPTER && y<PN_W_HEADER_H && x>=480 && y>=44)return PN_SETUI_GSTYLE_CHAPTER_RESET;
-    if(u->screen==SCREEN_GLOBAL_QUOTE && y<PN_W_HEADER_H && x>=480 && y>=44)return PN_SETUI_GSTYLE_QUOTE_RESET;
+    if(u->screen==SCREEN_GLOBAL_STYLE && y<PN_W_HEADER_H && x>=W-204 && y>=44)return PN_SETUI_GSTYLE_RESET;
+    if(u->screen==SCREEN_GLOBAL_MARGINS && y<PN_W_HEADER_H && x>=W-204 && y>=44)return PN_SETUI_GSTYLE_MARGINS_RESET;
+    if(u->screen==SCREEN_GLOBAL_CHAPTER && y<PN_W_HEADER_H && x>=W-204 && y>=44)return PN_SETUI_GSTYLE_CHAPTER_RESET;
+    if(u->screen==SCREEN_GLOBAL_QUOTE && y<PN_W_HEADER_H && x>=W-204 && y>=44)return PN_SETUI_GSTYLE_QUOTE_RESET;
     if(u->screen==SCREEN_WIFI_SCAN && !u->scanning){
+        if(pn_ui_landscape()){
+            for(unsigned i=0;i<u->nearby.count && i<8u;i++){
+                int col=(int)(i/4u),row=(int)(i%4u);
+                int rx=col?620:32,ry=148+row*98;
+                if(x>=rx && x<rx+564 && y>=ry && y<ry+86)return PN_SETUI_WIFI_SCAN_PICK+(int)i;
+            }
+            if(y>=580 && y<652 && x>=32 && x<596)return PN_SETUI_WIFI_SCAN;
+            if(y>=580 && y<652 && x>=620 && x<1184)return PN_SETUI_WIFI_ADD;
+            return -1;
+        }
         if(y>=166 && y<166+(int)u->nearby.count*96 && x>=32 && x<652)return PN_SETUI_WIFI_SCAN_PICK+(y-166)/96;
         if(y>=1000 && y<1080 && x>=32 && x<334)return PN_SETUI_WIFI_SCAN;
         if(y>=1000 && y<1080 && x>=350 && x<652)return PN_SETUI_WIFI_ADD;
     }
     if(u->screen==SCREEN_WIFI_EDIT){
+        if(pn_ui_landscape()){
+            if(u->testing)return y>=258 && y<326 && x>=296 && x<560?PN_SETUI_WIFI_TEST_CANCEL:-1;
+            int key=pn_keyboard_hit(&u->kb,KB_Y,x,y);
+            if(key!=PN_KB_NONE)return settings_keyboard_command(key);
+            if(y>=258 && y<326){
+                if(x>=32 && x<280 && (*(u->password_step?u->password:u->ssid) || *u->kb.pinyin))return PN_SETUI_WIFI_CLEAR;
+                if(x>=296 && x<560 && u->password_step)return PN_SETUI_WIFI_REVEAL;
+                if(x>=576 && x<860 && u->password_step && u->test_failed)return PN_SETUI_WIFI_FORCE;
+                if(x>=876 && x<1184)return PN_SETUI_WIFI_NEXT;
+            }
+            return -1;
+        }
         if(u->testing)return y>=EDIT_BTN_Y && y<EDIT_BTN_Y+88 && x>=240 && x<436?PN_SETUI_WIFI_TEST_CANCEL:-1;
         int key=pn_keyboard_hit(&u->kb,KB_Y,x,y);
         if(key!=PN_KB_NONE)return settings_keyboard_command(key);
@@ -2456,23 +3465,57 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
     if(u->screen==SCREEN_HOME_MOTTO_EDIT){
         int key=pn_keyboard_hit(&u->kb,KB_Y,x,y);
         if(key!=PN_KB_NONE)return settings_keyboard_command(key);
+        if(pn_ui_landscape()){
+            if(y>=258 && y<326){if(x>=32 && x<596 && (*u->motto_draft || *u->kb.pinyin))return PN_SETUI_MOTTO_CLEAR;if(x>=620 && x<1184)return PN_SETUI_MOTTO_SAVE;}
+            return -1;
+        }
         if(y>=EDIT_BTN_Y && y<EDIT_BTN_Y+88){if(x>=PN_UI_MARGIN && x<328 && (*u->motto_draft || *u->kb.pinyin))return PN_SETUI_MOTTO_CLEAR;if(x>=356 && x<652)return PN_SETUI_MOTTO_SAVE;}
         return -1;
     }
-    if(x<32 || x>=652)return -1;
+    if(x<32 || x>=W-32)return -1;
     if(u->screen==SCREEN_GLOBAL_STYLE)return pn_typeset_panel_hit(u->global_style_tab,x,y);
     if(u->screen==SCREEN_GLOBAL_CHAPTER || u->screen==SCREEN_GLOBAL_QUOTE){
-        if(y>=1086 && y<1166)return PN_SETUI_GSTYLE_PREVIEW;
         bool quote=u->screen==SCREEN_GLOBAL_QUOTE;
-        if(!quote && x>=32 && x<332 && y>=608 && y<716 && (y<644 || (x>=140 && x<224)))return PN_SETUI_GSTYLE_DESIGNS;
-        if(y>=608 && y<716 && (quote?x<332:x>=352))return PN_SETUI_GSTYLE_FONT;
-        static const int tops[]={356,482,608,728};
         static const int chapter[][2]={
             {PN_SETUI_GSTYLE_CADJ+4,PN_SETUI_GSTYLE_CADJ+6},
             {PN_SETUI_GSTYLE_CADJ+8,PN_SETUI_GSTYLE_CADJ+10},
             {PN_SETUI_GSTYLE_TYPE_ADJ,-1},
             {PN_SETUI_GSTYLE_TYPE_ADJ+4,-1}
         };
+        if(pn_ui_landscape()){
+            if(quote){
+                if(x>=32 && x<548 && y>=576 && y<652)return PN_SETUI_GSTYLE_PREVIEW;
+                if(x>=572 && x<872 && y>=400 && y<508)return PN_SETUI_GSTYLE_FONT;
+                static const int ltops[2]={152,276};
+                for(unsigned row=0;row<2u;row++)if(y>=ltops[row] && y<ltops[row]+108){
+                    for(unsigned col=0;col<2;col++){
+                        int cx=572+(int)col*312;
+                        int base=PN_SETUI_GSTYLE_TYPE_ADJ+6+(int)(row*4u+col*2u);
+                        if(x>=cx && x<cx+108)return base;
+                        if(x>=cx+192 && x<cx+300)return base+1;
+                    }
+                }
+                return -1;
+            }
+            if(x>=884 && x<1184 && y>=540 && y<620)return PN_SETUI_GSTYLE_PREVIEW;
+            if(x>=572 && x<872 && y>=400 && y<508 && (y<436 || (x>=680 && x<764)))return PN_SETUI_GSTYLE_DESIGNS;
+            if(x>=884 && x<1184 && y>=400 && y<508)return PN_SETUI_GSTYLE_FONT;
+            static const int ltops[4]={152,276,400,524};
+            for(unsigned row=0;row<4u;row++)if(y>=ltops[row] && y<ltops[row]+108){
+                for(unsigned col=0;col<2;col++){
+                    int cx=572+(int)col*312;
+                    int base=chapter[row][col];
+                    if(base<0)continue;
+                    if(x>=cx && x<cx+108)return base;
+                    if(x>=cx+192 && x<cx+300)return base+1;
+                }
+            }
+            return -1;
+        }
+        if(y>=1086 && y<1166)return PN_SETUI_GSTYLE_PREVIEW;
+        if(!quote && x>=32 && x<332 && y>=608 && y<716 && (y<644 || (x>=140 && x<224)))return PN_SETUI_GSTYLE_DESIGNS;
+        if(y>=608 && y<716 && (quote?x<332:x>=352))return PN_SETUI_GSTYLE_FONT;
+        static const int tops[]={356,482,608,728};
         for(unsigned row=0;row<(quote?2u:4u);row++)if(y>=tops[row] && y<tops[row]+108){
             for(unsigned col=0;col<2;col++){
                 int cx=32+(int)col*320;
@@ -2485,6 +3528,26 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
         return -1;
     }
     if(u->screen==SCREEN_GLOBAL_MARGINS){
+        if(pn_ui_landscape()){
+            if(x>=32 && x<308 && y>=468 && y<524)return PN_SETUI_GSTYLE_MSTEP+(x-32)/92;
+            if(x>=332 && x<1184 && y>=596 && y<668)return PN_SETUI_GSTYLE_PREVIEW;
+            static const int ltops[2]={182,322};
+            for(unsigned row=0;row<2;row++){
+                if(y>=ltops[row] && y<ltops[row]+122){
+                    for(unsigned col=0;col<2;col++){
+                        int lx=332+(int)col*214;unsigned item=row*2u+col;
+                        if(x>=lx && x<lx+74)return PN_SETUI_GSTYLE_MADJ+(int)item*2;
+                        if(x>=lx+124 && x<lx+198)return PN_SETUI_GSTYLE_MADJ+(int)item*2+1;
+                    }
+                    for(unsigned col=0;col<2;col++){
+                        int rx=768+(int)col*216;unsigned item=4u+row*2u+col;
+                        if(x>=rx && x<rx+74)return PN_SETUI_GSTYLE_MADJ+(int)item*2;
+                        if(x>=rx+126 && x<rx+200)return PN_SETUI_GSTYLE_MADJ+(int)item*2+1;
+                    }
+                }
+            }
+            return -1;
+        }
         if(y>=992 && y<1050 && x>=292 && x<652)return PN_SETUI_GSTYLE_MSTEP+(x-292)/120;
         if(y>=1086 && y<1166)return PN_SETUI_GSTYLE_PREVIEW;
         static const int tops[4]={450,568,732,850};
@@ -2500,6 +3563,23 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
         return -1;
     }
     if(u->screen==SCREEN_GLOBAL_BG){
+        if(pn_ui_landscape()){
+            if(y>=596 && y<668){
+                if(x>=32 && x<252 && pn_background_gallery_can_page(&u->paper_gallery,true))return PN_SETUI_GSTYLE_BG_PREV;
+                if(x>=964 && x<1184 && pn_background_gallery_can_page(&u->paper_gallery,false))return PN_SETUI_GSTYLE_BG_NEXT;
+                return -1;
+            }
+            if(x>=32 && x<380 && y>=182 && y<182+3*138 && (y-182)%138<126){
+                int slot=(y-182)/138;
+                if(slot>=0 && slot<=(int)PN_READING_BACKGROUND_COUNT)return PN_SETUI_GSTYLE_BG_ITEM+slot;
+            }
+            if(x>=412 && x<1184 && y>=182 && y<182+2*206 && (x-412)%262<248 && (y-182)%206<192){
+                unsigned col=(unsigned)((x-412)/262),row=(unsigned)((y-182)/206);
+                unsigned slot=row*3u+col;
+                if(slot<pn_background_gallery_count(&u->paper_gallery))return PN_SETUI_GSTYLE_BG_EXTERNAL+(int)slot;
+            }
+            return -1;
+        }
         if(x<32 || x>=652 || (x-32)%212>=196)return -1;
         int col=(x-32)/212;
         if(y>=194 && y<458 && col<=(int)PN_READING_BACKGROUND_COUNT)return PN_SETUI_GSTYLE_BG_ITEM+col;
@@ -2514,6 +3594,16 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
         return -1;
     }
     if(u->screen==SCREEN_HOME_MOTTO){
+        if(pn_ui_landscape()){
+            for(unsigned i=0;i<6;i++){int px=600+(int)(i%2)*298,py=186+(int)(i/2)*114;
+                if(x>=px && x<px+286 && y>=py && y<py+98)return PN_SETUI_MOTTO_PRESET+(int)i;}
+            if(x>=32 && x<572){
+                if(y>=300 && y<374)return PN_SETUI_MOTTO_EDIT;
+                if(y>=388 && y<462)return PN_SETUI_MOTTO_RESET;
+                if(y>=476 && y<550)return PN_SETUI_MOTTO_EXCERPTS;
+            }
+            return -1;
+        }
         for(unsigned i=0;i<6;i++){int px=32+(int)(i%2)*318,py=344+(int)(i/2)*108;
             if(x>=px && x<px+302 && y>=py && y<py+92)return PN_SETUI_MOTTO_PRESET+(int)i;}
         if(y>=712 && y<800)return PN_SETUI_MOTTO_EDIT;
@@ -2523,11 +3613,22 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
     }
     if(u->screen==SCREEN_HOME_MOTTO_EXCERPTS){
         size_t start=(size_t)u->motto_excerpt_page*6u;
+        unsigned pages=u->motto_excerpt_count?(unsigned)((u->motto_excerpt_count+5u)/6u):1u;
+        if(pn_ui_landscape()){
+            for(unsigned i=0;i<6u && start+i<u->motto_excerpt_count;i++){
+                int rx=32+(int)(i%2)*588,ry=176+(int)(i/2)*130;
+                if(x>=rx && x<rx+564 && y>=ry && y<ry+118)return PN_SETUI_MOTTO_EXCERPT_ITEM+(int)i;
+            }
+            if(y>=584 && y<656){
+                if(x>=32 && x<252 && u->motto_excerpt_page>0u)return PN_SETUI_MOTTO_EXCERPT_PREV;
+                if(x>=964 && x<1184 && u->motto_excerpt_page+1u<pages)return PN_SETUI_MOTTO_EXCERPT_NEXT;
+            }
+            return -1;
+        }
         for(unsigned row=0;row<6u && start+row<u->motto_excerpt_count;row++){
             int ry=184+(int)row*144;
             if(y>=ry && y<ry+132)return PN_SETUI_MOTTO_EXCERPT_ITEM+(int)row;
         }
-        unsigned pages=u->motto_excerpt_count?(unsigned)((u->motto_excerpt_count+5u)/6u):1u;
         if(y>=1084 && y<1164){
             if(x<228 && u->motto_excerpt_page>0u)return PN_SETUI_MOTTO_EXCERPT_PREV;
             if(x>=456 && u->motto_excerpt_page+1u<pages)return PN_SETUI_MOTTO_EXCERPT_NEXT;
@@ -2535,13 +3636,44 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
         return -1;
     }
     if(u->screen==SCREEN_HOME_BANNER){
-        size_t visible=u->banner_count>5?5:u->banner_count;
-        if(y>=288 && y<356)return PN_SETUI_BANNER_DEFAULT;
-        if(visible && y>=410 && y<410+(int)visible*ROW_H)return PN_SETUI_BANNER_ITEM+(y-410)/ROW_H;
-        if(y>=960 && y<1040){if(x<328 && u->banner_has_prev)return PN_SETUI_BANNER_PREV;if(x>=356 && u->banner_more)return PN_SETUI_BANNER_NEXT;}
+        if(pn_ui_landscape()){
+            if(x>=32 && x<612 && y>=292 && y<354)return PN_SETUI_BANNER_DEFAULT;
+            if(x>=176 && x<612 && y>=370 && y<422){
+                int idx=(int)((unsigned)(x-176)*4u/436u);if(idx>3)idx=3;
+                return PN_SETUI_BANNER_DEPTH+idx;
+            }
+            if(x>=32 && x<612 && y>=438 && y<526)return PN_SETUI_BANNER_HIDE_TEXT;
+            if(x>=636 && x<1184 && y>=174 && y<174+(int)u->banner_count*78)return PN_SETUI_BANNER_ITEM+(y-174)/78;
+            if(y>=584 && y<652){
+                if(x>=636 && x<900 && u->banner_has_prev)return PN_SETUI_BANNER_PREV;
+                if(x>=920 && x<1184 && u->banner_more)return PN_SETUI_BANNER_NEXT;
+            }
+            return -1;
+        }
+        if(x>=32 && x<652 && y>=HB_DEFAULT_Y && y<HB_DEFAULT_Y+HB_DEFAULT_H)return PN_SETUI_BANNER_DEFAULT;
+        if(x>=206 && x<652 && y>=HB_DEPTH_Y && y<HB_DEPTH_Y+HB_DEPTH_H){
+            int idx=(int)((unsigned)(x-206)*4u/446u);if(idx>3)idx=3;
+            return PN_SETUI_BANNER_DEPTH+idx;
+        }
+        if(x>=32 && x<652 && y>=HB_HIDE_Y && y<HB_HIDE_Y+ROW_H)return PN_SETUI_BANNER_HIDE_TEXT;
+        if(x>=32 && x<652 && y>=HB_LIST_Y && y<HB_LIST_Y+(int)u->banner_count*ROW_H)return PN_SETUI_BANNER_ITEM+(y-HB_LIST_Y)/ROW_H;
+        if(y>=HB_PAGER_Y && y<HB_PAGER_Y+HB_PAGER_H){if(x>=32 && x<328 && u->banner_has_prev)return PN_SETUI_BANNER_PREV;if(x>=356 && x<652 && u->banner_more)return PN_SETUI_BANNER_NEXT;}
         return -1;
     }
     if(u->screen==SCREEN_WIFI){
+        if(u->net_tab==1u)return ble_tab_hit(u,x,y);
+        int tab=pn_w_tabs_hit(2u,PN_W_TABS_Y,PN_W_TABS_H,x,y);
+        if(tab>=0)return PN_SETUI_NET_TAB+tab;
+        if(pn_ui_landscape()){
+            if(x>=32 && x<652 && y>=248 && y<248+(int)u->networks.count*92)return PN_SETUI_WIFI_SELECT+(y-248)/92;
+            if(y>=248 && y<324 && u->networks.count<PN_NETWORK_MAX){
+                if(x>=680 && x<924)return PN_SETUI_WIFI_SCAN;
+                if(x>=940 && x<1184)return u->networks.count?PN_SETUI_WIFI_ADD:PN_SETUI_WIFI_EDIT;
+            }
+            if(*u->lan && x>=680 && x<1184 && y>=342 && y<418)return PN_SETUI_WIFI_EDIT;
+            if(*u->lan && x>=680 && x<1184 && y>=436 && y<512)return PN_SETUI_WIFI_FORGET;
+            return -1;
+        }
         if(y>=WIFI_CARD_Y && y<WIFI_CARD_Y+(int)u->networks.count*ROW_H)return PN_SETUI_WIFI_SELECT+(y-WIFI_CARD_Y)/ROW_H;
         if(y>=WIFI_ADD_Y && y<WIFI_ADD_Y+WIFI_BTN_H && u->networks.count<PN_NETWORK_MAX){
             if(x>=32 && x<334)return PN_SETUI_WIFI_SCAN;
@@ -2555,6 +3687,14 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
         bool locked=ota_locked(u);
         int tab=pn_w_tabs_hit_ex(2u,locked?(1u<<1):0u,PN_W_TABS_Y,PN_W_TABS_H,x,y);
         if(tab>=0)return PN_SETUI_ABOUT_TAB+tab;
+        if(pn_ui_landscape()){
+            if(locked || u->about_tab==0u){
+                if(!locked && x>=52 && x<576 && y>=440 && y<500)return u->time.running?PN_SETUI_TIME_CANCEL:u->time.available?PN_SETUI_TIME_SYNC:-1;
+                if(locked && x>=640 && x<1164 && y>=572 && y<622)return PN_SETUI_UPDATE_CANCEL;
+                if(x>=640 && x<1164 && y>=502 && y<562 && !u->update.running)return u->update.reboot?PN_SETUI_UPDATE_REBOOT:u->update.install?PN_SETUI_UPDATE_INSTALL:u->update.available?PN_SETUI_UPDATE_CHECK:-1;
+            }
+            return -1;
+        }
         if((locked || u->about_tab==0u) && x>=TU_TIME_BTN_X && x<TU_TIME_BTN_X+TU_TIME_BTN_W){
             if(!locked && y>=TU_TIME_BTN_Y && y<TU_TIME_BTN_Y+TU_TIME_BTN_H)return u->time.running?PN_SETUI_TIME_CANCEL:u->time.available?PN_SETUI_TIME_SYNC:-1;
             if(locked && y>=TU_UPD_CANCEL_Y && y<TU_UPD_CANCEL_Y+TU_UPD_CANCEL_H)return PN_SETUI_UPDATE_CANCEL;
@@ -2566,8 +3706,26 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
         int tab=pn_w_tabs_hit(2u,PN_W_TABS_Y,PN_W_TABS_H,x,y);
         if(tab==0)return PN_SETUI_FONTS;
         if(tab==1)return PN_SETUI_FONTS_TAB;
+        if(pn_ui_landscape()){
+            if(x>=APL_LSEG_X && x<APL_LSEG_X+APL_LSEG_W){
+                if(y>=APL_SIZE_Y && y<APL_SIZE_Y+APL_CTL_H)return PN_SETUI_SYSTEM_SIZE+seg_hit_in(x,APL_LSEG_X,APL_LSEG_W,3u);
+                if(y>=APL_DEPTH_Y && y<APL_DEPTH_Y+APL_CTL_H)return PN_SETUI_SYSTEM_DEPTH+seg_hit_in(x,APL_LSEG_X,APL_LSEG_W,3u);
+                if(y>=APL_RECENT_Y && y<APL_RECENT_Y+APL_SCTL_H)return PN_SETUI_HOME_RECENT_STYLE+seg_hit_in(x,APL_LSEG_X,APL_LSEG_W,PN_HOME_RECENT_COUNT);
+                if(y>=APL_RHYTHM_Y && y<APL_RHYTHM_Y+APL_SCTL_H)return PN_SETUI_HOME_RHYTHM+seg_hit_in(x,APL_LSEG_X,APL_LSEG_W,PN_HOME_RHYTHM_COUNT);
+            }
+            if(x>=APL_LEFT_X && x<APL_LEFT_X+APL_LEFT_W && y>=APL_HOME_Y && y<APL_HOME_Y+2*APL_HOME_ROW_H)
+                return y<APL_HOME_Y+APL_HOME_ROW_H?PN_SETUI_HOME_MOTTO:PN_SETUI_HOME_BANNER;
+            if(ui->shelf.style!=PN_SHELF_SPINES && y>=APL_DENS_Y && y<APL_DENS_Y+APL_CTL_H && x>=APL_RSEG_X && x<APL_RSEG_X+APL_RSEG_W)
+                return PN_SETUI_LAND_COLUMNS+seg_hit_in(x,APL_RSEG_X,APL_RSEG_W,2u);
+            for(int i=0;i<PN_SHELF_STYLE_COUNT;i++){
+                style_tile_t t=land_style_tiles[i];
+                if(x>=t.x && x<t.x+t.w && y>=t.y && y<t.y+APL_STYLE_H)
+                    return i==PN_SHELF_PAPER?PN_SETUI_STYLE_PAPER:PN_SETUI_STYLE+i;
+            }
+            return -1;
+        }
         if(ui->shelf.style!=PN_SHELF_SPINES && y>=AP_DENSITY_Y && y<AP_DENSITY_Y+AP_CONTROL_H && x>=206 && x<652){
-            return PN_SETUI_COLUMNS+(x<429?0:1);
+            return (pn_ui_landscape()?PN_SETUI_LAND_COLUMNS:PN_SETUI_COLUMNS)+(x<429?0:1);
         }
         if(x>=206 && x<652){
             int idx=(int)((unsigned)(x-206)*3u/446u);if(idx>2)idx=2;
@@ -2581,12 +3739,22 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
         }
         if(x>=32 && x<652 && y>=AP_HOME_Y && y<AP_HOME_Y+2*ROW_H)
             return y<AP_HOME_Y+ROW_H?PN_SETUI_HOME_MOTTO:PN_SETUI_HOME_BANNER;
+        if(x>=AP_SEG_X && x<AP_SEG_X+AP_SEG_W){
+            if(y>=AP_RECENT_Y && y<AP_RECENT_Y+AP_CONTROL_H)return PN_SETUI_HOME_RECENT_STYLE+home_choice_hit(x,PN_HOME_RECENT_COUNT);
+            if(y>=AP_RHYTHM_Y && y<AP_RHYTHM_Y+AP_CONTROL_H)return PN_SETUI_HOME_RHYTHM+home_choice_hit(x,PN_HOME_RHYTHM_COUNT);
+        }
         return -1;
     }
     if(u->screen==SCREEN_LOCK){
         int tab=pn_w_tabs_hit(2u,PN_W_TABS_Y,PN_W_TABS_H,x,y);
         if(tab==0)return PN_SETUI_LOCK_TAB;
         if(tab==1)return PN_SETUI_WALLPAPER;
+        if(pn_ui_landscape()){
+            int cell=pn_w_segments_hit_in(5,32,250,564,86,x,y);if(cell>=0)return PN_SETUI_AUTO_LOCK+cell;
+            if(x>=620 && x<1184 && y>=250 && y<250+ROW_H)return PN_SETUI_DOUBLE_TAP_WAKE;
+            if(x>=620 && x<1184 && y>=250+ROW_H && y<250+2*ROW_H)return PN_SETUI_MIDDLE_HOLD_WAKE;
+            return -1;
+        }
         int cell=pn_w_segments_hit(5,LOCK_Y,LOCK_H,x,y);if(cell>=0)return PN_SETUI_AUTO_LOCK+cell;
         if(y>=LOCK_WAKE_Y && y<LOCK_WAKE_Y+ROW_H && x>=32 && x<652)return PN_SETUI_DOUBLE_TAP_WAKE;
         if(y>=LOCK_WAKE_Y+ROW_H && y<LOCK_WAKE_Y+2*ROW_H && x>=32 && x<652)return PN_SETUI_MIDDLE_HOLD_WAKE;
@@ -2594,11 +3762,26 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
     }
     if(u->screen==SCREEN_REFRESH){
         static const int order[3]={1,0,2};
+        static const int turn_cmds[4]={PN_SETUI_TURN,PN_SETUI_TURN_CRISP,PN_SETUI_TURN+1,PN_SETUI_TURN_FAST};
+        if(pn_ui_landscape()){
+            if(x>=LR_FULL_X && x<LR_FULL_X+LR_FULL_W && y>=LR_FULL_Y && y<LR_FULL_Y+LR_FULL_H)return PN_SETUI_FULL_REFRESH;
+            if(x>=LR_LEFT_X && x<LR_LEFT_X+LR_COL_W){
+                if(y>=LR_LEVEL_Y && y<LR_LEVEL_Y+LR_LEVEL_H)return PN_SETUI_LEVEL+order[(unsigned)(x-LR_LEFT_X)*3u/(unsigned)LR_COL_W];
+                if(y>=LR_TURN_Y && y<LR_TURN_Y+LR_TURN_H)return turn_cmds[(unsigned)(x-LR_LEFT_X)*4u/(unsigned)LR_COL_W];
+            }else if(x>=LR_RIGHT_X && x<LR_RIGHT_X+LR_COL_W){
+                if(y>=LR_EFFECT_Y && y<LR_EFFECT_Y+LR_EFFECT_H)return PN_SETUI_ROOT_EFFECT+(x<LR_RIGHT_X+LR_COL_W/2?0:1);
+                if(y>=LR_ORIENT_Y && y<LR_ORIENT_Y+LR_ORIENT_H){
+                    int idx=(int)((unsigned)(x-LR_RIGHT_X)*3u/(unsigned)LR_COL_W);
+                    return idx==0?PN_SETUI_ORIENT_PORTRAIT:idx==1?PN_SETUI_ORIENT_LAND_R:PN_SETUI_ORIENT_LAND_L;
+                }
+            }
+            return -1;
+        }
         int cell=pn_w_segments_hit(3,LEVEL_Y,LEVEL_H,x,y);if(cell>=0)return PN_SETUI_LEVEL+order[cell];
         if(x>=FULL_X && x<FULL_X+FULL_W && y>=FULL_Y && y<FULL_Y+FULL_H)return PN_SETUI_FULL_REFRESH;
-        static const int turn_cmds[4]={PN_SETUI_TURN,PN_SETUI_TURN_CRISP,PN_SETUI_TURN+1,PN_SETUI_TURN_FAST};
         cell=pn_w_segments_hit(4,TURN_Y,TURN_H,x,y);if(cell>=0)return turn_cmds[cell];
         cell=pn_w_segments_hit(2,EFFECT_Y,EFFECT_H,x,y);if(cell>=0)return PN_SETUI_ROOT_EFFECT+cell;
+        cell=pn_w_segments_hit(3,ORIENT_SEG_Y,ORIENT_SEG_H,x,y);if(cell>=0)return cell==0?PN_SETUI_ORIENT_PORTRAIT:cell==1?PN_SETUI_ORIENT_LAND_R:PN_SETUI_ORIENT_LAND_L;
         return -1;
     }
     return -1;
@@ -2636,6 +3819,7 @@ int pn_settings_ui_tab(const pn_settings_ui_t *ui){
     const su_t *u=ui->impl;
     if(u->screen==SCREEN_KEYS)return (int)u->keys_tab;
     if(u->screen==SCREEN_ABOUT)return (int)u->about_tab;
+    if(u->screen==SCREEN_WIFI)return (int)u->net_tab;
     if(u->screen==SCREEN_GLOBAL_STYLE)return (int)u->global_style_tab;
     if(u->screen==SCREEN_APPEARANCE)return 1;
     return 0;
@@ -2676,6 +3860,38 @@ pn_status_t pn_settings_ui_wifi_result(pn_settings_ui_t *ui,pn_status_t result,p
     return show(ui,present,ctx);
 }
 void pn_settings_ui_set_update(pn_settings_ui_t *ui,const pn_settings_update_t *value){if(!ui || !ui->impl || !value)return;su_t *u=ui->impl;u->update=*value;u->update.message[sizeof u->update.message-1]=0;u->update.version[sizeof u->update.version-1]=0;if(ota_locked(u))u->about_tab=0u;u->snapshot_dirty=true;}
+void pn_settings_ui_set_ble(pn_settings_ui_t *ui,const pn_bt_view_model_t *ble){
+    if(!ui || !ui->impl || !ble)return;
+    su_t *u=ui->impl;
+    pn_bt_state_t prev_state=u->ble.state;
+    pn_bt_learn_phase_t prev_learn=u->ble.learn.phase;
+    u->ble=*ble;
+    u->ble.notice[sizeof u->ble.notice-1]=0;
+    u->ble.pair_name[sizeof u->ble.pair_name-1]=0;
+    u->ble.pair_passkey[sizeof u->ble.pair_passkey-1]=0;
+    u->ble.learn.notice[sizeof u->ble.learn.notice-1]=0;
+    if(u->screen==SCREEN_BLE_SCAN && prev_state!=PN_BT_READY && u->ble.state==PN_BT_READY && u->ble.pair_kind==PN_BT_PAIR_NONE){
+        u->screen=SCREEN_WIFI;u->net_tab=1u;
+        if(u->ble.active_slot<PN_BT_MAX_PEERS)u->ble_selected_slot=u->ble.active_slot;
+    }else if(u->screen==SCREEN_BLE_LEARN &&
+             ((prev_learn!=PN_BT_LEARN_SAVE && u->ble.learn.phase==PN_BT_LEARN_SAVE) ||
+              (prev_state==PN_BT_READY && u->ble.state!=PN_BT_READY))){
+        u->screen=SCREEN_WIFI;u->net_tab=1u;u->ble_default_modal=false;u->ble_discard_modal=false;
+    }
+    ble_normalize_selection(u);
+    u->snapshot_dirty=true;
+}
+bool pn_settings_ui_ble_request(const pn_settings_ui_t *ui,pn_settings_ble_req_t *out){
+    if(!ui || !ui->impl || !out)return false;
+    const su_t *u=ui->impl;
+    *out=u->ble_req;
+    return true;
+}
+bool pn_settings_ui_showing_ble(const pn_settings_ui_t *ui){
+    if(!ui || !ui->impl)return false;
+    const su_t *u=ui->impl;
+    return (u->screen==SCREEN_WIFI && u->net_tab==1u) || u->screen==SCREEN_BLE_SCAN || u->screen==SCREEN_BLE_LEARN;
+}
 
 pn_status_t pn_settings_time_format(pn_settings_time_t *view,uint32_t utc){
     if(!view || utc<1704067200u || utc>4102444799u)return PN_INVALID;

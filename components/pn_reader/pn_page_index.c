@@ -70,13 +70,23 @@ static void build_rewind(index_t *i){
 }
 static pn_status_t checked(index_t *i){pn_status_t s=pn_cancel_checkpoint();return s==PN_OK?pn_media_validate(i->media,&i->lease):s;}
 static pn_status_t pn_page_index_key_impl(const pn_book_id_t *book,const pn_style_t *style,const pn_text_source_t *primary,const pn_font_chain_t *chain,unsigned format,const pn_book_id_t *known_primary,pn_book_id_t *out){
-    if(!book || !style || !primary || !chain || !out || chain->count>2)return PN_INVALID;
-    uint8_t bytes[276]={0};const char version[]="PN-layout-6/xhtml-3/freetype-2.14.3";memcpy(bytes,version,sizeof version);memcpy(bytes+40,book->sha256,32);
+    if(!book || !style || !primary || !chain || !out || chain->count>PN_FONT_CHAIN_MAX)return PN_INVALID;
+    uint8_t bytes[278u+32u*(PN_FONT_CHAIN_MAX-2u)]={0};const char version[]="PN-layout-8/xhtml-5/freetype-2.14.3";memcpy(bytes,version,sizeof version);memcpy(bytes+40,book->sha256,32);
     const uint16_t values[]={style->pixels,style->line_percent,style->gap_percent,style->indent_em,style->margin,(uint16_t)style->tracking_percent};
     for(unsigned j=0;j<6;j++)put(bytes+72+2*j,values[j],2);
     put(bytes+84,format,4);put(bytes+88,684,2);put(bytes+90,1216,2);put(bytes+92,chain->count,4);
-    // 竖排的栏宽和每列长度改变分页；保留旧横排键。/ Rail widths and column length affect pagination; keep the legacy horizontal key.
-    if(style->vertical){
+    // 6种布局严格隔离建键；竖屏横排与竖屏竖排保持历史键逐字节不变。
+    // Strict 6-layout key isolation; portrait horizontal and portrait vertical keys remain byte-exact with legacy caches.
+    if(pn_ui_landscape()){
+        pn_landscape_prefs_t lp=pn_landscape_prefs_active();
+        bool dual=pn_landscape_dual_active();
+        uint32_t layout_flag=style->vertical?(dual?0xE0020000u:0xC0020000u):(dual?0x60020000u:0x40020000u);
+        put(bytes+84,format|layout_flag,4);
+        put(bytes+88,pn_flow_inline(style),2);
+        put(bytes+90,pn_flow_block(style),2);
+        // 双栏间距显式写入横屏布局键，防止不同间距间错页。/ Mix dual-column gutter explicitly into the landscape layout key to prevent stale page offsets.
+        bytes[36]=dual?(uint8_t)lp.gutter_px:0u;
+    }else if(style->vertical){
         put(bytes+84,format|0x80010000u,4);
         put(bytes+88,pn_flow_inline(style),2);
         put(bytes+90,pn_flow_block(style),2);
@@ -104,7 +114,7 @@ static pn_status_t pn_page_index_key_impl(const pn_book_id_t *book,const pn_styl
     if(pn_style_has_chapter_body(style))bytes[37]=(uint8_t)(bytes[37]+8u);
     put(bytes+204,(style->hide_images?2u:1u)|(style->hide_bars?4u:0u)|chapter_key,4); // 正文几何、去上下栏、图片与章节排版键；默认键不变 / Body geometry, bar/image policy and chapter heading keys; default keys stay unchanged
     pn_book_id_t digest;pn_status_t s=PN_OK;if(known_primary)digest=*known_primary;else s=pn_font_source_identity(primary,&digest);if(s!=PN_OK)return s;memcpy(bytes+96,digest.sha256,32);
-    for(unsigned j=0;j<chain->count;j++){const pn_text_source_t *source=&chain->sources[j];s=pn_font_source_identity(source,&digest);if(s!=PN_OK)return s;memcpy(bytes+128+32*j,digest.sha256,32);}
+    for(unsigned j=0;j<chain->count;j++){const pn_text_source_t *source=&chain->sources[j];s=pn_font_source_identity(source,&digest);if(s!=PN_OK)return s;size_t off=j<2u?(128u+32u*j):(276u+32u*(j-2u));memcpy(bytes+off,digest.sha256,32);}
     // 新引号配对改变可能的分页和字体度量；只换代引号格式已启用的缓存。/ New quote pairing can change pagination and metrics; invalidate caches only when quote formatting is enabled.
     if(style->quote_flags&PN_STYLE_QUOTE_ENABLED)bytes[38]=1;
     unsigned typography=pn_style_type_options(style);put(bytes+208,typography,2);
@@ -112,6 +122,9 @@ static pn_status_t pn_page_index_key_impl(const pn_book_id_t *book,const pn_styl
         memcpy(bytes+210,style->chapter_font.sha256,32);memcpy(bytes+242,style->quote_font.sha256,32);
     }
     put(bytes+274,(uint16_t)pn_reader_body_balance_bias(style),2);
+    // 漫画和原书组件各自影响分页，不与章首标志共用位。/ Separate comic and component modes from chapter flags.
+    bytes[sizeof bytes-2]=style->comic&PN_COMIC_ON;
+    bytes[sizeof bytes-1]=style->simple_epub;
     return pn_identity_bytes(bytes,sizeof bytes,out);
 }
 pn_status_t pn_page_index_key(const pn_book_id_t *book,const pn_style_t *style,const pn_text_source_t *primary,const pn_font_chain_t *chain,unsigned format,pn_book_id_t *out){

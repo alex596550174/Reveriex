@@ -27,11 +27,23 @@ static bool watching;static size_t file_reads,file_bytes,file_max;
 size_t __real_fread(void *,size_t,size_t,FILE *);
 size_t __wrap_fread(void *p,size_t size,size_t count,FILE *f){size_t n=__real_fread(p,size,count,f);if(watching){assert(esp_ptr_dma_capable(p));file_reads++;file_bytes+=n*size;if(size*count>file_max)file_max=size*count;}return n;}
 static size_t free_bytes=200u*1024u;
-size_t heap_caps_get_largest_free_block(uint32_t caps){assert(caps&MALLOC_CAP_INTERNAL);return largest;}
-size_t heap_caps_get_free_size(uint32_t caps){assert(caps&MALLOC_CAP_INTERNAL);return free_bytes;}
-void *heap_caps_aligned_alloc(size_t alignment,size_t size,uint32_t caps){assert(alignment==16 && (caps&MALLOC_CAP_DMA) && (size==48u*1024u || size==32u*1024u || size==16u*1024u || size==8u*1024u || size==4096));if(fail_internal)return NULL;void *p=aligned_alloc(alignment,size);assert(p);borrowed++;internal_begin=(uintptr_t)p;internal_end=internal_begin+size;return p;}
-void *heap_caps_malloc(size_t size,uint32_t caps){assert(caps&MALLOC_CAP_SPIRAM);void *p=malloc(size);blocked_begin=(uintptr_t)p;blocked_end=blocked_begin+size;spiram++;return p;}
-void heap_caps_free(void *ptr){if((uintptr_t)ptr==blocked_begin){blocked_begin=blocked_end=0;spiram--;}else{borrowed--;internal_begin=internal_end=0;}free(ptr);}
+static void *probe;static unsigned probes,refusals;
+size_t heap_caps_get_free_size(uint32_t caps){assert(caps&MALLOC_CAP_INTERNAL);return free_bytes-(internal_end-internal_begin);}
+static size_t contiguous=SIZE_MAX;
+void *heap_caps_aligned_alloc(size_t alignment,size_t size,uint32_t caps){
+    assert(alignment==16 && (caps&MALLOC_CAP_DMA) && (size==48u*1024u || size==32u*1024u || size==16u*1024u || size==8u*1024u || size==4096 || size==2048 || size==1024 || size==512));
+    if(fail_internal || size>contiguous)return NULL;
+    void *p=aligned_alloc(alignment,size);assert(p);borrowed++;internal_begin=(uintptr_t)p;internal_end=internal_begin+size;return p;
+}
+void *heap_caps_malloc(size_t size,uint32_t caps){
+    if(caps&MALLOC_CAP_INTERNAL){
+        assert((caps&MALLOC_CAP_DMA) && size==32768 && borrowed==1 && !probe);
+        probes++;
+        if(largest<size+internal_end-internal_begin){refusals++;return NULL;}
+        probe=malloc(size);assert(probe);return probe;
+    }
+    assert(caps&MALLOC_CAP_SPIRAM);void *p=malloc(size);blocked_begin=(uintptr_t)p;blocked_end=blocked_begin+size;spiram++;return p;}
+void heap_caps_free(void *ptr){if(ptr==probe){assert(probe);free(probe);probe=NULL;return;}if((uintptr_t)ptr==blocked_begin){blocked_begin=blocked_end=0;spiram--;}else{borrowed--;internal_begin=internal_end=0;}free(ptr);}
 psa_status_t psa_crypto_init(void){return PSA_SUCCESS;}
 psa_status_t psa_hash_setup(psa_hash_operation_t *op,int algorithm){assert(algorithm==PSA_ALG_SHA_256);*op=(psa_hash_operation_t){0};operations++;return PSA_SUCCESS;}
 psa_status_t psa_hash_update(psa_hash_operation_t *op,const uint8_t *data,size_t n){if(fail_hash)return -1;uint8_t *p=realloc(op->data,op->size+n);assert(p);op->data=p;memcpy(p+op->size,data,n);op->size+=n;return PSA_SUCCESS;}
@@ -119,10 +131,28 @@ int main(int argc,char **argv){
     assert(calls==2 && maximum==48u*1024u && !borrowed && !spiram && !pool.used && !pool.live && !operations);
     // 真机内部状态（最大块80KiB、空闲127KiB）刚好满足48KiB块；最大块或空闲不足退回4KiB。/ Device-like internal state (80 KiB block, 127 KiB free) fits exactly the 48 KiB block; a short block or free total falls back to 4 KiB.
     largest=80u*1024u;free_bytes=127u*1024u;calls=0;maximum=0;assert(pn_identity_stream_pooled(&pool,NULL,sizeof bytes,source,&actual)==PN_OK && calls==2 && maximum==48u*1024u && !borrowed);
-    largest=64u*1024u-1u;calls=0;maximum=0;assert(pn_identity_stream_pooled(&pool,NULL,sizeof bytes,source,&actual)==PN_OK && calls==17 && maximum==4096);
+    unsigned rejected=refusals;largest=64u*1024u-1u;calls=0;maximum=0;assert(pn_identity_stream_pooled(&pool,NULL,sizeof bytes,source,&actual)==PN_OK && calls==17 && maximum==4096);
+    assert(refusals>rejected && !probe && !borrowed);unsigned checked=probes;
     largest=80u*1024u;free_bytes=96u*1024u-1u;calls=0;maximum=0;assert(pn_identity_stream_pooled(&pool,NULL,sizeof bytes,source,&actual)==PN_OK && calls==17 && maximum==4096);free_bytes=200u*1024u;
+    assert(checked==probes && !probe && !borrowed);
     largest=0;
     external_stack=true;calls=0;maximum=0;assert(pn_identity_stream_pooled(&pool,NULL,sizeof bytes,source,&actual)==PN_OK && calls==17 && maximum==4096 && !borrowed && !operations && !memcmp(&actual,&expected,sizeof actual));
+    // 复现无线就绪时的剩余量和碎片，逐档核对实际读长与完整摘要。
+    // Model measured post-Wi-Fi headroom and fragmentation. Check read sizes and full digests at every tier.
+    free_bytes=3663;
+    for(contiguous=2048;contiguous>=512;contiguous/=2){
+        calls=0;maximum=0;
+        assert(pn_identity_stream_pooled(&pool,NULL,sizeof bytes,source,&actual)==PN_OK);
+        assert(maximum==contiguous && !memcmp(&actual,&expected,sizeof actual) && !borrowed && !operations);
+        pn_identity_job_t low={0};assert(pn_identity_job_begin(&low,&pool,NULL,sizeof bytes,source)==PN_OK);
+        maximum=0;calls=0;pn_status_t result;
+        do{result=pn_identity_job_step(&low,&actual);assert(!borrowed);}while(result==PN_BUSY);
+        assert(result==PN_OK && maximum==contiguous && !memcmp(&actual,&expected,sizeof actual) && !operations);
+        pn_identity_job_close(&low);
+    }
+    contiguous=SIZE_MAX;free_bytes=1535;calls=0;
+    assert(pn_identity_stream_pooled(&pool,NULL,sizeof bytes,source,&actual)==PN_NO_MEMORY && !calls && !borrowed);
+    free_bytes=200u*1024u;
     fail_internal=true;actual=expected;assert(pn_identity_stream_pooled(&pool,NULL,sizeof bytes,source,&actual)==PN_NO_MEMORY && !memcmp(&actual,&expected,sizeof actual) && !pool.used && !pool.live);fail_internal=false;external_stack=false;
     fail_hash=true;actual=expected;assert(pn_identity_stream_pooled(&pool,NULL,sizeof bytes,source,&actual)==PN_IO && !memcmp(&actual,&expected,sizeof actual));
     assert(!pool.used && !pool.live && !operations);

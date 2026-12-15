@@ -18,6 +18,14 @@ int main(void){
     // 三页图选的每一款均应生成独立页表，即使编号的低三位相同。/ Every gallery design needs its own pagination key, including IDs sharing the lower three bits.
     pn_style_t design=pn_style_default(44);
     pn_font_chain_t chain={0};pn_text_source_t builtin=pn_font_builtin_source();
+    pn_book_id_t modes[3];
+    for(unsigned mode=0;mode<3;mode++){
+        pn_style_t variant=design;
+        variant.simple_epub=mode==1;
+        variant.comic=mode==2?PN_COMIC_ON:0;
+        assert(pn_page_index_key_known(&book,&variant,&builtin,&chain,2,&key,&modes[mode])==PN_OK);
+        for(unsigned i=0;i<mode;i++)assert(memcmp(modes[i].sha256,modes[mode].sha256,32));
+    }
     pn_book_id_t keys[PN_CHAPTER_STYLE_COUNT];
     for(unsigned id=0;id<PN_CHAPTER_STYLE_COUNT;id++){
         if(!pn_chapter_style_available(id))continue;

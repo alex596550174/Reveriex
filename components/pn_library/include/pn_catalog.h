@@ -20,6 +20,8 @@
 #define PN_CATALOG_PATH_MAX 1024
 
 typedef enum {PN_BOOK_TXT=1,PN_BOOK_EPUB,PN_BOOK_PDF,PN_BOOK_FB2,PN_BOOK_CBZ,PN_FILE_TTF,PN_FILE_IMAGE} pn_book_format_t;
+/// EPUB 和 CBZ 共用归档阅读器，保留原始格式。/ Preserve the format while sharing the archive reader.
+static inline bool pn_book_is_archive(pn_book_format_t f){return f==PN_BOOK_EPUB || f==PN_BOOK_CBZ;}
 /// PDF值保留给旧索引/失败路径兼容，但书架不再扫描或支持.pdf。/ The PDF value remains for legacy index/failure-path compatibility; the shelf no longer scans or supports .pdf.
 typedef struct {
     char name[PN_CATALOG_NAME_MAX]; ///< 原始UTF8文件名 / Original UTF8 filename
@@ -73,6 +75,12 @@ pn_status_t pn_catalog_font_page_before(pn_media_t *,const pn_media_lease_t *,co
 pn_status_t pn_catalog_image_page(pn_media_t *,const pn_media_lease_t *,const char *,const char *,pn_catalog_page_t *);
 /// 壁纸目录向前六项。/ Previous six wallpaper items.
 pn_status_t pn_catalog_image_page_before(pn_media_t *,const pn_media_lease_t *,const char *,const char *,pn_catalog_page_t *);
+/// 按名称和指定行数分页。/ Page images by name with the requested row count.
+pn_status_t pn_catalog_image_page_n(pn_media_t *media,const pn_media_lease_t *lease,const char *directory,
+    const char *cursor,bool previous,size_t limit,pn_catalog_page_t *page);
+/// 按名称及完整路径分页，空游标从首项开始。/ Page by name and full path, starting at the first item with a null cursor.
+pn_status_t pn_catalog_image_page_from_item(pn_media_t *,const pn_media_lease_t *,const char *,
+    const pn_catalog_item_t *cursor,bool previous,pn_catalog_page_t *);
 typedef void (*pn_catalog_image_visit_fn)(void *ctx,const char *path); ///< 回调期间借用的原图路径 / Source path borrowed for the duration of the callback
 /// 遍历同图片列表一致的目录，不排序、分配整页或保留路径。/ Visit the same sources as the image list without sorting, allocating a page, or retaining paths.
 pn_status_t pn_catalog_visit_images(pn_media_t *media,const pn_media_lease_t *lease,const char *dir,pn_catalog_image_visit_fn visit,void *ctx);

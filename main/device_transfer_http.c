@@ -34,9 +34,12 @@ typedef struct {
  SemaphoreHandle_t serial; ///< 请求缓冲串行使用 / Serialize access to request buffers
  char authority[64],origin[80],token[33];
  bool closing;
+ bool registered; ///< 全部路由已发布 / All routes published
  struct {bool ready,rssi_known;int rssi;unsigned disconnects,reconnects,reason;} diagnostics; ///< 无口令快照 / Credential-free snapshot
  const pn_device_network_sink_t *network;
  const pn_device_transfer_install_sink_t *install; ///< 已提交书籍身份出口 / Committed-book identity outlet
+ pn_upload_request_t pending; ///< 最近未覆盖上传的身份 / Last non-replacement upload identity
+ bool migrated; ///< 新地址允许匹配原文件 / Match the original file at the new address
  uint8_t bytes[PN_UPLOAD_CHUNK+1];
 } http_t;
 static const char *const messages[]={"成功","输入参数无效","资源正在使用或同名文件已存在","没有找到该文件或上传会话","空间、配额或大小超过限制","内存不足，请稍后重试","存储介质已失效","文件身份已经变化","上传已取消","暂不支持此格式","摘要或文件格式校验失败","读写失败，请重新查询后续传"};
@@ -52,7 +55,14 @@ static int receive(httpd_handle_t server,int socket,char *out,size_t cap,int fla
  if(is_closing(s))return HTTPD_SOCK_ERR_FAIL;
  return n<0?(errno==EAGAIN || errno==EWOULDBLOCK?HTTPD_SOCK_ERR_TIMEOUT:HTTPD_SOCK_ERR_FAIL):n;
 }
-static esp_err_t opened(httpd_handle_t server,int socket){return httpd_sess_set_recv_override(server,socket,receive);}
+static esp_err_t opened(httpd_handle_t server,int socket){
+ // 服务线程早于路由注册启动，避免请求读到尚未填完的路由表。
+ // The server task starts before registration. Keep requests away from partially populated routes.
+ http_t *s=httpd_get_global_user_ctx(server);
+ if(!s)return ESP_FAIL;
+ lock(s);bool accept=s->registered && !s->closing;unlock(s);
+ return accept?httpd_sess_set_recv_override(server,socket,receive):ESP_FAIL;
+}
 static void keep_context(void *ctx){(void)ctx;}
 static bool header(httpd_req_t *r,const char *key,char *out,size_t cap){size_t n=httpd_req_get_hdr_value_len(r,key);out[0]=0;return n && n<cap && httpd_req_get_hdr_value_str(r,key,out,cap)==ESP_OK;}
 static bool unique_headers(httpd_req_t *r,unsigned *presence){
@@ -71,10 +81,11 @@ static bool unique_headers(httpd_req_t *r,unsigned *presence){
  }
  *presence=seen;return true;
 }
-static esp_err_t send_data(httpd_req_t *r,unsigned status,const char *mime,const char *data,size_t n){
+static esp_err_t send_data_ex(httpd_req_t *r,unsigned status,const char *mime,const char *data,size_t n,bool gzipped){
  char value[40];snprintf(value,sizeof value,"%u %s",status,status<400?"OK":"Error");
  httpd_resp_set_status(r,value);httpd_resp_set_type(r,mime);
  httpd_resp_set_hdr(r,"Cache-Control","no-store");httpd_resp_set_hdr(r,"X-Content-Type-Options","nosniff");
+ if(gzipped){httpd_resp_set_hdr(r,"Content-Encoding","gzip");httpd_resp_set_hdr(r,"Vary","Accept-Encoding");}
  // 仅错误响应主动关闭连接；2xx响应复用HTTP/1.1长连接，避免每个64KiB分块重复TCP握手与TIME_WAIT堆积。
  // Close connections only on error responses; 2xx responses reuse HTTP/1.1 keep-alive to avoid per-chunk TCP handshakes and TIME_WAIT buildup.
  if(status>=400)httpd_resp_set_hdr(r,"Connection","close");
@@ -82,13 +93,14 @@ static esp_err_t send_data(httpd_req_t *r,unsigned status,const char *mime,const
  esp_err_t result=httpd_resp_send(r,data,(int)n);
 #ifdef ESP_PLATFORM
  // 只记录响应结果与内存，不记录URL查询、令牌或用户内容。/ Record response results and memory only, never URL queries, tokens or user content.
- if(result!=ESP_OK){int socket_error=errno;ESP_LOGW("pn_http","response failed status=%u bytes=%zu result=%d errno=%d internal_free=%zu largest=%zu",status,n,(int)result,socket_error,heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));}
+ if(result!=ESP_OK){int socket_error=errno;ESP_LOGW("pn_http","response failed status=%u bytes=%zu result=%d errno=%d internal_free=%zu",status,n,(int)result,socket_error,heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));}
 #endif
  // 错误会关闭连接；先读掉不超过64KiB的未读正文，否则对端在发送中收到RST，只看到“发送请求失败”而不是状态码；408已超时不再阻塞排空。
  // Errors close the connection; drain up to 64 KiB of unread body first so the peer sees the status instead of RST, except 408 which already timed out.
  if(status>=400 && status!=408){char sink[256];size_t drained=0;while(drained<64u*1024u){int got=httpd_req_recv(r,sink,sizeof sink);if(got<=0)break;drained+=(size_t)got;}}
  return status>=400?ESP_FAIL:result;
 }
+static esp_err_t send_data(httpd_req_t *r,unsigned status,const char *mime,const char *data,size_t n){return send_data_ex(r,status,mime,data,n,false);}
 static esp_err_t error(httpd_req_t *r,unsigned status,const char *message){char bytes[384];int n=snprintf(bytes,sizeof bytes,"{\"message\":\"%s\"}",message);return send_data(r,status,"application/json; charset=utf-8",bytes,(size_t)n);}
 static esp_err_t json_send(httpd_req_t *r,unsigned status,cJSON *json,bool valid){
  // 4608足够八条最长字体名的列表。/ 4608 bytes fit a listing of eight maximum-length font names.
@@ -144,6 +156,11 @@ static const char *kind_name(pn_upload_kind_t value){return value==PN_UPLOAD_BOO
 static esp_err_t execute(http_t *s,httpd_req_t *r,pn_transfer_command_t *command,unsigned success){
  pn_transfer_reply_t reply;pn_status_t status=pn_transfer_worker_execute(s->worker,command,&reply);
  if(status!=PN_OK)return error(r,status<=PN_IO?statuses[status]:503,status<=PN_IO?messages[status]:"传输服务不可用");
+ if(command->operation==PN_TRANSFER_BEGIN){
+  s->migrated=false;
+  s->pending=command->replace?(pn_upload_request_t){0}:reply.request;
+ }else if((command->operation==PN_TRANSFER_COMPLETE || command->operation==PN_TRANSFER_CANCEL) &&
+          !memcmp(command->id,s->pending.id,PN_UPLOAD_ID_BYTES))s->pending=(pn_upload_request_t){0};
  // 安装事务已确认后才通知主任务；只复制身份，不在此写内部存储。/ Notify the main task only after the install commits; copy identity only, never write internal storage here.
  if(command->operation==PN_TRANSFER_COMPLETE && reply.request.has_digest){
   const pn_device_transfer_install_sink_t *sink=NULL;lock(s);sink=s->install;unlock(s);
@@ -202,7 +219,7 @@ static esp_err_t dispatch_serial(httpd_req_t *r){
  const char *uri=r->uri;if(!uri || strlen(uri)>1024)return error(r,400,"请求地址过长");
  if((r->method==HTTP_GET || r->method==HTTP_DELETE) && r->content_len)return error(r,400,"该操作不接受请求正文");
  if(r->method==HTTP_GET){
-  const pn_transfer_asset_t *asset=pn_transfer_asset(uri);if(asset)return send_data(r,200,asset->mime,(const char *)asset->bytes,asset->size);
+  const pn_transfer_asset_t *asset=pn_transfer_asset(uri);if(asset)return send_data_ex(r,200,asset->mime,(const char *)asset->bytes,asset->size,asset->gzipped);
   if(!strcmp(uri,"/api/v1/status")){cJSON *json=cJSON_CreateObject();bool v=string(json,"name",PN_BRAND_NAME);v&=string(json,"version",PN_PRODUCT_VERSION);v&=number(json,"chunk_size",PN_UPLOAD_CHUNK);v&=boolean(json,"preview",false);
    lock(s);bool ready=s->diagnostics.ready,known=s->diagnostics.rssi_known;int rssi=s->diagnostics.rssi;unsigned drops=s->diagnostics.disconnects,recoveries=s->diagnostics.reconnects,reason=s->diagnostics.reason;unlock(s);
    v&=boolean(json,"wifi_ready",ready);v&=boolean(json,"rssi_known",known);if(known)v&=json && cJSON_AddNumberToObject(json,"rssi_dbm",(double)rssi)!=NULL;v&=number(json,"disconnects",drops);v&=number(json,"reconnects",recoveries);v&=number(json,"last_disconnect_reason",reason);return json_send(r,200,json,v);}
@@ -257,6 +274,12 @@ static esp_err_t dispatch_serial(httpd_req_t *r){
   if(valid)strcpy(command.request.name,name);
   cJSON *replace=cJSON_GetObjectItemCaseSensitive(json,"replace");if(replace){const char *old_keys[]={"size","sha256"};command.replace=true;valid=valid && fields(replace,old_keys,2,3) && integer(replace,"size",&command.old_size) && decode(get_string(replace,"sha256"),command.old_digest.sha256,32);}
   if(valid){esp_fill_random(command.request.id,16);valid=pn_upload_request_validate(&command.request)==PN_OK;}
+  // 跨地址无法读取浏览器原会话，仅按完整身份恢复普通上传。/ Across origins, recover only an identical non-replacement upload.
+  if(valid && s->migrated && !command.replace && s->pending.has_digest &&
+     s->pending.kind==command.request.kind && s->pending.size==command.request.size &&
+     !strcmp(s->pending.name,command.request.name) && !memcmp(s->pending.digest.sha256,command.request.digest.sha256,32)){
+   command.operation=PN_TRANSFER_OPEN;memcpy(command.id,s->pending.id,PN_UPLOAD_ID_BYTES);
+  }
   success=201;
  }else if(!strncmp(uri,"/api/v1/uploads/",16)){
   const char *id=uri+16;size_t n=strlen(id);char text[33];if(n>=32){memcpy(text,id,32);text[32]=0;valid=decode(text,command.id,16);const char *tail=id+32;
@@ -299,6 +322,20 @@ static esp_err_t dispatch(httpd_req_t *r){
  if(xSemaphoreTake(s->serial,pdMS_TO_TICKS(3000))!=pdTRUE)return error(r,503,"正在接收其他传输，请稍后重试");
  esp_err_t result=dispatch_serial(r);xSemaphoreGive(s->serial);return result;
 }
+pn_status_t pn_device_transfer_http_rebind(pn_device_transfer_http_t *out,const char *address){
+ if(!out || !out->impl || !address || !*address || strlen(address)>=16 || strspn(address,"0123456789.")!=strlen(address))return PN_INVALID;
+ http_t *s=out->impl;
+ if(xSemaphoreTake(s->serial,0)!=pdTRUE)return PN_BUSY;
+ uint8_t token[16];esp_fill_random(token,sizeof token);
+ lock(s);
+ bool closing=s->closing;
+ if(!closing){
+  strcpy(s->authority,address);snprintf(s->origin,sizeof s->origin,"http://%s",address);
+  encode(token,sizeof token,s->token);s->migrated=true;
+ }
+ unlock(s);xSemaphoreGive(s->serial);
+ return closing?PN_CANCELLED:PN_OK;
+}
 pn_status_t pn_device_transfer_http_open(pn_device_transfer_http_t *out,pn_transfer_worker_t *worker,const char *authority,uint16_t port){
  if(!out || !worker || !authority || !*authority || strlen(authority)>=64 || !port)return PN_INVALID;
  if(out->impl)return PN_BUSY;
@@ -307,9 +344,8 @@ pn_status_t pn_device_transfer_http_open(pn_device_transfer_http_t *out,pn_trans
  http_t *s=heap_caps_malloc(sizeof *s,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);if(!s)return PN_NO_MEMORY;memset(s,0,sizeof *s);s->worker=worker;strcpy(s->authority,authority);snprintf(s->origin,sizeof s->origin,"http://%s",authority);
  s->auth=xSemaphoreCreateMutex();s->serial=xSemaphoreCreateMutex();if(!s->auth || !s->serial){if(s->auth)vSemaphoreDelete(s->auth);if(s->serial)vSemaphoreDelete(s->serial);heap_caps_free(s);return PN_NO_MEMORY;}
  uint8_t token[16];esp_fill_random(token,16);encode(token,16,s->token);
- // 接收owner串行处理文件；浏览器上传与状态轮询会并行开长连接，留足6条套接字并启用TCP保活回收半开连接。
- // The receiving owner serializes files; browsers hold parallel keep-alive sockets for uploads and status polls, so allow six sockets with TCP keep-alive to reap half-open peers.
- httpd_config_t cfg=HTTPD_DEFAULT_CONFIG();cfg.server_port=port;cfg.ctrl_port=32768;cfg.stack_size=16384;cfg.max_req_hdr_len=2048;cfg.max_uri_len=1024;cfg.max_open_sockets=6;
+ // 文件串行写入，限制空闲浏览器连接占用的网络缓冲。/ Writes are serial, so bound network buffers held by idle browser sockets.
+ httpd_config_t cfg=HTTPD_DEFAULT_CONFIG();cfg.server_port=port;cfg.ctrl_port=32768;cfg.stack_size=16384;cfg.max_req_hdr_len=2048;cfg.max_uri_len=1024;cfg.max_open_sockets=4;
  // 处理函数不直接写片内flash（存储写入交主任务/接收任务），栈放PSRAM，16KiB片内不足曾让“接收服务”启动失败（阶段4、PN_IO）。
  // Handlers never write internal flash directly (storage writes go to the main/receiving tasks), so the stack lives in PSRAM; a 16 KiB internal shortage made the receiving service fail to start (stage 4, PN_IO).
  cfg.task_caps=MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT;cfg.lru_purge_enable=true;cfg.max_uri_handlers=4;cfg.max_resp_headers=6;cfg.recv_wait_timeout=5;cfg.send_wait_timeout=15;cfg.keep_alive_enable=true;cfg.keep_alive_idle=10;cfg.keep_alive_interval=5;cfg.keep_alive_count=3;cfg.uri_match_fn=httpd_uri_match_wildcard;
@@ -317,6 +353,7 @@ pn_status_t pn_device_transfer_http_open(pn_device_transfer_http_t *out,pn_trans
  esp_err_t result=httpd_start(&s->server,&cfg);out->impl=s;
  if(result==ESP_OK){const int methods[]={HTTP_GET,HTTP_POST,HTTP_PUT,HTTP_DELETE};for(unsigned i=0;i<4;i++){httpd_uri_t uri={.uri="/*",.method=methods[i],.handler=dispatch,.user_ctx=s};result=httpd_register_uri_handler(s->server,&uri);if(result!=ESP_OK)break;}}
  if(result!=ESP_OK){(void)pn_device_transfer_http_request_stop(out);if(s->server && httpd_stop(s->server)!=ESP_OK)return PN_IO;vSemaphoreDelete(s->auth);vSemaphoreDelete(s->serial);heap_caps_free(s);out->impl=NULL;return PN_IO;}
+ lock(s);s->registered=true;unlock(s);
  return PN_OK;
 }
 pn_status_t pn_device_transfer_http_request_stop(pn_device_transfer_http_t *out){if(!out || !out->impl)return PN_INVALID;http_t *s=out->impl;lock(s);s->closing=true;memset(s->token,0,sizeof s->token);unlock(s);return pn_transfer_worker_request_stop(s->worker);}

@@ -2,11 +2,11 @@
 
 Reveriex 是面向小纸阅读器 Read Pico 的固件，基于 PicoNano。目标设备为 RDP-G01-W（ESP32-S3、E0470A01 墨水屏、684 × 1216、16 灰阶、8 MiB PSRAM、16 MiB Flash）。设备与 PC 模拟器共用解析、字体、排版和界面源码。
 
-当前版本为 **Reveriex 1.3.4-1.1**，基于 PicoNano 1.3.4。这一版支持 16 槽排版方案、书库目录分页和 5×2 基础排版网格，「锁屏与唤醒」默认打开「壁纸与遮罩」页签。上游版本见 [PicoNano 1.3.4 发布页](https://github.com/windssea/pico_nano/releases/tag/v1.3.4)。
+当前版本为 **Reveriex 1.4.3-1.2**，基于 [PicoNano 1.4.3](https://github.com/windssea/pico_nano/releases/tag/v1.4.3)。本版修复锁屏残留焦点框，以及 Wi-Fi 传书丢失分块回执后的恢复。支持横屏双栏、CBZ 和 EPUB 漫画阅读，横竖屏共用整行段距设置。
 
 开发使用 ESP-IDF v6.1。Windows 开发环境可运行 `tools/run_sim.ps1 -Demo`，用仓库提供的原创演示资源预览。固件与模拟器入口见[构建文档](docs/BUILDING.md#开发时保持可见模拟器)。
 
-Reveriex 应用镜像、校验值与适用范围见 [GitHub Releases](https://github.com/alex596550174/Reveriex/releases)。已有兼容双槽布局的 Read Pico 可通过 USB 更新。
+已有兼容双槽布局的 Read Pico 可通过 USB 更新。应用镜像、校验值与适用范围见 [Reveriex 1.4.3-1.2 发布页](https://github.com/alex596550174/Reveriex/releases/tag/v1.4.3-1.2)。
 
 ## Reveriex 的改动
 

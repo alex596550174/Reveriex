@@ -47,6 +47,18 @@ static pn_status_t stream_impl(void *ctx,uint64_t size,pn_identity_read_fn read,
     if(status==PN_OK)*out=result;
     return status;
 }
+// 外部栈上的传书任务与无线共享 DMA，按扇区降档，并为文件系统保留周转空间。
+// External-stack transfers share DMA with Wi-Fi. Scale down to one sector while leaving filesystem headroom.
+static uint8_t *small_borrow(size_t *capacity){
+    const uint32_t caps=MALLOC_CAP_DMA|MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
+    const size_t free_bytes=heap_caps_get_free_size(caps);
+    for(size_t n=4096;n>=512;n/=2){
+        if(free_bytes<n+1024)continue;
+        uint8_t *block=heap_caps_aligned_alloc(16,n,caps);
+        if(block){*capacity=n;return block;}
+    }
+    return NULL;
+}
 // 非DMA的PSRAM缓冲会触发SDMMC临时转运；用有界内部栈恢复直接多扇区读取。/ Non-DMA PSRAM buffers trigger SDMMC staging; bounded internal stack storage restores direct multi-sector reads.
 #if defined(__GNUC__)
 __attribute__((noinline))
@@ -55,8 +67,8 @@ static pn_status_t dma_stream(void *ctx,uint64_t size,pn_identity_read_fn read,p
     _Alignas(16) uint8_t buffer[4096]={0};
     if(esp_ptr_dma_capable(buffer))return stream_impl(ctx,size,read,buffer,sizeof buffer,out);
     // 传输worker可用PSRAM栈，不能再假设局部数组能DMA；小块申请失败明确返回。/ Transfer workers may have PSRAM stacks: never assume local arrays are DMA-capable; fail explicitly if the small internal block is unavailable.
-    uint8_t *internal=heap_caps_aligned_alloc(16,sizeof buffer,MALLOC_CAP_DMA|MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);if(!internal)return PN_NO_MEMORY;
-    pn_status_t status=stream_impl(ctx,size,read,internal,sizeof buffer,out);heap_caps_free(internal);return status;
+    size_t capacity=0;uint8_t *internal=small_borrow(&capacity);if(!internal)return PN_NO_MEMORY;
+    pn_status_t status=stream_impl(ctx,size,read,internal,capacity,out);heap_caps_free(internal);return status;
 }
 // 48KiB块优先：真机内部最大块约80KiB、空闲约127KiB，48+32/48+64 gates刚好满足；失败退回32KiB，再退4KiB。
 // Prefer a 48 KiB block: the device has about 80 KiB largest/127 KiB free, so 48+32/48+64 gates fit; fall back to 32 KiB, then 4 KiB.
@@ -64,18 +76,29 @@ static pn_status_t dma_stream(void *ctx,uint64_t size,pn_identity_read_fn read,p
 #define DMA_STREAM_LARGE (48u*1024u)
 #define DMA_INTERNAL_RESERVE (64u*1024u)
 #define DMA_LARGEST_RESERVE (32u*1024u)
-static bool stream_headroom(size_t block,uint32_t caps){return heap_caps_get_largest_free_block(caps)>=block+DMA_LARGEST_RESERVE && heap_caps_get_free_size(caps)>=block+DMA_INTERNAL_RESERVE;}
+// 先借实际工作块，再确认剩余总量和连续空间。探测块在任何读盘或回调前归还，不遍历 TLSF。
+// Borrow the actual buffer first and check both remaining reserves. Release the probe before I/O or callbacks without walking TLSF.
+static uint8_t *stream_borrow(size_t bytes,uint32_t caps){
+    if(heap_caps_get_free_size(caps)<bytes+DMA_INTERNAL_RESERVE)return NULL;
+    uint8_t *block=heap_caps_aligned_alloc(16,bytes,caps);
+    if(!block)return NULL;
+    if(heap_caps_get_free_size(caps)>=DMA_INTERNAL_RESERVE){
+        void *reserve=heap_caps_malloc(DMA_LARGEST_RESERVE,caps);
+        if(reserve){heap_caps_free(reserve);return block;}
+    }
+    heap_caps_free(block);return NULL;
+}
 static pn_status_t stream(void *ctx,uint64_t size,pn_identity_read_fn read,uint8_t *buffer,size_t capacity,pn_book_id_t *out){
     if(buffer && capacity && esp_ptr_dma_capable(buffer) && !((uintptr_t)buffer&3u))return stream_impl(ctx,size,read,buffer,capacity,out);
     const uint32_t caps=MALLOC_CAP_DMA|MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
     if(size>DMA_STREAM_BYTES){
         size_t blocks[]={DMA_STREAM_LARGE,DMA_STREAM_BYTES};
-        for(unsigned i=0;i<2;i++)if(stream_headroom(blocks[i],caps)){
-            uint8_t *block=heap_caps_aligned_alloc(16,blocks[i],caps);
+        for(unsigned i=0;i<2;i++){
+            uint8_t *block=stream_borrow(blocks[i],caps);
             if(block){pn_status_t status=stream_impl(ctx,size,read,block,blocks[i],out);heap_caps_free(block);return status;}
         }
-    }else if(size>4096u && stream_headroom(DMA_STREAM_BYTES,caps)){
-        uint8_t *block=heap_caps_aligned_alloc(16,DMA_STREAM_BYTES,caps);
+    }else if(size>4096u){
+        uint8_t *block=stream_borrow(DMA_STREAM_BYTES,caps);
         if(block){pn_status_t status=stream_impl(ctx,size,read,block,DMA_STREAM_BYTES,out);heap_caps_free(block);return status;}
     }
     return dma_stream(ctx,size,read,out);
@@ -92,13 +115,13 @@ static pn_status_t job_read(void *state,void *ctx,uint64_t offset,size_t cap,pn_
     s=psa_hash_update(state,buffer,n)==PSA_SUCCESS?PN_OK:PN_IO;pn_profile_end(&timing,s);if(s!=PN_OK)return s;
     *got=n;return PN_OK;
 }
-/// 小块复用原4KiB工作区，每轮最多32KiB或4ms软预算；已哈希的前缀在取消时仍交还游标。
-/// Reuse the original 4 KiB scratch for at most 32 KiB or a soft 4 ms slice; return a hashed prefix before honoring cancellation.
-static pn_status_t job_batch(void *state,void *ctx,uint64_t offset,size_t cap,pn_identity_read_fn read,uint8_t *buffer,size_t *got){
+/// 小块工作区每轮最多32KiB或4ms软预算；已哈希的前缀在取消时仍交还游标。
+/// Reuse small scratch for at most 32 KiB or a soft 4 ms slice. Return a hashed prefix before honoring cancellation.
+static pn_status_t job_batch(void *state,void *ctx,uint64_t offset,size_t cap,pn_identity_read_fn read,uint8_t *buffer,size_t capacity,size_t *got){
     const int64_t began=esp_timer_get_time();size_t done=0;if(cap>DMA_STREAM_BYTES)cap=DMA_STREAM_BYTES;
     do{
         pn_status_t s=pn_cancel_checkpoint();size_t n=0;
-        if(s==PN_OK)s=job_read(state,ctx,offset+done,cap-done,read,buffer,4096,&n);
+        if(s==PN_OK)s=job_read(state,ctx,offset+done,cap-done,read,buffer,capacity,&n);
         if(s!=PN_OK){if(s==PN_CANCELLED && done)break;return s;}
         done+=n;
     }while(done<cap && esp_timer_get_time()-began<4000);
@@ -107,16 +130,16 @@ static pn_status_t job_batch(void *state,void *ctx,uint64_t offset,size_t cap,pn
 /// 每步归还DMA工作区，不在界面输入轮之间占用内部大块。/ Return DMA scratch every step instead of retaining a large internal block between input ticks.
 __attribute__((noinline)) static pn_status_t job_small(void *state,void *ctx,uint64_t offset,size_t cap,pn_identity_read_fn read,size_t *got){
     _Alignas(16) uint8_t buffer[4096]={0};
-    if(esp_ptr_dma_capable(buffer))return job_batch(state,ctx,offset,cap,read,buffer,got);
-    uint8_t *block=heap_caps_aligned_alloc(16,sizeof buffer,MALLOC_CAP_DMA|MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);if(!block)return PN_NO_MEMORY;
-    pn_status_t s=job_batch(state,ctx,offset,cap,read,block,got);heap_caps_free(block);return s;
+    if(esp_ptr_dma_capable(buffer))return job_batch(state,ctx,offset,cap,read,buffer,sizeof buffer,got);
+    size_t capacity=0;uint8_t *block=small_borrow(&capacity);if(!block)return PN_NO_MEMORY;
+    pn_status_t s=job_batch(state,ctx,offset,cap,read,block,capacity,got);heap_caps_free(block);return s;
 }
 static pn_status_t job_step(void *state,void *ctx,uint64_t offset,size_t cap,pn_identity_read_fn read,size_t *got){
     const uint32_t caps=MALLOC_CAP_DMA|MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
     // 大块不足时逐级降到16/8KiB，保留相同内部余量，不长期占用DMA内存。/ Fall back through 16/8 KiB while preserving the same internal reserves and no retained DMA scratch.
     const size_t sizes[]={DMA_STREAM_BYTES,16u*1024u,8u*1024u};
-    for(unsigned i=0;cap>4096 && i<sizeof sizes/sizeof sizes[0];i++)if(stream_headroom(sizes[i],caps)){
-        uint8_t *block=heap_caps_aligned_alloc(16,sizes[i],caps);
+    for(unsigned i=0;cap>4096 && i<sizeof sizes/sizeof sizes[0];i++){
+        uint8_t *block=stream_borrow(sizes[i],caps);
         if(block){pn_status_t s=job_read(state,ctx,offset,cap,read,block,sizes[i],got);heap_caps_free(block);return s;}
     }
     return job_small(state,ctx,offset,cap,read,got);

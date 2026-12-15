@@ -65,7 +65,9 @@ static void wait_changed(worker_t *w){unlock(w);xSemaphoreTake(w->changed,portMA
 static void wait_work(worker_t *w){unlock(w);xSemaphoreTake(w->wake,portMAX_DELAY);lock(w);}
 static bool take_call(worker_t *w,bool wait){return xSemaphoreTake(w->call,wait?portMAX_DELAY:0)==pdTRUE;}
 static void release_call(worker_t *w){xSemaphoreGive(w->call);}
-static void join(worker_t *w){(void)w;}
+// finished 在最后一次持锁时发布。由监督任务同步回收，避免自删再申请临时清理任务。
+// After the final locked publication, reclaim synchronously without allocating a self-delete helper task.
+static void join(worker_t *w){vTaskDeleteWithCaps(w->task);}
 static void destroy(worker_t *w){if(w->changed)vSemaphoreDelete(w->changed);if(w->wake)vSemaphoreDelete(w->wake);if(w->call)vSemaphoreDelete(w->call);if(w->mutex)vSemaphoreDelete(w->mutex);}
 static bool initialize(worker_t *w){w->mutex=xSemaphoreCreateMutex();w->call=xSemaphoreCreateMutex();w->wake=xSemaphoreCreateBinary();w->changed=xSemaphoreCreateBinary();return w->mutex && w->call && w->wake && w->changed;}
 #else
@@ -107,11 +109,10 @@ static void run(worker_t *w){
  lock(w);w->state.error=w->startup==PN_OK?closed:w->startup;
  w->state.phase=w->state.error==PN_OK?PN_TWORK_STOPPED:PN_TWORK_FAILED;
  w->state.pool_peak=w->pool.peak;w->finished=true;changed(w);unlock(w);
- // 解锁后不再访问w；FreeRTOS栈由idle回收，存储对象已停止。
- // Never access w after unlocking; FreeRTOS idle reclaims the stack after storage has stopped.
+ // 解锁后不再访问 w，由调用方回收任务。/ No further access to w after unlocking. The caller joins the task.
 }
 #ifdef ESP_PLATFORM
-static void entry(void *ctx){run(ctx);vTaskDeleteWithCaps(NULL);}
+static void entry(void *ctx){run(ctx);for(;;)vTaskSuspend(NULL);}
 // 文件校验栈不占无线所需的内部连续堆；SDK配对释放外部栈。/ File validation stacks leave internal contiguous RAM for radio; use the SDK's paired stack deletion.
 static bool start(worker_t *w){return xTaskCreatePinnedToCoreWithCaps(entry,"pn_transfer",32768,w,4,&w->task,0,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)==pdPASS;}
 #else

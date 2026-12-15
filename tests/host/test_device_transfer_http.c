@@ -25,7 +25,8 @@ static const uint8_t *body;
 static size_t body_at;
 static uint64_t receive_delay;
 static unsigned timeout_once;
-static bool incomplete,connection_close;
+static bool incomplete,connection_close,content_gzip;
+static size_t response_len;
 static _Atomic uint64_t now=1000;
 static size_t native_allocations;
 static _Atomic bool http_stop_fails;
@@ -43,27 +44,32 @@ int xSemaphoreGive(void *p){return pthread_mutex_unlock(p)==0;}
 void vSemaphoreDelete(void *p){pthread_mutex_destroy(p);free(p);}
 esp_err_t httpd_start(httpd_handle_t *h,const httpd_config_t *cfg){
     assert(cfg->max_uri_handlers>=4 && cfg->lru_purge_enable && cfg->global_user_ctx);
-    assert(cfg->max_open_sockets==6 && cfg->keep_alive_enable && cfg->recv_wait_timeout==5 && cfg->send_wait_timeout==15 && cfg->server_port==80 && cfg->ctrl_port==32768);starts++;*h=&route;global_context=cfg->global_user_ctx;open_socket=cfg->open_fn;return ESP_OK;}
+    assert(cfg->max_open_sockets==4 && cfg->keep_alive_enable && cfg->recv_wait_timeout==5 && cfg->send_wait_timeout==15 && cfg->server_port==80 && cfg->ctrl_port==32768);starts++;*h=&route;global_context=cfg->global_user_ctx;open_socket=cfg->open_fn;return ESP_OK;}
 void *httpd_get_global_user_ctx(httpd_handle_t h){assert(h==&route);return global_context;}
 esp_err_t httpd_sess_set_recv_override(httpd_handle_t h,int fd,httpd_recv_func_t callback){(void)fd;assert(h==&route);receive=callback;return ESP_OK;}
 esp_err_t httpd_stop(httpd_handle_t h){assert(h==&route);return http_stop_fails?ESP_FAIL:ESP_OK;}
-esp_err_t httpd_register_uri_handler(httpd_handle_t h,const httpd_uri_t *r){assert(h==&route);route=*r;return ESP_OK;}
+esp_err_t httpd_register_uri_handler(httpd_handle_t h,const httpd_uri_t *r){
+    // SDK 监听先于路由注册，模拟浏览器仍在轮询。/ The SDK listens before registration, while a browser may still be polling.
+    assert(h==&route && open_socket(h,7)==ESP_FAIL);
+    route=*r;return ESP_OK;
+}
 static const char *header(const char *name){const char *at=scratch;for(unsigned i=0;i<headers;i++){const char *colon=strchr(at,':');if(colon && (size_t)(colon-at)==strlen(name) && !strncasecmp(at,name,strlen(name))){while(*++colon==' ');return colon;}if(i+1<headers){at+=strlen(at)+1;while(!*at)at++;}}return NULL;}
 size_t httpd_req_get_hdr_value_len(httpd_req_t *r,const char *name){(void)r;const char *value=header(name);return value?strlen(value):0;}
 esp_err_t httpd_req_get_hdr_value_str(httpd_req_t *r,const char *name,char *out,size_t cap){(void)r;const char *value=header(name);if(!value || strlen(value)>=cap)return ESP_FAIL;strcpy(out,value);return ESP_OK;}
-int httpd_req_recv(httpd_req_t *r,char *out,size_t cap){if(timeout_once){timeout_once--;now+=5000;return HTTPD_SOCK_ERR_TIMEOUT;}now+=receive_delay;if(incomplete && body_at)return -1;size_t n=r->content_len-body_at;if(n>cap)n=cap;if(n>13)n=13;if(incomplete)n=1;memcpy(out,body+body_at,n);body_at+=n;return (int)n;}
+int httpd_req_recv(httpd_req_t *r,char *out,size_t cap){if(timeout_once){timeout_once--;now+=5000;return HTTPD_SOCK_ERR_TIMEOUT;}now+=receive_delay;if(incomplete && body_at)return -1;size_t n=r->content_len-body_at;if(n>cap)n=cap;if(n>13)n=13;if(incomplete)n=1;if(n)memcpy(out,body+body_at,n);body_at+=n;return (int)n;}
 esp_err_t httpd_resp_set_status(httpd_req_t *r,const char *value){(void)r;code=(unsigned)atoi(value);return ESP_OK;}
 esp_err_t httpd_resp_set_type(httpd_req_t *r,const char *value){(void)r;assert(value);return ESP_OK;}
-esp_err_t httpd_resp_set_hdr(httpd_req_t *r,const char *key,const char *value){(void)r;assert(key && value);if(!strcasecmp(key,"Connection") && !strcasecmp(value,"close"))connection_close=true;return ESP_OK;}
-esp_err_t httpd_resp_send(httpd_req_t *r,const char *data,int n){(void)r;if(n<0)n=(int)strlen(data);if(n<(int)sizeof response){memcpy(response,data,(size_t)n);response[n]=0;}return ESP_OK;}
+esp_err_t httpd_resp_set_hdr(httpd_req_t *r,const char *key,const char *value){(void)r;assert(key && value);if(!strcasecmp(key,"Connection") && !strcasecmp(value,"close"))connection_close=true;if(!strcasecmp(key,"Content-Encoding") && !strcasecmp(value,"gzip"))content_gzip=true;return ESP_OK;}
+esp_err_t httpd_resp_send(httpd_req_t *r,const char *data,int n){(void)r;if(n<0)n=(int)strlen(data);response_len=(size_t)n;if(n<(int)sizeof response){memcpy(response,data,(size_t)n);response[n]=0;}else if(n>=2){response[0]=data[0];response[1]=data[1];response[2]=0;}return ESP_OK;}
 static void add(const char *line){size_t at=0;for(unsigned i=0;i<headers;i++)at+=strlen(scratch+at)+1;strcpy(scratch+at,line);headers++;}
+static const char *request_ip="192.168.4.1";
 static cJSON *request(int method,const char *uri,const void *bytes,size_t n,const char *token,const char *extra){
- memset(scratch,0,sizeof scratch);headers=0;add("Host: 192.168.4.1");add("Origin: http://192.168.4.1");
+ memset(scratch,0,sizeof scratch);headers=0;char source[64];snprintf(source,sizeof source,"Host: %s",request_ip);add(source);snprintf(source,sizeof source,"Origin: http://%s",request_ip);add(source);
  char line[256];if(token){snprintf(line,sizeof line,"Authorization: Bearer %s",token);add(line);}
  if(method==HTTP_POST || method==HTTP_PUT){snprintf(line,sizeof line,"Content-Length: %zu",n);add(line);if(method==HTTP_POST)add("Content-Type: application/json");}
  if(method==HTTP_PUT)add("X-Offset: 0");
  if(extra)add(extra);
- body=bytes;body_at=0;code=0;connection_close=false;response[0]=0;
+ body=bytes;body_at=0;code=0;connection_close=false;content_gzip=false;response_len=0;response[0]=0;
  struct httpd_req_aux aux={.scratch=scratch,.scratch_size_limit=sizeof scratch-1,.scratch_cur_size=sizeof scratch-1,.req_hdrs_count=headers};
  httpd_req_t r={.handle=&route,.method=method,.uri=uri,.content_len=n,.user_ctx=route.user_ctx,.aux=&aux};route.handler(&r);return cJSON_Parse(response);
 }
@@ -75,11 +81,21 @@ static unsigned install_calls;static pn_upload_kind_t install_kind;static char i
 static void install_note(void *ctx,pn_upload_kind_t kind,const char *name,const pn_book_id_t *digest){(void)ctx;install_calls++;install_kind=kind;snprintf(install_name,sizeof install_name,"%s",name);install_digest=*digest;}
 static const pn_device_transfer_install_sink_t install_sink={NULL,install_note};
 int main(void){
- char root[]="/tmp/pn-device-http-XXXXXX";assert(mkdtemp(root));pn_media_t media;pn_media_init(&media);assert(pn_media_attach(&media,123)==PN_OK);
+ #ifdef __APPLE__
+ char root[]="/private/tmp/pn-device-http-XXXXXX";
+#else
+ char root[]="/tmp/pn-device-http-XXXXXX";
+#endif
+ assert(mkdtemp(root));pn_media_t media;pn_media_init(&media);assert(pn_media_attach(&media,123)==PN_OK);
  pn_upload_files_options_t options={.root=root};pn_transfer_worker_t worker={0};assert(pn_transfer_worker_open(&worker,&media,&options,6u*1024u*1024u,NULL,NULL,NULL)==PN_OK);
  pn_device_transfer_http_t server={0};assert(pn_device_transfer_http_open(&server,&worker,"192.168.4.1",80)==PN_OK && server.impl && starts==1);assert(pn_device_transfer_http_install(&server,&install_sink)==PN_OK);
  int sockets[2];assert(socketpair(AF_UNIX,SOCK_STREAM,0,sockets)==0);assert(open_socket(&route,sockets[0])==ESP_OK);assert(write(sockets[1],"a",1)==1);char received;assert(receive(&route,sockets[0],&received,1,0)==1 && received=='a');
- cJSON *json=request(HTTP_GET,"/api/v1/status",NULL,0,NULL,NULL);assert(code==200 && !connection_close && json && !strcmp(cJSON_GetObjectItemCaseSensitive(json,"name")->valuestring,PN_BRAND_NAME));cJSON_Delete(json);
+ cJSON *json=request(HTTP_GET,"/api/v1/status",NULL,0,NULL,NULL);assert(code==200 && !connection_close && !content_gzip && json && !strcmp(cJSON_GetObjectItemCaseSensitive(json,"name")->valuestring,"Reveriex"));cJSON_Delete(json);
+ /* 静态网页资源返回 gzip 压缩流并附带 Content-Encoding: gzip。/ Static web assets return gzip-compressed streams with Content-Encoding: gzip. */
+ {const char *static_paths[]={"/","/app.js","/style.css","/sha256.mjs","/hash-worker.mjs"};
+  for(unsigned i=0;i<sizeof static_paths/sizeof static_paths[0];i++){
+   json=request(HTTP_GET,static_paths[i],NULL,0,NULL,NULL);assert(!json && code==200 && !connection_close && content_gzip && response_len>20u && (uint8_t)response[0]==0x1fu && (uint8_t)response[1]==0x8bu);
+  }}
  pn_device_wifi_state_t radio={.phase=PN_WIFI_READY,.rssi_known=true,.rssi=-61,.disconnects=2,.reconnects=1,.last_disconnect_reason=201};strcpy(radio.ap_password,"private");
  assert(pn_device_transfer_http_diagnostics(&server,&radio)==PN_OK);json=request(HTTP_GET,"/api/v1/status",NULL,0,NULL,NULL);
  assert(code==200 && cJSON_GetObjectItemCaseSensitive(json,"rssi_dbm")->valueint==-61 && cJSON_GetObjectItemCaseSensitive(json,"disconnects")->valueint==2 && cJSON_GetObjectItemCaseSensitive(json,"last_disconnect_reason")->valueint==201 && !strstr(response,"private"));cJSON_Delete(json);
@@ -167,6 +183,7 @@ int main(void){
  const char *duplicate="{\"kind\":\"book\",\"kind\":\"font\",\"name\":\"dup.txt\",\"size\":1,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}";json=request(HTTP_POST,"/api/v1/uploads",duplicate,strlen(duplicate),token,NULL);assert(code==400);cJSON_Delete(json);
  now+=300001;json=request(HTTP_GET,"/api/v1/session",NULL,0,NULL,NULL);assert(code==200);cJSON_Delete(json);
  assert(pn_device_transfer_http_request_stop(&server)==PN_OK);json=request(HTTP_GET,"/api/v1/session",NULL,0,token,NULL);assert(code==503);cJSON_Delete(json);
+ assert(open_socket(&route,sockets[0])==ESP_FAIL);
  assert(receive(&route,sockets[0],&received,1,0)==HTTPD_SOCK_ERR_FAIL);close(sockets[0]);close(sockets[1]);
  assert(pn_device_transfer_http_close(&server)==PN_OK && !native_allocations);assert(pn_transfer_worker_close(&worker)==PN_OK && !pn_media_active(&media));
  puts("Device HTTP handler: SDK stubs, real JSON/worker/files, pairing, duplicates, expiry and stopping passed");return 0;

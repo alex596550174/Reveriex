@@ -14,7 +14,15 @@ static void release(void *ctx,void *ptr){(void)ctx;free(ptr);}
 int main(void){
     /// 实际设备略低于6MiB时额度连续，池上限和分项硬顶保持。/ Keep quotas continuous just below the real 6 MiB boundary, retaining pool and class caps.
     {pn_pool_t low,near,full;assert(!pn_pool_init(&low,4u*1024u*1024u,NULL,NULL,NULL));assert(!pn_pool_init(&near,6217360u,NULL,NULL,NULL));assert(!pn_pool_init(&full,6u*1024u*1024u,NULL,NULL,NULL));
-     assert(low.cache_limit==1536u*1024u && near.cache_limit>2000u*1024u && near.cache_limit<full.cache_limit && full.cache_limit==2u*1024u*1024u);
+     assert(low.cache_limit==1536u*1024u && near.cache_limit>2000u*1024u && near.cache_limit<full.cache_limit && full.cache_limit==4u*1024u*1024u);
+     // 额外两 MiB 只供漫画，原有类别不能抢用。/ The extra two MiB are inaccessible to legacy cache classes.
+     assert(!low.cache_caps[PN_CACHE_GRAY] && !pn_cache_allow(&low,PN_CACHE_GRAY,1));
+     assert(full.cache_caps[PN_CACHE_GRAY]==2560u*1024u);
+     cache_t occupied={0};
+     occupied.data=pn_alloc(&full,2u*1024u*1024u);assert(occupied.data);
+     pn_cache_attach(&full,&occupied.owner,PN_CACHE_MENU,&occupied,bytes,drop);
+     assert(!pn_cache_allow(&full,PN_CACHE_GLYPH,1) && pn_cache_allow(&full,PN_CACHE_GRAY,684u*1216u));
+     pn_cache_detach(&occupied.owner);pn_free(occupied.data);assert(!full.live);
      assert(near.limit==6217360u && near.cache_reserve==256u*1024u && near.cache_caps[PN_CACHE_COVER]==384u*1024u && near.cache_caps[PN_CACHE_BITMAP]==416u*1024u);}
     pn_pool_t p;assert(!pn_pool_init(&p,8192,NULL,NULL,NULL));p.cache_reserve=512;
     unsigned order[12]={0},count=0;cache_t c[3]={0};

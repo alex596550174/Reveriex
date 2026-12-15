@@ -7,6 +7,7 @@
  * Frozen: ARGB is host overhead; retain window on save failure; no simulated panel-performance claims.
  */
 #include "pn_brand.h"
+#include "pn_orientation.h"
 #include "pn_reader_app.h"
 #include "pn_reader_input.h"
 #include <SDL.h>
@@ -28,12 +29,13 @@ static pn_status_t present(void *ctx,const pn_frame_t *frame,pn_refresh_t profil
 static void report(pn_reader_app_t *app,const char *action,pn_status_t status){pn_txt_progress_t p;if(pn_reader_app_progress(app,&p)==PN_OK)printf("reader_event action=%s status=%d offset=%llu\n",action,(int)status,(unsigned long long)p.source_offset);}
 int pn_sim_reader_window(pn_reader_app_t *app,pn_pool_t *pool,const char *book,const char *primary,const char *state,int pixels){
     if(SDL_Init(SDL_INIT_VIDEO)!=0){fprintf(stderr,"SDL: %s\n",SDL_GetError());return 1;}
-    surface_t s={0};s.window=SDL_CreateWindow(PN_BRAND_NAME,SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,342,608,SDL_WINDOW_RESIZABLE);
+    int uw=pn_ui_width(),uh=pn_ui_height();
+    surface_t s={0};s.window=SDL_CreateWindow(PN_BRAND_NAME,SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,uw/2,uh/2,SDL_WINDOW_RESIZABLE);
     s.renderer=s.window?SDL_CreateRenderer(s.window,-1,SDL_RENDERER_SOFTWARE):NULL;
-    s.texture=s.renderer?SDL_CreateTexture(s.renderer,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STATIC,684,1216):NULL;if(s.texture)(void)SDL_SetTextureScaleMode(s.texture,SDL_ScaleModeLinear); /* 半尺寸窗口用线性缩放 / Linear scaling for the half-size window */
-    s.argb=s.texture?malloc(684u*1216u*sizeof(uint32_t)):NULL;
+    s.texture=s.renderer?SDL_CreateTexture(s.renderer,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STATIC,uw,uh):NULL;if(s.texture)(void)SDL_SetTextureScaleMode(s.texture,SDL_ScaleModeLinear); /* 半尺寸窗口用线性缩放 / Linear scaling for the half-size window */
+    s.argb=s.texture?malloc((size_t)uw*(size_t)uh*sizeof(uint32_t)):NULL;
     int result=0;bool running=s.argb!=NULL;pn_reader_input_t input={0};pn_tap_t tap={0};pn_bookmark_ui_t bookmarks={0};pn_style_ui_t styles={0};pn_font_ui_t fonts={0};bool font_pointer=false;sim_script_t script={0};uint64_t ui_retry=0;
-    if(!running || SDL_RenderSetLogicalSize(s.renderer,684,1216)!=0){result=1;running=false;}
+    if(!running || SDL_RenderSetLogicalSize(s.renderer,uw,uh)!=0){result=1;running=false;}
     if(running){pn_status_t status=pn_reader_app_step(app,PN_APP_OPEN,SDL_GetTicks64(),present,&s);report(app,"open",status);if(status!=PN_OK){result=1;running=false;}else script_init(&script,"PN_SIM_INPUT_SCRIPT");}
     pn_media_t profile_media;pn_media_init(&profile_media);(void)pn_media_attach(&profile_media,1);
     while(running){

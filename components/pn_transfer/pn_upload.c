@@ -7,6 +7,7 @@
  */
 #include "pn_upload.h"
 #include "pn_sd_layout.h"
+#include "pn_orientation.h"
 #include <string.h>
 #include <ctype.h>
 #define HEADER 144u
@@ -35,8 +36,17 @@ pn_status_t pn_upload_request_validate(const pn_upload_request_t *r){
  if(!supported)return PN_UNSUPPORTED;
  return r->size>limit?PN_LIMIT:PN_OK;
 }
+unsigned pn_upload_layout(pn_upload_kind_t kind){
+ return kind==PN_UPLOAD_WALLPAPER || kind==PN_UPLOAD_MASK || kind==PN_UPLOAD_BACKGROUND?(pn_ui_landscape()?2u:1u):0u;
+}
 const char *pn_upload_directory(pn_upload_kind_t kind){
- switch(kind){case PN_UPLOAD_BOOK:return PN_SD_BOOKS;case PN_UPLOAD_FONT:return PN_SD_FONTS;case PN_UPLOAD_COVER:return PN_SD_COVERS;case PN_UPLOAD_WALLPAPER:return PN_SD_WALLPAPERS;case PN_UPLOAD_BACKGROUND:return PN_SD_BACKGROUNDS;case PN_UPLOAD_BANNER:return PN_SD_BANNERS;case PN_UPLOAD_MASK:return PN_SD_MASKS;case PN_UPLOAD_DICT:return PN_SD_DICTS;default:return NULL;}
+ return pn_upload_install_directory(kind,pn_upload_layout(kind));
+}
+const char *pn_upload_install_directory(pn_upload_kind_t kind,unsigned layout){
+ switch(kind){case PN_UPLOAD_BOOK:return PN_SD_BOOKS;case PN_UPLOAD_FONT:return PN_SD_FONTS;case PN_UPLOAD_COVER:return PN_SD_COVERS;case PN_UPLOAD_WALLPAPER:return layout==2?PN_SD_WALLPAPERS "/" PN_SD_LANDSCAPE:layout==1?PN_SD_WALLPAPERS "/" PN_SD_PORTRAIT:PN_SD_WALLPAPERS;
+ case PN_UPLOAD_BACKGROUND:return layout==2?PN_SD_BACKGROUNDS "/" PN_SD_LANDSCAPE:layout==1?PN_SD_BACKGROUNDS "/" PN_SD_PORTRAIT:PN_SD_BACKGROUNDS;
+ case PN_UPLOAD_BANNER:return PN_SD_BANNERS;case PN_UPLOAD_MASK:return layout==2?PN_SD_MASKS "/" PN_SD_LANDSCAPE:layout==1?PN_SD_MASKS "/" PN_SD_PORTRAIT:PN_SD_MASKS;
+ case PN_UPLOAD_DICT:return PN_SD_DICTS;default:return NULL;}
 }
 static size_t encode(const snapshot_t *s,uint8_t *b){
  memset(b,0,MAX_RECORD);memcpy(b,"PNUP",4);put(b+4,1,2);b[6]=(uint8_t)s->request.kind;b[7]=(uint8_t)s->phase;put(b+8,s->media_id,8);put(b+16,s->request.size,8);put(b+24,s->offset,8);put(b+32,s->last_offset,8);put(b+40,s->last_length,4);put(b+44,s->request.has_digest?1:0,4);memcpy(b+48,s->request.id,16);memcpy(b+64,s->request.digest.sha256,32);memcpy(b+96,s->last_digest.sha256,32);size_t n=strlen(s->request.name);put(b+128,n,2);memcpy(b+HEADER,s->request.name,n);return HEADER+n;

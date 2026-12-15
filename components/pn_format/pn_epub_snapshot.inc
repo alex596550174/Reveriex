@@ -22,6 +22,7 @@ pn_status_t pn_epub_snapshot_write(pn_epub_t *epub,pn_format_io_t *io,uint32_t *
     epub_t *b;
     pn_status_t s=validate(epub,&b);
     if(s!=PN_OK)return s;
+    if(b->info.cbz)return PN_UNSUPPORTED;
     if(!*cursor)epub_info_io(io,&b->info,true);
     else if(*cursor<=b->info.manifest_count){
         item_t *item=b->items[*cursor-1];

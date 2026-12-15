@@ -1,6 +1,13 @@
 """真实EPUB资源中的阅读会话。 / Reader sessions in real EPUB resources."""
 import pathlib,subprocess,tempfile,zipfile,sys
 with tempfile.TemporaryDirectory() as folder:
+ comic=pathlib.Path(folder)/'中文.CBZ'
+ with zipfile.ZipFile(comic,'w',compression=zipfile.ZIP_DEFLATED) as z:
+  for num in [10,2,1]:
+   z.writestr(f'第一卷/页 {num}.PNG',bytes([num]))
+  z.writestr('__MACOSX/._1.png',b'ignored')
+  z.writestr('ComicInfo.xml',b'ignored')
+ subprocess.run([sys.argv[1],str(comic)],check=True,timeout=30)
  p=pathlib.Path(folder)/'book.epub'
  with zipfile.ZipFile(p,'w',compression=zipfile.ZIP_DEFLATED) as z:
   z.writestr('mimetype','application/epub+zip',compress_type=zipfile.ZIP_STORED)

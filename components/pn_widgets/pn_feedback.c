@@ -4,21 +4,22 @@
 #include "pn_feedback.h"
 #include "pn_cancel.h"
 #include <string.h>
-static bool box_valid(pn_feedback_box_t b){return b.x>=0 && b.y>=0 && b.width>=16 && b.height>=16 && b.width<=PN_UI_WIDTH-b.x && b.height<=PN_UI_HEIGHT-b.y;}
+static bool box_valid(pn_feedback_box_t b){int lw=pn_ui_width(),lh=pn_ui_height();return b.x>=0 && b.y>=0 && b.width>=16 && b.height>=16 && b.width<=lw-b.x && b.height<=lh-b.y;}
 pn_status_t pn_feedback_region(pn_feedback_hit_fn hit,void *ctx,int x,int y,pn_feedback_box_t *out,int *code){
-    if(!hit || !out || !code || x<0 || x>=PN_UI_WIDTH || y<0 || y>=PN_UI_HEIGHT)return PN_INVALID;
+    int lw=pn_ui_width(),lh=pn_ui_height();
+    if(!hit || !out || !code || x<0 || x>=lw || y<0 || y>=lh)return PN_INVALID;
     int wanted=hit(ctx,x,y);if(wanted<0)return PN_EMPTY;
     int l=x,r=x+1,t=y,b=y+1;
     while(l>0 && hit(ctx,l-1,y)==wanted)l--;
-    while(r<PN_UI_WIDTH && hit(ctx,r,y)==wanted)r++;
+    while(r<lw && hit(ctx,r,y)==wanted)r++;
     while(t>0 && hit(ctx,x,t-1)==wanted)t--;
-    while(b<PN_UI_HEIGHT && hit(ctx,x,b)==wanted)b++;
+    while(b<lh && hit(ctx,x,b)==wanted)b++;
     pn_feedback_box_t box={l,t,r-l,b-t};
     if(!box_valid(box))return PN_EMPTY;
     if(((size_t)box.width+1u)/2u*(size_t)box.height>PN_FEEDBACK_MAX_PIXELS/2u){
         // 大卡片只在同一命中码内给出底部提示，不快刷整张封面/背景。
         // Indicate large cards inside the same hit code at the bottom, never fast-refresh the whole cover/background.
-        if(box.width==PN_UI_WIDTH || box.height==PN_UI_HEIGHT)return PN_EMPTY;
+        if(box.width==lw || box.height==lh)return PN_EMPTY;
         box.y=b-16;box.height=16;t=box.y;
     }
     // 不把相同码的背景/分离区域合成大框；逐像素确认是同一个矩形。

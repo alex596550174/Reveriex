@@ -115,6 +115,16 @@ int main(int argc,char **argv){
         assert(pn_wallpaper_load(&s,&lease,&got,&frame)==PN_OK && got.mode==PN_LOCK_CUSTOM && got.sequence==77 && !got.cached_book && pn_frame_get(&frame,0,0)==3);
         assert(pn_media_release(&media,&lease)==PN_OK);free(pixels);return 0;
     }
+    if(argc==4 && !strcmp(argv[1],"banner")){
+        pn_pool_t pool;assert(!pn_pool_init(&pool,2u*1024u*1024u,NULL,NULL,NULL));
+        pn_media_t media;pn_media_init(&media);assert(pn_media_attach(&media,1)==PN_OK);
+        pn_media_lease_t lease;assert(pn_media_acquire(&media,PN_MEDIA_READ,&lease)==PN_OK);
+        pn_frame_t strip;uint8_t *pixels=malloc(1216*72/2);
+        assert(pixels && pn_frame_bind(&strip,pixels,1216*72/2,1216,72));
+        assert(pn_wallpaper_prepare_banner(&pool,&media,&lease,argv[2],1u<<20,&strip)==PN_OK);
+        assert(pn_media_release(&media,&lease)==PN_OK && !pool.live);
+        write_pgm(&strip,argv[3]);free(pixels);return 0;
+    }
     if(argc==7 && !strcmp(argv[1],"prepare"))return prepare(argv[2],atoi(argv[3]),atoi(argv[4]),atoi(argv[5]),argv[6]);
     if(argc==3 && !strcmp(argv[1],"store"))return store(argv[2]);
     if(argc==3 && !strcmp(argv[1],"lock"))return lock(argv[2]);

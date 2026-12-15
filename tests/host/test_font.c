@@ -17,7 +17,7 @@ int main(void){
     pn_pool_t pool;assert(pn_pool_init(&pool,1024*1024,NULL,NULL,NULL)==0);
     pn_font_t font={0};pn_text_source_t source=pn_font_builtin_source();
     assert(pn_font_open(&font,&pool,&source,44)==PN_OK);
-    pn_font_info_t info={0};assert(pn_font_info(&font,&info)==PN_OK && !strcmp(info.family,"HarmonyOS Sans") && info.glyphs>800 && info.weight<=1000 && !info.variable);
+    pn_font_info_t info={0};assert(pn_font_info(&font,&info)==PN_OK && !strcmp(info.family,"ChillDuanHeiSongPro") && info.glyphs>800 && info.weight<=1000 && !info.variable);
     int32_t latin,chinese;assert(pn_font_advance(&font,'W',&latin)==PN_OK && latin>0);
     assert(pn_font_advance(&font,0x4e2d,&chinese)==PN_OK && chinese>0);
     int ascent,descent;assert(pn_font_vertical(&font,&ascent,&descent)==PN_OK && ascent>0 && descent>=0);
@@ -50,7 +50,7 @@ int main(void){
     // 默认正文须度量并绘制ASCII X与设备指南中的“曈”，不是仅有cmap记录。/ The resident body font must measure and rasterize ASCII X and guide character U+66C8, beyond cmap presence.
     pn_pool_t resident_pool;assert(!pn_pool_init(&resident_pool,1024*1024,NULL,NULL,NULL));pn_font_t resident={0};
     pn_text_source_t reading=pn_font_reading_source();assert(pn_font_open(&resident,&resident_pool,&reading,44)==PN_OK);
-    assert(pn_font_info(&resident,&info)==PN_OK && !strcmp(info.family,"HarmonyOS Sans"));
+    assert(pn_font_info(&resident,&info)==PN_OK && !strcmp(info.family,"ChillDuanHeiSongPro"));
     pn_font_chain_t chain={0};assert(pn_font_chain_init(&chain,&resident_pool,&resident,NULL)==PN_OK);
     const uint32_t coverage[]={'X','x',0x66c8};
     for(unsigned i=0;i<sizeof coverage/sizeof coverage[0];i++){

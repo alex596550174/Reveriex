@@ -72,6 +72,10 @@ static int grid_ascent(const layout_t *l,const pn_epub_page_node_t *node){
         l->layout->ascent:0;
 }
 static pn_chapter_insets_t node_insets(layout_t *l,const pn_epub_page_node_t *n){
+    if(n->style.component){
+        int spare=n->style.component<=PN_BC_BUBBLE_R?l->layout->width/4:0;
+        return (pn_chapter_insets_t){.left=24,.right=24+spare};
+    }
     if(n->wide_heading){
         int top=l->y-l->band_y+(n->heading_start?l->press_lead:0);
         return pn_chapter_flow_row(l->layout->chapter_style,l->layout->width,top,l->press_line);
@@ -94,7 +98,7 @@ static int32_t glyph_origin(const layout_t *l,size_t index,const pn_epub_page_no
 }
 static void recompute(layout_t *l,size_t end,bool reposition){
     l->row_ascent=0;l->row_height=0;
-    if(reposition)l->x=l->row<end && l->page->nodes[l->row].style.heading?node_insets(l,&l->page->nodes[l->row]).left*64:0;
+    if(reposition)l->x=l->row<end && (l->page->nodes[l->row].style.heading || l->page->nodes[l->row].style.component)?node_insets(l,&l->page->nodes[l->row]).left*64:0;
     int descent=0;
     for(size_t i=l->row;i<end;i++){
         pn_epub_page_node_t *n=&l->page->nodes[i];
@@ -121,10 +125,10 @@ static void justify_row(layout_t *l,size_t end){
     if((align!=PN_XHTML_ALIGN_DEFAULT && align!=PN_XHTML_ALIGN_JUSTIFY) || nodes[l->row].style.pre || nodes[l->row].style.heading)return;
     for(size_t i=l->row;i<end;i++)if(nodes[i].image_index!=UINT_MAX || nodes[i].style.pre)return;
     size_t vis_end=end;
-    while(vis_end>l->row && (nodes[vis_end-1].codepoint==' ' || nodes[vis_end-1].codepoint==9 || nodes[vis_end-1].codepoint==10))vis_end--;
+    while(vis_end>l->row && (nodes[vis_end-1].codepoint==' ' || nodes[vis_end-1].codepoint==9 || nodes[vis_end-1].codepoint==10 || nodes[vis_end-1].metrics.advance_64<=0))vis_end--;
     if(vis_end<=l->row+1)return;
     size_t first=l->row,last=vis_end-1;
-    while(first<last && (nodes[first].codepoint==' ' || nodes[first].codepoint==9 || nodes[first].codepoint==0x3000))first++;
+    while(first<last && (nodes[first].codepoint==' ' || nodes[first].codepoint==9 || nodes[first].codepoint==0x3000 || nodes[first].metrics.advance_64<=0))first++;
     if(first>=last)return;
     int32_t line_right=l->layout->punctuation_spacing?
         pn_layout_punct_edge(epub_punct(&nodes[last]),nodes[last].x_64,l->layout->width*64):
@@ -135,22 +139,28 @@ static void justify_row(layout_t *l,size_t end){
     for(size_t i=first;i<=last;i++)if(wide_glyph(nodes[i].codepoint) && nodes[i].metrics.advance_64>wide_advance)
         wide_advance=nodes[i].metrics.advance_64;
     bool has_wide=wide_advance>0;
-    size_t gaps=0;
+    size_t gaps=0,prev_idx=first;
     for(size_t i=first+1;i<=last;i++){
-        uint32_t prev=nodes[i-1].codepoint,curr=nodes[i].codepoint;
+        if(nodes[i].metrics.advance_64<=0)continue;
+        uint32_t prev=nodes[prev_idx].codepoint,curr=nodes[i].codepoint;
         if(l->layout->punctuation_spacing?pn_layout_justify_gap(prev,curr,has_wide):has_wide?!(pn_layout_word_char(prev) && pn_layout_word_char(curr)):(prev==' ' || prev==9))gaps++;
+        prev_idx=i;
     }
     if(!pn_layout_justify_fits(extra,gaps,wide_advance))return;
     size_t seen=0;
+    prev_idx=first;
     for(size_t i=first+1;i<=last;i++){
-        uint32_t prev=nodes[i-1].codepoint,curr=nodes[i].codepoint;
-        if(l->layout->punctuation_spacing?pn_layout_justify_gap(prev,curr,has_wide):has_wide?!(pn_layout_word_char(prev) && pn_layout_word_char(curr)):(prev==' ' || prev==9))seen++;
+        if(nodes[i].metrics.advance_64>0){
+            uint32_t prev=nodes[prev_idx].codepoint,curr=nodes[i].codepoint;
+            if(l->layout->punctuation_spacing?pn_layout_justify_gap(prev,curr,has_wide):has_wide?!(pn_layout_word_char(prev) && pn_layout_word_char(curr)):(prev==' ' || prev==9))seen++;
+            prev_idx=i;
+        }
         if(seen)nodes[i].x_64+=(int32_t)(((int64_t)extra*(int64_t)seen+(int64_t)gaps/2)/(int64_t)gaps);
     }
 }
 static void baselines(layout_t *l,size_t end,bool wrapped){
     if(end==l->row)return;
-    if(wrapped)justify_row(l,end);
+    if(wrapped && !l->page->nodes[l->row].style.component)justify_row(l,end);
     pn_epub_page_node_t *nodes=l->page->nodes;int32_t edge=0;
     int right=nodes[l->row].style.heading?node_insets(l,&nodes[l->row]).right:0;
     for(size_t i=l->row;i<end;i++){
@@ -164,6 +174,11 @@ static void baselines(layout_t *l,size_t end,bool wrapped){
     }
     int32_t shift=(l->layout->width-right)*64-edge;
     pn_xhtml_align_t align=nodes[l->row].style.align;
+    unsigned role=nodes[l->row].style.component;
+    if(role){
+        align=(role==PN_BC_NAME_R || role==PN_BC_BUBBLE_R)?PN_XHTML_ALIGN_RIGHT:PN_XHTML_ALIGN_LEFT;
+        shift-=24*64;
+    }
     uint8_t heading_align=pn_chapter_alignment(l->layout->chapter_style,l->layout->chapter_align);
     if(nodes[l->row].style.heading && heading_align){
         align=heading_align==2?PN_XHTML_ALIGN_CENTER:heading_align==3?PN_XHTML_ALIGN_RIGHT:PN_XHTML_ALIGN_LEFT;
@@ -315,6 +330,11 @@ static pn_status_t item(layout_t *l,const pn_xhtml_event_t *event,bool paragraph
     pn_epub_page_t *p=l->page;if(l->full)return PN_OK;
     if(l->y>=l->layout->height){next(l,&event->position,p->count,order);return PN_OK;}
     pn_epub_page_node_t node={.source_order=order,.heading_start=(event->kind!=PN_XHTML_IMAGE) && (paragraph || (!p->count && pn_press_geometry(l->layout->chapter_style))) && event->style.heading,.position=event->position,.style=event->style,.codepoint=event->codepoint,.image_index=UINT_MAX};
+    // 组件只收窄横排文字行，图片、标题和窄栏保留原路径。/ Only narrow horizontal text rows, leaving images, headings and narrow panes alone.
+    if(!l->layout->components || event->kind!=PN_XHTML_TEXT || node.style.pre || node.style.heading ||
+       node.style.component<PN_BC_NAME || l->layout->width<200)node.style.component=0;
+    if(p->count>l->row && node.style.component!=p->nodes[l->row].style.component)
+        line_end(l,false,0);
     bool plate_heading=node.style.heading && pn_press_geometry(l->layout->chapter_style);
     if(plate_heading && node.heading_start)l->wide_heading=!paragraph;
     node.wide_heading=plate_heading && l->wide_heading;
@@ -324,6 +344,12 @@ static pn_status_t item(layout_t *l,const pn_xhtml_event_t *event,bool paragraph
     if(content_width<1)return PN_LIMIT;
     if(event->kind==PN_XHTML_IMAGE){
         if(!l->measure->image)return PN_UNSUPPORTED;
+        if(p->image_count==PN_EPUB_PAGE_IMAGES_MAX){
+            // 当前页收束，下一页从同一图片事件开始。/ Finish the current page and resume at this image.
+            line_end(l,false,0);
+            next(l,&event->position,p->count,order);
+            return PN_OK;
+        }
         if(p->image_count>=p->image_capacity && p->owner){size_t cap=p->image_capacity?p->image_capacity*2:2;if(cap>PN_EPUB_PAGE_IMAGES_MAX)cap=PN_EPUB_PAGE_IMAGES_MAX;status=pn_epub_page_reserve(p,p->owner,p->capacity,cap);if(status!=PN_OK)return status;}
         if(!p->images || p->image_count>=p->image_capacity)return PN_LIMIT;
         // 段首图片与文字同样占用缩进，测量前扣除该空间，不能对空行反复wrap。/ Paragraph-leading images consume indent like text; reserve it before measurement instead of wrapping an empty row forever.
@@ -378,8 +404,18 @@ static pn_status_t item(layout_t *l,const pn_xhtml_event_t *event,bool paragraph
         }
     }
     status=metric_valid(l,&node.metrics);if(status!=PN_OK)return status;
+    if(node.style.component){
+        int h=height(l,&node.metrics);
+        if(h+12>l->layout->height || node.metrics.advance_64>content_width*64){
+            if(p->count>l->row)line_end(l,false,0);
+            node.style.component=0;inset=row_insets(l,&node);
+        }else{
+            node.metrics.ascent+=6;node.metrics.descent+=6;node.metrics.line_height=h+12;
+            node.style.component_start=paragraph;
+        }
+    }
     if(p->count==l->row){
-        if(node.style.heading)l->x=inset.left*64;
+        if(node.style.heading || node.style.component)l->x=inset.left*64;
         else if(paragraph && !node.style.pre){
             int32_t room=l->layout->width*64-node.metrics.advance_64;
             l->x=l->layout->indent*64;
@@ -468,6 +504,15 @@ static pn_status_t process_event(layout_t *l,const pn_xhtml_event_t *event,uint6
         if(l->active && !l->full){line_end_ex(l,false,0,event->kind==PN_XHTML_TEXT || event->kind==PN_XHTML_IMAGE);next(l,&event->position,l->page->count,order);}
         return PN_OK;
     }
+    if(l->layout->comic){
+        if(!l->active || l->full || event->kind!=PN_XHTML_IMAGE)return PN_OK;
+        if(l->page->image_count){
+            line_end(l,false,0);
+            next(l,&event->position,l->page->count,order);
+            return PN_OK;
+        }
+        return item(l,event,false,order);
+    }
     bool paragraph=l->paragraph;
     if(event->kind==PN_XHTML_BLOCK_OPEN || event->kind==PN_XHTML_BREAK)l->paragraph=true;
     // 标题内的前导小图标不应吞掉后续标题首字的 heading_start。/ A leading icon inside a heading must not consume heading_start from the title text that follows.
@@ -478,6 +523,8 @@ static pn_status_t process_event(layout_t *l,const pn_xhtml_event_t *event,uint6
     if(event->kind==PN_XHTML_BLOCK_OPEN){line_end(l,false,0);return PN_OK;}
     if(event->kind==PN_XHTML_BLOCK_CLOSE){
         int gap=event->block==PN_XHTML_CONTAINER?0:l->layout->paragraph_gap;
+        if(l->page->count>l->row && l->page->nodes[l->row].style.component)
+            gap=l->page->nodes[l->row].style.component>=PN_BC_HEADER?6:10;
         if(gap && l->page->count>l->row && l->page->nodes[l->row].style.heading && l->layout->chapter_gap){
             if(l->layout->chapter_gap==1)gap/=2;
             else if(l->layout->chapter_gap==2)gap=gap*3/2;
@@ -580,6 +627,7 @@ static pn_status_t consume(void *ctx,const pn_xhtml_event_t *event){
     }
     if(!l->full && !l->in_link && event->kind==PN_XHTML_BLOCK_OPEN &&
        (event->block==PN_XHTML_PARAGRAPH || event->block==PN_XHTML_CONTAINER) &&
+       !(l->layout->components && event->style.component) &&
        !event->style.heading && !event->style.pre && !event->style.quote){
         pn_xhtml_event_t staged=*event;staged.value=NULL;staged.alt=NULL;
         c->open=true;c->promoted=false;c->element=event->position.element;c->count=1;c->text=0;
