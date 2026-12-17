@@ -8,6 +8,7 @@
 #include "pn_profile.h"
 #include <assert.h>
 #include <dirent.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,7 +39,12 @@ int __wrap_fsync(int fd){
     if(fail_sync && ++sync_calls==fail_sync)return -1;
     if(corrupt_sync){
         // 模拟暂存记录损坏且自身CRC被重算，不能靠输出自校验授予信任。/ Corrupt staged data and recompute its CRC; output self-validation alone must not grant trust.
-        corrupt_sync=false;char link[64],path[1024];snprintf(link,sizeof link,"/proc/self/fd/%d",fd);ssize_t n=readlink(link,path,sizeof path-1);assert(n>0);path[n]=0;
+        corrupt_sync=false;char path[1024];
+#if defined(__APPLE__)
+        assert(fcntl(fd,F_GETPATH,path)==0);
+#else
+        char link[64];snprintf(link,sizeof link,"/proc/self/fd/%d",fd);ssize_t n=readlink(link,path,sizeof path-1);assert(n>0);path[n]=0;
+#endif
         FILE *f=fopen(path,"r+b");uint8_t bytes[80];assert(f && !fseek(f,80,SEEK_SET) && fread(bytes,1,80,f)==80);bytes[24]^=1;uint32_t sum=pn_crc32_update(0,bytes,76);for(unsigned j=0;j<4;j++)bytes[76+j]=(uint8_t)(sum>>(8*j));assert(!fseek(f,80,SEEK_SET) && fwrite(bytes,1,80,f)==80 && !fclose(f));
     }
     return __real_fsync(fd);

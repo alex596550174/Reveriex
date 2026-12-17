@@ -35,7 +35,7 @@ typedef struct {
  pn_device_wifi_state_t state;
  bool loop_owned,initialized,started,start_attempted,closing,ap_ready,pending_connect;
  bool usb_enabled; ///< 兼容生命周期令牌；SDK共存不切换USB / Compatibility lifecycle token; SDK coexistence never switches USB
- uint64_t window,next_retry;
+ uint64_t window,next_retry,join_deadline;
  uint64_t signal_at;bool ever_ready; ///< 有界信号采样与首次连接区分 / Bounded signal sampling and first-connection distinction
 } wifi_t;
 static wifi_t *active;
@@ -53,6 +53,7 @@ static uint64_t retry_delay_ms(const wifi_t *s){
 }
 static void disconnected(wifi_t *s){
  if(s->state.phase==PN_WIFI_READY){s->window=now_ms();s->state.attempts=0;}
+ s->join_deadline=0;
  s->state.phase=PN_WIFI_CONNECTING;s->state.address[0]=0;s->state.rssi_known=false;s->pending_connect=true;s->next_retry=now_ms()+retry_delay_ms(s);(void)changed(s);
 }
 static void event(void *ctx,esp_event_base_t base,int32_t id,void *data){
@@ -70,11 +71,19 @@ static void event(void *ctx,esp_event_base_t base,int32_t id,void *data){
    else if(id==WIFI_EVENT_AP_STADISCONNECTED && s->state.clients)s->state.clients--;
   }else{
    if(id==WIFI_EVENT_STA_START){s->state.phase=PN_WIFI_CONNECTING;s->pending_connect=true;}
+   else if(id==WIFI_EVENT_STA_CONNECTED && s->state.phase==PN_WIFI_CONNECTING){
+    /* Association completed. Give DHCP its own bounded window. */
+    s->pending_connect=false;s->join_deadline=now_ms()+10000;
+    s->state.last_disconnect_reason=0;s->state.error=ESP_OK;
+   }
    else if(id==WIFI_EVENT_STA_DISCONNECTED){const wifi_event_sta_disconnected_t *lost=data;s->state.last_disconnect_reason=lost?lost->reason:0;if(s->state.disconnects<UINT_MAX)s->state.disconnects++;disconnected(s);}
   }
  }else if(base==IP_EVENT && s->state.mode==PN_WIFI_STA){
-  if(id==IP_EVENT_STA_GOT_IP && data){const ip_event_got_ip_t *got=data;if(got->ip_info.ip.addr){if(s->ever_ready && s->state.phase!=PN_WIFI_READY && s->state.reconnects<UINT_MAX)s->state.reconnects++;s->ever_ready=true;s->signal_at=0;address(s->state.address,got->ip_info.ip.addr);s->state.phase=PN_WIFI_READY;s->state.error=ESP_OK;s->pending_connect=false;(void)changed(s);}}
-  else if(id==IP_EVENT_STA_LOST_IP)disconnected(s);
+  if(id==IP_EVENT_STA_GOT_IP && data){const ip_event_got_ip_t *got=data;if(got->ip_info.ip.addr){if(s->ever_ready && s->state.phase!=PN_WIFI_READY && s->state.reconnects<UINT_MAX)s->state.reconnects++;s->ever_ready=true;s->signal_at=0;s->join_deadline=0;s->state.last_disconnect_reason=0;address(s->state.address,got->ip_info.ip.addr);s->state.phase=PN_WIFI_READY;s->state.error=ESP_OK;s->pending_connect=false;(void)changed(s);}}
+  else if(id==IP_EVENT_STA_LOST_IP && s->state.phase==PN_WIFI_READY){
+   /* The station can still be associated. Allow an address renewal before rejoining. */
+   disconnected(s);s->pending_connect=false;s->join_deadline=now_ms()+3000;
+  }
  }
  unlock(s);
 #ifdef ESP_PLATFORM
@@ -139,9 +148,8 @@ pn_status_t pn_device_wifi_open_detailed(pn_device_wifi_t *out,const pn_device_w
   if(result==ESP_OK)result=config->mode==PN_WIFI_AP?esp_wifi_set_default_wifi_ap_handlers():esp_wifi_set_default_wifi_sta_handlers();
  }
  if(result==ESP_OK){wifi_init_config_t init=WIFI_INIT_CONFIG_DEFAULT();init.nvs_enable=0;
-  // 静态收发缓冲设为6个恰好覆盖6包BA窗且不挤爆传书期片内连续DMA堆；动态RX(PSRAM)保持24、管理帧缓冲12。
-  // Keep static RX/TX buffers at 6 to cover the 6-packet BA window without exhausting internal contiguous DMA heap during transfer; keep dynamic RX (PSRAM) at 24 and mgmt buffers at 12.
-  init.static_rx_buf_num=6;init.dynamic_rx_buf_num=24;init.static_tx_buf_num=6;init.dynamic_tx_buf_num=16;init.rx_ba_win=6;init.mgmt_sbuf_num=12;
+  // 同步缩小静态接收队列和聚合窗，保留发送缓冲和动态接收容量。/ Match RX aggregation to the smaller static queue, preserving TX and dynamic RX capacity.
+  init.static_rx_buf_num=4;init.dynamic_rx_buf_num=24;init.static_tx_buf_num=6;init.dynamic_tx_buf_num=16;init.rx_ba_win=4;init.mgmt_sbuf_num=12;
   result=esp_wifi_init(&init);if(result==ESP_OK)s->initialized=true;}
  if(result==ESP_OK)result=esp_wifi_set_storage(WIFI_STORAGE_RAM);
  if(result==ESP_OK)result=esp_wifi_set_mode(config->mode==PN_WIFI_AP?WIFI_MODE_AP:WIFI_MODE_STA);
@@ -167,15 +175,21 @@ pn_status_t pn_device_wifi_poll(pn_device_wifi_t *out){
  if(s->state.phase==PN_WIFI_READY){bool sample=s->state.mode==PN_WIFI_STA && (!s->signal_at || now<s->signal_at || now-s->signal_at>=1000);uint64_t generation=s->state.generation;if(sample)s->signal_at=now;unlock(s);
   if(sample){wifi_ap_record_t ap={0};esp_err_t result=esp_wifi_sta_get_ap_info(&ap);lock(s);if(s->state.phase==PN_WIFI_READY && s->state.generation==generation){s->state.rssi_known=result==ESP_OK;if(result==ESP_OK)s->state.rssi=ap.rssi;}unlock(s);}return PN_OK;}
  uint64_t limit=s->ever_ready?45000:25000;
- if(now<s->window || now-s->window>=limit){s->state.phase=PN_WIFI_FAILED;s->state.error=ESP_FAIL;unlock(s);return PN_IO;}
+ if(now<s->window || now-s->window>=limit){s->state.phase=PN_WIFI_FAILED;if(!s->state.error || s->state.error==ESP_FAIL)s->state.error=ESP_ERR_TIMEOUT;unlock(s);return PN_IO;}
+ /* A lost event or stalled DHCP previously consumed the whole session.
+    Schedule the retry first, then release the mutex before calling the driver. */
+ if(s->state.mode==PN_WIFI_STA && s->join_deadline && now>=s->join_deadline){
+  disconnected(s);s->state.error=ESP_ERR_TIMEOUT;unlock(s);
+  (void)esp_wifi_disconnect();return PN_OK;
+ }
  bool ap=s->state.mode==PN_WIFI_AP && s->ap_ready;
  bool connect=s->state.mode==PN_WIFI_STA && s->pending_connect && now>=s->next_retry;
  unsigned max_attempts=s->ever_ready?8:5;
- if(connect){if(s->state.attempts>=max_attempts){s->state.phase=PN_WIFI_FAILED;s->state.error=ESP_FAIL;unlock(s);return PN_IO;}s->state.attempts++;s->pending_connect=false;s->next_retry=now+retry_delay_ms(s);}
+ if(connect){if(s->state.attempts>=max_attempts){s->state.phase=PN_WIFI_FAILED;if(!s->state.error || s->state.error==ESP_FAIL)s->state.error=ESP_ERR_TIMEOUT;unlock(s);return PN_IO;}s->state.attempts++;s->pending_connect=false;s->join_deadline=now+9000;s->next_retry=now+retry_delay_ms(s);}
  unlock(s);esp_err_t result=ESP_OK;
  if(ap){esp_netif_ip_info_t info={0};result=esp_netif_get_ip_info(s->netif,&info);lock(s);if(result==ESP_OK && info.ip.addr && !s->closing && s->state.phase==PN_WIFI_STARTING){address(s->state.address,info.ip.addr);s->state.phase=PN_WIFI_READY;(void)changed(s);}unlock(s);}
  if(connect)result=esp_wifi_connect();
- if(result!=ESP_OK){lock(s);if(!s->closing && (s->state.phase==PN_WIFI_STARTING || s->state.phase==PN_WIFI_CONNECTING)){s->state.error=result;if(connect)s->pending_connect=true;}unlock(s);}
+ if(result!=ESP_OK){lock(s);if(!s->closing && (s->state.phase==PN_WIFI_STARTING || s->state.phase==PN_WIFI_CONNECTING)){s->state.error=result;if(connect){s->pending_connect=true;s->join_deadline=0;}}unlock(s);}
  return PN_OK;
 }
 pn_status_t pn_device_wifi_state(pn_device_wifi_t *out,pn_device_wifi_state_t *state){if(!out || !out->impl || !state)return PN_INVALID;wifi_t *s=out->impl;lock(s);*state=s->state;unlock(s);return PN_OK;}

@@ -1,5 +1,43 @@
 # Reveriex 构建、运行与验证
 
+## v1.4.5 存储往返验证
+
+在带 Git 标签、CMake、Ninja、tar 和主机测试依赖的 Linux 环境执行 `python3 tools/test_rollback_145.py`。脚本核对标签提交 4b5970f8，解出原版源码，分别链接两版主机核心，在临时目录执行原版、新版、原版、新版四次读写。轮播开关由两版交替修改，旧版改动后新版还需读回单独保存的角度。随后截断最新统计和进度槽，由两个版本分别验证上一槽。仅使用合成数据。设备实存冲突、TF 备份、物理掉电和活动 OTA 槽不在此测试范围。
+
+### 旧开发版统计分歧的私有恢复
+
+只在来源已独立核实、时间顺序明确、同一设备未切换其他存储分支的只读镜像副本上使用。按时间顺序传入提取出的 `progress` 目录，包含分桶前、分桶中和完成后的最新快照。文件名与原始字节必须保留。脚本检查 PNJR、PNC1、版本、CRC、键、全局序号、逐槽历史与原记录不变性。它无法鉴别伪造或缺失的历史，不能替代取证。
+
+```sh
+python3 tools/counter_evidence.py before/progress during/progress after/progress --output build-dev/private-pairs.txt
+```
+
+输出仅包含记录对的 SHA-256，每行一项，不能覆盖已有文件。按实际历史追加中间快照，不可为通过检查伪造记录。主机和专用诊断配置使用相同的 `-DPN_COUNTER_EVIDENCE_FILE=/absolute/path/to/private-pairs.txt`，独立构建目录并先在完整副本上验证。证据清单、私有镜像、构建日志和实际数据副本都只留在忽略目录。正式构建不得设置此参数。证据缺失、历史回退、旧槽变化或归档不一致时停止，保留全部原件。未核实 TF 数据和用户进度前不能将通过副本测试视为刷写许可。
+
+### 只读 TF 采集与隔离验收
+
+[只读探针](../tools/tf_readonly/README.md)在独立的纯 RAM 项目中运行，先检查设备身份、空闲状态和最新整片备份。采集过程禁止产品并发访问卡。探针结果不代表产品固件性能。
+
+私有诊断构建可显式增加 `-DPN_DIAG_VOLATILE=ON`。仅在确认统计恢复完成、首页空闲且热会话已释放后，用控制台 `cache 4` 激活。确认串口出现 `Volatile journal until reboot=1` 后才开始隔离测试。它借用 96 KiB PSRAM 保存 `/data/progress/` 下通过普通日志接口写入的测试记录，读取优先查副本，空间不足返回错误，不落盘。`cache 5` 只恢复最近列表更新策略，内存副本一直持续到重启。TF 传输、可再生缓存、启动阶段统计恢复和绕过日志接口的文件操作不在保护范围内。禁止用此模式代替持久化验收，结束后重启并核验数据，不能作为正式镜像。
+
+设备诊断控制台可用 `heap-start` 和 `heap-stop` 包围单个操作。须确认前者返回 `window=1`，后者返回 `window=0`，重复启动或无窗口停止会被拒绝。不要与其他使用 IDF 局部水位监测的任务并用。输出的 imin 和 dmin 是该区间各匹配堆独立最低水位之和，不能当作实时总可用量的精确最小值。停止时 IDF 合并原历史。窗口包括无线栈、其他任务和监测自身的开销。诊断版另在 HTTP 状态处理前后输出最大连续块和当前值。
+
+仅私有隔离验收配置接受 `counter-check`。在不传输的空闲首页、统计加载后，以只读租约遍历并校验原版单书统计槽五遍，每条记录复用实际恢复中的调度点。此命令会占用产品任务一段时间，不写入或还原统计桶。只能用来检查读取负载下的调度行为，不等价于重新执行分桶迁移。
+
+## 正式发布交接与本机收尾
+
+每次正式发布都要把下列命令交给本机发布人。将示例标签换成本次正式标签，在 Windows 的 `D:\dev\windssea\pico_nano` 主工作树、`main` 分支执行，使用装有 `tools/requirements-ota.txt` 的 Python 3.11+ 环境。先等 GitHub Release 公开和 Pages 部署成功。GitHub Actions 在云端运行，无法触发本机磁盘清理。此命令接替过去临时编写的线上回读脚本，无需另行调用删除命令。
+
+```powershell
+python tools/release_closeout.py v1.4.5
+```
+
+工具拒绝非正式版本、草稿、预发布和非最新标签。复用发布包及 OTA 公钥验签逻辑，匿名回读 GitHub 六个附件、Pages 安装器清单、九个固件文件与八个网页文件。逐字节匹配后自动清理，任一核验失败均停止。Gitee 镜像另行记录。工具不推送、不发布、不轮询，也不连接设备。仅做离线预览时追加 `--preview`。
+
+清理仅在本机 `build-dev` 内逐文件执行。按语义版本保护实际存在的最近三个正式版目录，兼容 `release-1.4.3`、`release-143` 与 `v143-release`。保留其余发行包、归档、签名、密钥、开发环境、备份、用户数据、脚本、性能和验收记录。仅考虑指定测试路径的生成帧、宣传工程的指定渲染帧和 webpack 缓存、已列入 Ninja 编译规则的指定对象、与保留 ZIP 内容相同的指定源码副本。报告中的文件名与摘要、抽检图、链接、近期文件、跟踪文件和不明确的项目均受保护。执行前请结束相关构建和渲染。工具使用互斥锁，删除前独占打开文件并复核身份与内容。
+
+交接时核对命令退出码和打印的 `build-dev/release-closeout/<标签>-<时间戳>/`。正式成功需有 `verified.json`、动作前的 `manifest.json`、逐项 `deleted.txt` 和 `report.json` 的 `complete` 状态。向用户报告版本、数量、逻辑字节、可用空间变化、跳过原因、异常与报告路径。核验失败或清理不完整时单独报告当前阶段和已完成数量，排除原因后重跑同一收尾命令，无需重新发布。
+
 ## AI看板
 
 Windows 桌面管理器可勾选 Codex、Antigravity、Grok Build、DeepSeek Harness，查看当前发送到设备的会话和更新时间。运行 `powershell -ExecutionPolicy Bypass -File tools/install_agent_dashboard.ps1` 安装到当前用户环境并创建「Reveriex AI看板」桌面快捷方式。安装器需要支持 Tk 的 Python 3、py 启动器与安装依赖所需的网络；可传 `-Python` 指定解释器。首次选择设备的 COM 端口后，「自动检测」会按设备 USB 序列号重新识别。管理器独占所选串口，切换前请退出旧的命令行桥接器。
@@ -25,6 +63,32 @@ python tools/agent_workbench.py report codex trial close
 自动接入时，运行 `python tools/agent_workbench.py config codex`（也可选 `antigravity`、`grok`、`deepseek`），在实际运行该客户端的电脑生成命令。把输出**合并**到该客户端的 hook 配置，保留已有规则，并按客户端提示启用或信任。脚本仅输出配置，不修改用户目录。Codex 使用 `~/.codex/hooks.json`；Antigravity 使用工作区 `.agents/hooks.json` 或 `~/.gemini/config/hooks.json`；Grok Build 终端使用 `~/.grok/hooks/piconano.json`。仅通过命令行桥接器接收 DeepSeek hook 时，可启用 `@deepseek-ai/dsh-hooks-codex` 并将 `configPath` 指向独立生成的 DeepSeek 配置。各客户端和桌面版本所发事件不同。[Codex Hooks](https://learn.chatgpt.com/docs/hooks) · [Antigravity Hooks](https://antigravity.google/docs/hooks) · [Grok 终端 Hooks](https://docs.grok.com/build/features/hooks) · [DeepSeek Harness 适配](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/experimental/hooks-codex/README.md)
 
 开发预览可运行 `python tools/dev.py sdl-run` 后使用 `tools/run_sim.ps1 -Demo`，进入同一入口。要在可见模拟器接收本机事件，将桥接命令改为 `python tools/agent_workbench.py bridge --snapshot-file build-dev/workbench.pnw`。模拟器用文件替换 USB 端口。退出AI看板或锁屏会结束设备接收；刷机、诊断或 USB 传书前先在电脑用 Ctrl+C 结束桥接。
+
+## 诊断版批量开书
+
+诊断模式 `cache 6` 只为下一次从最近记录打开的整书 SHA 身份 EPUB 模拟来源证明和启动包缺失，保留原进度和样式，仍计算整书和分块 SHA，不覆盖两份证明。先发 `cache 4`，再发 `cache 6`，确认开书日志 `Source proof miss injected=1`。未命中该日志的操作不计入无证明样本。此模式不清理字体、排版或 TF 缓存。
+
+为避免挤出已满的最近列表，可在无活动阅读的主页发送 PNT 命令 `cache 4`，核对日志 `Archive recent writes paused=1` 后测试。此时归档书籍仍保存阅读进度和统计，内存可预览最近项，暂停写入最近列表。退出阅读后发送 `cache 5` 并核对 `paused=0`，重启也会自动恢复。切换会先关闭已停放的热会话。此功能仅限串口诊断镜像。
+
+## 1.4.6 正式构建（2026-12-16）
+
+固件源码 `7ed9d1dfbc1e83530047c20bdef3f4bae167243e`。从该提交的 Git 归档分别使用 ESP-IDF v6.1、ESP32-S3 和独立 SDKCONFIG 构建。板级使用 `sdkconfig.defaults` 和 `sdkconfig.ble-turner`，启用 NimBLE、蓝牙翻页、PSRAM 120 MHz。应用 5,578,368 字节，SHA-256 为 `c4f18f58cef89b85e146092692ec0b8c74be78ffd3721e3a6ed4ab828b89da77`。6 MiB 槽剩余 713,088 字节，距 90% 上限 5,662,310 字节还有 83,942 字节。独立 CI 使用 `sdkconfig.ci`，关闭蓝牙，PSRAM 80 MHz，应用 5,336,800 字节，SHA-256 为 `78b5c912282eb1112a7c2e9b4cc6e801d69c24d242313ad10f9eeb0f48e29e0d`。
+
+双槽布局与 1.4.5 一致。两种构建均关闭诊断控制台、性能计时和易失日志，未传入私有恢复证据。完整安装沿用已资格引导及空白出厂分区，OTA 由 1.4.5 公钥验签。正式镜像未上板，硬件验收标记为 false。早期候选不得交付。
+
+主机共享核心与原版交替读写已验证正常存储及截断回退。遇旧开发版独立统计分支时保留原件并停止恢复。主机低空间注入验证写入门槛和重试。真机临时程序使用同源统计恢复代码和原任务参数，在活动槽内独立的 1 MiB LittleFS 上从已用 199/256 块开始，预检并首次写入 140 条无冲突合成统计，耗时 53.839 秒。重启复查 1.065 秒，零重写，两次卷回读完全相同。原版核心可读全部槽，未见看门狗告警或意外复位。测试未运行完整产品负载，未覆盖掉电、拔卡或 OTA 回滚。
+
+## 1.4.5 正式构建（2026-12-15）
+
+固件源码 `9fa02eaf96c7001c66d98dfcfcd002962287d595`。ESP-IDF v6.1 板级配置叠加 `sdkconfig.defaults` 和 `sdkconfig.ble-turner`，启用 NimBLE 与蓝牙翻页，PSRAM 120 MHz。应用 5,577,760 字节，SHA-256 为 `64571092a76c8125b3730d6b986d3cd95e4a70aee9ba711c78c9afdb2051d7f1`。6 MiB 槽剩余 713,696 字节，距 90% 上限 5,662,310 字节还有 84,550 字节。独立 CI 关闭蓝牙，PSRAM 80 MHz，应用 5,336,000 字节，SHA-256 为 `06579c08d1830655e86efd5c07edf5ce11b9f65db110df70e971d8750964d89b`。
+
+两种配置均关闭诊断控制台与性能计时。完整安装沿用 1.4.4 已资格引导，签名 OTA 用上一版 P-256 公钥验签。正式镜像未上板，硬件验收标记保持 false。竖屏设置和阅读计时的真机记录来自 1.4.4-diag。
+
+## 1.4.4 正式构建（2026-12-15）
+
+固件源码 `d85be7fc95a10b37926e990fae2fc1ac6cbdc781`。ESP-IDF v6.1 板级配置叠加 `sdkconfig.defaults` 和 `sdkconfig.ble-turner`，启用 NimBLE 与蓝牙翻页，PSRAM 120 MHz。应用 5,577,168 字节，SHA-256 为 `ef04908761d526a15c8bd8119e7829dd31923e9409cef68df2147ae74d2df773`。6 MiB 槽剩余 714,288 字节，距 90% 上限 5,662,310 字节还有 85,142 字节。独立 CI 关闭蓝牙，PSRAM 80 MHz，应用 5,335,376 字节，SHA-256 为 `0cfeae89056d2437c264c9af96076535180a2e06e1117e0d2a6794b086db2a5e`。
+
+两种配置均关闭诊断控制台与性能计时。完整安装沿用 1.4.3 已资格引导，签名 OTA 用上一版 P-256 公钥验签。正式镜像未上板，硬件验收标记保持 false。双栏往返与预览首次返回的既有真机记录来自 1.4.3-diag。
 
 ## 1.4.3 正式构建（2026-12-15）
 
@@ -502,7 +566,7 @@ SDL `cold_open_window`检查独立进程正常封面开书、续读完整帧、�
 
 `page_index_log`检查新链首次创建及v2续写的逐阶段中断、同步失败、4KiB读后取消/17B短读、未确认尾部、跨块历史/同键覆盖、篡改旧块并重算CRC、低空间、缺文件/缺可信根重建；新增缓存按变化槽追加，合并另覆盖逐阶段中断、两次同步失败、短读/取消、篡改源及重算暂存CRC拒绝、备份恢复、分配失败、1600次覆盖/重复压实和未完成链接近1024块上限；128KiB测试池不变。可选块目录分配失败时继续查询，并比较目录与回扫的seek次数。这些是文件端口故障检查，不是FAT物理掉电结果。
 
-观察器支持PNPL v3：Python独立验证块CRC、链SHA与内部根，再导出规范化v2逻辑表，逐字节对照全部边界及完成游标；存储文件SHA另列，不能把不同存储格式称作原始文件相同。`--resume-after 3000`追加未显示候选中断/重开检查；`--migrate-baseline`在旧程序已建立的同一份缓存上调用新程序真实空闲维护入口，另外检查压实后的完整表与画面一致，不混入冷建统计；将`--chapters 480`改为`960`可观察书长翻倍的IO增长。完整字形覆盖对照可用仓库`assets/fonts/HarmonyOS_Sans_SC_Regular.ttf`；默认压力文本的4096个字均在该字体中。
+观察器支持PNPL v3：Python独立验证块CRC、链SHA与内部根，再导出规范化v2逻辑表，逐字节对照全部边界及完成游标；存储文件SHA另列，不能把不同存储格式称作原始文件相同。`--resume-after 3000`追加未显示候选中断/重开检查；`--migrate-baseline`在旧程序已建立的同一份缓存上调用新程序真实空闲维护入口，另外检查压实后的完整表与画面一致，不混入冷建统计；将`--chapters 480`改为`960`可观察书长翻倍的IO增长。覆盖对照使用仓库 `assets/fonts/reverie-default.ttf` 与 `assets/fonts/ChillDuanHeiSong-Ext.otf` 的组合。
 
 `index_replay`将原4事件小步作为逐页oracle，核对混排/图片/实体/长段落的节点、源位置、事件序号、度量与段落坐标，并检查取消、坏源尾部和失卡。索引可单独调用32事件小步，普通翻页预算不变；TF专项另覆盖17字节摘要短读、读后取消重试，以及载入后篡改且重算CRC仍不得经合并变成可信表。
 

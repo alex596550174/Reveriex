@@ -491,6 +491,8 @@ int main(void) {
     // 切换到 Tab 3 摘录自翻，执行全屏热区扫描并验证摘录/自翻设置。
     // Switch to Tab 3 Highlight & Auto-Turn, run full-screen hit-box scan, and verify highlight/auto-turn settings.
     assert(pn_settings_ui_event(&set, PN_SETUI_KEYS_TAB + 3, present, scr) == PN_OK && pn_settings_ui_tab(&set) == 3);
+    assert(!set.gestures.shake_turn && pn_settings_ui_hit(&set,100,752)==-1);
+    assert(pn_settings_ui_event(&set, PN_SETUI_SHAKE_TOGGLE, present, scr)==PN_OK);
     {
         static const int expected_hl[] = {
             PN_SETUI_BACK,
@@ -528,6 +530,7 @@ int main(void) {
         }
         assert(max_y[0] < min_y[1] && max_y[1] < min_y[5] && max_y[5] < min_y[9] && max_y[9] < min_y[11] && max_y[11] < min_y[12]);
     }
+    assert(pn_settings_ui_event(&set, PN_SETUI_SHAKE_TOGGLE, present, scr)==PN_OK);
     assert(pn_settings_ui_event(&set, PN_SETUI_LP_MODE + PN_LP_HIGHLIGHT, present, scr) == PN_OK);
     assert(pn_settings_ui_event(&set, PN_SETUI_AUTO_TURN_INC, present, scr) == PN_OK);
     assert(set.gestures.auto_turn_sec == 20);
@@ -722,10 +725,10 @@ int main(void) {
 
         pn_epub_footnote_t fn_meta = {.marker_y = 980, .can_jump = true};
         snprintf(fn_meta.label, sizeof fn_meta.label, "[16]");
-        const char *fn_txt = "参考《新唐书》卷二百二十一上·列传第一百四十六上·西域上。无论角标位于页面顶部还是底部，注释浮层统一与离线词典一致固定在屏幕下方弹出。";
+        const char *fn_txt = "参考《新唐书》卷二百二十一上·列传第一百四十六上·西域上。页底角标对应的注释浮层在上方弹出。";
         pn_footnote_ui_t fn = {0};
         assert(pn_footnote_ui_open(&fn, &pool, &fn_meta, fn_txt, strlen(fn_txt)) == PN_OK);
-        assert(pn_footnote_ui_sheet_y(&fn) == PN_FOOTNOTE_BOTTOM_Y && PN_FOOTNOTE_BOTTOM_Y == PN_DICT_BOTTOM_Y);
+        assert(pn_footnote_ui_sheet_y(&fn) == PN_FOOTNOTE_TOP_Y);
         memcpy(ex_px, scr->last_pixels, 342u * 1216u);
         assert(pn_footnote_ui_render(&fn, &ex_font, &ex_frame) == PN_OK);
         scr->capture_name = "ux_footnote_bottom";

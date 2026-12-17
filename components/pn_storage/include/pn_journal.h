@@ -8,6 +8,10 @@
  */
 #pragma once
 #include "pn_storage.h"
+#ifdef PN_DIAG_VOLATILE
+/// 私有诊断专用。单 owner 借用对齐内存至重启，容量耗尽拒绝写回。/ Private diagnostic only. Borrow aligned storage until restart, fail closed when full.
+pn_status_t pn_journal_diag_overlay(void *memory,size_t capacity);
+#endif
 #define PN_JOURNAL_LEGACY_SIZE 256
 #define PN_JOURNAL_PAYLOAD_MAX 320
 #define PN_JOURNAL_RECORD_MAX (20 + PN_JOURNAL_PAYLOAD_MAX)
@@ -28,6 +32,14 @@ typedef struct {
     pn_media_lease_t lease; ///< 调用期间必须有效 / Must remain valid during calls
     char paths[2][PN_JOURNAL_PATH_MAX]; ///< 调用方专有路径 / Caller-owned paths
 } pn_journal_files_t;
+/// 每行检查前允许调度，发布前另查容量。/ Yield before each row check and gate capacity before publication.
+typedef pn_status_t (*pn_counter_admit_fn)(bool publishing);
+#ifdef PN_DIAG_VOLATILE
+/// 只读重复核对旧版统计槽，复用恢复调度点。/ Re-read legacy counters at recovery scheduling points without writes.
+pn_status_t pn_journal_diag_check(pn_media_t *media,const char *root,pn_counter_admit_fn admit,unsigned *reads);
+#endif
+/// 独占恢复历史统计桶，分歧原样保留。/ Recover old counter buckets exclusively, preserving divergent copies.
+pn_status_t pn_journal_restore_counters(pn_media_t *media,const char *root,pn_counter_admit_fn admit);
 /// 读取最新完整记录；错误不改输出；未知版本和I/O错误阻止猜测。
 /// Read newest complete record; errors preserve output; unknown versions and I/O errors prevent guessing.
 pn_status_t pn_journal_load(const pn_journal_io_t *io, pn_record_t *record);

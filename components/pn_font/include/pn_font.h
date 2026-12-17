@@ -81,7 +81,7 @@ pn_status_t pn_font_prerender(pn_font_t *,pn_frame_t *,uint32_t,int32_t,int,pn_f
 /// 以 Reveriex 样式绘制缺封面，独立于用户配置的字体。 / Draw the Reveriex missing-cover design independently of user font settings.
 pn_status_t pn_font_missing_cover(pn_font_t *,pn_frame_t *,const char *title,int x,int y,int w,int h);
 /// 常驻子集源，不分配、不访问卡；没有完整中文fallback承诺。
-/// Resident HarmonyOS UI primary with a separate resident CJK subset fallback; no card access.
+/// Resident ChillDuanHeiSong UI primary with a separate resident CJK subset fallback; no card access.
 #define PN_FONT_DEFAULT_NAME "寒蝉端黑宋"
 pn_text_source_t pn_font_builtin_source(void);
 /// 固定Flash界面主字体，忽略已配置的外置系统字体；应急反馈不等待TF。/ Fixed Flash UI primary, ignoring configured external system fonts so emergency feedback never waits for TF.
@@ -92,7 +92,7 @@ pn_text_source_t pn_font_resident_ui_source(void);
 pn_text_source_t pn_font_reading_source(void);
 /// 校验引擎实际捕获的保留源；仅接受已验证文件或固件内置源，不画字形。/ Verify the engine's captured retained source; accept only verified files or firmware-resident sources, without drawing glyphs.
 pn_status_t pn_font_verify_retained(const pn_font_t *);
-/// 与HarmonyOS主字体分离的常驻中文回退，不访问TF。/ Resident CJK fallback separate from HarmonyOS, without TF access.
+/// 常驻中文回退，不访问 TF。/ Resident CJK fallback, without TF access.
 pn_text_source_t pn_font_fallback_source(void);
 /// 内置源使用构建时SHA，文件源仅当前有效句柄复用，其他源实际扫描；不改错误输出。/ Use build-time SHA for builtins, cache file digests only on valid live handles, scan other sources and preserve output on errors.
 pn_status_t pn_font_source_identity(const pn_text_source_t *,pn_book_id_t *);
@@ -101,6 +101,9 @@ pn_status_t pn_font_source_identity(const pn_text_source_t *,pn_book_id_t *);
 /// Cooperative cancellation before replacement preserves the current source and lease; cancellation is not source invalidation.
 pn_status_t pn_font_system_open(pn_pool_t *,pn_media_t *,const char *);
 /// USB交接/换卡/传输前关闭外置系统源，后续UI使用应急字库。/ Close the external UI source before USB handoff/media changes/transfers; subsequent UI uses resident emergency fonts.
+pn_status_t pn_font_full_open(pn_pool_t *,pn_media_t *,const char *);
+bool pn_font_full_source(pn_text_source_t *);
+pn_font_t *pn_font_full_ui(int pixels);
 pn_status_t pn_font_system_close(void);
 
 #define PN_FONT_NAME_MAX 128

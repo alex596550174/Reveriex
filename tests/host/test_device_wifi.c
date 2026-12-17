@@ -51,13 +51,14 @@ esp_err_t esp_netif_get_ip_info(esp_netif_t *netif,esp_netif_ip_info_t *out){ass
 esp_err_t esp_event_handler_instance_register(esp_event_base_t base,int32_t id,esp_event_handler_t handler,void *ctx,esp_event_handler_instance_t *instance){(void)id;if(!strcmp(base,WIFI_EVENT)){wifi_handler=handler;wifi_context=ctx;*instance=&wifi_handler;}else{ip_handler=handler;ip_context=ctx;*instance=&ip_handler;}return ESP_OK;}
 esp_err_t esp_event_handler_instance_unregister(esp_event_base_t base,int32_t id,esp_event_handler_instance_t instance){(void)id;(void)instance;if(!strcmp(base,WIFI_EVENT))wifi_handler=NULL;else ip_handler=NULL;return ESP_OK;}
 esp_err_t esp_wifi_get_mode(wifi_mode_t *out){if(!initialized)return ESP_ERR_WIFI_NOT_INIT;*out=mode;return ESP_OK;}
-esp_err_t esp_wifi_init(const wifi_init_config_t *cfg){assert(!entropy && !cfg->nvs_enable && !usb_suspend && !usb_restore);assert(cfg->static_rx_buf_num==6 && cfg->dynamic_rx_buf_num==24 && cfg->static_tx_buf_num==6 && cfg->dynamic_tx_buf_num==16 && cfg->rx_ba_win==6 && cfg->mgmt_sbuf_num==12);initialized=true;return ESP_OK;}
+esp_err_t esp_wifi_init(const wifi_init_config_t *cfg){assert(!entropy && !cfg->nvs_enable && !usb_suspend && !usb_restore);assert(cfg->static_rx_buf_num==4 && cfg->dynamic_rx_buf_num==24 && cfg->static_tx_buf_num==6 && cfg->dynamic_tx_buf_num==16 && cfg->rx_ba_win==4 && cfg->mgmt_sbuf_num==12);initialized=true;return ESP_OK;}
 esp_err_t esp_wifi_set_storage(int storage){assert(storage==WIFI_STORAGE_RAM);return ESP_OK;}
 esp_err_t esp_wifi_set_mode(wifi_mode_t value){mode=value;return ESP_OK;}
 esp_err_t esp_wifi_set_config(wifi_interface_t iface,const wifi_config_t *value){(void)iface;config=*value;return ESP_OK;}
 esp_err_t esp_wifi_set_bandwidth(wifi_interface_t iface,wifi_bandwidth_t bw){assert(initialized && bw==WIFI_BW20 && (mode==WIFI_MODE_AP?iface==WIFI_IF_AP:iface==WIFI_IF_STA));bandwidth_set++;return ESP_OK;}
 esp_err_t esp_wifi_start(void){started=true;wifi_handler(wifi_context,WIFI_EVENT,mode==WIFI_MODE_AP?WIFI_EVENT_AP_START:WIFI_EVENT_STA_START,NULL);return fail_start?ESP_FAIL:ESP_OK;}
 esp_err_t esp_wifi_set_ps(wifi_ps_type_t ps){assert(started && mode==WIFI_MODE_STA && ps==WIFI_PS_NONE);power_save_disabled++;return ESP_OK;}
+esp_err_t esp_wifi_disconnect(void){return ESP_OK;}
 esp_err_t esp_wifi_connect(void){connections++;return ESP_OK;}
 static unsigned scanned;
 esp_err_t esp_wifi_scan_start(const void *cfg,bool block){(void)cfg;assert(!block);scanned=0;return ESP_OK;}
@@ -87,10 +88,24 @@ int main(void){
  for(unsigned i=0;i<8;i++){now+=i<2?1000:i<4?2000:3000;assert(pn_device_wifi_poll(&wifi)==PN_OK);wifi_handler(wifi_context,WIFI_EVENT,WIFI_EVENT_STA_DISCONNECTED,&lost);}
  now+=3000;assert(pn_device_wifi_poll(&wifi)==PN_IO);assert(pn_device_wifi_state(&wifi,&state)==PN_OK && state.phase==PN_WIFI_FAILED && state.mode==PN_WIFI_STA);
  assert(pn_device_wifi_close(&wifi)==PN_OK && !allocations && !wifi_handler && !ip_handler);
+ /* An unresponsive association and a stalled DHCP exchange both recover. */
+ assert(!pn_device_wifi_open(&wifi,&settings) && !pn_device_wifi_poll(&wifi));
+ unsigned first=connections;
+ now+=9000;assert(!pn_device_wifi_poll(&wifi));
+ now+=1000;assert(!pn_device_wifi_poll(&wifi) && connections==first+1);
+ wifi_handler(wifi_context,WIFI_EVENT,WIFI_EVENT_STA_CONNECTED,NULL);
+ now+=10000;assert(!pn_device_wifi_poll(&wifi));
+ now+=1000;assert(!pn_device_wifi_poll(&wifi) && connections==first+2);
+ ip_handler(ip_context,IP_EVENT,IP_EVENT_STA_GOT_IP,&got);
+ assert(!pn_device_wifi_state(&wifi,&state) && state.phase==PN_WIFI_READY && !state.error);
+ ip_handler(ip_context,IP_EVENT,IP_EVENT_STA_LOST_IP,NULL);
+ now+=1000;assert(!pn_device_wifi_poll(&wifi) && connections==first+2);
+ ip_handler(ip_context,IP_EVENT,IP_EVENT_STA_GOT_IP,&got);
+ assert(!pn_device_wifi_close(&wifi));
  initialized=true;assert(pn_device_wifi_open(&wifi,&settings)==PN_BUSY && !wifi.impl);initialized=false;
  foreign_netif=true;assert(pn_device_wifi_open(&wifi,&settings)==PN_BUSY && !wifi.impl);foreign_netif=false;
  fail_netif=true;assert(pn_device_wifi_open(&wifi,&settings)==PN_IO && !wifi.impl && !allocations);fail_netif=false;
- assert(pn_device_wifi_open(&wifi,&settings)==PN_OK);now+=25000;assert(pn_device_wifi_poll(&wifi)==PN_IO);assert(pn_device_wifi_close(&wifi)==PN_OK && !allocations);
+ assert(pn_device_wifi_open(&wifi,&settings)==PN_OK);now+=25000;assert(pn_device_wifi_poll(&wifi)==PN_IO);assert(!pn_device_wifi_state(&wifi,&state) && state.error==ESP_ERR_TIMEOUT);assert(pn_device_wifi_close(&wifi)==PN_OK && !allocations);
  // 正常、失败、取消与重试都不能中断USB或改写其他owner的关闭状态。/ Normal, failed, cancelled and retried sessions must neither interrupt USB nor change another owner's disabled state.
  assert(usb_pad && !usb_suspend && !usb_restore);
  assert(pn_device_wifi_open(&wifi,&settings)==PN_OK);assert(pn_device_wifi_close(&wifi)==PN_OK && usb_clock && usb_pad);

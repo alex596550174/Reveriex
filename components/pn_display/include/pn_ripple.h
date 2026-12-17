@@ -17,7 +17,12 @@
 #define PN_RIPPLE_ROWS 684 ///< 物理行数＝逻辑宽 / Physical rows, equal to logical width
 #define PN_RIPPLE_COLUMNS 1216 ///< 物理列数＝逻辑高 / Physical columns, equal to logical height
 #define PN_READER_RIPPLE_TICK_US 11090u ///< ThingsOS 单拍最短间隔 / Minimum ThingsOS tick period
-#define PN_READER_RIPPLE_BAND_GAP 1u ///< 相邻直带间隔一拍 / Adjacent reader bands start one tick apart
+// Adjacent bands share a start tick and the same phase table.
+#define PN_READER_RIPPLE_GROUPS (PN_RIPPLE_BANDS/2u)
+static inline unsigned pn_reader_ripple_delay(unsigned band){return band/2u;}
+static inline unsigned pn_reader_ripple_slot(unsigned tick,unsigned band){
+    return (tick+PN_READER_RIPPLE_GROUPS-pn_reader_ripple_delay(band))%PN_READER_RIPPLE_GROUPS;
+}
 
 /// 一条物理行的连续等级段；end递增且最后一段为1216。/ Consecutive level runs of one physical row; ends increase and the last is 1216.
 typedef struct {

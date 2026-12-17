@@ -26,6 +26,8 @@ with tempfile.TemporaryDirectory() as folder:
   bad.write_bytes(raw+b'\0'*65537);assert run(bad).stdout==run(path).stdout
   assert run(bad,env={'PN_JPEG_CHUNK':'17'}).stdout==run(path).stdout
   bad.write_bytes(raw+b'\0'*8192+b'X');run(bad,success=False)
+  for tail in [b'\r\n', b' \t\0\n', b'\0'*8192+b'\r\n']:
+   bad.write_bytes(raw+tail);assert run(bad,env={'PN_JPEG_CHUNK':'17'}).stdout==run(path).stdout
   for padding in [1,77201,128*1024,768549,1024*1024]:
    bad.write_bytes(raw+b'\0'*padding);assert run(bad).stdout==run(path).stdout
   bad.write_bytes(raw+b'\0'*(1024*1024+1));run(bad,success=False)

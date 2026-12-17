@@ -153,7 +153,12 @@ pn_status_t pn_text_file_read_uncached(const pn_text_source_t *source,uint64_t o
     // 主机允许两次调用之间改文件，连stdio预读也不能作为校验依据。/ Hosts allow changes between calls; even stdio read-ahead cannot serve as verification evidence.
     struct stat handle,path;
     if(fstat(fileno(file->handle),&handle) || stat(file->path,&path) || handle.st_size<0 || (uint64_t)handle.st_size!=file->size || path.st_size!=handle.st_size || path.st_dev!=handle.st_dev || path.st_ino!=handle.st_ino)return PN_STALE_JOB;
+#if defined(__APPLE__)
+    // Darwin 可在 fseek 时复用旧读缓冲。/ Discard Darwin's read-ahead before rechecking source bytes.
+    if(fpurge(file->handle))return PN_IO;
+#else
     if(fflush(file->handle))return PN_IO;
+#endif
     file->read_position_known=false;
 #endif
     size_t got=0;s=read_direct(file,offset,out,cap,&got);

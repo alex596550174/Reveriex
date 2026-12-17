@@ -68,6 +68,7 @@ typedef struct {
     bool balance_body; ///< 按实际墨迹平衡横排正文区域两端 / Balance the horizontal body viewport by its ink bounds
     int balance_bias; ///< 版心外上下可见留白之差 / Difference between visible gaps outside the block edges
     int hanging_margin; ///< 允许使用的行尾边距像素 / Available inline-end margin in pixels
+    bool simple_epub; ///< Use reader typography for EPUB text and paragraph spacing
     bool components; ///< EPUB 组件横排 / Horizontal EPUB components
     bool comic; ///< 仅图片 / Images only
 } pn_layout_t;
@@ -87,6 +88,22 @@ static inline int pn_layout_balance_offset(int height,int first,int last,int bia
     if(start<0)start=0;
     if(start>spare)start=spare;
     return start-first;
+}
+// Complete the baseline grid virtually so a short page keeps the full-page origin.
+static inline int pn_body_balance(const pn_layout_t *layout,int top,int bottom,int last_baseline){
+    int pitch=layout->line_height;
+    // Center the same complete rows on every page, independent of edge glyphs.
+    if(layout->baseline_grid){
+        int spare=layout->height%pitch;
+        int shift=(spare+layout->balance_bias)/2;
+        if(shift<0)shift=0;
+        if(shift>spare)shift=spare;
+        if(bottom+shift>layout->height)shift=layout->height-bottom;
+        return shift>0?shift:0;
+    }
+    int available=layout->height-(last_baseline-layout->ascent)-pitch;
+    if(available>=pitch)bottom+=available/pitch*pitch;
+    return pn_layout_balance_offset(layout->height,top,bottom,layout->balance_bias);
 }
 /// 为合成加粗预留轮廓扩张的像素。/ Reserve the pixels added by synthetic weight.
 static inline int pn_layout_ink_pad(int pixels,int weight){return weight>0?(pixels*weight+191)/192:0;}

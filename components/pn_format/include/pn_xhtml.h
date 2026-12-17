@@ -28,9 +28,20 @@ typedef struct {
     bool bold,italic,pre,hidden,sup; ///< 基础继承样式；hidden不发正文，sup为上标 / Basic inherited styles; hidden emits no body text, sup marks superscript
     uint8_t component; ///< 继承的书籍结构角色 / Inherited book component role
     bool component_start; ///< 排版时标记独立消息首字 / First glyph of a distinct message during layout
+    int16_t length[12]; /* indent, size, leading, tracking, TRBL margin and padding */
+    uint8_t page_break[2],min_lines[2],rule,cell,span,columns,share_left,share;
+    uint16_t book_face;
+    bool avoid_break; ///< Non-inherited break-inside constraint on a block
     bool quote; ///< 内容位于书籍标注的引用中 / Text inside a source-marked quotation
     unsigned heading; ///< 0普通，1至6标题 / Zero for normal text, one through six for headings
 } pn_xhtml_style_t;
+static inline int pn_css_px(int code,int em,int root,int percent){
+    if(!code)return 0;
+    int raw=(code<0?-code:code)-1,unit=raw%4;
+    int base=unit==0?em:unit==1?1:unit==2?percent:root;
+    int div=unit==1?8:unit==2?1600:32;
+    return (code<0?-1:1)*((raw/4*base+div/2)/div);
+}
 /// 组件上下文及可见行，左右角色成对。/ Component contexts and visible rows, paired by side.
 enum {
     PN_BC_NONE, PN_BC_CHAT, PN_BC_LEFT, PN_BC_RIGHT, PN_BC_LIVE, PN_BC_NESTED,
@@ -86,8 +97,8 @@ void pn_xhtml_cache_close(pn_epub_t *);
 /// 显示确认后提升同路径/盐的完整已验证备用模型；只交换槽位，保留两份记录，忙时稍后重试，无IO。/ After display confirmation promote a fully verified alternate matching path/salt; swap slots retaining both models, retry when busy, without IO.
 pn_status_t pn_xhtml_cache_select(pn_epub_t *,const char *,const uint8_t[16]);
 #define PN_XHTML_SNAPSHOT_MAX (384u*1024u) ///< 含头的可重建序列化上限 / Rebuildable serialized size including header
-#define PN_XHTML_SNAPSHOT_STRICT_VERSION 13u ///< 保留显式对齐的严格模型 / Strict model retaining explicit alignment
-#define PN_XHTML_SNAPSHOT_COMPAT_VERSION 14u ///< 保留显式对齐的兼容模型 / Compatibility model retaining explicit alignment
+#define PN_XHTML_SNAPSHOT_STRICT_VERSION 15u ///< 保留显式对齐的严格模型 / Strict model retaining explicit alignment
+#define PN_XHTML_SNAPSHOT_COMPAT_VERSION 16u ///< 保留显式对齐的兼容模型 / Compatibility model retaining explicit alignment
 #define PN_XHTML_SNAPSHOT_HEADER_BYTES 152u ///< 固定小端包头长度 / Fixed little-endian packet header size
 /// 只筛选包头的版本/书/章节/长度/头CRC，不证明载荷或模型有效；命中仍须完整解码校验。
 /// Filter only header version/book/chapter/size/header CRC; a match still requires full payload/model validation.
@@ -125,6 +136,20 @@ void pn_xhtml_cache_retry(pn_epub_t *);
 /// 完整扫描找到唯一id，缺失EMPTY、重复CORRUPT，失败不改position。
 /// Scan completely for a unique ID, EMPTY if absent, CORRUPT on duplicates, preserving position on failure.
 pn_status_t pn_xhtml_anchor(pn_pool_t *pool,pn_epub_t *epub,const char *path,const char *id,const uint8_t salt[16],pn_xhtml_position_t *position);
+#define PN_NOTE_BYTES 65536u
+enum { PN_NOTE_BOLD=1, PN_NOTE_ITALIC=2, PN_NOTE_SUP=4, PN_NOTE_SUB=8, PN_NOTE_IMAGE=16 };
+typedef struct {
+    size_t offset;
+    unsigned flags;
+    char *target;
+} pn_note_run_t;
+// Owned by one open card. Offsets refer to the unstripped UTF-8 body.
+typedef struct {
+    char *text;
+    pn_note_run_t *runs;
+    size_t count,capacity;
+} pn_note_content_t;
+void pn_note_clear(pn_note_content_t *);
 /// 脚注提取元数据。/ Extracted footnote metadata.
 typedef struct {
     pn_xhtml_position_t anchor; ///< 目标锚点语义位置，未找到或整页注释时element为0 / Target anchor semantic position; element is zero if absent or whole-file
@@ -134,6 +159,7 @@ typedef struct {
 } pn_xhtml_footnote_info_t;
 /// 提取指定XHTML资源中目标锚点（id为空则提取整页）的脚注UTF-8纯文本；支持隐藏aside、块级与行内锚点及兼容回退，失败不改out_len。
 /// Extract UTF-8 plain text for a footnote anchor (or whole note file when id is empty) from a target XHTML resource, supporting hidden asides, block/inline anchors and compat fallback; errors preserve out_len.
+pn_status_t pn_xhtml_note_read(pn_pool_t *,pn_epub_t *,const char *,const char *,const uint8_t salt[16],pn_note_content_t *,pn_xhtml_footnote_info_t *);
 pn_status_t pn_xhtml_footnote(pn_pool_t *pool,pn_epub_t *epub,const char *path,const char *id,const uint8_t salt[16],char *out,size_t capacity,size_t *out_len,pn_xhtml_footnote_info_t *info);
 
 /// 完整校验后返回位置首次事件的临时顺序号；不是持久偏移；错误不改输出。

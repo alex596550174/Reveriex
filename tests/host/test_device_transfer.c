@@ -47,6 +47,7 @@ esp_err_t esp_wifi_set_config(wifi_interface_t iface,const wifi_config_t *config
 esp_err_t esp_wifi_set_bandwidth(wifi_interface_t iface,wifi_bandwidth_t bw){assert((iface==WIFI_IF_AP || iface==WIFI_IF_STA) && bw==WIFI_BW20);return ESP_OK;}
 esp_err_t esp_wifi_start(void){wifi_callback(wifi_ctx,WIFI_EVENT,network_mode==WIFI_MODE_AP?WIFI_EVENT_AP_START:WIFI_EVENT_STA_START,NULL);return ESP_OK;}
 esp_err_t esp_wifi_set_ps(wifi_ps_type_t ps){assert(ps==WIFI_PS_NONE);return ESP_OK;}
+esp_err_t esp_wifi_disconnect(void){return ESP_OK;}
 esp_err_t esp_wifi_connect(void){
  connection_calls++;ip_event_got_ip_t got={0};uint8_t *ip=(uint8_t *)&got.ip_info.ip.addr;ip[0]=192;ip[1]=168;ip[2]=4;ip[3]=station_ip;
  ip_callback(ip_ctx,IP_EVENT,IP_EVENT_STA_GOT_IP,&got);return ESP_OK;
@@ -63,6 +64,40 @@ esp_err_t esp_wifi_stop(void){return ESP_OK;}
 esp_err_t esp_wifi_deinit(void){radio=false;return ESP_OK;}
 static pn_status_t presented(void *ctx,const pn_frame_t *frame,pn_refresh_t mode){(void)ctx;(void)mode;return frame && frame->pixels?PN_OK:PN_INVALID;}
 static pn_device_transfer_state_t wait_for(pn_device_transfer_t *session,int target){pn_device_transfer_state_t state={0};for(unsigned i=0;i<250;i++){assert(pn_device_transfer_state(session,&state)==PN_OK);if(target==1?state.phase==PN_DTRANSFER_READY:target==2?(state.phase==PN_DTRANSFER_FAILED && !state.released):target==3?state.phase==PN_DTRANSFER_STARTING:state.released)return state;struct timespec t={.tv_nsec=20000000};nanosleep(&t,NULL);}fprintf(stderr,"wait target=%d phase=%d released=%d error=%d wifi=%d attempts=%u connections=%u now=%llu\n",target,state.phase,state.released,state.error,state.network.phase,state.network.attempts,connection_calls,(unsigned long long)now);assert(!"transfer supervisor did not reach expected state");return state;}
+// 同址重连后只发未确认的尾块，核对实际落盘内容。/ Resume at the acknowledged offset and compare every saved byte.
+static void fixed_ip_resume(pn_device_transfer_t *session,const char *root,const char *token){
+ static uint8_t data[PN_UPLOAD_CHUNK+37];
+ for(size_t i=0;i<sizeof data;i++)data[i]='a'+i%26;
+ pn_book_id_t digest;
+ assert(pn_identity_bytes(data,sizeof data,&digest)==PN_OK);
+ char sha[65],begin[256],uri[128],base[80],header[96];
+ for(unsigned i=0;i<32;i++)sprintf(sha+i*2,"%02x",digest.sha256[i]);
+ snprintf(begin,sizeof begin,"{\"kind\":\"book\",\"name\":\"fixed.txt\",\"size\":%zu,\"sha256\":\"%s\"}",sizeof data,sha);
+ cJSON *json=request(HTTP_POST,"/api/v1/uploads",begin,strlen(begin),token,NULL);
+ assert(code==201);snprintf(base,sizeof base,"/api/v1/uploads/%s",cJSON_GetObjectItemCaseSensitive(json,"upload_id")->valuestring);cJSON_Delete(json);
+ snprintf(uri,sizeof uri,"%s/chunks",base);
+ for(size_t pos=0;pos<sizeof data;pos+=PN_UPLOAD_CHUNK){
+  if(pos){
+   wifi_callback(wifi_ctx,WIFI_EVENT,WIFI_EVENT_STA_DISCONNECTED,NULL);wait_for(session,3);now+=1000;
+   pn_device_transfer_state_t state=wait_for(session,1);
+   assert(!strcmp(state.network.address,request_ip));
+   json=request(HTTP_GET,base,NULL,0,token,NULL);
+   assert(code==200 && cJSON_GetObjectItemCaseSensitive(json,"next_offset")->valueint==(int)pos);cJSON_Delete(json);
+  }
+  size_t len=pos?sizeof data-pos:PN_UPLOAD_CHUNK;
+  assert(pn_identity_bytes(data+pos,len,&digest)==PN_OK);
+  strcpy(header,"X-Chunk-SHA256: ");
+  for(unsigned i=0;i<32;i++)sprintf(header+sizeof("X-Chunk-SHA256: ")-1+i*2,"%02x",digest.sha256[i]);
+  json=request_at(HTTP_PUT,uri,data+pos,len,token,header,pos);
+  assert(code==200 && cJSON_GetObjectItemCaseSensitive(json,"next_offset")->valueint==(int)(pos+len));cJSON_Delete(json);
+ }
+ snprintf(uri,sizeof uri,"%s/complete",base);snprintf(begin,sizeof begin,"{\"sha256\":\"%s\"}",sha);
+ json=request(HTTP_POST,uri,begin,strlen(begin),token,NULL);assert(code==200);cJSON_Delete(json);
+ char path[512];snprintf(path,sizeof path,"%s/piconano/books/fixed.txt",root);
+ FILE *f=fopen(path,"rb");assert(f);
+ for(size_t i=0;i<sizeof data;i++)assert(fgetc(f)==data[i]);
+ assert(fgetc(f)==EOF && !ferror(f) && !fclose(f));
+}
 int main(void){
  #ifdef __APPLE__
  char root[]="/private/tmp/pn-transfer-control-XXXXXX";
@@ -97,6 +132,7 @@ int main(void){
  assert(pn_device_transfer_open(&session,&media,root,&config)==PN_OK);wait_for(&session,1);
  unsigned connected_before=connection_calls;void *http_before=route.user_ctx;
  json=request(HTTP_GET,"/api/v1/session",NULL,0,NULL,NULL);assert(code==200);char automatic[33];strcpy(automatic,cJSON_GetObjectItemCaseSensitive(json,"token")->valuestring);cJSON_Delete(json);
+ fixed_ip_resume(&session,root,automatic);connected_before=connection_calls;
  const char *unfinished="{\"kind\":\"book\",\"name\":\"retry.txt\",\"size\":65539,\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}";
  json=request(HTTP_POST,"/api/v1/uploads",unfinished,strlen(unfinished),automatic,NULL);assert(code==201);char retained[80];snprintf(retained,sizeof retained,"/api/v1/uploads/%s",cJSON_GetObjectItemCaseSensitive(json,"upload_id")->valuestring);cJSON_Delete(json);
  uint8_t partial[PN_UPLOAD_CHUNK];memset(partial,'r',sizeof partial);pn_book_id_t partial_hash;assert(pn_identity_bytes(partial,sizeof partial,&partial_hash)==PN_OK);

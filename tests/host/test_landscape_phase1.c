@@ -53,7 +53,7 @@ static pn_status_t stub_present(void *ctx, const pn_frame_t *frame, pn_refresh_t
 static void test_compressed_banks_and_font(const char *tmp) {
     pn_pool_t pool;
     assert(pn_pool_init(&pool, 6u * 1024u * 1024u, NULL, NULL, NULL) == 0);
-    // 1. HarmonyOS_Sans_Regular.ttf block-deflate font
+    // 1. NotoSerif-Medium-subset.ttf block-deflate font
     pn_text_source_t src = pn_font_builtin_source();
     pn_font_t font = {0};
     assert(pn_font_open(&font, &pool, &src, 28) == PN_OK);

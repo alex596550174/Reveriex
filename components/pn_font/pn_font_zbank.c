@@ -25,11 +25,11 @@ extern const size_t pn_reading_font_zblocks;
 extern const size_t pn_reading_font_zblock_size;
 extern const size_t pn_reading_font_size;
 
-extern const uint8_t pn_harmony_font_zbytes[];
-extern const uint32_t pn_harmony_font_zoffsets[];
-extern const size_t pn_harmony_font_zblocks;
-extern const size_t pn_harmony_font_zblock_size;
-extern const size_t pn_harmony_font_size;
+extern const uint8_t pn_latin_font_zbytes[];
+extern const uint32_t pn_latin_font_zoffsets[];
+extern const size_t pn_latin_font_zblocks;
+extern const size_t pn_latin_font_zblock_size;
+extern const size_t pn_latin_font_size;
 
 typedef struct {
     const uint8_t *owner;
@@ -162,13 +162,13 @@ pn_status_t pn_reading_font_read(uint64_t offset, uint8_t *out, size_t cap, size
     return pn_font_zbank_read(&bank, offset, out, cap, n);
 }
 
-pn_status_t pn_harmony_font_read(uint64_t offset, uint8_t *out, size_t cap, size_t *n) {
+pn_status_t pn_latin_font_read(uint64_t offset, uint8_t *out, size_t cap, size_t *n) {
     const pn_font_zbank_t bank = {
-        pn_harmony_font_zbytes,
-        pn_harmony_font_zoffsets,
-        pn_harmony_font_zblocks,
-        pn_harmony_font_zblock_size,
-        pn_harmony_font_size,
+        pn_latin_font_zbytes,
+        pn_latin_font_zoffsets,
+        pn_latin_font_zblocks,
+        pn_latin_font_zblock_size,
+        pn_latin_font_size,
     };
     return pn_font_zbank_read(&bank, offset, out, cap, n);
 }

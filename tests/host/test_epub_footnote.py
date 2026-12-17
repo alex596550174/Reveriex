@@ -21,12 +21,14 @@ with tempfile.TemporaryDirectory() as folder:
             "<manifest>"
             '<item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>'
             '<item id="notes" href="notes.xhtml" media-type="application/xhtml+xml"/>'
+            '<item id="broken" href="bad.png" media-type="image/png"/>'
             '<item id="icon" href="icon.png" media-type="image/png"/>'
             "</manifest>"
             '<spine><itemref idref="ch1"/><itemref idref="notes"/></spine>'
             "</package>",
         )
         z.writestr("OPS/icon.png", icon_png)
+        z.writestr("OPS/bad.png", b"bad")
         long_alt = "超长屏幕阅读器替代说明，用于模拟微信读书与商业出版物在脚注小图标上附带数百字节完整译者注的场景。" * 4
         long_note = (
             "水精盘中之珠。(1)混沌：古时传说，世界没有开辟时，天地不分，模糊一片。"
@@ -53,7 +55,14 @@ with tempfile.TemporaryDirectory() as folder:
             + '<p>页底段落附带内联锚点注<sup><a href="notes.xhtml#fn4">[4]</a></sup>，用于验证底部标位触发居顶弹窗。</p>'
             + "".join(f"<p>后文填充段落 {i}，用于将同章文末脚注推到后续页码。</p>" for i in range(1, 45))
             + f'<p id="fn1">{long_note} <a href="#ref1">↩</a></p>'
-            + '<aside epub:type="footnote" id="fn_aside"><p>这是隐藏在 EPUB3 aside 中的脚注内容。</p></aside>'
+            + '<aside epub:type="footnote" id="fn_aside"><p>这是隐藏在 EPUB3 aside 中的脚注内容。</p>'
+            '<p><a href="notes.xhtml#n3">二级注释</a></p><img src="icon.png" alt="图示"/>'
+            '<p><strong>粗体</strong><em>斜体</em>X<sup>2</sup>Y<sub>3</sub></p>'
+            '<table><tr><th>列名</th><td>窄屏单元格</td></tr><tr><td>下行</td></tr></table>'
+            '<p>图前<img src="bad.png" alt="坏图"/>图后</p>'
+            + '<p>长注释内容</p>' * 170 + '<p>完整末尾</p></aside>'
+            + '<aside role="doc-footnote" id="exact"><p>' + 'a'*65536 + '</p></aside>'
+            + '<aside epub:type="footnote" id="limit"><p>' + '汉'*22000 + '</p></aside>'
             "</body></html>"
         )
         notes = (
@@ -62,7 +71,7 @@ with tempfile.TemporaryDirectory() as folder:
             "<head><title>注释</title></head>"
             "<body>"
             '<h2>全书注释</h2>'
-            '<a id="n3"></a><p>跨文件独立注释页中的第三条注释，使用空锚点前置写法。</p>'
+            '<a name="n3"></a><p>跨文件独立注释页中的第三条注释，使用空锚点前置写法。</p>'
             '<p id="n3_next">下一条独立段落不应混入第三条注释。</p>'
             '<p><a id="fn4"></a>第四条内联锚点注释正文。<a href="ch1.xhtml#ref1">返回</a></p>'
             "</body></html>"

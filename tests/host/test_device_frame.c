@@ -34,7 +34,19 @@ int main(void){
         for(int y=0;y<1216;y++)for(int x=0;x<684;x++)assert(((dst[(size_t)(683-x)*608+y/2]>>(y%2?4:0))&15)==pn_frame_get(&f,x,y));
         for(int y=0;y<1216;y++)assert(!memcmp(padded+offset+stride*(size_t)y,src+342u*(size_t)y,342));
     }
-    free(padded);assert(pn_device_frame_copy(&f,dst+1,bytes)==PN_OK);
+    free(padded);
+    // Sparse changes across multiple rows must grow both bounds, even on unaligned buffers.
+    memset(src,0,bytes);memset(dst+1,0,bytes);
+    for(int j=0;j<304;j++){
+        uint8_t rows[PN_DEVICE_ROW_MASK_BYTES];pn_device_box_t b;
+        dst[1+608*j+303-j]=1;
+        dst[1+608*(683-j)+304+j]=2;
+        assert(pn_device_frame_dirty_mask_orient(PN_ORIENT_LANDSCAPE_R,dst+1,src,bytes,0,&b,rows,sizeof rows)==PN_OK);
+        assert(b.x==2*(303-j) && b.width==4*(j+1) && b.y==0 && b.height==684);
+        for(int y=0;y<684;y++)assert(((rows[y/8]>>(y%8))&1)==(y<=j || y>=683-j));
+    }
+    for(int y=0;y<1216;y++)for(int x=0;x<684;x++)pn_frame_pixel(&f,x,y,(uint8_t)((x*3+y*7+(x*y)%13)&15));
+    assert(pn_device_frame_copy(&f,dst+1,bytes)==PN_OK);
     assert(pn_device_frame_copy(NULL,dst,bytes)==PN_INVALID);
     // 逆变换逐像素还原，非同址/尺寸非法拒绝。/ The inverse restores every pixel; aliasing or bad sizes are rejected.
     uint8_t *back=malloc(bytes);assert(back);pn_frame_t restored;assert(pn_frame_bind(&restored,back,bytes,684,1216));

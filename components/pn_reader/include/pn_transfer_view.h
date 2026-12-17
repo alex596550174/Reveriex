@@ -6,6 +6,8 @@ typedef struct {
  pn_transfer_view_phase_t phase; ///< 显示阶段 / Display phase
  bool released,busy; ///< 是否归还介质/正在处理 / Media returned or processing
  bool station; ///< 局域网模式：不显示热点口令与连接码 / LAN mode: no hotspot password or join code
+ unsigned disconnect_reason;
+ bool timed_out;
  unsigned failed_stage; ///< 启动失败阶段，控制层快照 / Failed startup stage from the controller snapshot
  int error,native_error; ///< 产品与SDK错误，不含秘密 / Product and SDK errors, without secrets
  char ssid[33],password[13],address[80]; ///< 复制的显示字段，不是网络上下文 / Copied display fields, not network context

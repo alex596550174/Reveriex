@@ -104,20 +104,20 @@ class ShareGiteeSyncTest(unittest.TestCase):
                 font_cat = next(c for c in parsed_manifest["categories"] if c["id"] == "font")
                 self.assertEqual(font_cat["count"], 1)
 
-                # Adding curated fallback font manifest attaches PicoNano-font-harmonyos-sc.zip alongside PicoNano-share-font.zip.
+                # Adding curated fallback font manifest attaches PicoNano-font-chill-extension.zip alongside PicoNano-share-font.zip.
                 curated_dir = root / "assets/fonts"
                 curated_dir.mkdir(parents=True)
-                (curated_dir / "HarmonyOS_Sans_SC_Regular.ttf").write_bytes(b"\x00\x01\x00\x00curated-harmony-font")
-                (curated_dir / "HarmonyOS_Sans_LICENSE.txt").write_text("HarmonyOS Sans License\n", encoding="utf-8")
+                (curated_dir / "ChillDuanHeiSong-Ext.otf").write_bytes(b"\x00\x01\x00\x00curated-latin-font")
+                (curated_dir / "CHILLDUANHEISONG-OFL.txt").write_text("ChillDuanHeiSong License\n", encoding="utf-8")
                 import build_font_packs
                 build_font_packs.write_manifest(root)
                 manifest3, assets3 = sync_gitee_share.build_share_bundle(root)
                 names3 = [a.name for a in assets3]
-                self.assertIn("PicoNano-font-harmonyos-sc.zip", names3)
+                self.assertIn("PicoNano-font-chill-extension.zip", names3)
                 self.assertIn("PicoNano-share-font.zip", names3)
-                self.assertIn("HarmonyOS_Sans_SC_Regular.ttf", names3)
+                self.assertIn("ChillDuanHeiSong-Ext.otf", names3)
                 body3 = sync_gitee_share.share_release_body(manifest3, "windssea/pico_nano")
-                self.assertIn("PicoNano-font-harmonyos-sc.zip", body3)
+                self.assertIn("PicoNano-font-chill-extension.zip", body3)
                 font_cat3 = next(c for c in manifest3["categories"] if c["id"] == "font")
                 self.assertEqual(font_cat3["count"], 2)
 

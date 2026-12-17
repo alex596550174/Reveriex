@@ -10,5 +10,5 @@ with tempfile.TemporaryDirectory() as temporary:
     fixture(root)
     state = root / 'state'
     state.mkdir()
-    font = pathlib.Path(__file__).resolve().parents[2] / 'assets/fonts/HarmonyOS_Sans_SC_Regular.ttf'
+    font = pathlib.Path(__file__).resolve().parents[2] / 'assets/fonts/reverie-default.ttf'
     subprocess.run([sys.argv[1], str(root / 'book.epub'), str(font), str(state)], check=True, timeout=60)

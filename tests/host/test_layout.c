@@ -37,7 +37,7 @@ static void test_body_punctuation(void){
     assert(pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK && page.count==4);
     assert(glyphs[2].x_64==20*64 && glyphs[2].baseline==glyphs[1].baseline);
     assert(glyphs[3].baseline-glyphs[0].baseline==20);
-    assert(glyphs[0].baseline-6==60-glyphs[3].baseline-2);
+    assert(glyphs[0].baseline==layout.ascent); // one unused row
     layout.hanging_margin=0;
     assert(pn_text_seek(&reader,0)==PN_OK && pn_text_paginate(&reader,&layout,&metrics,true,&page)==PN_OK);
     assert(glyphs[1].baseline==glyphs[2].baseline && glyphs[0].baseline<glyphs[1].baseline && glyphs[2].x_64==10*64);
@@ -49,6 +49,8 @@ static void test_body_punctuation(void){
 }
 int main(void){
     test_body_punctuation();
+    assert(pn_layout_body_pitch(44,160)==70);
+    assert(pn_layout_body_pitch(44,185)==81);
     // 字面仅去除题名分隔，保留数字写法、单位和英文词间空格。/ Trim title delimiters but preserve numeral spelling, units and English spacing.
     char source_label[PN_CHAPTER_LABEL_BYTES];
     const uint32_t chinese_label[]={0x3000,0x7b2c,'0','5','5',0x56de,0xff1a,' '};

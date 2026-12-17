@@ -56,7 +56,7 @@ static void loop_delay(unsigned n){
         // Earlier idle scheduling may already have started a job; reset this scenario and load the cache as the product precompute entry does.
         identity_job_stop();identity_cache_ready();assert(pn_identity_cache_job_begin(&identity_job,&pool,&sd_media,book_path)==PN_OK);
         opening_frames=presents;
-        start_reader();assert(opening && identity_takeover_active && !foreground_open.impl && !pn_menu_cache_bytes(&menu_cache));
+        start_reader();assert(opening && !identity_takeover_active && !identity_job.impl && foreground_open.impl && !pn_menu_cache_bytes(&menu_cache));
         phase=1;return;
     }
     if(phase==1 && !strcmp(scenario,"cancel")){
@@ -88,7 +88,8 @@ static void loop_delay(unsigned n){
             if(turn_phase==1){turn_before=at;turn_phase=2;queue_turn(true);return;}
             assert(turn_phase==2 && !reader_turn_pending);printf("product NEXT tap and key both confirmed\n");
         }
-        if(!strcmp(scenario,"success"))assert(presents==opening_frames+2u);
+        // Reveriex 直接显示正文，不提交额外的加载帧。/ Only the first reading frame should be submitted.
+        if(!strcmp(scenario,"success"))assert(presents==opening_frames+1u);
         if(!strcmp(scenario,"font")){
             // 推进模拟安静时钟，让复核与未完预热同时具备资格。/ Advance the fake quiet clock so verification competes with unfinished warming.
             if(!retained_reader){retained_reader=epub.impl;clock_us+=300000;}

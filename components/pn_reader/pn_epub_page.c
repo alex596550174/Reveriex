@@ -54,6 +54,19 @@ typedef struct {
     int press_bottom; ///< 末行下方预留的章饰空间 / Ornament space reserved below the last title row
     size_t row;int y,row_ascent,row_height,paragraph_space;int32_t x;
     bool active,matched,full,paragraph,has_begin;
+    uint32_t avoid_element;
+    size_t avoid_start,block_start,keep_start;
+    bool force_next,keep_next;
+    int previous_gap,table_top,table_end;
+    bool in_paragraph;
+    unsigned probe_lines,probe_budget;
+    int32_t probe_width;
+    size_t rollback[8];
+    uint64_t table_row,table_cell,label_order;
+    pn_xhtml_position_t label_start;
+    size_t row_begin;
+    bool repeat_labels;
+
     bool in_link,link_note;
     char link_path[PN_ZIP_PATH_MAX],link_fragment[PN_RESOURCE_FRAGMENT_MAX];
     size_t active_link;
@@ -71,7 +84,34 @@ static int grid_ascent(const layout_t *l,const pn_epub_page_node_t *node){
     return l->layout->baseline_grid && node->image_index==UINT_MAX && !node->style.heading && !node->style.pre?
         l->layout->ascent:0;
 }
+static int bound(int v,int low,int high){return v<low?low:v>high?high:v;}
+static int css_edge(const layout_t *l,const pn_xhtml_style_t *s,unsigned side){
+    int root=l->layout->line_height*5/8;
+    int em=s->length[1]?bound(pn_css_px(s->length[1],root,root,root),8,96):root;
+    int w=l->layout->width;
+    return bound(pn_css_px(s->length[4+side],em,root,w)+pn_css_px(s->length[8+side],em,root,w),0,
+        side%2?w/4:l->layout->height/5);
+}
+static int tracking(const layout_t *l,const pn_epub_page_node_t *n){
+    int em=n->metrics.pixels?n->metrics.pixels:l->layout->line_height*5/8;
+    return l->layout->letter_spacing_64+64*bound(pn_css_px(n->style.length[3],em,em,em),-em/4,em/2);
+}
+static bool grid_cell(const layout_t *l,const pn_xhtml_style_t *s){
+    unsigned col=s->cell&127;
+    return col && s->columns>=2 && s->columns<=12 && col+s->span-1<=s->columns &&
+        l->layout->width/s->columns>=l->layout->line_height*3;
+}
 static pn_chapter_insets_t node_insets(layout_t *l,const pn_epub_page_node_t *n){
+    if(grid_cell(l,&n->style)){
+        unsigned col=(n->style.cell&127)-1;
+        int width=l->layout->width,columns=n->style.columns;
+        int left=width*(int)col/columns,right=width*(int)(col+n->style.span)/columns;
+        if(n->style.share){
+            left=width*n->style.share_left/240;
+            right=width*(n->style.share_left+n->style.share)/240;
+        }
+        return (pn_chapter_insets_t){.left=left+4,.right=width-right+4};
+    }
     if(n->style.component){
         int spare=n->style.component<=PN_BC_BUBBLE_R?l->layout->width/4:0;
         return (pn_chapter_insets_t){.left=24,.right=24+spare};
@@ -79,6 +119,12 @@ static pn_chapter_insets_t node_insets(layout_t *l,const pn_epub_page_node_t *n)
     if(n->wide_heading){
         int top=l->y-l->band_y+(n->heading_start?l->press_lead:0);
         return pn_chapter_flow_row(l->layout->chapter_style,l->layout->width,top,l->press_line);
+    }
+    if(!n->style.heading){
+        int left=css_edge(l,&n->style,3),right=css_edge(l,&n->style,1);
+        int hang=pn_css_px(n->style.length[0],l->layout->line_height*5/8,l->layout->line_height*5/8,l->layout->width);
+        if(hang<0 && !left)left=bound(-hang,0,l->layout->width/4);
+        if(left || right)return (pn_chapter_insets_t){.left=left,.right=right};
     }
     return pn_chapter_row_insets(n->style.heading?l->layout->chapter_style:0,l->layout->width,false);
 }
@@ -98,14 +144,14 @@ static int32_t glyph_origin(const layout_t *l,size_t index,const pn_epub_page_no
 }
 static void recompute(layout_t *l,size_t end,bool reposition){
     l->row_ascent=0;l->row_height=0;
-    if(reposition)l->x=l->row<end && (l->page->nodes[l->row].style.heading || l->page->nodes[l->row].style.component)?node_insets(l,&l->page->nodes[l->row]).left*64:0;
+    if(reposition)l->x=l->row<end?node_insets(l,&l->page->nodes[l->row]).left*64:0;
     int descent=0;
     for(size_t i=l->row;i<end;i++){
         pn_epub_page_node_t *n=&l->page->nodes[i];
         if(reposition){
             n->x_64=glyph_origin(l,i,n);
             int32_t advance=n->metrics.advance_64;
-            if(n->image_index==UINT_MAX)advance=pn_layout_tracked_advance(advance,l->layout->letter_spacing_64);
+            if(n->image_index==UINT_MAX)advance=pn_layout_tracked_advance(advance,tracking(l,n));
             l->x=n->x_64+advance;
         }
         if(n->metrics.ascent>l->row_ascent)l->row_ascent=n->metrics.ascent;
@@ -133,7 +179,7 @@ static void justify_row(layout_t *l,size_t end){
     int32_t line_right=l->layout->punctuation_spacing?
         pn_layout_punct_edge(epub_punct(&nodes[last]),nodes[last].x_64,l->layout->width*64):
         nodes[last].x_64+nodes[last].metrics.advance_64;
-    int32_t extra=l->layout->width*64-line_right;
+    int32_t extra=(l->layout->width-node_insets(l,&nodes[l->row]).right)*64-line_right;
     if(extra<=0 || extra>l->layout->width*32)return;
     int32_t wide_advance=0;
     for(size_t i=first;i<=last;i++)if(wide_glyph(nodes[i].codepoint) && nodes[i].metrics.advance_64>wide_advance)
@@ -162,7 +208,7 @@ static void baselines(layout_t *l,size_t end,bool wrapped){
     if(end==l->row)return;
     if(wrapped && !l->page->nodes[l->row].style.component)justify_row(l,end);
     pn_epub_page_node_t *nodes=l->page->nodes;int32_t edge=0;
-    int right=nodes[l->row].style.heading?node_insets(l,&nodes[l->row]).right:0;
+    int right=nodes[l->row].style.component?0:node_insets(l,&nodes[l->row]).right;
     for(size_t i=l->row;i<end;i++){
         int32_t next_edge=nodes[i].x_64+nodes[i].metrics.advance_64;
         // 紧跟的标点可能已压缩前一格的末侧空白。/ The next punctuation may already have consumed the previous cell's trailing space.
@@ -187,7 +233,46 @@ static void baselines(layout_t *l,size_t end,bool wrapped){
     else if(align!=PN_XHTML_ALIGN_RIGHT)shift=0;
     for(size_t i=l->row;i<end;i++){nodes[i].baseline=l->y+l->row_ascent;nodes[i].x_64+=shift;}
 }
+static void commit_break(layout_t *l,const pn_xhtml_position_t *position,size_t keep,uint64_t order);
 static void next(layout_t *l,const pn_xhtml_position_t *position,size_t keep,uint64_t order){
+    if(!l->stop_seen && keep && l->keep_next && l->keep_start && l->keep_start<keep){
+        keep=l->keep_start;position=&l->page->nodes[keep].position;order=l->page->nodes[keep].source_order;
+    }else if(!l->stop_seen && !l->avoid_element && l->in_paragraph && keep>l->block_start && l->row>=keep && !l->force_next && !l->stop && !l->table_row){
+        /* An incoming row is already buffered. Keep enough complete rows above
+           the break and reserve continuation lines without emptying the page. */
+        const pn_epub_page_node_t *nodes=l->page->nodes;
+        const pn_xhtml_style_t *style=&nodes[keep-1].style;
+        unsigned orphans=style->min_lines[0]?style->min_lines[0]:2;
+        unsigned widows=style->min_lines[1]?style->min_lines[1]:2;
+        size_t rows=0,cut=keep;
+        for(size_t i=keep;i>l->block_start;){
+            int baseline=nodes[--i].baseline;
+            while(i>l->block_start && nodes[i-1].baseline==baseline)i--;
+            rows++;
+            if(rows<widows)l->rollback[rows]=i;
+        }
+        if(rows<orphans && l->block_start)cut=l->block_start;
+        else if(rows>orphans && widows>1 && !style->pre && !style->cell){
+            l->probe_lines=widows;
+            l->probe_budget=192;
+            for(unsigned i=1;i<widows;i++)if(rows<orphans+i)l->rollback[i]=0;
+            for(size_t i=keep;i<l->page->count;i++)l->probe_width+=nodes[i].metrics.advance_64;
+        }
+        if(cut && cut<keep){keep=cut;position=&nodes[keep].position;order=nodes[keep].source_order;}
+    }
+    // Move the outer protected block once. At the page top it can split normally.
+    if(l->avoid_element && l->avoid_start && keep>l->avoid_start && !l->stop_seen){
+        keep=l->avoid_start;
+        position=&l->page->nodes[keep].position;
+        order=l->page->nodes[keep].source_order;
+    }
+    /* Resume at the first column label when a whole labelled row moves. */
+    if(!l->stop_seen && l->table_row && keep && keep==l->row_begin && l->label_order && l->label_order<order){
+        position=&l->label_start;order=l->label_order;
+    }
+    commit_break(l,position,keep,order);
+}
+static void commit_break(layout_t *l,const pn_xhtml_position_t *position,size_t keep,uint64_t order){
     l->full=true;l->page->has_next=true;l->page->next=*position;l->page->next_order=order;l->page->count=keep;
     size_t images=0;for(size_t i=0;i<keep;i++)if(l->page->nodes[i].image_index!=UINT_MAX && images<=l->page->nodes[i].image_index)images=l->page->nodes[i].image_index+1;
     l->page->image_count=images;
@@ -226,7 +311,9 @@ static pn_status_t wrap(layout_t *l,const pn_epub_page_node_t *incoming){
     recompute(l,cut,false);baselines(l,cut,true);
     const pn_epub_page_node_t *first=&l->page->nodes[l->row];
     int end=l->y+l->row_height;
-    l->y=(first->style.heading || first->style.pre)?end:pn_layout_grid_advance(l->layout,end,0,&l->paragraph_space);
+    // CSS line heights already specify the advance. Rounding a 1.7em
+    // row to a 1.6em grid would otherwise consume two whole grid rows.
+    l->y=(first->style.heading || first->style.pre || first->style.length[2])?end:pn_layout_grid_advance(l->layout,end,0,&l->paragraph_space);
     l->row=cut;
     recompute(l,count,true);
     if(l->row_height && l->y+l->row_height+l->press_bottom>l->layout->height){pn_xhtml_position_t at=l->page->nodes[cut].position;next(l,&at,cut,l->page->nodes[cut].source_order);}
@@ -236,7 +323,9 @@ static void line_end_ex(layout_t *l,bool blank,int gap,bool wrapped){
     if(l->page->count>l->row){
         recompute(l,l->page->count,false);baselines(l,l->page->count,wrapped);
         int end=l->y+l->row_height+(blank?0:l->press_bottom);
-        l->y=pn_layout_grid_advance(l->layout,end,gap,&l->paragraph_space);
+        const pn_xhtml_style_t *style=&l->page->nodes[l->row].style;
+        if(style->length[2] && !style->heading)l->y=end+gap;
+        else l->y=pn_layout_grid_advance(l->layout,end,gap,&l->paragraph_space);
     }
     else if(blank)l->y+=l->layout->line_height;
     if(!blank)l->press_bottom=0;
@@ -384,7 +473,13 @@ static pn_status_t item(layout_t *l,const pn_xhtml_event_t *event,bool paragraph
         node.image_index=(unsigned)p->image_count;
         node.metrics=(pn_epub_metrics_t){.advance_64=image.width*64,.ascent=image.height,.line_height=image.height};
     }else{
-        status=l->measure->glyph(l->measure->ctx,node.codepoint,&node.style,&node.metrics);if(status!=PN_OK)return status;
+        if(node.style.rule){
+            int w=content_width;
+            if(node.style.width.value)w=bound((int)((uint64_t)node.style.width.value*(node.style.width.percent?content_width:1)/(node.style.width.percent?100000:1000)),1,content_width);
+            node.metrics=(pn_epub_metrics_t){.advance_64=w*64,.pixels=16,.ascent=1,.line_height=l->layout->line_height};
+        }else{
+            status=l->measure->glyph(l->measure->ctx,node.codepoint,&node.style,&node.metrics);if(status!=PN_OK)return status;
+        }
     }
     if(node.style.heading && !node.heading_start && event->kind==PN_XHTML_TEXT &&
        l->layout->chapter_style<=PN_CHAPTER_RAIL && (l->layout->chapter_style==PN_CHAPTER_RAIL || l->layout->chapter_style_txt))
@@ -415,11 +510,13 @@ static pn_status_t item(layout_t *l,const pn_xhtml_event_t *event,bool paragraph
         }
     }
     if(p->count==l->row){
-        if(node.style.heading || node.style.component)l->x=inset.left*64;
-        else if(paragraph && !node.style.pre){
-            int32_t room=l->layout->width*64-node.metrics.advance_64;
-            l->x=l->layout->indent*64;
-            if(l->x>room)l->x=room;
+        l->x=inset.left*64;
+        if(paragraph && !node.style.pre && !node.style.heading && !node.style.component && !node.style.rule){
+            int em=node.metrics.pixels?node.metrics.pixels:l->layout->line_height*5/8;
+            int indent=node.style.length[0]?pn_css_px(node.style.length[0],em,l->layout->line_height*5/8,l->layout->width):
+                node.style.align==PN_XHTML_ALIGN_CENTER || node.style.align==PN_XHTML_ALIGN_RIGHT || node.style.cell?0:l->layout->indent;
+            int room=(l->layout->width-inset.right)*64-node.metrics.advance_64;
+            l->x=bound(l->x+64*bound(indent,-inset.left,l->layout->width/2),0,room>0?room:0);
         }
     }
     if(plate_heading && !node.wide_heading && l->x>(l->layout->width-inset.right)*64-node.metrics.advance_64){
@@ -468,7 +565,7 @@ static pn_status_t item(layout_t *l,const pn_xhtml_event_t *event,bool paragraph
     if(node.image_index!=UINT_MAX)p->images[p->image_count++]=image;
     node.x_64=origin;p->nodes[p->count++]=node;
     int32_t advance=node.metrics.advance_64;
-    if(node.image_index==UINT_MAX)advance=pn_layout_tracked_advance(advance,l->layout->letter_spacing_64);
+    if(node.image_index==UINT_MAX)advance=pn_layout_tracked_advance(advance,tracking(l,&node));
     l->x=origin+advance;l->row_ascent=ascent;l->row_height=h;
     if(l->in_link && (p->owner || p->link_capacity)){
         if(l->active_link==SIZE_MAX){
@@ -513,15 +610,66 @@ static pn_status_t process_event(layout_t *l,const pn_xhtml_event_t *event,uint6
         }
         return item(l,event,false,order);
     }
+    /* Rebuild table context even when replaying events before the page anchor. */
+    if(!l->active){
+        if(event->kind==PN_XHTML_BLOCK_OPEN && event->style.cell==255){
+            l->table_row=event->position.element;l->table_cell=0;
+        }else if(event->kind==PN_XHTML_BLOCK_OPEN && l->table_row && event->style.cell && !l->table_cell){
+            l->table_cell=event->position.element;
+        }else if(event->kind==PN_XHTML_BLOCK_CLOSE){
+            if(event->position.element==l->table_row)l->table_row=0;
+            if(event->position.element==l->table_cell)l->table_cell=0;
+        }
+    }
+    if(event->kind==PN_XHTML_TEXT && (event->style.cell&128) && grid_cell(l,&event->style)){
+        if(!l->active)return PN_OK;
+        if(!l->page->count && l->start)l->repeat_labels=true;
+        if(!l->repeat_labels){
+            if(!l->label_order && l->page->count==l->row_begin){
+                l->label_order=order;l->label_start=event->position;
+            }
+            return PN_OK;
+        }
+    }
     bool paragraph=l->paragraph;
     if(event->kind==PN_XHTML_BLOCK_OPEN || event->kind==PN_XHTML_BREAK)l->paragraph=true;
     // 标题内的前导小图标不应吞掉后续标题首字的 heading_start。/ A leading icon inside a heading must not consume heading_start from the title text that follows.
-    bool indent_space=paragraph && l->layout->indent && !event->style.pre && !event->style.heading &&
+    bool indent_space=paragraph && !event->style.length[0] && l->layout->indent && !event->style.pre && !event->style.heading &&
         event->kind==PN_XHTML_TEXT && (event->codepoint==' ' || event->codepoint==9 || event->codepoint==0xa0 || event->codepoint==0x3000);
     if((event->kind==PN_XHTML_TEXT && !indent_space) || (event->kind==PN_XHTML_IMAGE && !event->style.heading))l->paragraph=false;
     if(!l->active || l->full)return PN_OK;
-    if(event->kind==PN_XHTML_BLOCK_OPEN){line_end(l,false,0);return PN_OK;}
+    if(event->kind==PN_XHTML_BLOCK_OPEN){
+        line_end(l,false,0);
+        if(event->style.cell==255){
+            l->row_begin=l->page->count;l->label_order=0;l->repeat_labels=false;
+            l->table_top=l->table_end=l->y;l->table_row=event->position.element;l->table_cell=0;
+        }else if(event->style.cell && !l->table_cell && l->table_row){
+            l->table_cell=event->position.element;
+            if(grid_cell(l,&event->style))l->y=l->table_top;
+        }
+        if(event->style.page_break[0]==2)l->force_next=true;
+        if(event->block!=PN_XHTML_CONTAINER){
+            l->in_paragraph=event->block==PN_XHTML_PARAGRAPH;
+            if(event->style.page_break[0]==1 && l->block_start){l->keep_start=l->block_start;l->keep_next=true;}
+            l->block_start=l->page->count;
+        }
+        int top=css_edge(l,&event->style,0);
+        if(l->page->count && top>l->previous_gap){
+            int extra=top-l->previous_gap;
+            if(l->layout->baseline_grid && !event->style.cell && !event->style.component && !event->style.pre && !event->style.heading)
+                l->y=pn_layout_grid_advance(l->layout,l->y,extra,&l->paragraph_space);
+            else l->y+=extra;
+        }
+        l->previous_gap=0;
+        if(event->style.avoid_break && !l->avoid_element && l->page->count){
+            l->avoid_element=event->position.element;
+            l->avoid_start=l->page->count;
+        }
+        return PN_OK;
+    }
     if(event->kind==PN_XHTML_BLOCK_CLOSE){
+        if(event->block==PN_XHTML_PARAGRAPH)l->in_paragraph=false;
+        if(l->avoid_element==event->position.element)l->avoid_element=0;
         int gap=event->block==PN_XHTML_CONTAINER?0:l->layout->paragraph_gap;
         if(l->page->count>l->row && l->page->nodes[l->row].style.component)
             gap=l->page->nodes[l->row].style.component>=PN_BC_HEADER?6:10;
@@ -530,15 +678,43 @@ static pn_status_t process_event(layout_t *l,const pn_xhtml_event_t *event,uint6
             else if(l->layout->chapter_gap==2)gap=gap*3/2;
             else if(l->layout->chapter_gap==3)gap*=2;
         }
-        line_end(l,false,gap);return PN_OK;
+        int bottom=css_edge(l,&event->style,2);
+        if(bottom>gap)gap=bottom;
+        l->previous_gap=gap;
+        if(event->style.page_break[1]==2)l->force_next=true;
+        if((event->style.page_break[1]==1 || event->style.heading || (event->style.align==PN_XHTML_ALIGN_RIGHT && l->page->count-l->block_start<40)) && l->block_start<l->page->count){
+            l->keep_start=l->block_start;l->keep_next=true;
+        }
+        line_end(l,false,gap);
+        if(event->position.element==l->table_cell){
+            if(l->y>l->table_end)l->table_end=l->y;
+            l->table_cell=0;
+        }
+        if(event->position.element==l->table_row){
+            if(l->table_end>l->y)l->y=l->table_end;
+            l->y+=3;l->table_row=0;
+        }
+        return PN_OK;
+    }
+    if(event->kind==PN_XHTML_BREAK && event->style.rule){
+        line_end(l,false,0);
+        if(l->page->count)l->y+=css_edge(l,&event->style,0);
+        pn_status_t status=item(l,event,false,order);
+        if(!l->full)line_end(l,false,css_edge(l,&event->style,2));
+        return status;
     }
     if(event->kind==PN_XHTML_BREAK || (event->kind==PN_XHTML_TEXT && event->codepoint==10)){
+        if(!l->page->count && l->y+l->layout->line_height>l->layout->height){l->y=0;return PN_OK;}
         if(l->y+l->layout->line_height>l->layout->height){next(l,&event->position,l->page->count,order);return PN_OK;}
         if(!l->has_begin){l->page->begin=event->position;l->page->begin_order=order;l->has_begin=true;}line_end(l,true,0);return PN_OK;
     }
     if(event->kind==PN_XHTML_TEXT || event->kind==PN_XHTML_IMAGE){
         if(indent_space)return PN_OK;
-        return item(l,event,paragraph,order);
+        if(l->force_next && l->page->count){l->keep_next=false;next(l,&event->position,l->page->count,order);return PN_OK;}
+        l->force_next=false;
+        pn_status_t result=item(l,event,paragraph,order);
+        if(!l->full)l->keep_next=false;
+        return result;
     }
     return PN_OK;
 }
@@ -570,7 +746,48 @@ static pn_status_t flush_cand(layout_t *l,bool promote){
     return PN_OK;
 }
 static pn_status_t consume(void *ctx,const pn_xhtml_event_t *event){
-    layout_t *l=ctx;if(l->order==UINT64_MAX)return PN_LIMIT;uint64_t order=++l->order;
+    layout_t *l=ctx;
+    // Filter a local copy before heading detection, measurement and widow probing.
+    // Shared XHTML snapshots must retain the original styles for the next toggle.
+    pn_xhtml_event_t adjusted;
+    if(l->layout->simple_epub){
+        adjusted=*event;
+        memset(adjusted.style.length,0,sizeof adjusted.style.length);
+        event=&adjusted;
+    }else if(l->layout->baseline_grid && !event->style.heading && !event->style.pre &&
+             !event->style.cell && !event->style.component && event->style.length[2]){
+        // Use the reader pitch for ordinary prose, including inherited CSS.
+        adjusted=*event;
+        adjusted.style.length[2]=0;
+        event=&adjusted;
+    }
+    if(l->order==UINT64_MAX)return PN_LIMIT;
+    uint64_t order=++l->order;
+    /* Only inspect the immediate tail. Do not consume or change the next
+       page anchor unless the block actually ends with too few lines. */
+    if(l->full && l->probe_budget){
+        l->probe_budget--;
+        if(event->kind==PN_XHTML_BLOCK_CLOSE){
+            size_t cut=l->rollback[l->probe_lines-1];
+            if(cut && cut<l->page->count){
+                const pn_epub_page_node_t *at=&l->page->nodes[cut];
+                commit_break(l,&at->position,cut,at->source_order);
+            }
+            l->probe_budget=0;
+        }else if(event->kind==PN_XHTML_TEXT){
+            pn_epub_metrics_t m={0};
+            if(l->measure->glyph(l->measure->ctx,event->codepoint,&event->style,&m)!=PN_OK)l->probe_budget=0;
+            else{
+                int width=(l->layout->width-css_edge(l,&event->style,3)-css_edge(l,&event->style,1))*64;
+                if(l->probe_width>width-m.advance_64){
+                    l->probe_width=0;
+                    if(--l->probe_lines<=1)l->probe_budget=0;
+                }
+                l->probe_width+=m.advance_64;
+            }
+        }else if(event->kind==PN_XHTML_BREAK || event->kind==PN_XHTML_IMAGE || event->kind==PN_XHTML_BLOCK_OPEN)l->probe_budget=0;
+        return PN_OK;
+    }
     cand_state_t *c=l->cand;
     if(!c)return process_event(l,event,order);
     if(c->promoted){
@@ -625,7 +842,7 @@ static pn_status_t consume(void *ctx,const pn_xhtml_event_t *event){
         }
         pn_status_t s=flush_cand(l,false);c->element=0;if(s!=PN_OK)return s;
     }
-    if(!l->full && !l->in_link && event->kind==PN_XHTML_BLOCK_OPEN &&
+    if(!l->full && !l->in_link && !event->style.cell && event->kind==PN_XHTML_BLOCK_OPEN &&
        (event->block==PN_XHTML_PARAGRAPH || event->block==PN_XHTML_CONTAINER) &&
        !(l->layout->components && event->style.component) &&
        !event->style.heading && !event->style.pre && !event->style.quote){
@@ -665,7 +882,10 @@ static void balance_epub_page(layout_t *l){
         if(last>bottom)bottom=last;
     }
     if(top>=bottom)return;
-    int shift=pn_layout_balance_offset(l->layout->height,top,bottom,l->layout->balance_bias);
+    // Standalone covers and illustrations keep their original vertical centering.
+    int shift=page->image_count==page->count?
+        pn_layout_balance_offset(l->layout->height,top,bottom,l->layout->balance_bias):
+        pn_body_balance(l->layout,top,bottom,page->nodes[page->count-1].baseline);
     for(size_t i=0;i<page->count;i++)page->nodes[i].baseline+=shift;
 }
 static pn_status_t finish_page(layout_t *l,pn_status_t status){
@@ -677,7 +897,7 @@ static pn_status_t finish_page(layout_t *l,pn_status_t status){
 }
 static pn_status_t finish(layout_t *l,pn_status_t status){status=finish_page(l,status);pn_free(l->cand);pn_free(l);return status;}
 /// 冷章仍验证尾部；已验证章只复放到页面及必要stop锚点完成。 / Cold chapters still validate their tails; verified chapters replay only through the page and required stop anchor.
-static bool page_done(void *ctx){const layout_t *l=ctx;return l->full && (!l->stop || l->stop_seen);}
+static bool page_done(void *ctx){const layout_t *l=ctx;return l->full && !l->probe_budget && (!l->stop || l->stop_seen);}
 /// 窗口复放前回到起点前状态：序号接续，段落标志按最后跳过的流事件推出。/ Before window replay, reset to the pre-start state: continue the order and derive the paragraph flag from the last skipped flow event.
 static void page_restart(void *ctx,uint64_t order,const pn_xhtml_event_t *context){
     layout_t *l=ctx;pn_epub_page_t *page=l->page;cand_state_t *cand=l->cand;const char *path=l->path;

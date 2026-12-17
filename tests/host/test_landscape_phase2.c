@@ -210,7 +210,8 @@ static void test_landscape_home_2x2(pn_pool_t *pool, pn_font_t *font) {
     // Reading stats view in landscape
     pn_stats_view_t sv = {.summary = opt.reading, .date_label = "2026年12月11日", .current_title = "都市逍遥邪医"};
     assert(pn_stats_view_render(&sv, font, &frame) == PN_OK);
-    assert(pn_stats_view_hit(60, 80) == PN_STATS_BACK);
+    assert(pn_stats_view_hit(60, 46) == PN_STATS_BACK);
+    assert(pn_stats_view_hit(60, 80) == -1);
 
     pn_free(px);
     free(covers);
@@ -450,6 +451,79 @@ static void test_landscape_bookshelf_modes(pn_pool_t *pool, pn_font_t *font) {
     assert(pn_shelf_render_ex(page, font, &frame, -1, false, true, NULL, &opt) == PN_OK);
     dump_pgm_if_requested("04b_shelf_6col.pgm", &frame);
 
+    // 每个分类共用封面行和命中；无书名时搁板与页脚留白不可开书。
+    // All three categories share cover rows and hit geometry; ledges and pager gaps never open books.
+    static const unsigned styles[]={PN_SHELF_DEFAULT,PN_SHELF_MINIMAL,PN_SHELF_WOOD,PN_SHELF_PAPER};
+    for(unsigned cols=5;cols<=6;cols++){
+        lp.shelf_columns=(uint8_t)cols;pn_landscape_prefs_set_active(&lp);
+        make_catalog_page(page,cols*2,0,24);
+        opt.landscape_appearance=0;
+        int w=cols==5?128:114,h=cols==5?166:154;
+        int left=(32+(1152/(int)cols-w)/2)&~1;
+        for(unsigned tab=0;tab<3;tab++){
+            opt.recent=tab==1;opt.favorites=tab==2;
+            for(unsigned i=0;i<sizeof styles/sizeof *styles;i++){
+                opt.style=styles[i];
+                bool title=opt.style==PN_SHELF_DEFAULT || opt.style==PN_SHELF_PAPER;
+                assert(pn_shelf_render_ex(page,font,&frame,-1,opt.recent,true,NULL,&opt)==PN_OK);
+                assert(pn_shelf_hit_ex(page,left-16,130+h+24,&opt)==(title?0:-1));
+                assert(pn_shelf_hit_ex(page,left,130+h+22,&opt)==(title?0:-1));
+                assert(pn_shelf_hit_ex(page,left+w/2,130+h+16,&opt)==0);
+                assert(pn_shelf_hit_ex(page,left+w/2,340+h+16,&opt)==(int)cols);
+                assert(pn_shelf_hit_ex(page,left+w/2,548,&opt)==-1);
+                assert(pn_shelf_hit_ex(page,32,235,&opt)==-1);
+                if(opt.style==PN_SHELF_WOOD)assert(pn_frame_get(&frame,left+w/2,130+h+22)==4);
+                if(opt.style==PN_SHELF_PAPER)assert(pn_frame_get(&frame,left+w+5,200)==9);
+            }
+        }
+        opt.style=PN_SHELF_DEFAULT;opt.landscape_appearance=4;
+        assert(pn_shelf_hit_ex(page,left-16,130+h+24,&opt)==-1);
+        opt.style=PN_SHELF_MINIMAL;opt.landscape_appearance=8;
+        assert(pn_shelf_hit_ex(page,left-16,130+h+24,&opt)==0);
+    }
+    opt.recent=false;opt.favorites=false;opt.landscape_appearance=0;
+
+    // 以真实卡片尺寸检查两个方向、每列两行及有无标题。/ Check both orientations and every row/column at production tile size.
+    for(unsigned cols=5;cols<=6;cols++){
+        lp.shelf_columns=(uint8_t)cols;pn_landscape_prefs_set_active(&lp);
+        for(unsigned i=0;i<sizeof styles/sizeof *styles;i++)for(unsigned corners=1;corners<=2;corners++)for(unsigned title=1;title<=2;title++){
+            pn_frame_clear(&frame,15);
+            pn_shelf_land_style_preview(&frame,styles[i],cols,(uint8_t)(corners+4*title),306,266,140,96);
+            for(int row=0;row<2;row++)for(int col=0;col<(int)cols;col++){
+                int x=306+col*(140/(int)cols)+2,y=266+row*48;
+                assert(pn_frame_get(&frame,x+6,y+9)<15);
+            }
+        }
+        pn_favorites_t fav={.count=1};
+        strcpy(fav.paths[0],page->items[0].path);
+        page->items[0].progress=10000;
+        opt.style=PN_SHELF_PAPER;opt.landscape_appearance=9;
+        int w=cols==5?128:114,left=(32+(1152/(int)cols-w)/2)&~1;
+        const size_t bytes=608u*684u;
+        uint8_t *board=malloc(bytes),*full=malloc(bytes),patch[288];
+        pn_frame_t region;assert(board && full && pn_frame_bind(&region,patch,sizeof patch,24,24));
+        pn_feedback_box_t box={.x=left+8,.y=138,.width=24,.height=24};
+        for(unsigned hand=0;hand<2;hand++){
+            pn_orientation_t orientation=hand?PN_ORIENT_LANDSCAPE_L:PN_ORIENT_LANDSCAPE_R;
+            pn_ui_set_orientation(orientation);
+            opt.favorite_items=NULL;
+            assert(pn_shelf_render_ex(page,font,&frame,-1,false,true,NULL,&opt)==PN_OK);
+            assert(pn_device_frame_copy_orient(orientation,&frame,board,bytes)==PN_OK);
+            opt.favorite_items=&fav;
+            assert(pn_shelf_render_ex(page,font,&frame,-1,false,true,NULL,&opt)==PN_OK);
+            int ink=0;
+            for(int y=142;y<158;y++)for(int x=left+12;x<left+28;x++)ink+=pn_frame_get(&frame,x,y)<8;
+            assert(ink>32 && pn_frame_get(&frame,left+w-48,149)<8);
+            // 仅补左上角标应与整帧转换逐字节一致，右上已读不受影响。/ Patching only the top-left badge must match a full frame including the read badge.
+            assert(pn_device_frame_copy_orient(orientation,&frame,full,bytes)==PN_OK);
+            assert(pn_device_frame_extract_orient(orientation,full,bytes,box,&region)==PN_OK);
+            assert(pn_device_frame_patch_orient(orientation,&region,box,board,bytes)==PN_OK);
+            assert(!memcmp(full,board,bytes));
+        }
+        free(full);free(board);opt.favorite_items=NULL;
+    }
+    pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);opt.landscape_appearance=0;
+
     // 3. 2-col list mode (6/page)
     opt.list_mode = true;
     assert(pn_shelf_capacity(&opt) == 6u);
@@ -581,8 +655,8 @@ static void test_postcard_bookmark_lock_and_ripple(pn_pool_t *pool, pn_font_t *f
         pn_viewport_draw_divider(&frame, &plan, plan.body.y);
         assert(count_non_white(&frame) == 0u);
 
-        assert(pn_typeset_panel_hit(PN_TYPESET_TAB_STYLE, 660, 626) == PN_SETUI_GUTTER_DEC);
-        assert(pn_typeset_panel_hit(PN_TYPESET_TAB_STYLE, 1140, 626) == PN_SETUI_GUTTER_INC);
+        assert(pn_typeset_panel_hit(PN_TYPESET_TAB_STYLE, 520, 552) == PN_SETUI_GUTTER_DEC);
+        assert(pn_typeset_panel_hit(PN_TYPESET_TAB_STYLE, 1130, 552) == PN_SETUI_GUTTER_INC);
 
         assert(pn_vertical_upright_ascii('A') && pn_vertical_upright_ascii('z') && pn_vertical_upright_ascii('5'));
         assert(pn_vertical_full_cell('A') && pn_vertical_full_cell('z'));
@@ -898,9 +972,17 @@ static void test_landscape_gestures_topbar_and_all_settings(pn_pool_t *pool, pn_
 
     // Keys Tab 0..3 + Gesture wireframe hit & 2-column modal hit
     assert(pn_settings_ui_event(&sui, PN_SETUI_KEYS, noop_present, NULL) == PN_OK);
+    // 分类间隔、旧顶栏和禁用项不可触发。/ Gaps, the old header and disabled choices must be inert.
+    assert(pn_settings_ui_hit(&sui,32,60)==PN_SETUI_BACK);
+    assert(pn_settings_ui_hit(&sui,251,121)==PN_SETUI_BACK);
+    assert(pn_settings_ui_hit(&sui,252,121)==-1 && pn_settings_ui_hit(&sui,32,122)==-1);
+    assert(pn_settings_ui_hit(&sui,120,40)==-1 && pn_settings_ui_hit(&sui,120,218)==-1);
+    assert(pn_settings_ui_hit(&sui,120,222)==PN_SETUI_KEYS_TAB+1);
+    assert(pn_settings_ui_hit(&sui,120,435)==PN_SETUI_KEYS_TAB+3);
+    assert(pn_settings_ui_hit(&sui,120,436)==-1);
     assert(pn_settings_ui_event(&sui, PN_SETUI_KEYS_TAB + 1, noop_present, NULL) == PN_OK);
-    assert(pn_settings_ui_hit(&sui, 300, 364) == PN_SETUI_GSLOT + PN_GSLOT_LEFT_EDGE_IN);
-    assert(pn_settings_ui_hit(&sui, 916, 364) == PN_SETUI_GSLOT + PN_GSLOT_RIGHT_EDGE_IN);
+    assert(pn_settings_ui_hit(&sui, 430, 364) == PN_SETUI_GSLOT + PN_GSLOT_LEFT_EDGE_IN);
+    assert(pn_settings_ui_hit(&sui, 1046, 364) == PN_SETUI_GSLOT + PN_GSLOT_RIGHT_EDGE_IN);
     assert(pn_settings_ui_event(&sui, PN_SETUI_GSLOT + PN_GSLOT_RIGHT_EDGE_IN, noop_present, NULL) == PN_OK);
     // Pick PN_GACT_LOCK (action index 10 -> row 5, col 0 in 2-col modal: mx=218, my=99, y=99+92+5*54+27=488)
     assert(pn_settings_ui_hit(&sui, 318, 488) == PN_SETUI_GACT_PICK + PN_GACT_LOCK);
@@ -909,11 +991,12 @@ static void test_landscape_gestures_topbar_and_all_settings(pn_pool_t *pool, pn_
 
     // Tap zone 4+3 grid hit in Tab 2
     assert(pn_settings_ui_event(&sui, PN_SETUI_KEYS_TAB + 2, noop_present, NULL) == PN_OK);
-    assert(pn_settings_ui_hit(&sui, 700, 320) == PN_SETUI_TAP_ZONE_PICK + 2); // THREE_COL
+    assert(pn_settings_ui_hit(&sui, 848, 320) == PN_SETUI_TAP_ZONE_PICK + 2); // THREE_COL
     assert(pn_settings_ui_event(&sui, PN_SETUI_TAP_ZONE_PICK + 2, noop_present, NULL) == PN_OK);
     // Tab 3 (Excerpts & Auto-turn)
     assert(pn_settings_ui_event(&sui, PN_SETUI_KEYS_TAB + 3, noop_present, NULL) == PN_OK);
-    assert(pn_settings_ui_hit(&sui, 900, 290) == PN_SETUI_SHAKE_TOGGLE);
+    if(!sui.gestures.shake_turn)assert(pn_settings_ui_hit(&sui,610,498)==-1);
+    assert(pn_settings_ui_hit(&sui, 900, 390) == PN_SETUI_SHAKE_TOGGLE);
     assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
 
     // Status Bar 2-column matrix + 2-col slot modal
@@ -925,8 +1008,14 @@ static void test_landscape_gestures_topbar_and_all_settings(pn_pool_t *pool, pn_
     assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
 
     // Lock, Refresh, Appearance, Home Banner, Home Motto, WiFi, BLE, About, Global Style subpages
+    assert(pn_settings_ui_event(&sui,PN_SETUI_REFRESH,noop_present,NULL)==PN_OK);
+    assert(pn_settings_ui_hit(&sui,100,140)==-1 && pn_settings_ui_hit(&sui,888,140)==-1);
+    assert(pn_settings_ui_hit(&sui,910,140)==PN_SETUI_FULL_REFRESH);
+    assert(pn_settings_ui_hit(&sui,300,140)==PN_SETUI_LEVEL+1);
+    assert(pn_settings_ui_hit(&sui,1120,434)==PN_SETUI_ORIENT_LAND_L);
+    assert(pn_settings_ui_event(&sui,PN_SETUI_BACK,noop_present,NULL)==PN_OK);
     assert(pn_settings_ui_event(&sui, PN_SETUI_LOCK, noop_present, NULL) == PN_OK);
-    assert(pn_settings_ui_hit(&sui, 800, 280) == PN_SETUI_DOUBLE_TAP_WAKE);
+    assert(pn_settings_ui_hit(&sui, 800, 370) == PN_SETUI_DOUBLE_TAP_WAKE);
     assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
 
     assert(pn_settings_ui_event(&sui, PN_SETUI_APPEARANCE, noop_present, NULL) == PN_OK);
@@ -942,7 +1031,9 @@ static void test_landscape_gestures_topbar_and_all_settings(pn_pool_t *pool, pn_
     assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
 
     assert(pn_settings_ui_event(&sui, PN_SETUI_WIFI, noop_present, NULL) == PN_OK);
-    assert(pn_settings_ui_hit(&sui, 760, 280) == PN_SETUI_WIFI_SCAN);
+    assert(pn_settings_ui_hit(&sui,120,260)==PN_SETUI_NET_TAB+1);
+    assert(pn_settings_ui_hit(&sui,1000,266)==-1);
+    assert(pn_settings_ui_hit(&sui, 1000, 210) == PN_SETUI_WIFI_SCAN);
     assert(pn_settings_ui_event(&sui, PN_SETUI_NET_TAB + 1, noop_present, NULL) == PN_OK);
     assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
 
@@ -951,6 +1042,11 @@ static void test_landscape_gestures_topbar_and_all_settings(pn_pool_t *pool, pn_
     assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
 
     assert(pn_settings_ui_event(&sui, PN_SETUI_GLOBAL_STYLE, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_hit(&sui,130,250)==PN_SETUI_GSTYLE_TAB+1);
+    assert(pn_settings_ui_hit(&sui,130,390)==PN_SETUI_GSTYLE_PREVIEW);
+    assert(pn_settings_ui_hit(&sui,130,580)==-1);
+    assert(pn_settings_ui_hit(&sui,846,44)==-1);
+    assert(pn_settings_ui_hit(&sui,1080,86)==PN_SETUI_GSTYLE_RESET);
     // 模拟全局竖排详调，跨方向读回显式零值。/ Tap global vertical steppers and reload explicit zeros in portrait.
     assert(pn_settings_ui_event(&sui, PN_SETUI_DIRECTION_V, noop_present, NULL)==PN_OK);
     assert(pn_settings_ui_event(&sui, PN_SETUI_GSTYLE_MARGINS, noop_present, NULL)==PN_OK);
@@ -1147,7 +1243,7 @@ static void test_v141_batch2_popups(pn_pool_t *pool, pn_font_t *font, const char
     assert(pn_book_actions_render(&ba, font, &frame) == PN_OK);
     assert(pn_book_actions_hit(&ba, 400, 560) == PN_BA_CANCEL);
     assert(pn_book_actions_hit(&ba, 760, 560) == PN_BA_CONFIRM);
-    assert(pn_book_actions_hit(&ba, 80, 90) == PN_BA_CANCEL);
+    assert(pn_book_actions_hit(&ba, 80, 46) == PN_BA_CANCEL);
     ba.deleting = true;
     assert(pn_book_actions_render(&ba, font, &frame) == PN_OK);
     assert(pn_book_actions_hit(&ba, 400, 560) == -1);
@@ -1182,7 +1278,7 @@ static void test_v141_batch2_popups(pn_pool_t *pool, pn_font_t *font, const char
     assert(pn_excerpts_ui_open(&exui, pool, &media, ex_state, recent) == PN_OK);
     assert(exui.mode == PN_EXUI_LIST && pn_excerpts_ui_total_count(&exui) == 1u);
     assert(pn_excerpts_ui_render(&exui, font, &frame) == PN_OK);
-    assert(pn_excerpts_ui_hit(&exui, 1100, 90) == PN_EXUI_OPEN_SEARCH);
+    assert(pn_excerpts_ui_hit(&exui, 846, 45) == PN_EXUI_OPEN_SEARCH);
     assert(pn_excerpts_ui_hit(&exui, 200, 220) == PN_EXUI_ROW_BASE);
 
     assert(pn_excerpts_ui_event(&exui, PN_EXUI_OPEN_SEARCH) == PN_OK && exui.mode == PN_EXUI_SEARCH);

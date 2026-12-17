@@ -9,6 +9,7 @@
 #include "pn_reader_input.h"
 #include "pn_widgets.h"
 #include <assert.h>
+#include <time.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -168,6 +169,66 @@ int main(int argc, char **argv) {
     assert(pn_footnote_ui_hit(&ui, PN_FOOTNOTE_CARD_X + 100, PN_FOOTNOTE_BOTTOM_Y + 506) == -1); // can_jump=false 时无前往脚注按钮
     pn_footnote_ui_close(&ui);
 
+    clock_t start_note=clock();
+    assert(pn_footnote_ui_open_at(&ui,&pool,&app,fx,fy)==PN_OK);
+    clock_t open_note=clock();
+    assert(strstr(pn_footnote_ui_text(&ui),"完整末尾"));
+    assert(strstr(pn_footnote_ui_text(&ui),"列名\n窄屏单元格\n列名：下行"));
+    assert(pn_footnote_ui_present(&ui,&pool,&ui_font,&page_frame,present,&screen)==PN_OK);
+    int sy=pn_footnote_ui_sheet_y(&ui);
+    int link=pn_footnote_ui_hit(&ui,80,sy+132);
+    assert(link>=PN_FNUI_TARGET);
+    assert(pn_footnote_ui_action(&ui,link)==PN_OK);
+    assert(strstr(pn_footnote_ui_text(&ui),"第三条注释"));
+    assert(pn_footnote_ui_present(&ui,&pool,&ui_font,&page_frame,present,&screen)==PN_OK);
+    assert(pn_footnote_ui_action(&ui,PN_FNUI_RETURN)==PN_OK);
+    int image=pn_footnote_ui_hit(&ui,320,sy+210);
+    assert(image>=PN_FNUI_TARGET);
+    clock_t start_image=clock();
+    assert(pn_footnote_ui_action(&ui,image)==PN_OK);
+    assert(pn_footnote_ui_present(&ui,&pool,&ui_font,&page_frame,present,&screen)==PN_OK);
+    clock_t end_image=clock();
+    assert(pn_footnote_ui_hit(&ui,320,210)==PN_FNUI_RETURN);
+    assert(pn_footnote_ui_action(&ui,PN_FNUI_RETURN)==PN_OK);
+    assert(pn_footnote_ui_action(&ui,PN_FNUI_EXPAND)==PN_OK);
+    assert(pn_footnote_ui_present(&ui,&pool,&ui_font,&page_frame,present,&screen)==PN_OK);
+    clock_t end_expand=clock();
+    assert(pn_footnote_ui_sheet_y(&ui)==0);
+    assert(pn_footnote_ui_action(&ui,PN_FNUI_EXPAND)==PN_OK);
+    do {
+        assert(pn_footnote_ui_present(&ui,&pool,&ui_font,&page_frame,present,&screen)==PN_OK);
+        assert(!memcmp(page_copy,orig_copy,sizeof page_copy));
+    }while(pn_footnote_ui_step(&ui,1)==PN_OK);
+    assert(pn_footnote_ui_page_index(&ui)>16);
+    printf("note open=%.2f zoom=%.2f expand=%.2f page_avg=%.2f ms pages=%u peak=%zu\n",
+        1000.0*(open_note-start_note)/CLOCKS_PER_SEC,1000.0*(end_image-start_image)/CLOCKS_PER_SEC,
+        1000.0*(end_expand-end_image)/CLOCKS_PER_SEC,1000.0*(clock()-end_expand)/CLOCKS_PER_SEC/(pn_footnote_ui_page_index(&ui)+1),
+        (unsigned)pn_footnote_ui_page_index(&ui)+1,pool.peak);
+    assert(pn_footnote_ui_action(&ui,PN_FNUI_EXPAND)==PN_OK);
+    assert(pn_footnote_ui_present(&ui,&pool,&ui_font,&page_frame,present,&screen)==PN_OK);
+    assert(pn_footnote_ui_step(&ui,-1)==PN_OK);
+    pn_footnote_ui_close(&ui);
+    pn_note_content_t note={0};
+    assert(pn_epub_note_image(&app,"OPS/bad.png",&page_frame,0,0,32,32)!=PN_OK);
+    pn_epub_footnote_t absent={.path="OPS/ch1.xhtml",.fragment="not-present"};
+    assert(pn_epub_note_follow(&app,&absent,&note)!=PN_OK);
+    pn_note_clear(&note);
+    pn_epub_footnote_t exact={.path="OPS/ch1.xhtml",.fragment="exact"};
+    assert(pn_epub_note_follow(&app,&exact,&note)==PN_OK && !exact.truncated && strlen(note.text)==65536);
+    pn_note_clear(&note);
+    pn_epub_footnote_t limit={.path="OPS/ch1.xhtml",.fragment="limit"};
+    assert(pn_epub_note_follow(&app,&limit,&note)==PN_OK && limit.truncated);
+    assert(strlen(note.text)==65535);
+    pn_pool_t tiny;assert(!pn_pool_init(&tiny,4096,NULL,NULL,NULL));
+    assert(pn_footnote_ui_open(&ui,&tiny,&limit,note.text,strlen(note.text))==PN_NO_MEMORY);
+    assert(!tiny.used && !tiny.live && !ui.active);
+    size_t before=pool.used;
+    for(int repeat=0;repeat<32;repeat++){
+        assert(!pn_footnote_ui_open(&ui,&pool,&limit,note.text,strlen(note.text)));
+        pn_footnote_ui_close(&ui);assert(pool.used==before);
+    }
+    pn_note_clear(&note);
+
     // 3. 跨文件 notes.xhtml#n3（空锚点前置写法）：捕获紧随段落，不混入下一段，支持跳转与返回原页。
     assert(find_footnote_point(&app, "n3", &fx, &fy, &meta, text, sizeof text, &len));
     assert(strstr(text, "第三条注释") != NULL);
@@ -176,14 +237,14 @@ int main(int argc, char **argv) {
 
     // 4. 普通占满整行的目录超链接（指向 n3_next）整页扫描都不应触发脚注弹窗。
     assert(!find_footnote_point(&app, "n3_next", &fx, &fy, &meta, text, sizeof text, &len));
-    // 检查页底 [4]：无论角标在页顶还是页底，注释卡片统一居底弹出（与离线词典一致），且内联锚点去掉“返回”字样。
+    // 页底角标应在上方显示短卡片。
     assert(find_footnote_point(&app, "fn4", &fx, &fy, &meta, text, sizeof text, &len));
     assert(strstr(text, "第四条内联锚点注释正文") != NULL);
     assert(strstr(text, "返回") == NULL);
     assert(meta.marker_y >= 680);
     assert(pn_footnote_ui_open(&ui, &pool, &meta, text, len) == PN_OK);
-    assert(pn_footnote_ui_sheet_y(&ui) == PN_FOOTNOTE_BOTTOM_Y);
-    assert(pn_footnote_ui_hit(&ui, 300, 300) == PN_FNUI_DISMISS);
+    assert(pn_footnote_ui_sheet_y(&ui) == PN_FOOTNOTE_TOP_Y);
+    assert(pn_footnote_ui_hit(&ui, 300, 900) == PN_FNUI_DISMISS);
     assert(pn_footnote_ui_present(&ui, &pool, &ui_font, &page_frame, present, &screen) == PN_OK);
     assert(memcmp(page_copy, orig_copy, sizeof page_copy) == 0);
     pn_footnote_ui_close(&ui);

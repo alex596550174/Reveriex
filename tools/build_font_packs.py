@@ -6,6 +6,7 @@ import io
 import json
 import pathlib
 import zipfile
+import tarfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MANIFEST_REL = pathlib.Path("assets/fonts/packs-manifest.json")
@@ -15,16 +16,16 @@ ZIP_FIXED_TIME = (2026, 1, 1, 0, 0, 0)
 # Curated redistributable fallback font specs already licensed in this repository (always bundled with full license text).
 FONT_PACK_SPECS = (
     {
-        "id": "harmonyos-sans-sc",
-        "zip_name": "PicoNano-font-harmonyos-sc.zip",
-        "name": "HarmonyOS_Sans_SC_Regular.ttf",
-        "stem": "HarmonyOS Sans SC 完整中文字库",
-        "subtitle": "全字集系统与阅读补字 · 含简繁与完整标点符号",
-        "description": "下载后自动用于系统与阅读缺字兜底，也可在字体管理中选用",
-        "path": "assets/fonts/HarmonyOS_Sans_SC_Regular.ttf",
-        "license": "HarmonyOS Sans 许可协议",
-        "license_path": "assets/fonts/HarmonyOS_Sans_LICENSE.txt",
-        "source": "Huawei HarmonyOS Sans",
+        "id": "chill-extension",
+        "zip_name": "PicoNano-font-chill-extension.zip",
+        "name": "ChillDuanHeiSong-Ext.otf",
+        "stem": "寒蝉端黑宋扩展补字库",
+        "subtitle": "寒蝉端黑宋 Pro · 扩展汉字与符号",
+        "description": "重新挂载后自动补字，不适合作为主字体",
+        "path": "assets/fonts/ChillDuanHeiSong-Ext.otf",
+        "license": "OFL-1.1",
+        "license_path": "assets/fonts/CHILLDUANHEISONG-OFL.txt",
+        "source": "ChillDuanHeiSong Pro Regular",
         "role": "system-fallback",
     },
 )
@@ -44,6 +45,13 @@ def build_deterministic_zip(entries):
     return buf.getvalue()
 
 
+def read_font_source(path):
+    if path.is_file():
+        return path.read_bytes()
+    with tarfile.open(path.with_suffix(".tar.xz"), "r:xz") as package:
+        return package.extractfile(path.name).read()
+
+
 def build_font_pack_entries(root=ROOT):
     """校验仓库字体与许可文件，返回清单记录列表与可复现 ZIP 字节字典。
     Validate repository font & license files and return (records, zip_bytes_by_name)."""
@@ -52,11 +60,9 @@ def build_font_pack_entries(root=ROOT):
     for spec in FONT_PACK_SPECS:
         font_path = root / spec["path"]
         license_path = root / spec["license_path"]
-        if not font_path.is_file():
-            raise FileNotFoundError(f"Missing font source: {font_path}")
         if not license_path.is_file():
             raise FileNotFoundError(f"Missing font license: {license_path}")
-        font_data = font_path.read_bytes()
+        font_data = read_font_source(font_path)
         license_data = license_path.read_bytes()
         if len(font_data) < 4 or font_data[:4] not in (b"\x00\x01\x00\x00", b"OTTO", b"true", b"ttcf"):
             raise ValueError(f"Invalid SFNT header in font: {font_path}")
@@ -113,11 +119,9 @@ def read_font_packs_manifest(root=ROOT):
             raise ValueError(f"Invalid font pack archive name: {zip_name}")
         font_file = root / font_rel
         lic_file = root / lic_rel
-        if not font_file.is_file():
-            raise ValueError(f"Missing curated font file: {font_file}")
         if not lic_file.is_file():
             raise ValueError(f"Missing curated font license: {lic_file}")
-        font_data = font_file.read_bytes()
+        font_data = read_font_source(font_file)
         lic_data = lic_file.read_bytes()
         font_sha = hashlib.sha256(font_data).hexdigest()
         lic_sha = hashlib.sha256(lic_data).hexdigest()

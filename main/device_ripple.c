@@ -247,9 +247,9 @@ static void IRAM_ATTR reader_stagger_lookup(const uint32_t *line,uint8_t *out,co
     reader_stagger.lookup(line,out,reader_stagger.tables[reader_stagger.row_band[row]],width);
 }
 
-static void free_reader_tables(uint8_t *block){
+static void free_reader_tables(uint8_t *block,uint8_t **slots){
     if(block)heap_caps_free(block);
-    else for(unsigned i=0;i<PN_RIPPLE_BANDS;i++)if(reader_stagger.tables[i])heap_caps_free(reader_stagger.tables[i]);
+    else for(unsigned i=0;i<PN_READER_RIPPLE_GROUPS;i++)if(slots[i])heap_caps_free(slots[i]);
     memset(reader_stagger.tables,0,sizeof reader_stagger.tables);
 }
 
@@ -260,13 +260,15 @@ bool pn_device_reader_ripple(EpdiyHighlevelState *hl,const EpdWaveform *wave,int
     const EpdWaveformPhases *original=e0470_waveform_phases(wave,MODE_GC16);
     if(!original || original->phases!=E0470_GC16_FRAMES || !original->luts || original->phase_times)return false;
     const unsigned caps=MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
-    const size_t table_size=EPD_1PPB_LUT_1K_SIZE,total=(size_t)PN_RIPPLE_BANDS*table_size;
+    const size_t table_size=EPD_1PPB_LUT_1K_SIZE,total=PN_READER_RIPPLE_GROUPS*table_size;
     if(heap_caps_get_free_size(caps)<total+16u*1024u)return false;
     if(!pn_reader_ripple_text_wave(original->luts,(unsigned)original->phases,reader_text_luts,sizeof reader_text_luts))return false;
     uint8_t *block=heap_caps_aligned_alloc(16,total,caps);
-    for(unsigned b=0;b<PN_RIPPLE_BANDS;b++){
-        reader_stagger.tables[b]=block?block+b*table_size:heap_caps_aligned_alloc(16,table_size,caps);
-        if(!reader_stagger.tables[b]){free_reader_tables(block);return false;}
+    uint8_t *slots[PN_READER_RIPPLE_GROUPS]={0};
+    for(unsigned i=0;i<PN_READER_RIPPLE_GROUPS;i++){
+        slots[i]=block?block+i*table_size:heap_caps_aligned_alloc(16,table_size,caps);
+        if(!slots[i]){free_reader_tables(block,slots);return false;}
+        memset(slots[i],0,table_size);
     }
     EpdWaveformPhases text=*original;text.luts=reader_text_luts;
     // 单拍载体只含保持动作。选表钩子未命中时可原样退回普通翻页。/ The single-tick carrier only holds, so a missing hook can fall back without changing the panel.
@@ -280,7 +282,7 @@ bool pn_device_reader_ripple(EpdiyHighlevelState *hl,const EpdWaveform *wave,int
     epd_difference_image_cropped(hl->front_fb,hl->back_fb,area,hl->difference_fb,hl->dirty_lines,hl->dirty_columns);
     memset(hl->dirty_columns,0xff,PN_RIPPLE_COLUMNS/2u);
     for(unsigned row=0;row<PN_RIPPLE_ROWS;row++)reader_stagger.row_band[row]=(uint8_t)pn_reader_ripple_band(row,reverse);
-    unsigned ticks=(unsigned)original->phases+(PN_RIPPLE_BANDS-1u)*PN_READER_RIPPLE_BAND_GAP;
+    unsigned ticks=(unsigned)original->phases+PN_READER_RIPPLE_GROUPS-1u;
     int prefill=epd_lcd_prefill_lines();
     epd_lcd_set_prefill_lines(127);
     reader_stagger.landscape=pn_ui_landscape();
@@ -291,12 +293,15 @@ bool pn_device_reader_ripple(EpdiyHighlevelState *hl,const EpdWaveform *wave,int
     int64_t started=esp_timer_get_time();
     for(unsigned tick=0;tick<ticks;tick++){
         int64_t before=esp_timer_get_time();
+        // The preceding scan has drained. Only the oldest phase can be reused.
+        uint8_t *current=slots[pn_reader_ripple_slot(tick,0)];
+        if(tick<(unsigned)original->phases)epd_build_1ppB_lut_1k(current,&text,(int)tick);
+        else memset(current,0,table_size);
         bool enabled[PN_RIPPLE_BANDS];
         for(unsigned b=0;b<PN_RIPPLE_BANDS;b++){
-            int phase=(int)tick-(int)(b*PN_READER_RIPPLE_BAND_GAP);
-            enabled[b]=phase>=0 && phase<original->phases;
-            if(enabled[b])epd_build_1ppB_lut_1k(reader_stagger.tables[b],&text,phase);
-            else memset(reader_stagger.tables[b],0,table_size);
+            unsigned delay=pn_reader_ripple_delay(b);
+            enabled[b]=tick>=delay && tick-delay<(unsigned)original->phases;
+            reader_stagger.tables[b]=slots[pn_reader_ripple_slot(tick,b)];
         }
         for(unsigned row=0;row<PN_RIPPLE_ROWS;row++)hl->dirty_lines[row]=reader_stagger.landscape || enabled[reader_stagger.row_band[row]];
         reader_stagger.selected=false;
@@ -317,7 +322,7 @@ bool pn_device_reader_ripple(EpdiyHighlevelState *hl,const EpdWaveform *wave,int
     if(attempted && *result==EPD_DRAW_SUCCESS)memcpy(hl->back_fb,hl->front_fb,(size_t)PN_RIPPLE_ROWS*PN_RIPPLE_COLUMNS/2u);
     if(attempted)ESP_LOGI(PN_BRAND_NAME "Wave","Reader stagger bands=%u phases=%d ticks=%u reverse=%d wall=%lld ms result=0x%x",
         PN_RIPPLE_BANDS,original->phases,ticks,reverse,(long long)((esp_timer_get_time()-started)/1000),(unsigned)*result);
-    free_reader_tables(block);
+    free_reader_tables(block,slots);
     return attempted;
 }
 /// 链接包装：仅render.c对外部选表函数的引用被替换，非水波纹任务原样返回。

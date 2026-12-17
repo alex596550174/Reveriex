@@ -27,7 +27,12 @@
 #include "pn_turn_transition.h"
 #include "pn_epub_app.h"
 #include "pn_epub.h"
+#include <dirent.h>
 #include "pn_source_blocks.h"
+#ifdef ESP_PLATFORM
+#include "driver/usb_serial_jtag.h"
+#endif
+#include "device_upload_storage.h"
 #include "pn_bootstrap.h"
 #include "pn_semantic_file.h"
 #include "pn_hot_session.h"
@@ -65,9 +70,11 @@
 #include "pn_wallpaper.h"
 #include "pn_wallpaper_ui.h"
 #include "pn_bookmark_lock.h"
+#include "pn_appearance_nav.h"
 #include "pn_font_manage.h"
 #include "pn_network_store.h"
 #include "pn_settings_ui.h"
+#include "pn_input_prefs.h"
 #include "pn_typeset_panel.h"
 #include "pn_key.h"
 #include "device_sleep.h"
@@ -121,6 +128,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "nvs_flash.h"
+#include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <unistd.h>
@@ -187,7 +195,7 @@ static uint64_t ota_poll_at; ///< 有界快照轮询 / Bounded snapshot polling
 static char time_notice[96];
 static bool time_lock_pending;
 static uint64_t time_poll_at;
-static uint8_t input_flags=PN_INPUT_FLAGS_DEFAULT; ///< 已保存翻页标志，无记录时默认水波纹 / Saved page-turn flags, ripple by default without a record
+static uint8_t input_flags=PN_INPUT_FLAGS_DEFAULT; ///< 已保存翻页标志，默认均衡灰阶 / Balanced grayscale by default
 static bool input_flags_loaded;
 static bool vertical_turn; ///< 上下翻页模式 / Vertical page-turn mode
 static bool vertical_turn_loaded;
@@ -198,7 +206,7 @@ static bool status_bar_loaded;
 static pn_gesture_prefs_t gesture_prefs; ///< 屏幕手势、触控区、三键与自动翻页偏好 / Screen gestures, tap zones, 3-key and auto-turn prefs
 static bool gesture_prefs_loaded;
 static pn_auto_turn_t auto_turn; ///< 自动翻页定时器状态机 / Auto page-turn timer state machine
-static pn_shelf_prefs_t shelf_prefs={3,PN_SHELF_DEFAULT,1}; ///< 已保存书架外观 / Saved shelf appearance
+static pn_shelf_prefs_t shelf_prefs={.columns=3,.style=PN_SHELF_DEFAULT,.tools_hidden=1}; ///< 已保存书架外观 / Saved shelf appearance
 static pn_shelf_sort_t shelf_sort=PN_SHELF_SORT_NAME; ///< 已保存书库排序方式 / Saved library sort order
 static bool shelf_sort_loaded; ///< 已尝试加载书库排序偏好 / Whether shelf sort preference has been loaded
 static pn_home_prefs_t home_prefs PN_EXT_BSS; ///< 主页左上角文案与顶部背景偏好 / Home top-left motto and top banner preferences
@@ -251,6 +259,8 @@ static int shelf_focus=-1; ///< 三键书架焦点（-1无）/ Three-key shelf f
 static int pending_shelf_focus=-2; ///< 书架选择态跨页翻页后的目标焦点（-2默认清除，-3末项）/ Target shelf focus after selection-mode paging (-2 clear, -3 last item)
 static uint32_t shelf_draw_revision; ///< 已确认底图所属页面代次 / View revision of the confirmed base
 static pn_w_status_snapshot_t shelf_draw_status; ///< 确认时的状态带 / Status band at confirmation
+static uint8_t settings_style_tab; ///< 字体管理前的排版页签 / Typesetting tab before font management
+static bool settings_style_home; ///< 排版来自首页快捷入口 / Typesetting came from Home
 static int settings_parent; ///< 返回设置首页或全局排版的命令，0 表示书架 / Settings root or global typesetting return command, zero for shelf
 static bool fav_mode; ///< 书架“收藏”分类 / Shelf Favorites category
 static size_t fav_start;static pn_favorites_t *favorites;
@@ -348,6 +358,7 @@ static pn_catalog_page_t *shelf_page;
 static pn_recent_snapshot_t *recent_snapshot;
 static bool recent_mode,selected_identified;
 #if PN_DEVICE_TEST_CONSOLE
+static bool cold_proof_next; ///< 仅诊断下一次旧书整源扫描 / Diagnostic full scan for the next legacy book
 static bool fresh_next,fresh_active; ///< 仅下一次归档诊断跳过状态目录 / Omit persistent state for one diagnostic archive open
 #endif
 static uint64_t selected_size; ///< 最近记录中的原书大小，快开门槛 / Source size from the recent record, gating fast opening
@@ -513,6 +524,8 @@ static void profile_emit(void *ctx,const pn_profile_event_t *e){
     if(e->status==PN_BUSY && ((!strcmp(e->phase,"epub.next") && atomic_load(&reading_presentation)) || (!strcmp(e->phase,"epub.prefetch") && (atomic_load(&reading_presentation) || reader_prefetch_batch))))return;
     // 空轮次不输出；完整计数仍在独立heap命令中，避免诊断自身主导响应。/ Skip empty ticks; explicit heap commands retain snapshots without diagnostics dominating responsiveness.
     if(e->status==PN_EMPTY && strncmp(e->phase,"resume.miss.",12) && strncmp(e->phase,"bootstrap.miss.",15) && strncmp(e->phase,"source.blocks.miss.",19) && (strncmp(e->phase,"idle.",5) || e->elapsed_us<8000u))return;
+    // 短预读轮次沿用累计计数，在阶段边界输出。/ Accumulate short warmup slices until the next phase boundary.
+    if(e->status==PN_OK && e->elapsed_us<16000u && !strcmp(e->phase,"idle.prepare"))return;
     profile_io_flush();
 #endif
     bool detailed=!strncmp(e->phase,"epub.open.",10) || !strncmp(e->phase,"content.sha-",12) || !strncmp(e->phase,"idle.",5) || !strncmp(e->phase,"storage.file-",13);
@@ -640,6 +653,7 @@ static void ripple_memory_ensure(void){
 #endif
 /// 书库翻页：只局部替换变化的列表像素，不升级为内容风险整屏GC16。/ Library paging: replace only the changed list pixels locally, never escalating to a content-risk full GC16.
 static atomic_bool shelf_flip;
+static atomic_bool home_fast_refresh;
 /// 管理页整屏保洁间隔与一级页切换提示（按刷新档位映射，跨线程原子同步）。
 /// Management full-clean interval and root-tab switch hint (mapped from refresh level, atomically synced across tasks).
 static atomic_uint mgmt_refresh_limit=8u;
@@ -651,6 +665,41 @@ static unsigned mgmt_clean_limit_for_flags(uint8_t flags){
 }
 static void sync_mgmt_refresh_limit(uint8_t flags){
     atomic_store(&mgmt_refresh_limit,mgmt_clean_limit_for_flags(flags));
+}
+// Apply the requested balanced policy once. Keep input controls and non-DU effects.
+static uint8_t balanced_flags(uint8_t flags){
+    flags&=(uint8_t)~PN_INPUT_REFRESH_MASK;
+    if((flags&PN_INPUT_TURN_MASK)==((unsigned)PN_TURN_FAST<<6))
+        flags&=(uint8_t)~PN_INPUT_TURN_MASK;
+    return flags;
+}
+static void load_display_preferences(void){
+    uint8_t saved;
+    if(input_flags_loaded || pn_settings_load_flags(&data_media,"/data/progress",&saved)!=PN_OK)return;
+    nvs_handle_t h;
+    bool opened=nvs_open("rv_display",NVS_READWRITE,&h)==ESP_OK;
+    uint32_t applied=0;
+    bool done=opened && nvs_get_u32(h,"balanced_1",&applied)==ESP_OK && applied==1;
+    input_flags=done?saved:balanced_flags(saved);
+    input_flags_loaded=true;
+    sync_mgmt_refresh_limit(input_flags);
+    if(!opened)return;
+    if(!done){
+        pn_status_t status=PN_OK;
+        if(input_flags!=saved){
+            pn_media_lease_t lease;
+            status=pn_media_acquire(&data_media,PN_MEDIA_WRITE,&lease);
+            if(status==PN_OK){
+                pn_journal_files_t files;pn_journal_io_t io;
+                status=pn_input_prefs_files(&files,&data_media,&lease,"/data/progress",&io);
+                if(status==PN_OK)status=pn_input_prefs_save(&io,input_flags);
+                (void)pn_media_release(&data_media,&lease);
+            }
+        }
+        if(status!=PN_OK || nvs_set_u32(h,"balanced_1",1)!=ESP_OK || nvs_commit(h)!=ESP_OK)
+            ESP_LOGW(TAG,"Balanced display preferences will retry next boot");
+    }
+    nvs_close(h);
 }
 static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t profile){
     (void)ctx;
@@ -685,7 +734,8 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
     // Management pages use a separate clean interval derived from refresh level (6/8/12), cleaning early on root-tab switches at half-interval with real GC16 instead of GL16 white-push.
     bool body_refresh=atomic_load(&reading_presentation),game_refresh=atomic_load(&sudoku_presentation);
     unsigned mgmt_limit=atomic_load(&mgmt_refresh_limit);if(mgmt_limit<4u || mgmt_limit>24u)mgmt_limit=8u;
-    unsigned tab_limit=mgmt_limit/2u;
+    bool fast_home=atomic_load(&home_fast_refresh);
+    unsigned tab_limit=fast_home?mgmt_limit:mgmt_limit/2u;
     bool root_switch=atomic_exchange(&mgmt_root_switch,false);
     bool mgmt_due=!reading_exit && !body_refresh && !game_refresh && (maintenance.management+1u>=mgmt_limit || (root_switch && maintenance.management+1u>=tab_limit));
     // 退出阅读已有完整整屏GC16，GC16/深清/到期维护也已指定整屏路径，均不再做内容风险与局部区域分类。
@@ -727,7 +777,7 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
     // Keep the flat or staggered scan order; requested periodic cleans drive all pixels and content-triggered cleans may use the ledger.
     bool reader_stagger=ripple_turn && body_refresh && known && !deep_clean && !reading_exit && !clean_wanted;
     bool flat_engine=!ripple_turn && body_refresh && known && !deep_clean && !reading_exit && (!fast_turn || mode==MODE_GC16);
-    bool root_effect=root_direction && !body_refresh && !game_refresh && !maintenance_plan.regional && mode==MODE_GL16;
+    bool root_effect=root_direction && !fast_home && !body_refresh && !game_refresh && !maintenance_plan.regional && mode==MODE_GL16;
     if(root_effect)ripple_reverse=root_direction>0;
     bool use_engine=(flat_engine || root_effect) && known && !deep_clean && !reading_exit;
     bool white_push=use_engine && !root_effect && !clean_wanted && pn_device_ripple_ghost_selective();
@@ -1269,12 +1319,12 @@ static void show_lock(const char *hint){
     status_page=true;shelf_mode=false;index_mode=false;search_mode=false;hub_mode=false;actions_mode=false;stats_mode=false;pn_excerpts_ui_close(&excerpts_ui);
     uint8_t *pixels=pn_alloc_tagged(&pool,PN_MEM_FRAME,PN_WALLPAPER_BYTES);pn_frame_t frame;pn_font_t font={0};
     pn_lock_selection_t selection={.mode=PN_LOCK_DEFAULT,.hint=false},mask_sel={.mode=PN_LOCK_DEFAULT,.hint=false};
-    uint8_t rotation=0;uint64_t next_wallpaper=0,next_mask=0;uint32_t seed=0;
+    pn_wallpaper_rotation_t rotation={0};uint64_t next_wallpaper=0,next_mask=0;uint32_t seed=0;
     pn_status_t status=pn_frame_bind(&frame,pixels,PN_WALLPAPER_BYTES,pn_ui_width(),pn_ui_height())?PN_OK:PN_NO_MEMORY;
-    if(status==PN_OK && mount_wallpaper()){pn_wallpaper_store_t store,mask_store;pn_media_lease_t lease;
+    if(status==PN_OK && mount_wallpaper()){pn_wallpaper_store_t store;pn_media_lease_t lease;
         if(pn_wallpaper_store_init(&store,&wallpaper_media,"/wallpaper/lock.a","/wallpaper/lock.b")==PN_OK && pn_media_acquire(&wallpaper_media,PN_MEDIA_READ,&lease)==PN_OK){
             pn_status_t loaded=pn_wallpaper_load(&store,&lease,&selection,&frame);
-            pn_status_t mask_loaded=pn_wallpaper_mask_store_init(&store,&mask_store)==PN_OK?pn_wallpaper_load(&mask_store,&lease,&mask_sel,NULL):PN_EMPTY;
+            pn_status_t mask_loaded=pn_wallpaper_mask_load(&store,&lease,pn_ui_landscape(),&mask_sel);
             (void)pn_wallpaper_rotation_load(&store,&lease,&rotation);
             (void)pn_media_release(&wallpaper_media,&lease);
             // 方向切换导致 /wallpaper 中缓存的锁屏几何不匹配（PN_STALE_JOB）时，按新方向重生成或回退安全默认锁屏。
@@ -1287,18 +1337,18 @@ static void show_lock(const char *hint){
                     if(regen==PN_OK){
                         loaded=PN_OK;
                         pn_media_lease_t wl={0};
-                        if(pn_media_acquire(&wallpaper_media,PN_MEDIA_WRITE,&wl)==PN_OK){(void)pn_wallpaper_save(&store,&wl,&selection,&frame);(void)pn_media_release(&wallpaper_media,&wl);}
+                        // 轮播时方向不匹配只在内存重建备用图。/ Keep fallback geometry regeneration in RAM during shuffle.
+                        if(!rotation.flags && pn_media_acquire(&wallpaper_media,PN_MEDIA_WRITE,&wl)==PN_OK){(void)pn_wallpaper_save(&store,&wl,&selection,&frame);(void)pn_media_release(&wallpaper_media,&wl);}
                     }
                 }
             }
             if(loaded!=PN_OK){if(loaded!=PN_EMPTY)ESP_LOGW(TAG,"Wallpaper record unusable: %d; default lock screen",(int)loaded);selection=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT,.hint=false};}
-            if(mask_loaded!=PN_OK){mask_sel=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT,.hint=false};
-                if(mask_loaded==PN_EMPTY && selection.mode==PN_LOCK_MASK){mask_sel=selection;selection=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT,.hint=false};}}
-            else if(selection.mode==PN_LOCK_MASK)selection=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT,.hint=false};}}
-    if(rotation)esp_fill_random(&seed,sizeof seed);
+            if(mask_loaded!=PN_OK)mask_sel=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT};
+            if(selection.mode==PN_LOCK_MASK)selection=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT};}}
+    if(rotation.flags)esp_fill_random(&seed,sizeof seed);
     pn_status_t rotated=PN_EMPTY,fixed=PN_EMPTY;
-    if(status==PN_OK && (rotation&PN_WALLPAPER_ROTATE_MASK) && lock_from_body && page_copy)
-        rotated=pn_wallpaper_rotation_prepare(&pool,&sd_media,PN_SD_MOUNT "/" PN_SD_MASKS,seed,last_rotated_mask,page_copy,&frame,&next_mask);
+    if(status==PN_OK && (rotation.flags&PN_WALLPAPER_ROTATE_MASK) && lock_from_body && page_copy)
+        rotated=pn_wallpaper_rotation_prepare(&pool,&sd_media,PN_SD_MOUNT "/" PN_SD_MASKS,seed,rotation,last_rotated_mask,page_copy,&frame,&next_mask);
     if(rotated==PN_OK){
         selection=(pn_lock_selection_t){.mode=PN_LOCK_MASK};
     }else if(status==PN_OK && mask_sel.mode==PN_LOCK_MASK && lock_from_body && page_copy && (pn_sd_resource_path(mask_sel.source,PN_SD_MASKS) || pn_sd_resource_path(mask_sel.source,PN_SD_WALLPAPERS) || pn_scan_dirs_path_allowed(PN_SCAN_CAT_MASKS,mask_sel.source) || pn_scan_dirs_path_allowed(PN_SCAN_CAT_WALLPAPERS,mask_sel.source))){
@@ -1310,14 +1360,14 @@ static void show_lock(const char *hint){
         if(fixed==PN_OK)selection=mask_sel;
     }
 #if PN_DEVICE_TEST_CONSOLE && defined(ESP_PLATFORM)
-    if(lock_from_body && (mask_sel.mode==PN_LOCK_MASK || (rotation&PN_WALLPAPER_ROTATE_MASK)) && selection.mode!=PN_LOCK_MASK){
+    if(lock_from_body && (mask_sel.mode==PN_LOCK_MASK || (rotation.flags&PN_WALLPAPER_ROTATE_MASK)) && selection.mode!=PN_LOCK_MASK){
         ESP_LOGW(TAG,"Reading mask fallback page_copy=%u fixed=%d rotation=%d pool_free=%u psram_largest=%u",
                  page_copy!=NULL,(int)fixed,(int)rotated,(unsigned)(pool.limit-pool.used),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
     }
 #endif
-    if(status==PN_OK && !(lock_from_body && (mask_sel.mode==PN_LOCK_MASK || (rotation&PN_WALLPAPER_ROTATE_MASK))) && selection.mode!=PN_LOCK_MASK && (rotation&PN_WALLPAPER_ROTATE_WALL) &&
-        pn_wallpaper_rotation_prepare(&pool,&sd_media,PN_SD_MOUNT "/" PN_SD_WALLPAPERS,seed,last_rotated_wallpaper,NULL,&frame,&next_wallpaper)==PN_OK){
+    if(status==PN_OK && !(lock_from_body && (mask_sel.mode==PN_LOCK_MASK || (rotation.flags&PN_WALLPAPER_ROTATE_MASK))) && selection.mode!=PN_LOCK_MASK && (rotation.flags&PN_WALLPAPER_ROTATE_WALL) &&
+        pn_wallpaper_rotation_prepare(&pool,&sd_media,PN_SD_MOUNT "/" PN_SD_WALLPAPERS,seed,rotation,last_rotated_wallpaper,NULL,&frame,&next_wallpaper)==PN_OK){
         selection=(pn_lock_selection_t){.mode=PN_LOCK_CUSTOM};
     }
     if(selection.mode==PN_LOCK_SIMPLE || selection.mode==PN_LOCK_BOOK || (selection.mode==PN_LOCK_MASK && !(lock_from_body && page_copy)))selection=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT,.hint=false};
@@ -1359,7 +1409,7 @@ static bool stop_reader_impl(bool retain){
     pn_book_id_t id;bool identified=(epub.impl?pn_epub_app_identity(&epub,&id):pn_reader_app_identity(&reader,&id))==PN_OK;
     pn_recent_item_t preview;bool has_preview=retain && recent_loaded && recent_snapshot && recent_epoch==sd_media.epoch && (epub.impl?pn_epub_app_recent_item(&epub,&preview):pn_reader_app_recent_item(&reader,&preview))==PN_OK;
     pn_status_t status=PN_EMPTY;
-    if(retain && !toolbar_open && !footnote_ui.active && !lp_menu.active && !toc.active && !fonts.active && !styles.active && !jump_ui.active && bookmarks.mode==PN_BUI_CLOSED && dict_ui.mode==PN_DUI_CLOSED)
+    if(retain && !pn_epub_app_provisional(&epub) && !toolbar_open && !footnote_ui.active && !lp_menu.active && !toc.active && !fonts.active && !styles.active && !jump_ui.active && bookmarks.mode==PN_BUI_CLOSED && dict_ui.mode==PN_DUI_CLOSED)
         status=pn_hot_session_park(&hot_session,&pool,&sd_media,selected_path,1,now_ms(),&reader,&epub);
     if(status==PN_EMPTY || status==PN_BUSY){reader_checkpoint_current();status=active_close(now_ms());}
     if(status!=PN_OK && reader_active()){ESP_LOGE(TAG,"Save barrier failed: %d; session retained",(int)status);message("保存失败","仍保留当前位置\n修复内部存储后重试");return false;}
@@ -1390,10 +1440,30 @@ static bool reading_stats_clock(uint64_t now,uint64_t *utc){
     if(!clock_known || now<clock_base_ms)return false;
     *utc=(uint64_t)clock_base_sec*1000u+now-clock_base_ms;return *utc<=UINT64_C(4294967295999);
 }
+static pn_status_t index_space(void *ctx,uint64_t *available);
+/// 统计恢复按文件检查余量，给原有进度留出写空间。/ Check every restore write to reserve room for existing progress.
+static pn_status_t reading_stats_admit(bool publishing){
+    if(!publishing){
+        // 旧开发版大批量恢复同一目录，给 IDLE1 留出运行时间。/ Let IDLE1 run during long legacy directory scans.
+#ifdef ESP_PLATFORM
+        vTaskDelay(1);
+#endif
+        return PN_OK;
+    }
+    uint64_t available=0;
+    pn_status_t s=index_space(NULL,&available);
+    if(s!=PN_OK)return s;
+    return available<20u*4096u?PN_LIMIT:PN_OK;
+}
+static pn_status_t reading_stats_bind(void){
+    pn_status_t s=pn_reading_stats_init(&reading_stats,&data_media,"/data/progress");
+    if(s==PN_OK)reading_stats.restore_admit=reading_stats_admit;
+    return s;
+}
 static void reading_stats_pause(void){uint64_t now=now_ms(),utc=0;bool dated=reading_stats_clock(now,&utc);pn_reading_stats_gate(&reading_stats,now,false,dated,utc);}
 static void reading_stats_poll(bool body){
     body=body && !reading_stats_display_failed;
-    if(!reading_stats.media && data_ready)(void)pn_reading_stats_init(&reading_stats,&data_media,"/data/progress");
+    if(!reading_stats.media && data_ready)(void)reading_stats_bind();
     uint64_t now=now_ms(),utc=0;bool matched=false;
     if(body && reading_stats.media){pn_book_id_t id;unsigned basis=0;size_t section=0,count=0;
         if((epub.impl?pn_epub_app_identity(&epub,&id):pn_reader_app_identity(&reader,&id))==PN_OK){
@@ -1435,19 +1505,23 @@ static void update_time_ui(bool redraw){
 }
 /// 从PMU快照读电量百分比；PMU未就绪、读失败或SOC无效时返回-1（书架不显示电量，不猜）。
 /// Battery percentage from the PMU quick snapshot; -1 when the PMU is not ready, the read fails or the SOC is invalid (the shelf then shows no battery rather than a guess).
-static int battery_percent(void){
+static int battery_snapshot_percent(void){
     pn_w_set_charging(false);
-    if(!read_pico_pmu_ready() || read_pico_pmu_poll()!=ESP_OK)return -1;
+    if(!read_pico_pmu_ready())return -1;
     const pmu_snapshot_t *snapshot=read_pico_pmu_get();
     if(snapshot && snapshot->status_ok)pn_w_set_charging(snapshot->charge_state==PMU_CHARGE_CHARGING);
     if(!snapshot || !(snapshot->qb_flags&0x02u) || snapshot->qb_soc>1000u)return -1;
     return (snapshot->qb_soc+5u)/10u;
 }
+static int battery_percent(void){
+    if(!read_pico_pmu_ready() || read_pico_pmu_poll()!=ESP_OK){pn_w_set_charging(false);return -1;}
+    return battery_snapshot_percent();
+}
 static void bookmark_lock_environment(pn_bookmark_lock_t *snapshot){
     snapshot->battery=battery_percent();snapshot->date_known=false;
     if(clock_known){uint64_t ms=now_ms(),utc=(uint64_t)clock_base_sec+(ms>=clock_base_ms?(ms-clock_base_ms)/1000u:0);
         if(utc<=UINT32_MAX){snapshot->utc=(uint32_t)utc;snapshot->date_known=true;}}
-    if(!reading_stats.media && data_ready)(void)pn_reading_stats_init(&reading_stats,&data_media,"/data/progress");
+    if(!reading_stats.media && data_ready)(void)reading_stats_bind();
     if(reading_stats.media && pn_reading_stats_load(&reading_stats)==PN_OK){uint64_t utc=0;bool dated=reading_stats_clock(now_ms(),&utc);snapshot->reading=pn_reading_stats_summary(&reading_stats,dated,utc);
         snapshot->reading.known=bookmark_lock_item.identified && reading_stats.has_book && !memcmp(bookmark_lock_item.expected.sha256,reading_stats.book.id.sha256,32);}
 }
@@ -1512,7 +1586,7 @@ static pn_shelf_options_t shelf_options(void){
     scan_dirs_ensure();
     bool query=!recent_mode && !fav_mode && *search_query;
     const char *folder_lbl=(!home_mode && !recent_mode && !fav_mode && !query && shelf_folder_count>0)?(shelf_folder_index==0?"全部":shelf_folders[shelf_folder_index-1u].label):NULL;
-    pn_shelf_options_t o={.home=home_mode,.shortcuts=home_prefs.shortcuts,.home_header=home_prefs.header,.home_banner=(home_mode && home_banner_pixels)?&home_banner_frame:NULL,.home_banner_depth=home_prefs.banner_depth,.home_banner_hide_text=home_prefs.banner_hide_text,.entertainment_tab=!pn_ui_landscape(),.entertainment=home_mode?0:entertainment,.battery_percent=-1,.tools_hidden=shelf_prefs.tools_hidden,.columns=shelf_prefs.columns,.style=shelf_prefs.style,.sort=(uint8_t)shelf_sort,.folder_label=folder_lbl,.folder_choices=folder_picker?shelf_folders:NULL,.folder_count=shelf_folder_count,.folder_selected=shelf_folder_index,.folder_focus=folder_focus,.folder_page=folder_page,.actions=actions_mode?&actions:NULL,.search=true,.import_tile=true,.layout_toggle=true,.favorites_tab=true,.favorites=fav_mode,.recent=recent_mode,.list_mode=list_mode || query,.query=query};
+    pn_shelf_options_t o={.home=home_mode,.shortcuts=home_prefs.shortcuts,.home_header=home_prefs.header,.home_banner=(home_mode && home_banner_pixels)?&home_banner_frame:NULL,.home_banner_depth=home_prefs.banner_depth,.home_banner_hide_text=home_prefs.banner_hide_text,.entertainment_tab=!pn_ui_landscape(),.entertainment=home_mode?0:entertainment,.battery_percent=-1,.tools_hidden=shelf_prefs.tools_hidden,.columns=shelf_prefs.columns,.style=shelf_prefs.style,.landscape_appearance=shelf_prefs.landscape_appearance[shelf_prefs.style],.sort=(uint8_t)shelf_sort,.folder_label=folder_lbl,.folder_choices=folder_picker?shelf_folders:NULL,.folder_count=shelf_folder_count,.folder_selected=shelf_folder_index,.folder_focus=folder_focus,.folder_page=folder_page,.actions=actions_mode?&actions:NULL,.search=true,.import_tile=true,.layout_toggle=true,.favorites_tab=true,.favorites=fav_mode,.recent=recent_mode,.list_mode=list_mode || query,.query=query};
     if(o.home){uint64_t utc=0;bool dated=reading_stats_clock(now_ms(),&utc);o.reading=pn_reading_stats_summary(&reading_stats,dated,utc);
         o.home_recent_style=home_prefs.recent_style;o.home_rhythm=home_prefs.rhythm;
         const char *bt_msg=pn_device_ble_toolbar_status();
@@ -1581,7 +1655,7 @@ static uint64_t home_reading_key(uint64_t h,const pn_reading_summary_t *reading)
 static uint64_t shelf_render_key(void){
     uint64_t h=0x504e4d454e5531ull; // "PNMENU1"
     h=menu_hash(h,home_mode);h=menu_hash(h,entertainment);h=menu_hash(h,recent_mode);h=menu_hash(h,fav_mode);h=menu_hash(h,list_mode);h=menu_hash(h,search_mode);
-    h=menu_hash(h,shelf_prefs.tools_hidden);h=menu_hash(h,shelf_prefs.columns);h=menu_hash(h,shelf_prefs.style);h=menu_hash(h,(uint64_t)shelf_sort);h=menu_hash(h,(uint64_t)(shelf_focus+1));
+    h=menu_hash(h,shelf_prefs.tools_hidden);h=menu_hash(h,shelf_prefs.columns);h=menu_hash(h,shelf_prefs.style);h=menu_hash(h,shelf_prefs.landscape_appearance[shelf_prefs.style]);h=menu_hash(h,(uint64_t)shelf_sort);h=menu_hash(h,(uint64_t)(shelf_focus+1));
     h=menu_hash_text(h,search_query);h=menu_hash(h,menu_font_epoch);h=menu_hash(h,home_prefs.ui_depth);h=menu_hash(h,home_prefs.ui_size);h=menu_hash_text(h,home_prefs.header);
     if(shelf_page && shelf_page->face_count){
         for(size_t slot=0;slot<shelf_page->face_count;slot++){
@@ -1623,6 +1697,14 @@ static uint64_t shelf_status_key(void){
     pn_w_set_battery(battery_percent());pn_w_status_snapshot_t status=pn_w_status_snapshot();
     uint64_t h=menu_hash(0,(uint64_t)(status.battery+1));h=menu_hash(h,status.wifi);h=menu_hash(h,status.charging);return menu_hash_text(h,status.clock);
 }
+// A normal home draw uses the quick menu waveform even after a tab change.
+static pn_status_t present_shelf(const pn_frame_t *frame,pn_refresh_t profile){
+    bool fast=home_mode && !actions_mode && !folder_picker && profile==PN_REFRESH_GL16;
+    atomic_store(&home_fast_refresh,fast);
+    pn_status_t status=present(NULL,frame,profile);
+    atomic_store(&home_fast_refresh,false);
+    return status;
+}
 static pn_status_t draw_shelf(pn_refresh_t profile){
     if(!actions_mode)focus_nav=(pn_focus_t){.index=-1};
     shelf_draw_valid=false;
@@ -1650,7 +1732,7 @@ static pn_status_t draw_shelf(pn_refresh_t profile){
                     pn_profile_end(&span,status);management_font_end(&font);
                 }
             }
-            if(status==PN_OK)status=present(NULL,&frame,profile);
+            if(status==PN_OK)status=present_shelf(&frame,profile);
             if(status==PN_OK){
                 pn_menu_cache_commit(&menu_cache,key,aux);
                 shelf_draw_valid=true;shelf_draw_revision=async_port.revision;shelf_draw_status=pn_w_status_snapshot();return PN_OK;
@@ -1666,7 +1748,7 @@ static pn_status_t draw_shelf(pn_refresh_t profile){
     if(status==PN_OK){pn_w_set_battery(battery_percent());pn_shelf_options_t options=shelf_options();if(!options.entertainment && favorites_ensure()==PN_OK)options.favorite_items=favorites;if(!options.entertainment && read_marks_ensure()==PN_OK)options.read_marks=read_marks;status=pn_shelf_render_with_font_file_ex(shelf_page,&font,&frame,shelf_focus,recent_mode,true,shelf_covers,&pool,&sd_media,NULL,&options);}
     // 书籍操作面板叠在书架上（删除确认为整页）。/ The book actions sheet overlays the shelf (the delete confirmation is a full page).
     pn_profile_end(&span,status);
-    if(status==PN_OK)status=present(NULL,&frame,profile);
+    if(status==PN_OK)status=present_shelf(&frame,profile);
     if(status==PN_OK){shelf_draw_valid=true;shelf_draw_revision=async_port.revision;shelf_draw_status=pn_w_status_snapshot();}
     management_font_end(&font);pn_free(pixels);return status;
 }
@@ -1684,7 +1766,7 @@ static pn_status_t draw_shelf_focus(int before){
     if(s==PN_OK)s=pn_w_font_scope_begin(&scope,&pool,NULL);
     if(s==PN_OK){pn_shelf_options_t options=shelf_options();if(favorites_valid)options.favorite_items=favorites;if(read_marks_valid)options.read_marks=read_marks;s=pn_shelf_render_focus(shelf_page,&font,&frame,before,shelf_focus,shelf_covers,&options);}
     pn_w_font_scope_end(&scope);
-    if(s==PN_OK){s=present(NULL,&frame,PN_REFRESH_GL16);if(s==PN_OK)shelf_draw_revision=async_port.revision;}
+    if(s==PN_OK){s=present_shelf(&frame,PN_REFRESH_GL16);if(s==PN_OK)shelf_draw_revision=async_port.revision;}
     management_font_end(&font);pn_free(pixels);
     if(s==PN_UNSUPPORTED)return draw_shelf(PN_REFRESH_GL16);
     if(s!=PN_OK && s!=PN_EMPTY)shelf_draw_valid=false;
@@ -1754,6 +1836,8 @@ static void system_font_ready(void){
         // 有效性检查也会返回协作取消；取消不是源失效，不能拆掉仍有效的界面缓存。
         // Availability also observes cooperative cancellation; cancellation is not source invalidation and must not tear down valid UI caches.
         if(pn_cancel_checkpoint()!=PN_OK)return;
+        if(pn_font_full_open(&pool,&sd_media,PN_SD_MOUNT "/" PN_SD_FONTS "/" PN_SD_EXT_CJK)!=PN_OK)
+            (void)pn_font_full_open(&pool,&sd_media,PN_SD_MOUNT "/" PN_SD_FONTS "/" PN_SD_FULL_CJK);
         if(system_font_failure.epoch!=sd_media.epoch)system_font_failure.stable=false;
         if(opening && system_font_failure.stable && system_font_failure.epoch==sd_media.epoch)return;
         // 仍被借用的旧外置源先归还；不可变内置源可以等新源成功后再关闭，失败保留其字形。
@@ -2089,7 +2173,13 @@ static void reader_open_result(pn_status_t status){
     if(opening_request_timed){uint64_t end=pn_profile_time();pn_profile_observe(&pool,selected_format==PN_BOOK_TXT?"txt.open.request":"epub.open.request",status,end>=opening_requested_us?end-opening_requested_us:0,NULL);opening_request_timed=false;}
     if(status==PN_CANCELLED){pn_cancel_scope_t shield;pn_cancel_enter(&shield,NULL,NULL);if(stop_reader())show_shelf("",false);pn_cancel_leave(&shield);return;}
     if(status==PN_STALE_JOB){if(stop_reader()){recent_mode=false;selected_identified=false;selected_path[0]=0;message("书籍内容已改变","从全部书架重新选择\n历史记录仍保留");}return;}
-    if(status!=PN_OK){ESP_LOGE(TAG,"Reader open/present failed: %d",(int)status);if(stop_reader())message("打开书籍失败","检查书籍或字体后重试");return;}
+    if(status!=PN_OK){ESP_LOGE(TAG,"Reader open/present failed: %d",(int)status);if(stop_reader()){message("打开书籍失败",
+        status==PN_MISSING_CONTENT?"缺少正文文件，请换完整版本":
+        status==PN_CORRUPT?"书籍格式错误或文件损坏":
+        status==PN_UNSUPPORTED?"不支持此格式或加密方式":
+        status==PN_LIMIT?"书籍超出处理上限":"检查书籍或字体后重试");}
+        return;
+    }
     locked=false;status_page=false;shelf_mode=false;
     // 首屏及模型均已确认；输入不再等待下轮主循环或近期记录IO。 / Both first screen and model are confirmed; input no longer waits for another loop or recent-record IO.
     if(opening){pn_device_async_first_complete(&async_port,true);opening=false;pn_device_async_view(&async_port,15,true,input_flags);last_input=now_ms();ESP_LOGI(TAG,"Reader input ready t=%llu",(unsigned long long)last_input);}
@@ -2108,6 +2198,24 @@ static pn_identity_cache_t identity_cache;
 static bool identity_cache_loaded;
 static pn_identity_warm_t identity_warm; ///< 最近两书的非证明调度状态 / Non-proof scheduling state for two recent books
 static pn_identity_cache_job_t identity_job;
+static pn_page_migration_t index_migration;
+static bool index_migrated;
+static bool prebuilding; ///< 插电预建占有当前任务 / Powered prebuild owns the current job
+
+static bool prebuild_power(void){
+#ifdef ESP_PLATFORM
+    // 主机供电且电池已满时，充电图标可能消失。/ A full battery can hide the charging icon on host power.
+    if(!usb.open && usb_serial_jtag_is_connected())return true;
+#endif
+    return pn_w_status_snapshot().charging;
+}
+static bool prebuild_begin(pn_book_format_t format){
+    if(format!=PN_BOOK_EPUB)return true;
+    if(!prebuild_power() || pn_identity_cache_job_proof(&identity_job,&data_media,pn_page_index_tf_directory(),"/data/progress")!=PN_OK){
+        pn_identity_cache_job_close(&identity_job);return false;
+    }
+    prebuilding=true;return true;
+}
 static uint64_t identity_next_scan;
 static pn_identity_idle_probe_t identity_idle_probe PN_EXT_BSS; ///< 文件访问前的有界空闲探测去重 / Bounded idle-probe deduplication before file access
 #if defined(ESP_PLATFORM) && defined(CONFIG_PN_WAKE_TRACE) && CONFIG_PN_WAKE_TRACE
@@ -2147,7 +2255,11 @@ static void idle_power_trace(uint64_t now,unsigned rounds,bool reading){
 #endif
 }
 
-static void identity_job_stop(void){pn_identity_cache_job_close(&identity_job);}
+static void identity_job_stop(void){
+
+    pn_page_migrate_abort(&index_migration);
+    prebuilding=false;pn_identity_cache_job_close(&identity_job);
+}
 static void identity_cache_ready(void){
     if(identity_cache_loaded || !data_ready)return;
     pn_status_t s=pn_identity_cache_load(&identity_cache,IDENTITY_CACHE_FILE);identity_cache_loaded=true;
@@ -2161,7 +2273,13 @@ static void identity_cache_store(void){
 }
 /// 传输停止屏障后把本次已确认安装的书籍身份写入预计算缓存；仍从实际文件读取大小/修改时间复核，不按安装名猜身份。
 /// After the transfer stop barrier, record identities confirmed by this session; still re-check size/mtime from the actual file, never infer identity from the install name.
+static void publish_installs(void){
+    identity_cache_ready();
+    pn_device_install_publish(&sd_media,&data_media,identity_cache_loaded?&identity_cache:NULL,pn_page_index_tf_directory(),"/data/progress");
+    identity_cache_store();
+}
 static void identity_cache_transfer_installs(void){
+    publish_installs();
     identity_cache_ready();unsigned overflow=0;resource_preview_pending|=pn_device_transfer_take_image_changes(&transfer,&overflow);resource_preview_force|=overflow;
     pn_upload_kind_t kind;char name[PN_UPLOAD_NAME_MAX];pn_book_id_t digest;bool changed=false;
     while(pn_device_transfer_take_install(&transfer,&kind,name,sizeof name,&digest)==PN_OK){
@@ -2185,11 +2303,12 @@ static void identity_cache_transfer_installs(void){
 }
 /// 未读过的书若已预计算身份，就当作已识别书交给可信快开。/ A not-yet-read book with a precomputed identity is treated as identified and handed to the trusted fast path.
 static void identity_trust_selected(void){
-    if(selected_identified || !*selected_path)return;
+    if(!*selected_path || (selected_identified && selected_format!=PN_BOOK_EPUB))return;
     identity_cache_ready();if(!identity_cache_loaded)return;
     uint64_t size;int64_t mtime;pn_book_id_t id;
     if(pn_identity_cache_stat(selected_path,&size,&mtime) && !pn_cbz_sampled(selected_path,size) && pn_identity_cache_find(&identity_cache,selected_path,size,mtime,&id)){
-        if(selected_format==PN_BOOK_EPUB && size>=64u*1024u*1024u && !pn_epub_saved_identity("/data/progress",&id))return;
+        if(selected_format==PN_BOOK_EPUB && (selected_identified || (size>=64u*1024u*1024u && !pn_epub_saved_identity("/data/progress",&id))) &&
+           !pn_source_blocks_hint(pn_page_index_tf_directory(),"/data/progress",&id))return;
         selected_identified=true;selected_expected=id;selected_size=size;ESP_LOGI(TAG,"Precomputed identity used for first open");
     }
 }
@@ -2197,12 +2316,16 @@ static void identity_trust_selected(void){
 /// Start one reclaimable identity job; cache hits, unsupported formats and the failed path return false.
 static bool identity_precompute_start(const char *path,pn_book_format_t format){
     if(!path || !*path || (format!=PN_BOOK_TXT && !pn_book_is_archive(format)))return false;
-    if(!pn_identity_idle_probe(&identity_idle_probe,&sd_media,path,last_input,false))return false;
+    if(!pn_identity_idle_probe(&identity_idle_probe,&sd_media,path,last_input,format==PN_BOOK_EPUB))return false;
     uint64_t size;int64_t mtime;pn_book_id_t id;
-    // 大归档首开应同步捕获块证明，不预先单独扫描整包。/ Capture block proofs on first open instead of a separate large-archive pass.
-    if(!identity_probe_stat(path,&size,&mtime) || (pn_book_is_archive(format) && size>=64u*1024u*1024u) || pn_identity_cache_find(&identity_cache,path,size,mtime,&id))return false;
+    if(!identity_probe_stat(path,&size,&mtime) || (format==PN_BOOK_CBZ && size>=64u*1024u*1024u))return false;
+    bool known=pn_identity_cache_find(&identity_cache,path,size,mtime,&id);
+    if(format==PN_BOOK_EPUB){
+        if(!prebuild_power() || (known && identity_probe_hint(pn_page_index_tf_directory(),"/data/progress",&id)))return false;
+    }else if(known)return false;
     pn_status_t s=pn_identity_cache_job_begin(&identity_job,&pool,&sd_media,path);
-    if(s!=PN_OK){if(s==PN_BUSY || s==PN_CANCELLED)pn_identity_idle_probe_retry(&identity_idle_probe,path,false);return false;}
+    if(s!=PN_OK){if(s==PN_BUSY || s==PN_CANCELLED)pn_identity_idle_probe_retry(&identity_idle_probe,path,format==PN_BOOK_EPUB);return false;}
+    if(!prebuild_begin(format))return false;
     pn_device_power_busy(PN_POWER_PRODUCT,true);return true;
 }
 /// 百分比只用来避开重复的首页预读，打开时以内部进度及完整源为准。/ Use preview progress only to schedule work; opening uses the journal and authenticated source.
@@ -2218,27 +2341,47 @@ static bool identity_warm_start(const char *path,pn_book_format_t format){
     if(pn_book_is_archive(format)){
         uint64_t size;int64_t mtime;pn_book_id_t id;
         // 仅选择调度入口；点击后仍完整验证表及实际依赖块，坏提示沿原整书扫描。/ Choose only the scheduling entry; opening still authenticates the table and all used blocks, with full-scan fallback for bad hints.
-        if(identity_probe_stat(path,&size,&mtime) && (size>=64u*1024u*1024u ||
+        if(identity_probe_stat(path,&size,&mtime) && (!prebuild_power() ||
            (pn_identity_cache_find(&identity_cache,path,size,mtime,&id) && identity_probe_hint(pn_page_index_tf_directory(),"/data/progress",&id))))return false;
     }
     pn_status_t s=pn_identity_cache_warm_begin(&identity_warm,&identity_job,&pool,&sd_media,path,last_input);
-    if(s==PN_OK){pn_device_power_busy(PN_POWER_PRODUCT,true);ESP_LOGI(TAG,"Recent book full verification started");return true;}
+    if(s==PN_OK){if(!prebuild_begin(format))return false;pn_device_power_busy(PN_POWER_PRODUCT,true);ESP_LOGI(TAG,"Recent book full verification started");return true;}
     if(s==PN_BUSY || s==PN_CANCELLED)pn_identity_idle_probe_retry(&identity_idle_probe,path,true);
     return false;
 }
 /// 最近两书在首页安静800ms后复核；原未知书焦点300ms、整页2秒的轮转门保留。
 /// Reverify two recent home books after 800 quiet ms; keep the unknown-book focus 300 ms/bulk two-second rotation gates.
 static bool tick_identity(uint64_t now){
+    static bool powered;
+    bool supply=prebuild_power();
+    if(powered!=supply){
+        powered=supply;identity_idle_probe=(pn_identity_idle_probe_t){0};identity_warm=(pn_identity_warm_t){0};
+    }
+    if(prebuilding && (!supply || sd_media.usb_pending || !sd_media.available || last_input!=identity_idle_probe.activity)){
+        identity_job_stop();return false;
+    }
     if(!data_ready || !sd_media.available || !shelf_page || now<last_input || now-last_input<300)return false;
     identity_cache_ready();if(!identity_cache_loaded)return false;
     if(identity_job.impl){
         pn_device_power_busy(PN_POWER_PRODUCT,true);
         uint64_t began=now_ms();unsigned steps=0;pn_status_t s;
         do{s=pn_identity_cache_job_step(&identity_job,&identity_cache);}while(s==PN_BUSY && ++steps<32u && now_ms()-began<8u);
-        if(s==PN_BUSY || s==PN_CANCELLED)return true;
+        if(s==PN_BUSY)return true;
+        if(s==PN_CANCELLED && !prebuilding)return true;
+#if PN_DEVICE_TEST_CONSOLE
+        if(prebuilding)ESP_LOGI(TAG,"Prebuild finished status=%d",(int)s);
+#endif
         identity_job_stop();
         if(s==PN_OK)identity_cache_store();else ESP_LOGW(TAG,"Identity precompute stopped: %d",(int)s);
         return true;
+    }
+    if(supply && now-last_input>=5000 && pn_page_index_tf_directory() && !reader_active() && !transfer.impl && !online_assets.impl && !usb.open && !ota_busy()){
+        if(!index_migrated){
+            pn_status_t moved=pn_page_migrate_step(&index_migration,&pool,&data_media,&sd_media,"/data/progress",pn_page_index_tf_directory());
+            if(moved==PN_BUSY)return true;
+            pn_page_migrate_abort(&index_migration);index_migrated=moved==PN_EMPTY;
+        }
+
     }
     if(now<identity_next_scan)return false;
     identity_next_scan=now+250;
@@ -2261,7 +2404,7 @@ static bool tick_identity(uint64_t now){
     identity_cache_store();
     for(size_t i=0;i<shelf_page->count;i++){
         const pn_catalog_item_t *item=&shelf_page->items[i];
-        if(item->identified)continue;
+        if(item->identified && !(supply && item->format==PN_BOOK_EPUB))continue;
         if(identity_precompute_start(item->path,item->format))return true;
     }
     return false;
@@ -2324,7 +2467,7 @@ static void start_reader_impl(void){
     // Clicking a book already being precomputed: keep the job and show the loader; later ticks continue it instead of hashing the whole book synchronously here.
     const char *running_identity=pn_identity_cache_job_path(&identity_job);
     bool block_candidate=pn_book_is_archive(selected_format) && selected_identified && pn_source_blocks_hint(pn_page_index_tf_directory(),"/data/progress",&selected_expected);
-    if(running_identity && *selected_path && !strcmp(running_identity,selected_path) && !block_candidate){
+    if(selected_format!=PN_BOOK_EPUB && running_identity && *selected_path && !strcmp(running_identity,selected_path) && !block_candidate){
         if(!loading_shown){
             pn_status_t loading=opening_wait();
             if(loading==PN_CANCELLED){identity_job_stop();return;}
@@ -2342,7 +2485,7 @@ static void start_reader_impl(void){
     if(transfer.impl || usb.open)return;
     bool isolated=false;
 #if PN_DEVICE_TEST_CONSOLE
-    isolated=fresh_next && pn_book_is_archive(selected_format);
+    isolated=(fresh_next && pn_book_is_archive(selected_format)) || (cold_proof_next && selected_format==PN_BOOK_EPUB);
 #endif
     if(!isolated && !reader_active() && *selected_path){
         if(pn_hot_session_source_selected(&hot_session,&sd_media,selected_path,selected_format,selected_identified?&selected_expected:NULL,1,now_ms())){
@@ -2380,7 +2523,7 @@ static void start_reader_impl(void){
     }
     if(!data_ready){if(!boot_data_tried)data_ready=mount_data();boot_data_tried=false;if(!data_ready){message("内部存储不可用","保留数据，未格式化\n请先初始化数据分区");return;}}
     if(!shelf_prefs_loaded && pn_settings_load_shelf(&data_media,"/data/progress",&shelf_prefs)==PN_OK)shelf_prefs_loaded=true;
-    if(!input_flags_loaded && pn_settings_load_flags(&data_media,"/data/progress",&input_flags)==PN_OK){input_flags_loaded=true;sync_mgmt_refresh_limit(input_flags);}
+    load_display_preferences();
     if(!vertical_turn_loaded && pn_settings_load_vertical_turn(&data_media,"/data/progress",&vertical_turn)==PN_OK)vertical_turn_loaded=true;
     if(!auto_lock_loaded && pn_settings_load_auto_lock(&data_media,"/data/progress",&auto_lock_minutes)==PN_OK)auto_lock_loaded=true;
     if(!status_bar_loaded && pn_settings_load_status_bar(&data_media,"/data/progress",&status_bar_prefs)==PN_OK){status_bar_loaded=true;pn_status_bar_set_active(&status_bar_prefs);}
@@ -2388,12 +2531,16 @@ static void start_reader_impl(void){
     if(!index_wait_loaded && pn_settings_load_index(&data_media,"/data/progress",&index_wait)==PN_OK)index_wait_loaded=true;
     bool waiting=sd_recovery.pending;pn_status_t recovered=pn_device_sd_prepare(&sd_recovery,&sd_media,now_ms());
     if(recovered!=PN_OK){
-        if(recovered==PN_BUSY && sd_recovery.pending && *selected_path && !loading_shown){
-            opening_mount=true;pn_status_t feedback=opening_wait();
-            if(feedback==PN_CANCELLED){reader_open_result(feedback);return;}
-            if(!loading_shown)opening_mount=false;
+        if(recovered==PN_BUSY && sd_recovery.pending && *selected_path){
+            // 等待挂载不需要绘制加载页，也必须保留请求和取消入口。/ Retain the request and cancellation gate without a loading frame.
+            opening_mount=true;
+            if(!loading_shown){
+                pn_status_t feedback=opening_wait();
+                if(feedback!=PN_OK){reader_open_result(feedback);return;}
+                loading_shown=true;
+            }
+            return;
         }
-        if(recovered==PN_BUSY && sd_recovery.pending && loading_shown){opening_mount=true;return;}
         if(recovered==PN_BUSY){if(!waiting)message(sd_recovery.pending?"正在读取TF卡":"卡仍被占用",sd_recovery.pending?"请稍后\n未格式化":"等待旧文件关闭后重试");}
         else if(recovered==PN_STALE_MEDIA)message("请插入TF卡","书籍放 piconano/books\n字体放 piconano/fonts");
         else{ESP_LOGW(TAG,"TF prepare failed: %d",(int)recovered);message("TF卡不可用","未格式化\n检查卡后重试");}
@@ -2417,13 +2564,20 @@ static void start_reader_impl(void){
         bool fast=selected_identified && selected_size && strcmp(trust_failed_path,selected_path);
         const char *archive_state="/data/progress";
 #if PN_DEVICE_TEST_CONSOLE
-        if(isolated){
+        if(isolated && fresh_next){
             fresh_next=false;fresh_active=true;fast=false;selected_identified=false;archive_state=NULL;
             ESP_LOGI(TAG,"Isolated archive open without persistent state");
         }
 #endif
         pn_status_t status=fast?pn_epub_app_open_job_begin_trusted(&foreground_open,&pool,&sd_media,selected_path,font,"/data/progress",PN_STYLE_DEFAULT_PIXELS,now_ms(),&selected_expected,selected_size)
             :pn_epub_app_open_job_begin(&foreground_open,&pool,&sd_media,selected_path,font,archive_state,PN_STYLE_DEFAULT_PIXELS,now_ms());if(status!=PN_OK){reader_open_result(status);return;}
+#if PN_DEVICE_TEST_CONSOLE
+        if(cold_proof_next && selected_format==PN_BOOK_EPUB){
+            cold_proof_next=false;
+            ESP_LOGI(TAG,"Source proof miss injected=%d",pn_epub_diag_cold_source(&foreground_open));
+        }
+#endif
+        if(!pending_highlight_jump_id)pn_epub_app_defer_identity(&foreground_open);
         opening_overlap_result=PN_BUSY;loading_layout_ready=false;
         // 第一轮耗时步骤之前提交反馈；字体已就绪时复用完整扫描重叠，否则只推进来源。/ Submit feedback before expensive steps; reuse full scan overlap when fonts are ready, otherwise advance sources only.
         if(need_loading){
@@ -2471,6 +2625,11 @@ static bool tick_prepare_book(uint64_t now){
     }
     if(hot_session.tried && hot_session.activity==last_input && hot_session.attempt_epoch==sd_media.epoch && hot_session.attempt_policy==1)return false;
     bool attempted=!hot_session.txt.impl && !hot_session.epub.impl && pool.used<=pool.limit && pool.limit-pool.used>=PN_HOT_PREPARE_HEADROOM;
+    if(attempted && shelf_covers->last.format==PN_BOOK_EPUB &&
+       !pn_source_blocks_hint(pn_page_index_tf_directory(),"/data/progress",&shelf_covers->last.expected)){
+        hot_session.tried=true;hot_session.activity=last_input;hot_session.attempt_epoch=sd_media.epoch;hot_session.attempt_policy=1;
+        return false;
+    }
     if(attempted)pn_device_power_busy(PN_POWER_PRODUCT,true);
     pn_status_t status=pn_hot_session_prepare_step(&hot_session,&pool,&sd_media,&shelf_covers->last,NULL,"/data/progress",PN_STYLE_DEFAULT_PIXELS,1,now,last_input);
     (void)status;
@@ -2545,6 +2704,7 @@ static bool tick_opening(void){
         }
         return true;
     }
+    if(s==PN_OK && pn_epub_app_provisional(&epub))selected_identified=false;
     if(s==PN_OK && selected_identified){
         pn_book_id_t actual;s=pn_epub_app_identity(&epub,&actual);
         if(s==PN_OK && memcmp(actual.sha256,selected_expected.sha256,32)){
@@ -2594,6 +2754,18 @@ static bool tick_shelf_background(uint64_t now){
     return false;
 }
 /// 预热/校验立即轮转；可选落盘等5秒安静，避免卷容量遍历和同步阻塞连续翻页；退出保存另有屏障。/ Rotate warming/verification immediately; wait five quiet seconds before optional writes so volume scans/sync do not block rapid turns; exit saves use a separate barrier.
+static pn_status_t verify_reading_source(void){
+    bool pending=pn_epub_app_provisional(&epub);
+    pn_status_t s=pn_epub_app_verify_step(&epub);
+    if(pending && s==PN_OK && !pn_epub_app_provisional(&epub)){
+        uint64_t size;int64_t mtime;pn_book_id_t id;
+        if(pn_epub_app_identity(&epub,&id)==PN_OK && pn_identity_cache_stat(selected_path,&size,&mtime)){
+            identity_cache_ready();
+            if(identity_cache_loaded){pn_identity_cache_put(&identity_cache,selected_path,size,mtime,&id);identity_cache_store();}
+        }
+    }
+    return s;
+}
 static bool tick_reader_background(uint64_t now){
     if(reader_turn_pending){pn_status_t status=active_step(PN_APP_NEXT,now);if(status!=PN_BUSY)report_reader_result(status);return true;}
     // 先预排邻页，再用空闲轮补章页码。/ Prepare the adjacent page before spending idle rounds counting the chapter.
@@ -2620,7 +2792,9 @@ static bool tick_reader_background(uint64_t now){
             // 空闲预排也合并廉价小步，验证/近期任务仍按原轮转；不改变扫描期预算。/ Batch cheap idle steps while preserving verification/recent rotation and the scan-time budget.
             uint64_t batch_started=now_ms();unsigned steps=0;reader_prefetch_batch=true;
             do{s=epub.impl?pn_epub_app_prefetch(&epub):pn_reader_app_prefetch(&reader);advanced|=s==PN_OK || s==PN_BUSY;}
-            while(epub.impl && s==PN_OK && ++steps<32u && now_ms()-batch_started<8u);
+            while(s==PN_OK && ++steps<128u && now_ms()-batch_started<8u &&
+                  (epub.impl || pn_reader_app_warm_pending(&reader)) &&
+                  pn_cancel_checkpoint()==PN_OK);
             reader_prefetch_batch=false;
         }
         // 已开始的落盘须能收口，避免其借用与预排优先级互等。/ Let an existing write finish so its borrow cannot deadlock with prefetch priority.
@@ -2631,7 +2805,7 @@ static bool tick_reader_background(uint64_t now){
             if(s==PN_EMPTY && epub.impl && (pn_epub_app_cache_pending(&epub) || !pn_epub_app_prefetch_pending(&epub)))s=pn_epub_app_cache_idle(&epub,now_ms());
         }
         else if(slot==2 && now>=last_input && now-last_input>=300 && ((reader.impl && pn_reader_app_verify_pending(&reader)) || (epub.impl && (pn_epub_app_verify_pending(&epub) || pn_epub_app_font_recovery_pending(&epub))))){
-            s=epub.impl?pn_epub_app_verify_step(&epub):pn_reader_app_verify_step(&reader);
+            s=epub.impl?verify_reading_source():pn_reader_app_verify_step(&reader);
             if(epub.impl && pn_epub_app_font_recovery_pending(&epub)){
                 pn_status_t repainted=active_step(PN_APP_OPEN,now_ms());report_reader_result(repainted);
             }else if(s==PN_OK)ESP_LOGI(TAG,"Fast-open verification complete");
@@ -2678,7 +2852,27 @@ static pn_status_t load_network(pn_network_credentials_t *out){
     if(status==PN_OK)status=pn_network_load(&io,out);
     (void)pn_media_release(&data_media,&lease);return status;
 }
-/// 对时只借用无线；打开时复制凭据，所有长网络等待由poll推进。 / Time sync borrows only radio; opening copies credentials and polls advance all long network waits.
+// Daily gate belongs to the product task. PMU time is UTC.
+static bool daily_attempted,daily_running;
+static uint64_t daily_started_ms;
+static uint32_t local_sync_day(uint64_t utc){
+    return (uint32_t)((utc+CLOCK_UTC_OFFSET)/86400u);
+}
+static void remember_sync_day(uint32_t confirmed){
+    daily_attempted=true;
+    nvs_handle_t h;
+    esp_err_t err=nvs_open("rv_clock",NVS_READWRITE,&h);
+    if(err==ESP_OK){
+        uint32_t day=local_sync_day(confirmed),prev=0;
+        if(nvs_get_u32(h,"day",&prev)!=ESP_OK || prev!=day){
+            err=nvs_set_u32(h,"day",day);
+            if(err==ESP_OK)err=nvs_commit(h);
+        }
+        nvs_close(h);
+    }
+    if(err!=ESP_OK)ESP_LOGW(TAG,"Daily sync marker failed %d",(int)err);
+}
+// Only credential loading is synchronous. The product loop polls Wi-Fi and SNTP.
 static void begin_time_sync(void){
     if(time_sync.impl || ota.impl || wifi_probe.impl || transfer.impl || online_assets.impl || usb.open)return;
     pn_network_credentials_t credentials={0};pn_status_t status=load_network(&credentials);
@@ -2687,6 +2881,27 @@ static void begin_time_sync(void){
     if(status==PN_OK){memcpy(config.ssid,credentials.ssid,sizeof config.ssid);memcpy(config.password,credentials.password,sizeof config.password);status=pn_device_time_open(&time_sync,&config);}
     pn_network_wipe(&credentials);volatile unsigned char *bytes=(volatile unsigned char *)&config;for(size_t i=0;i<sizeof config;i++)bytes[i]=0;
     snprintf(time_notice,sizeof time_notice,"%s",status==PN_OK?"正在连接家庭WiFi…":status==PN_EMPTY?"请先保存家庭WiFi":"对时未开始，稍后重试");time_poll_at=0;update_time_ui(true);
+}
+
+static void try_daily_sync(uint64_t now){
+    if(daily_attempted || !data_ready || !panel_known || locked || opening ||
+       reader_turn_pending || time_sync.impl || ota.impl || wifi_probe.impl ||
+       transfer.impl || online_assets.impl || usb.open || settings_ui.impl ||
+       (!home_mode && !shelf_mode && !reader_active()))return;
+    daily_attempted=true;
+    if(clock_known && now>=clock_base_ms){
+        uint32_t day=local_sync_day((uint64_t)clock_base_sec+(now-clock_base_ms)/1000u);
+        nvs_handle_t h;
+        if(nvs_open("rv_clock",NVS_READONLY,&h)==ESP_OK){
+            uint32_t last=0;
+            bool done=nvs_get_u32(h,"day",&last)==ESP_OK && last==day;
+            nvs_close(h);
+            if(done)return;
+        }
+    }
+    begin_time_sync();
+    daily_running=time_sync.impl!=NULL;
+    daily_started_ms=now;
 }
 /// Flash任务及无线尚未收口时冻结推屏，避免与EPD争用；取消也必须等退出。/ Freeze presentation until flash work and radio cleanup finish, including cancellation, to avoid EPD contention.
 static bool ota_display_frozen(void){
@@ -2891,7 +3106,12 @@ static void begin_settings_at(int initial_screen,uint8_t initial_tab){
         if(home_prefs_loaded){snap.has_home=true;snap.home=home_prefs;}
         if(global_style_loaded){snap.has_global_style=true;snap.global_style=global_style_cache;}
     }
-    if(initial_screen){snap.global_from_home=home_mode && initial_screen==PN_SETUI_GLOBAL_STYLE;snap.has_initial_screen=true;snap.initial_screen=initial_screen;snap.initial_tab=initial_tab;}
+    snap.font_media=&sd_media;snap.font_directory=PN_SD_MOUNT "/" PN_SD_FONTS;
+    if(initial_screen==PN_SETUI_GSTYLE_FONTS){
+        initial_screen=PN_SETUI_GLOBAL_STYLE;
+        snap.global_from_home=settings_style_home;
+    }else snap.global_from_home=home_mode && initial_screen==PN_SETUI_GLOBAL_STYLE;
+    if(initial_screen){snap.has_initial_screen=true;snap.initial_screen=initial_screen;snap.initial_tab=initial_tab;}
     {const esp_app_desc_t *app=esp_app_get_description();if(app){char version[24];memcpy(version,app->version,sizeof version-1);version[sizeof version-1]=0;snprintf(snap.about.version,sizeof snap.about.version,"版本 %.20s",version);}
      storage_note(snap.about.storage,sizeof snap.about.storage);snprintf(snap.about.internal,sizeof snap.about.internal,"%s",data_ready?"可用（阅读记录、书签与设置）":"不可用");
      snprintf(snap.about.screen,sizeof snap.about.screen,"%s",pn_ui_landscape()?"4.7 英寸 · 1216×684（横屏）· 16 级灰阶":"4.7 英寸 · 684×1216 · 16 级灰阶");snap.has_about=true;}
@@ -2905,7 +3125,6 @@ static void begin_settings_at(int initial_screen,uint8_t initial_tab){
     update_time_ui(false);update_ota_ui(false);
     pn_device_ble_sync_settings(&settings_ui,now_ms());
     if(pn_device_ble_toolbar_status()[0] && pn_settings_ui_screen(&settings_ui)==0)(void)pn_settings_ui_present(&settings_ui,present,NULL);
-    pn_settings_ui_set_font_catalog(&settings_ui,&sd_media,PN_SD_MOUNT "/" PN_SD_FONTS);
     pn_settings_ui_set_wallpaper_dir(&settings_ui,&sd_media,PN_SD_MOUNT "/" PN_SD_WALLPAPERS);
     pn_settings_ui_set_banner_dir(&settings_ui,&sd_media,PN_SD_MOUNT "/" PN_SD_BANNERS);
     status_page=true;shelf_mode=false;index_mode=false;search_mode=false;hub_mode=false;actions_mode=false;stats_mode=false;pn_excerpts_ui_close(&excerpts_ui);
@@ -2930,14 +3149,14 @@ static void end_fonts(void){
     int req=font_manage.request;
     pn_font_manage_close(&font_manage);
     int parent=settings_parent;settings_parent=0;
-    if(req==PN_FMU_TAB_APPEARANCE){
+    if(req>=PN_APPEARANCE_NAV+PN_APPEARANCE_DISPLAY && req<PN_APPEARANCE_NAV+PN_APPEARANCE_COUNT){
+        begin_settings_at(PN_SETUI_APPEARANCE,(uint8_t)(req-PN_APPEARANCE_NAV));
+    }else if(req==PN_FMU_TAB_APPEARANCE){
         begin_settings_at(PN_SETUI_APPEARANCE,0);
+    }else if(parent==PN_SETUI_GLOBAL_STYLE){
+        begin_settings_at(PN_SETUI_GSTYLE_FONTS,settings_style_tab);
     }else if(parent){
         begin_settings();
-        if(parent==PN_SETUI_GLOBAL_STYLE && settings_ui.impl){
-            (void)pn_settings_ui_event(&settings_ui,parent,present,NULL);
-            (void)pn_settings_ui_event(&settings_ui,PN_SETUI_GSTYLE_TAB+PN_TYPESET_TAB_STYLE,present,NULL);
-        }
     }else if(*selected_path)start_reader();else show_shelf("",false);
 }
 static pn_status_t begin_toc(void){
@@ -2996,6 +3215,7 @@ static void tick_transfer(uint64_t now){
     }
     transfer_view.phase=state.phase==PN_DTRANSFER_READY?PN_TVIEW_READY:state.phase==PN_DTRANSFER_STOPPING?PN_TVIEW_STOPPING:state.phase==PN_DTRANSFER_STARTING?PN_TVIEW_STARTING:PN_TVIEW_FAILED;
     transfer_view.failed_stage=state.stage;transfer_view.error=state.error;transfer_view.native_error=state.network.error;
+    transfer_view.disconnect_reason=state.network.last_disconnect_reason;transfer_view.timed_out=state.network.error==ESP_ERR_TIMEOUT;
     memcpy(transfer_view.ssid,state.network.ssid,sizeof transfer_view.ssid);memcpy(transfer_view.password,state.network.ap_password,sizeof transfer_view.password);
     if(state.network.address[0])snprintf(transfer_view.address,sizeof transfer_view.address,"http://%s",state.network.address);
     // 资源已释放但页面尚未返回时也落身份缓存；空环时只是一次空检查。/ Record identities as soon as resources are released, even before leaving the page; an empty ring is just one EMPTY check.
@@ -3072,6 +3292,7 @@ static void tick_online(uint64_t now){
     }
     if(p.exited){
         if(pn_device_online_close(&online_assets)==PN_OK){
+            publish_installs();
             // 关闭完成后前台返回；抬手等普通事件不能取消这次唯一重绘，避免停留在“正在关闭网络”。
             // Return in foreground after shutdown; ordinary touch releases must not cancel the exit redraw and leave "Closing network" stuck.
             pn_async_scope_t returned;pn_async_begin(&async_port.input,&returned,false);
@@ -3220,7 +3441,8 @@ static void resume_reader_impl(void){
     if(minesweeper.active){locked=false;if(minesweeper_draw(false)!=PN_OK)locked=true;return;}
     if(sokoban.active){locked=false;if(sokoban_draw(false)!=PN_OK)locked=true;return;}
     if(sudoku.active){locked=false;if(sudoku_draw()!=PN_OK)locked=true;return;}
-    clock_tick(now_ms());pn_w_set_battery(battery_percent());
+    /* wait_key_idle has just sampled the PMU. Avoid repeating the same bus transaction. */
+    clock_tick(now_ms());pn_w_set_battery(lock_slept?battery_snapshot_percent():battery_percent());
     if(lock_return!=LOCK_RETURN_DEFAULT){
         bool settings=lock_return==LOCK_RETURN_SETTINGS;lock_return=LOCK_RETURN_DEFAULT;
         atomic_store(&deep_clean_pending,true);locked=false;
@@ -3277,8 +3499,17 @@ static void resume_reader_impl(void){
             ESP_LOGW(TAG,"Reader wake cold fallback: slept=%u continuity=%u reason=%s sd=%d present=%u mounted=%u check_ms=%llu",(unsigned)lock_slept,(unsigned)unchanged,lock_slept?lock_media_reason():"not-slept",(int)checked,(unsigned)card.present,(unsigned)card.mounted,(unsigned long long)(now_ms()-resume_at));
             // 与拔卡相同：关闭书并释放系统字库的TF租约，start_reader才能重新挂载并完整校验后重开；否则旧租约令挂载BUSY、所有界面STALE而卡死在锁屏。
             // Same as card removal: close the book and release the system font's TF leases so start_reader can remount and reopen with full verification; otherwise stale leases make the mount BUSY and every screen STALE, freezing on the lock page.
-            pn_status_t feedback=opening_wait();
-            (void)feedback;
+            /* A shared IRQ may require a full remount after a long sleep. Show only
+               the retained RAM page while revalidating. Never reuse the old lease. */
+            const char *reason=lock_media_reason();
+            bool ambiguous=!strcmp(reason,"pending-irq") || !strcmp(reason,"held-irq") ||
+                !strcmp(reason,"restore-irq") || !strcmp(reason,"nonkey-wake");
+            pn_status_t feedback=PN_EMPTY;
+            if(checked==ESP_OK && card.present && card.mounted && ambiguous && !lock_failure_reason){
+                feedback=epub.impl?pn_epub_app_wake_preview(&epub,present,NULL):
+                    pn_reader_app_wake_preview(&reader,present,NULL);
+                if(feedback==PN_OK)loading_shown=true;
+            }
             ESP_LOGI(TAG,"Reader wake feedback status=%d elapsed_ms=%llu",(int)feedback,(unsigned long long)(now_ms()-resume_at));
             bool had_loading=loading_shown;
             if(epub.impl)(void)pn_epub_app_media_lost(&epub);else (void)pn_reader_app_media_lost(&reader);
@@ -3345,6 +3576,7 @@ static void lock_sleep_wait(void){
     if(!wake_pending){bool rails_quiet=pn_device_sleep_handoff_begin();lock_peripherals_pending=true;prepared=rails_quiet?pn_device_async_peripherals(&async_port,true):PN_IO;}
     pn_device_sleep_touch_t touch;
     bool key=wake_pending || (prepared==PN_OK && pn_device_sleep_until_key(pn_device_async_lock_touch(&async_port,&touch)?&touch:NULL));
+    if(key)pn_device_power_busy(PN_POWER_PRODUCT,true);
     if(!wake_pending && prepared==PN_OK){pn_device_sleep_stats_t sample=pn_device_sleep_stats();
 #if defined(CONFIG_PN_WAKE_TRACE) && CONFIG_PN_WAKE_TRACE
         wake_trace.sleeps+=sample.successes;
@@ -3364,7 +3596,7 @@ static void lock_sleep_wait(void){
     if(!wake_pending && prepared==PN_OK)pn_device_sleep_handoff_end();
     lock_wake_pending=false;
     if(prepared!=PN_OK)lock_sleep_retry("peripherals-suspend",prepared);
-    if(key){lock_retry_at=0;pn_device_power_busy(PN_POWER_PRODUCT,true);last_input=now_ms();unlocked_at=last_input;
+    if(key){lock_retry_at=0;last_input=now_ms();unlocked_at=last_input;
         ESP_LOGI(TAG,"Wake key accepted at %llu ms locked_ms=%llu slept=%u retained=%u continuity=%u reason=%s",(unsigned long long)last_input,(unsigned long long)(last_input-lock_started_at),(unsigned)lock_slept,(unsigned)reader_suspended,(unsigned)(!lock_slept || lock_media_unchanged()),lock_slept?lock_media_reason():"not-slept");resume_reader();}
     if(!pn_device_async_pause(&async_port,false))ESP_LOGW(TAG,"Input resume acknowledgement timed out");
 }
@@ -3411,15 +3643,18 @@ static void storage_note(char *out,size_t cap){
 /// 无等待状态推进；PMU提交在本控制owner且无线已释放后进行。 / Advance without waiting; this controller commits PMU only after radio release.
 static void tick_time_sync(uint64_t now){
     if(!time_sync.impl || (time_poll_at && now<time_poll_at))return;
+    // Bound background radio usage even if the saved AP is unreachable.
+    if(daily_running && (hub_mode || opening || (now>=daily_started_ms && now-daily_started_ms>=25000u)))
+        (void)pn_device_time_request_stop(&time_sync);
     time_poll_at=now+100;pn_device_time_state_t before={0},state={0};(void)pn_device_time_state(&time_sync,&before);(void)pn_device_time_poll(&time_sync,now);(void)pn_device_time_state(&time_sync,&state);
     if(!state.released){if(state.phase!=before.phase){snprintf(time_notice,sizeof time_notice,"%s",state.phase==PN_TIME_WAITING?"正在获取网络时间…":state.phase==PN_TIME_STOPPING?"正在结束网络服务…":"正在连接家庭WiFi…");update_time_ui(true);}return;}
     if(state.phase==PN_TIME_SUCCEEDED){uint32_t confirmed=0;pn_status_t status=PN_IO;uint64_t observed=now_ms();
         // 清理重试的耗时计入UTC，单调倒退或超出日期范围时不提交。 / Advance UTC across cleanup retries; never commit on monotonic rollback or date overflow.
         if(observed>=state.acquired_ms){uint64_t utc=(uint64_t)state.utc+(observed-state.acquired_ms)/1000u;if(utc<=4102444799u){state.utc=(uint32_t)utc;status=pn_device_time_commit(&state,&confirmed);}}
-        if(status==PN_OK){clock_base_sec=confirmed;clock_base_ms=now_ms();clock_known=true;clock_tick(clock_base_ms);snprintf(time_notice,sizeof time_notice,"已校准，设备时钟继续走时");}
+        if(status==PN_OK){clock_base_sec=confirmed;clock_base_ms=now_ms();clock_known=true;clock_tick(clock_base_ms);remember_sync_day(confirmed);snprintf(time_notice,sizeof time_notice,"已校准，设备时钟继续走时");}
         else snprintf(time_notice,sizeof time_notice,"网络时间已获取，设备时钟未确认");}
     else snprintf(time_notice,sizeof time_notice,"%s",state.phase==PN_TIME_CANCELLED?"已结束对时":state.sdk_error==ESP_ERR_TIMEOUT?"网络对时超时，原显示时间保留":"对时失败，原显示时间保留");
-    ESP_LOGI(TAG,"Time sync phase=%d error=%d sdk=%d",(int)state.phase,(int)state.error,state.sdk_error);(void)pn_device_time_close(&time_sync);update_time_ui(true);
+    ESP_LOGI(TAG,"Time sync phase=%d error=%d sdk=%d",(int)state.phase,(int)state.error,state.sdk_error);(void)pn_device_time_close(&time_sync);daily_running=false;update_time_ui(true);
     if(time_lock_pending){time_lock_pending=false;if(prepare_lock())lock_and_sleep("");}
 }
 static void file_manager_close(void){
@@ -3429,9 +3664,9 @@ static void file_manager_close(void){
 }
 /// 收集当前正在使用的资源路径，供文件管理界面标注“使用中”。/ Collect active resource paths so the file manager can badge in-use items.
 static void file_manager_usage(pn_fm_usage_t *u,char sys_font[PN_FONT_REFERENCE_PATH_MAX],char read_font[PN_FONT_REFERENCE_PATH_MAX],
-    char lock_wp[PN_WALLPAPER_PATH_MAX],char lock_mk[PN_WALLPAPER_PATH_MAX],char reading_bg[PN_BACKGROUND_NAME_MAX]){
+    char lock_wp[PN_WALLPAPER_PATH_MAX],char lock_mk[PN_WALLPAPER_PATH_MAX*2],char reading_bg[PN_BACKGROUND_NAME_MAX]){
     memset(u,0,sizeof *u);
-    sys_font[0]=read_font[0]=lock_wp[0]=lock_mk[0]=reading_bg[0]=0;
+    sys_font[0]=read_font[0]=lock_wp[0]=lock_mk[0]=lock_mk[PN_WALLPAPER_PATH_MAX]=reading_bg[0]=0;
     if(*selected_path)u->current_book=selected_path;
     else if(last_read_known && *last_read_book.path)u->current_book=last_read_book.path;
     home_prefs_ensure();
@@ -3456,12 +3691,17 @@ static void file_manager_usage(pn_fm_usage_t *u,char sys_font[PN_FONT_REFERENCE_
         }
     }
     if(mount_wallpaper()){
-        pn_wallpaper_store_t store,mask_store;pn_media_lease_t lease={0};
+        pn_wallpaper_store_t store;pn_media_lease_t lease={0};
         if(pn_wallpaper_store_init(&store,&wallpaper_media,"/wallpaper/lock.a","/wallpaper/lock.b")==PN_OK && pn_media_acquire(&wallpaper_media,PN_MEDIA_READ,&lease)==PN_OK){
             pn_lock_selection_t sel={0};
             if(pn_wallpaper_load(&store,&lease,&sel,NULL)==PN_OK && sel.mode==PN_LOCK_CUSTOM && *sel.source){snprintf(lock_wp,PN_WALLPAPER_PATH_MAX,"%s",sel.source);u->lock_wallpaper=lock_wp;}
-            memset(&sel,0,sizeof sel);
-            if(pn_wallpaper_mask_store_init(&store,&mask_store)==PN_OK && pn_wallpaper_load(&mask_store,&lease,&sel,NULL)==PN_OK && sel.mode==PN_LOCK_MASK && *sel.source){snprintf(lock_mk,PN_WALLPAPER_PATH_MAX,"%s",sel.source);u->lock_mask=lock_mk;}
+            for(unsigned land=0;land<2;land++){
+                if(pn_wallpaper_mask_load(&store,&lease,land!=0,&sel)==PN_OK && sel.mode==PN_LOCK_MASK){
+                    char *path=lock_mk+land*PN_WALLPAPER_PATH_MAX;
+                    snprintf(path,PN_WALLPAPER_PATH_MAX,"%s",sel.source);
+                    if(land)u->lock_mask_landscape=path;else u->lock_mask=path;
+                }
+            }
             (void)pn_media_release(&wallpaper_media,&lease);
         }
     }
@@ -3486,10 +3726,10 @@ static pn_status_t file_manager_refresh(void){
         else if(file_manager->view==PN_FM_VIEW_EXT_BROWSE)st=pn_file_manager_scan_browse(file_manager,&sd_media,&lease);
         else if(file_manager->view==PN_FM_VIEW_EXT_LIST)st=PN_OK;
         else if(file_manager->view==PN_FM_VIEW_LIST || file_manager->view==PN_FM_VIEW_ACTIONS){
-            char *bufs=pn_alloc_tagged(&pool,PN_MEM_UI,PN_FONT_REFERENCE_PATH_MAX*2u+PN_WALLPAPER_PATH_MAX*2u+PN_BACKGROUND_NAME_MAX);
+            char *bufs=pn_alloc_tagged(&pool,PN_MEM_UI,PN_FONT_REFERENCE_PATH_MAX*2u+PN_WALLPAPER_PATH_MAX*3u+PN_BACKGROUND_NAME_MAX);
             if(bufs){
                 pn_fm_usage_t u;
-                char *sf=bufs,*rf=sf+PN_FONT_REFERENCE_PATH_MAX,*lw=rf+PN_FONT_REFERENCE_PATH_MAX,*lm=lw+PN_WALLPAPER_PATH_MAX,*rb=lm+PN_WALLPAPER_PATH_MAX;
+                char *sf=bufs,*rf=sf+PN_FONT_REFERENCE_PATH_MAX,*lw=rf+PN_FONT_REFERENCE_PATH_MAX,*lm=lw+PN_WALLPAPER_PATH_MAX,*rb=lm+2u*PN_WALLPAPER_PATH_MAX;
                 file_manager_usage(&u,sf,rf,lw,lm,rb);
                 st=pn_file_manager_scan(file_manager,&sd_media,&lease,&u);
                 pn_free(bufs);
@@ -3557,16 +3797,14 @@ static void file_manager_compat_after_delete(unsigned cat,const char *full_path,
             home_banner_release();pn_menu_cache_invalidate(&menu_cache);
         }
         if(mount_wallpaper()){
-            pn_wallpaper_store_t store,mask_store;pn_media_lease_t lease={0};
+            pn_wallpaper_store_t store;pn_media_lease_t lease={0};
             if(pn_wallpaper_store_init(&store,&wallpaper_media,"/wallpaper/lock.a","/wallpaper/lock.b")==PN_OK && pn_media_acquire(&wallpaper_media,PN_MEDIA_WRITE,&lease)==PN_OK){
                 pn_lock_selection_t sel={0};
                 if(pn_wallpaper_load(&store,&lease,&sel,NULL)==PN_OK && sel.mode==PN_LOCK_CUSTOM && !strcmp(sel.source,full_path)){
                     pn_lock_selection_t def={.mode=PN_LOCK_DEFAULT};(void)pn_wallpaper_save(&store,&lease,&def,NULL);
                 }
-                memset(&sel,0,sizeof sel);
-                if(pn_wallpaper_mask_store_init(&store,&mask_store)==PN_OK && pn_wallpaper_load(&mask_store,&lease,&sel,NULL)==PN_OK && sel.mode==PN_LOCK_MASK && !strcmp(sel.source,full_path)){
-                    pn_lock_selection_t def={.mode=PN_LOCK_DEFAULT};(void)pn_wallpaper_save(&mask_store,&lease,&def,NULL);pn_wallpaper_mask_close(&lock_mask);
-                }
+                (void)pn_wallpaper_mask_relocate(&store,&lease,full_path,NULL);
+                pn_wallpaper_mask_close(&lock_mask);
                 (void)pn_media_release(&wallpaper_media,&lease);
             }
         }
@@ -3604,18 +3842,15 @@ static void file_manager_compat_after_move(unsigned cat,const char *name,const c
             home_banner_release();
         }
         if(mount_wallpaper()){
-            pn_wallpaper_store_t store,mask_store;pn_media_lease_t lease={0};
+            pn_wallpaper_store_t store;pn_media_lease_t lease={0};
             if(pn_wallpaper_store_init(&store,&wallpaper_media,"/wallpaper/lock.a","/wallpaper/lock.b")==PN_OK && pn_media_acquire(&wallpaper_media,PN_MEDIA_WRITE,&lease)==PN_OK){
                 pn_lock_selection_t sel={0};
                 if(pn_wallpaper_load(&store,&lease,&sel,NULL)==PN_OK && sel.mode==PN_LOCK_CUSTOM && !strcmp(sel.source,old_path)){
                     snprintf(sel.source,sizeof sel.source,"%s",new_path);
                     (void)pn_wallpaper_save(&store,&lease,&sel,NULL);
                 }
-                memset(&sel,0,sizeof sel);
-                if(pn_wallpaper_mask_store_init(&store,&mask_store)==PN_OK && pn_wallpaper_load(&mask_store,&lease,&sel,NULL)==PN_OK && sel.mode==PN_LOCK_MASK && !strcmp(sel.source,old_path)){
-                    snprintf(sel.source,sizeof sel.source,"%s",new_path);
-                    (void)pn_wallpaper_save(&mask_store,&lease,&sel,NULL);pn_wallpaper_mask_close(&lock_mask);
-                }
+                (void)pn_wallpaper_mask_relocate(&store,&lease,old_path,new_path);
+                pn_wallpaper_mask_close(&lock_mask);
                 (void)pn_media_release(&wallpaper_media,&lease);
             }
         }
@@ -3933,7 +4168,7 @@ static void show_index(void){
     if(status==PN_OK){index_mode=true;shelf_mode=false;status_page=true;}
 }
 static void show_stats(void){
-    if(!reading_stats.media && data_ready)(void)pn_reading_stats_init(&reading_stats,&data_media,"/data/progress");
+    if(!reading_stats.media && data_ready)(void)reading_stats_bind();
     if(reading_stats.media)(void)pn_reading_stats_load(&reading_stats);
     (void)load_recent();(void)read_marks_ensure();
     pn_stats_view_t view={0};
@@ -4076,12 +4311,7 @@ static void footnote_close(bool repaint){
 /// Tap an EPUB body coordinate: if a footnote marker is hit, present the popup and return true to suppress page turn.
 static bool footnote_open_at(int x,int y){
     if(!epub.impl || !page_copy || status_page)return false;
-    char *buf=pn_alloc_tagged(&pool,PN_MEM_UI,PN_FOOTNOTE_TEXT_MAX);
-    if(!buf)return false;
-    pn_epub_footnote_t meta={0};size_t len=0;
-    pn_status_t status=pn_epub_app_footnote_at(&epub,x,y,&meta,buf,PN_FOOTNOTE_TEXT_MAX,&len);
-    if(status==PN_OK)status=pn_footnote_ui_open(&footnote_ui,&pool,&meta,buf,len);
-    pn_free(buf);
+    pn_status_t status=pn_footnote_ui_open_at(&footnote_ui,&pool,&epub,x,y);
     if(status!=PN_OK)return false;
     if(footnote_present()!=PN_OK){pn_footnote_ui_close(&footnote_ui);return false;}
     return true;
@@ -4523,7 +4753,7 @@ static int root_navigation_hit(int x,int y){
     if(folder_picker || files_mode)return -1;
     if(scoundrel.active || tsumego.active || klotski.active || xiangqi.active || nonogram.active || minesweeper.active || sokoban.active || sudoku.active)return -1;
     if(opening)return -1;
-    if(locked || usb.open || transfer.impl || online_assets.impl || time_sync.impl || ota.impl || wallpaper_ui.impl || font_manage.impl || reading_menu || fonts.active || toc.active || jump_ui.active || styles.active || bookmarks.mode!=PN_BUI_CLOSED || dict_ui.mode!=PN_DUI_CLOSED || footnote_ui.active || lp_menu.active || actions_mode || stats_mode || excerpts_ui.mode!=PN_EXUI_CLOSED || index_mode || search_mode || toolbar_open)return -1;
+    if(locked || usb.open || transfer.impl || online_assets.impl || (time_sync.impl && !daily_running) || ota.impl || wallpaper_ui.impl || font_manage.impl || reading_menu || fonts.active || toc.active || jump_ui.active || styles.active || bookmarks.mode!=PN_BUI_CLOSED || dict_ui.mode!=PN_DUI_CLOSED || footnote_ui.active || lp_menu.active || actions_mode || stats_mode || excerpts_ui.mode!=PN_EXUI_CLOSED || index_mode || search_mode || toolbar_open)return -1;
     if(settings_ui.impl){if(pn_settings_ui_screen(&settings_ui)!=0)return -1;}
     else if(!hub_mode && !(shelf_mode && shelf_page))return -1;
     return pn_w_navigation_hit(x,y)>=0?active_hit(x,y):-1;
@@ -4624,7 +4854,7 @@ static void apply_selection_inner(int selection){
             if(st==PN_OK)st=pn_media_acquire(&sd_media,PN_MEDIA_READ,&lease);
             if(st==PN_OK)st=pn_identity_file_pooled(&pool,&sd_media,&lease,actions.item.path,UINT64_MAX,&id);
             if(lease.ticket)(void)pn_media_release(&sd_media,&lease);
-            if(st==PN_OK && !reading_stats.media)st=pn_reading_stats_init(&reading_stats,&data_media,"/data/progress");
+            if(st==PN_OK && !reading_stats.media)st=reading_stats_bind();
             if(st==PN_OK)st=pn_reading_history_clear(&reading_stats,&pool,&id,actions.item.path,pn_book_is_archive(actions.item.format),now_ms());
             recent_loaded=read_marks_valid=false;
             if(st==PN_OK){
@@ -4697,7 +4927,7 @@ static void apply_selection_inner(int selection){
         else if(settings_ui.request>=PN_SETUI_BLE_TOGGLE && settings_ui.request<=PN_SETUI_BLE_LEARN_OPT){int request=settings_ui.request;settings_ui.request=0;
             if(pn_device_ble_handle_settings_req(data_ready?&data_media:NULL,data_ready?"/data/progress":NULL,&settings_ui,request,now_ms()))(void)pn_settings_ui_present(&settings_ui,present,NULL);}
         else if(settings_ui.request>=PN_SETUI_UPDATE_CHECK && settings_ui.request<=PN_SETUI_UPDATE_CANCEL){int request=settings_ui.request;settings_ui.request=0;update_command(request);}
-        else if(settings_ui.request==PN_SETUI_TIME_SYNC || settings_ui.request==PN_SETUI_TIME_CANCEL){int request=settings_ui.request;settings_ui.request=0;if(request==PN_SETUI_TIME_SYNC)begin_time_sync();else{(void)pn_device_time_request_stop(&time_sync);snprintf(time_notice,sizeof time_notice,"正在结束对时…");update_time_ui(true);}}
+        else if(settings_ui.request==PN_SETUI_TIME_SYNC || settings_ui.request==PN_SETUI_TIME_CANCEL){int request=settings_ui.request;settings_ui.request=0;if(request==PN_SETUI_TIME_SYNC){daily_attempted=true;begin_time_sync();}else{(void)pn_device_time_request_stop(&time_sync);snprintf(time_notice,sizeof time_notice,"正在结束对时…");update_time_ui(true);}}
         else if(settings_ui.request==PN_SETUI_ORIENT_CONFIRM){
             pn_orientation_t target_orient=settings_ui.pending_orientation;
             (void)target_orient;
@@ -4708,13 +4938,19 @@ static void apply_selection_inner(int selection){
             esp_restart();
 #endif
         }
-        else if(settings_ui.request){int request=settings_ui.request;sync_settings_prefs();pn_settings_ui_close(&settings_ui);settings_parent=request==PN_SETUI_GSTYLE_FONTS?PN_SETUI_GLOBAL_STYLE:(request==PN_SETUI_WALLPAPER || request==PN_SETUI_FONTS)?PN_SETUI_BACK:0;if(request==PN_SETUI_WALLPAPER)begin_wallpaper_ex(true);else if(request==PN_SETUI_LAN)begin_transfer(true);else if(request==PN_SETUI_SHELF || request==PN_SETUI_HOME){home_mode=request==PN_SETUI_HOME;selected_path[0]=0;atomic_store(&mgmt_root_switch,true);show_shelf("",false);}else if(request==PN_SETUI_TRANSFER){atomic_store(&mgmt_root_switch,true);show_hub();}else begin_fonts_ex(request==PN_SETUI_FONTS);}
+        else if(settings_ui.request){int request=settings_ui.request;sync_settings_prefs();
+            if(request==PN_SETUI_GSTYLE_FONTS){
+                settings_style_tab=(uint8_t)pn_settings_ui_tab(&settings_ui);
+                settings_style_home=settings_ui.global_from_home;
+            }
+            pn_settings_ui_close(&settings_ui);settings_parent=request==PN_SETUI_GSTYLE_FONTS?PN_SETUI_GLOBAL_STYLE:(request==PN_SETUI_WALLPAPER || request==PN_SETUI_FONTS)?PN_SETUI_BACK:0;if(request==PN_SETUI_WALLPAPER)begin_wallpaper_ex(true);else if(request==PN_SETUI_LAN)begin_transfer(true);else if(request==PN_SETUI_SHELF || request==PN_SETUI_HOME){home_mode=request==PN_SETUI_HOME;selected_path[0]=0;atomic_store(&mgmt_root_switch,true);show_shelf("",false);}else if(request==PN_SETUI_TRANSFER){atomic_store(&mgmt_root_switch,true);show_hub();}else begin_fonts_ex(request==PN_SETUI_FONTS);}
         else if(!settings_ui.active)end_settings();}
     else if(footnote_ui.active){
         if(selection==PN_FNUI_CLOSE || selection==PN_FNUI_DISMISS)footnote_close(true);
         else if(selection==PN_FNUI_PREV || selection==PN_FNUI_BODY_PREV){if(pn_footnote_ui_step(&footnote_ui,-1)==PN_OK)(void)footnote_present();}
         else if(selection==PN_FNUI_NEXT || selection==PN_FNUI_BODY_NEXT){if(pn_footnote_ui_step(&footnote_ui,1)==PN_OK)(void)footnote_present();}
         else if(selection==PN_FNUI_JUMP)footnote_jump(now_ms());
+        else if(selection>=PN_FNUI_EXPAND && pn_footnote_ui_action(&footnote_ui,selection)==PN_OK)(void)footnote_present();
     }
     else if(lp_menu.active){
         int ax=lp_menu.anchor_x,ay=lp_menu.anchor_y;
@@ -4964,6 +5200,7 @@ static void device_task(void *arg){
     epd_set_vcom((uint16_t)vcom);
     size_t available=heap_caps_get_free_size(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     size_t budget=available>PN_HW_PSRAM_RESERVE?available-PN_HW_PSRAM_RESERVE:0;if(budget>PN_HW_POOL_BYTES)budget=PN_HW_POOL_BYTES;
+    pn_device_install_init(psram_alloc,psram_free);
     if(pn_pool_init(&pool,budget,psram_alloc,psram_free,NULL)!=0){read_pico_deinit(&hardware);vTaskDelete(NULL);return;}
     pn_cache_attach(&pool,&cover_cache_owner,PN_CACHE_COVER,NULL,cover_bytes,cover_drop);
     pn_media_init(&sd_media);pn_media_init(&data_media);pn_media_init(&wallpaper_media);read_pico_pmu_drain_events();esp_fill_random(cover_salt,sizeof cover_salt);
@@ -5023,8 +5260,8 @@ static void device_task(void *arg){
         if(scope_active)pn_async_end(&scope);
         bool body=reader_body_active();
         reading_stats_poll(body && !opening && !reader_turn_pending);
-        uint32_t view=locked?1:scoundrel.active?30:tsumego.active?25:klotski.active?24:xiangqi.active?23:nonogram.active?22:minesweeper.active?21:sokoban.active?20:sudoku.active?19:opening?18:fonts.active?2:toc.active?3:styles.active?4:jump_ui.active?PN_JUI_VIEW:bookmarks.mode!=PN_BUI_CLOSED?6:dict_ui.mode!=PN_DUI_CLOSED?27:footnote_ui.active?28:lp_menu.active?29:actions_mode?7:settings_ui.impl?8:wallpaper_ui.impl?9:font_manage.impl?10:hub_mode?11:index_mode?12:search_mode?13:toolbar_open?14:body?15:home_mode?16:17;
-        if(!opening && shelf_mode && !home_mode && shelf_page)view+=(uint32_t)shelf_page->index*32u;
+        uint32_t view=locked?1:scoundrel.active?30:tsumego.active?25:klotski.active?24:xiangqi.active?23:nonogram.active?22:minesweeper.active?21:sokoban.active?20:sudoku.active?19:opening?18:fonts.active?2:toc.active?3:styles.active?4:jump_ui.active?PN_JUI_VIEW:bookmarks.mode!=PN_BUI_CLOSED?6:dict_ui.mode!=PN_DUI_CLOSED?27:footnote_ui.active?28:lp_menu.active?29:actions_mode?7:settings_ui.impl?8:wallpaper_ui.impl?(wallpaper_ui.screen==PN_WUI_PREVIEW?PN_DASYNC_PREVIEW:PN_DASYNC_WALLPAPER):font_manage.impl?10:hub_mode?11:index_mode?12:search_mode?13:toolbar_open?14:body?15:home_mode?16:17;
+        if(!opening && !wallpaper_ui.impl && shelf_mode && !home_mode && shelf_page)view+=(uint32_t)shelf_page->index*32u;
         bool vlayout=false;uint16_t lbar=0,rbar=0;reader_bar_rails(&vlayout,&lbar,&rbar);
         pn_device_async_reader_mode(&async_port,vertical_turn,reader_bars_hidden());
         pn_device_async_bar_rails(&async_port,vlayout,lbar,rbar);
@@ -5086,6 +5323,8 @@ static void device_task(void *arg){
         if(transfer.impl)tick_transfer(now);
         if(online_assets.impl)tick_online(now);
         if(usb.open)tick_usb(now);
+        if(!daily_attempted && (body || ((shelf_mode || home_mode) && !focus_page())) && available==PN_EMPTY && !touch_held && !tap.down && now>=boot && now-boot>=3000u &&
+           now>=last_input && now-last_input>=1500u)try_daily_sync(now);
         if(time_sync.impl)tick_time_sync(now);
         if(ota.impl)tick_ota(now);
         if(wifi_probe.impl)tick_wifi_probe(now);
@@ -5116,7 +5355,7 @@ static void device_task(void *arg){
          if(!opening && data_ready && (!shelf_prefs_loaded || !input_flags_loaded || !vertical_turn_loaded || !auto_lock_loaded || !status_bar_loaded || !gesture_prefs_loaded) && now>=prefs_retry){
             prefs_retry=now+3000;
             if(!shelf_prefs_loaded && pn_settings_load_shelf(&data_media,"/data/progress",&shelf_prefs)==PN_OK){shelf_prefs_loaded=true;if(shelf_mode)show_shelf("",false);}
-            if(!input_flags_loaded && pn_settings_load_flags(&data_media,"/data/progress",&input_flags)==PN_OK){input_flags_loaded=true;sync_mgmt_refresh_limit(input_flags);}
+            load_display_preferences();
             if(!vertical_turn_loaded && pn_settings_load_vertical_turn(&data_media,"/data/progress",&vertical_turn)==PN_OK)vertical_turn_loaded=true;
             if(!auto_lock_loaded && pn_settings_load_auto_lock(&data_media,"/data/progress",&auto_lock_minutes)==PN_OK)auto_lock_loaded=true;
             if(!status_bar_loaded && pn_settings_load_status_bar(&data_media,"/data/progress",&status_bar_prefs)==PN_OK){status_bar_loaded=true;pn_status_bar_set_active(&status_bar_prefs);}
@@ -5124,6 +5363,8 @@ static void device_task(void *arg){
             if(!index_wait_loaded && pn_settings_load_index(&data_media,"/data/progress",&index_wait)==PN_OK)index_wait_loaded=true;
          }} // 读取失败限频重试，不能每10ms重复访问存储。/ Rate-limit failed loads instead of repeating storage reads every 10 ms.
         input.config=(pn_reader_input_config_t){.left_hand=(input_flags&PN_INPUT_LEFT_HAND)!=0,.no_swipe=(input_flags&PN_INPUT_NO_SWIPE)!=0,.no_edge_tap=(input_flags&PN_INPUT_NO_EDGE_TAP)!=0,.no_keys=(input_flags&PN_INPUT_NO_KEYS)!=0,.vertical_turn=vertical_turn,.full_screen=reader_bars_hidden(),.vertical_layout=vlayout,.left_bar=lbar,.right_bar=rbar,.use_gestures=true,.gestures=gesture_prefs};
+        if((prebuilding || index_migration.dir) && (available!=PN_EMPTY || locked || opening || reader_active() || !shelf_mode || !prebuild_power() ||
+           transfer.impl || online_assets.impl || usb.open || ota_busy() || sd_media.usb_pending))identity_job_stop();
         if(!transfer.impl && !online_assets.impl && !usb.open && !ota.impl && now-last_card>=250){last_card=now;
             if(sd_media.available && pn_device_card_presence()==PN_STALE_MEDIA){if(reader_active()){if(epub.impl)(void)pn_epub_app_media_lost(&epub);else (void)pn_reader_app_media_lost(&reader);(void)stop_reader();}else (void)pn_media_detach(&sd_media);system_font_release();selected_path[0]=0;pn_reader_input_cancel(&input);message("卡已移除","保留上次阅读位置\n插卡后点下方重试");}}
         if((async_port.input_active && available==PN_OK && queued.kind==PN_DASYNC_POWER) || (!async_port.input_active && now-last_key>=100)){last_key=now;if((async_port.input_active || read_pico_pmu_take_key_short()) && now-boot>=1000){pn_reader_input_cancel(&input);
@@ -5166,8 +5407,55 @@ static void device_task(void *arg){
          }}
         {unsigned mode;if(pn_device_test_console_take_cache(&mode)){
             if(locked || opening || reader_active())ESP_LOGW(TAG,"Bootstrap test rejected: return to idle home first");
-            else if(mode==3){fresh_next=true;ESP_LOGI(TAG,"Isolated archive open armed");}
-            else{fresh_next=false;pn_bootstrap_diag_fault(mode);ESP_LOGI(TAG,"Bootstrap test fault=%u (read-only injection)",mode);}
+#ifdef PN_DIAG_VOLATILE
+            else if(mode==11){
+                unsigned reads=0;
+                uint64_t start=now_ms();
+                pn_status_t s=PN_BUSY;
+                if(home_mode && shelf_mode && reading_stats.loaded && !usb.open && !transfer.impl && !online_assets.impl && !ota_busy()){
+                    identity_job_stop();
+                    s=pn_journal_diag_check(&data_media,"/data/progress",reading_stats_admit,&reads);
+                }
+                ESP_LOGW(TAG,"Counter read-only status=%d reads=%u ms=%llu",(int)s,reads,(unsigned long long)(now_ms()-start));
+            }
+#endif
+            else if(mode>=7){
+                // 只重走已有候选的完整预建，不移除任何证明。/ Exercise the full powered job without removing existing proofs.
+                unsigned slot=mode-7;
+                pn_status_t built=PN_EMPTY;
+                if(home_mode && shelf_mode && !usb.open && !transfer.impl && !online_assets.impl && !ota_busy() &&
+                   sd_media.available && !sd_media.usb_pending && prebuild_power() && recent_snapshot && slot<recent_snapshot->count &&
+                   recent_snapshot->items[slot].format==PN_BOOK_EPUB){
+                    const char *path=recent_snapshot->items[slot].path;
+                    identity_job_stop();identity_cache_ready();
+                    built=pn_identity_cache_job_begin(&identity_job,&pool,&sd_media,path);
+                    if(built==PN_OK && !prebuild_begin(PN_BOOK_EPUB))built=PN_NO_MEMORY;
+                    if(built==PN_OK)identity_idle_probe.activity=last_input;
+                    ESP_LOGI(TAG,"Prebuild candidate bytes=%llu",(unsigned long long)recent_snapshot->items[slot].source_size);
+                }
+                ESP_LOGI(TAG,"Prebuild request slot=%u status=%d",slot,(int)built);
+            }
+            else if(mode==6){fresh_next=false;cold_proof_next=true;ESP_LOGI(TAG,"Source miss armed");}
+            else if(mode==4 || mode==5){
+                cold_proof_next=false;
+                if(pn_hot_session_drop_for_switch(&hot_session)==PN_OK){
+#ifdef PN_DIAG_VOLATILE
+                    // 验收会话启动后仅对内部日志使用内存副本。TF 安装仍使用原事务。/ Shadow internal journals only. Keep the actual TF installation transaction.
+                    static bool shadowed;
+                    if(mode==4 && !shadowed && reading_stats.loaded){
+                        size_t bytes=96*1024;
+                        void *memory=heap_caps_malloc(bytes,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+                        shadowed=pn_journal_diag_overlay(memory,bytes)==PN_OK;
+                        if(!shadowed)heap_caps_free(memory);
+                    }
+                    ESP_LOGW(TAG,"Volatile journal until reboot=%d",shadowed);
+#endif
+                    pn_epub_diag_pause_recents(mode==4);recent_loaded=false;last_read_known=false;
+                    ESP_LOGI(TAG,"Archive recent writes paused=%d",mode==4);
+                }
+            }
+            else if(mode==3){cold_proof_next=false;fresh_next=true;ESP_LOGI(TAG,"Isolated archive open armed");}
+            else{cold_proof_next=false;fresh_next=false;pn_bootstrap_diag_fault(mode);ESP_LOGI(TAG,"Bootstrap test fault=%u (read-only injection)",mode);}
         }}
         #endif
         if(opening){
@@ -5175,7 +5463,12 @@ static void device_task(void *arg){
             // Loading owns content routing: urgent keys/power run first; ordinary shelf contacts and background draws never reach the old page.
             if(!async_port.input_active && hardware.touch_ready){cst836u_touch_t touch={0};bool ending=false;bool valid=cst836u_read(hardware.touch,&touch)==ESP_OK && pn_device_touch_normalize(&touch,&ending)==PN_OK;int key=-1;pn_key_event_t event=pn_key_feed(&keys,touch.count,touch.x,touch.y,valid,now_ms(),&key);if(event!=PN_KEY_NONE)handle_key(key,event);}
             if(opening && available==PN_EMPTY){power_idle=0;pn_device_power_busy(PN_POWER_PRODUCT,true);(void)tick_opening();}
-            if(++background_rounds>=50u){background_rounds=0;pn_device_async_wait(&async_port,10);}else pn_device_async_wait(&async_port,1);
+            // 顺序整书校验每轮仍检查输入，每四轮让出一拍。其他加载任务保留原等待策略。
+            // Poll input every batch during sequential hashing, sleep one tick every fourth batch.
+            uint64_t hashed,total;
+            if(available==PN_EMPTY && pn_epub_app_open_job_progress(&foreground_open,&hashed,&total)==PN_OK && hashed && hashed<total){
+                if(++background_rounds>=4u){background_rounds=0;pn_device_async_wait(&async_port,1);}
+            }else if(++background_rounds>=50u){background_rounds=0;pn_device_async_wait(&async_port,10);}else pn_device_async_wait(&async_port,1);
             continue;
         }
         if(reader_active() && !locked){pn_status_t saved=epub.impl?pn_epub_app_tick(&epub,now_ms()):pn_reader_app_tick(&reader,now_ms());if(saved==PN_OK)progress_save_failed=false;else if(saved!=PN_BUSY){progress_save_failed=true;ESP_LOGW(TAG,"Pending progress save: %d",(int)saved);}}

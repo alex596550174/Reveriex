@@ -183,13 +183,13 @@ int main(void){
 
     /* 5. 系统保留字体不可删除，用户字体可删。/ Protected system font rejected; user font deletable. */
     fm->category=PN_FM_CAT_FONTS;
-    assert(pn_file_manager_is_protected(PN_FM_CAT_FONTS,"","HarmonyOS_Sans_SC_Regular.ttf"));
+    assert(pn_file_manager_is_protected(PN_FM_CAT_FONTS,"","ChillDuanHeiSong-Ext.otf"));
     assert(!pn_file_manager_is_protected(PN_FM_CAT_FONTS,"","custom.ttf"));
     assert(pn_media_acquire(&media,PN_MEDIA_READ,&rlease)==PN_OK);
     assert(pn_file_manager_scan(fm,&media,&rlease,&usage)==PN_OK && fm->count==2);
     assert(pn_media_release(&media,&rlease)==PN_OK);
     assert(pn_media_acquire(&media,PN_MEDIA_WRITE,&wlease)==PN_OK);
-    assert(pn_file_manager_delete(fm,&media,&wlease,"HarmonyOS_Sans_SC_Regular.ttf",false,NULL,0)==PN_UNSUPPORTED);
+    assert(pn_file_manager_delete(fm,&media,&wlease,"ChillDuanHeiSong-Ext.otf",false,NULL,0)==PN_UNSUPPORTED);
     assert(pn_file_manager_delete(fm,&media,&wlease,"custom.ttf",false,del_p,sizeof del_p)==PN_OK && !strcmp(del_p,user_font));
     assert(pn_media_release(&media,&wlease)==PN_OK);
 

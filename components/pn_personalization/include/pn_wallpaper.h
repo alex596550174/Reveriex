@@ -77,6 +77,8 @@ pn_status_t pn_wallpaper_mask_prepare(pn_pool_t *pool,pn_media_t *media,const pn
 pn_status_t pn_wallpaper_prepare_cached(pn_pool_t *,pn_media_t *,const pn_media_lease_t *,const char *,pn_wallpaper_transform_t,size_t,pn_frame_t *,const char *cache_dir);
 /// 完整源摘要绑定的原生预览；expected可空，成功才输出身份。/ Native preview bound to a full source digest; expected may be NULL, identity is output only on success.
 pn_status_t pn_wallpaper_prepare_identified(pn_pool_t *,pn_media_t *,const pn_media_lease_t *,const char *,pn_wallpaper_transform_t,size_t,pn_frame_t *,const char *,const pn_book_id_t *expected,pn_book_id_t *identity);
+/// 生成遮罩两平面并返回原图身份，供应用时验证。/ Prepare both mask planes and return the source identity for apply-time verification.
+pn_status_t pn_wallpaper_mask_prepare_identified(pn_pool_t *,pn_media_t *,const pn_media_lease_t *,const char *,pn_wallpaper_transform_t,size_t,pn_frame_t *,pn_frame_t *,const char *,pn_book_id_t *);
 /// 缓存完整原生灰度/透明平面，不降低遮罩画质。/ Cache native gray/alpha planes without reducing mask quality.
 pn_status_t pn_wallpaper_mask_prepare_cached(pn_pool_t *,pn_media_t *,const pn_media_lease_t *,const char *,pn_wallpaper_transform_t,size_t,pn_frame_t *,pn_frame_t *,const char *cache_dir);
 /// 144x256的16灰阶缩略缓存；路径/size/mtime/算法作变化探测，整CRC；不是源身份或应用校验。失败像素不可呈现。/ 144x256 16-gray thumbnail cache, keyed by path/size/mtime/algorithm with full CRC; never source identity/application validation. Do not present failed pixels.
@@ -117,18 +119,35 @@ pn_status_t pn_wallpaper_store_init(pn_wallpaper_store_t *store,pn_media_t *medi
 /// 从壁纸存储目录派生独立的阅读遮罩 A/B 槽（mask.a/mask.b），使壁纸与遮罩互不覆盖。
 /// Derive independent A/B reading-mask slots (mask.a/mask.b) in the same directory so lock wallpaper and reading mask never overwrite each other.
 pn_status_t pn_wallpaper_mask_store_init(const pn_wallpaper_store_t *lock_store,pn_wallpaper_store_t *mask_store);
+/// 横屏左右手共用一份记录。/ Both landscape handedness options use one record.
+pn_status_t pn_wallpaper_mask_direction_store(const pn_wallpaper_store_t *,bool landscape,pn_wallpaper_store_t *);
+/// 仅当本方向无记录时继承旧遮罩；显式关闭不继承。/ Inherit the legacy mask only when the direction has no record; explicit off wins.
+pn_status_t pn_wallpaper_mask_load(const pn_wallpaper_store_t *,const pn_media_lease_t *,bool landscape,pn_lock_selection_t *);
+/// 替换旧版壁纸槽之前保存其中的遮罩。/ Preserve a legacy mask before replacing the old wallpaper slots.
+pn_status_t pn_wallpaper_preserve_legacy_mask(const pn_wallpaper_store_t *,const pn_media_lease_t *);
+/// 更新引用旧路径的横竖遮罩，new_path 为 NULL 表示关闭。/ Update both masks referencing the old path; NULL new_path disables them.
+pn_status_t pn_wallpaper_mask_relocate(const pn_wallpaper_store_t *,const pn_media_lease_t *,const char *old_path,const char *new_path);
 
 enum {
     PN_WALLPAPER_ROTATE_WALL=1, ///< 锁屏壁纸随机轮播 / Random lock wallpaper rotation
     PN_WALLPAPER_ROTATE_MASK=2 ///< 阅读锁屏遮罩随机轮播 / Random reading lock mask rotation
 };
-/// 读取轮播开关，缺记录时两个均关闭。/ Load rotation flags, both off if no record exists.
-pn_status_t pn_wallpaper_rotation_load(const pn_wallpaper_store_t *store,const pn_media_lease_t *lease,uint8_t *flags);
-/// 切换指定开关，成功后返回已保存状态。/ Toggle one flag and return the persisted state on success.
-pn_status_t pn_wallpaper_rotation_toggle(const pn_wallpaper_store_t *store,uint8_t flag,uint8_t *flags);
+typedef struct {
+    uint8_t flags; ///< 轮播开关 / Shuffle flags
+    uint8_t angles; ///< 从低到高每两位为竖壁纸、竖遮罩、横壁纸、横遮罩 / Two bits each for portrait wall/mask then landscape wall/mask
+} pn_wallpaper_rotation_t;
+/// 缺记录默认关闭，旧版角度为零。/ Default off when absent; legacy angles are zero.
+pn_status_t pn_wallpaper_rotation_load(const pn_wallpaper_store_t *,const pn_media_lease_t *,pn_wallpaper_rotation_t *);
+/// -1切换开关，0至3保存指定方向的绝对角度。/ Toggle with -1 or save an absolute quarter turn (0..3).
+pn_status_t pn_wallpaper_rotation_change(const pn_wallpaper_store_t *,uint8_t flag,bool landscape,int angle,pn_wallpaper_rotation_t *);
+/// 读取对应类别与方向相对原图的顺时针角度。/ Clockwise quarter turns from the source for a category and orientation.
+uint8_t pn_wallpaper_rotation_angle(pn_wallpaper_rotation_t,bool landscape,bool mask);
+/// 轮播预览与锁屏共用解码，失败时丢弃临时画布。/ Shared preview and lock decode; discard scratch output on failure.
+pn_status_t pn_wallpaper_rotation_image(pn_pool_t *,pn_media_t *,const pn_media_lease_t *,const char *path,
+    pn_wallpaper_rotation_t rotation,pn_frame_t *gray,pn_frame_t *alpha);
 /// 随机准备锁屏图。underlay 非空时从 PNG 遮罩合成到正文副本；成功才更新 frame 和 chosen。/ Prepare a random lock image. With an underlay, composite a PNG mask over a copy of the reading frame. Update frame and chosen only on success.
 pn_status_t pn_wallpaper_rotation_prepare(pn_pool_t *pool,pn_media_t *media,const char *dir,uint32_t seed,
-    uint64_t previous,const uint8_t *underlay,pn_frame_t *frame,uint64_t *chosen);
+    pn_wallpaper_rotation_t rotation,uint64_t previous,const uint8_t *underlay,pn_frame_t *frame,uint64_t *chosen);
 /// 选最高有效序号；自定义/已缓存书封把位图读入frame（整屏、stride 342）。EMPTY无记录；CORRUPT两槽皆坏；错误时frame可能变化不可呈现，选择不变。
 /// Pick the highest valid sequence; custom/cached-book modes read the bitmap into frame (full screen, stride 342). EMPTY without records; CORRUPT when both slots are bad; on error frame may change and must not be shown while selection stays unchanged.
 pn_status_t pn_wallpaper_load(const pn_wallpaper_store_t *store,const pn_media_lease_t *lease,pn_lock_selection_t *selection,pn_frame_t *frame);
@@ -139,7 +158,7 @@ pn_status_t pn_wallpaper_save(const pn_wallpaper_store_t *store,const pn_media_l
 
 /// 将已预览的16灰阶/16级透明度平面写入内部缓存；调用方持源READ和缓存WRITE租约，源元数据须与预览一致。
 /// Cache previewed sixteen-gray/sixteen-alpha planes internally; caller holds source READ and cache WRITE leases and verifies source metadata against the preview.
-pn_status_t pn_wallpaper_mask_cache_save(const pn_wallpaper_store_t *store,const pn_media_lease_t *lease,const pn_lock_selection_t *selection,const pn_frame_t *gray,const pn_frame_t *alpha);
+pn_status_t pn_wallpaper_mask_cache_save(const pn_wallpaper_store_t *store,const pn_media_lease_t *lease,const pn_lock_selection_t *selection,const pn_book_id_t *identity,const pn_frame_t *gray,const pn_frame_t *alpha);
 
 /// 按选择绘制锁屏；custom/book时frame须已含位图，只叠加提示带。font为常驻UI字体，hint为一行提示文本。
 /// book模式由调用方先把封面画入frame；取不到封面时调用方应改用默认选择，本函数不检查frame内容。

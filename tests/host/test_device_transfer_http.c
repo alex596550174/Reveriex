@@ -63,15 +63,18 @@ esp_err_t httpd_resp_set_hdr(httpd_req_t *r,const char *key,const char *value){(
 esp_err_t httpd_resp_send(httpd_req_t *r,const char *data,int n){(void)r;if(n<0)n=(int)strlen(data);response_len=(size_t)n;if(n<(int)sizeof response){memcpy(response,data,(size_t)n);response[n]=0;}else if(n>=2){response[0]=data[0];response[1]=data[1];response[2]=0;}return ESP_OK;}
 static void add(const char *line){size_t at=0;for(unsigned i=0;i<headers;i++)at+=strlen(scratch+at)+1;strcpy(scratch+at,line);headers++;}
 static const char *request_ip="192.168.4.1";
-static cJSON *request(int method,const char *uri,const void *bytes,size_t n,const char *token,const char *extra){
+static cJSON *request_at(int method,const char *uri,const void *bytes,size_t n,const char *token,const char *extra,size_t offset){
  memset(scratch,0,sizeof scratch);headers=0;char source[64];snprintf(source,sizeof source,"Host: %s",request_ip);add(source);snprintf(source,sizeof source,"Origin: http://%s",request_ip);add(source);
  char line[256];if(token){snprintf(line,sizeof line,"Authorization: Bearer %s",token);add(line);}
  if(method==HTTP_POST || method==HTTP_PUT){snprintf(line,sizeof line,"Content-Length: %zu",n);add(line);if(method==HTTP_POST)add("Content-Type: application/json");}
- if(method==HTTP_PUT)add("X-Offset: 0");
+ if(method==HTTP_PUT){snprintf(line,sizeof line,"X-Offset: %zu",offset);add(line);}
  if(extra)add(extra);
  body=bytes;body_at=0;code=0;connection_close=false;content_gzip=false;response_len=0;response[0]=0;
  struct httpd_req_aux aux={.scratch=scratch,.scratch_size_limit=sizeof scratch-1,.scratch_cur_size=sizeof scratch-1,.req_hdrs_count=headers};
  httpd_req_t r={.handle=&route,.method=method,.uri=uri,.content_len=n,.user_ctx=route.user_ctx,.aux=&aux};route.handler(&r);return cJSON_Parse(response);
+}
+static cJSON *request(int method,const char *uri,const void *bytes,size_t n,const char *token,const char *extra){
+ return request_at(method,uri,bytes,n,token,extra,0);
 }
 static pn_network_credentials_t sink_last;static bool sink_forget,sink_busy;static unsigned sink_calls;
 static pn_status_t sink_submit(void *ctx,const pn_network_credentials_t *c,bool forget){(void)ctx;if(sink_busy)return PN_BUSY;sink_calls++;sink_forget=forget;if(!forget)sink_last=*c;return PN_OK;}

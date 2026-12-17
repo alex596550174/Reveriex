@@ -100,6 +100,8 @@ pn_status_t pn_reader_app_recent_idle(pn_reader_app_t *app,uint64_t now_ms);
 pn_status_t pn_reader_app_close(pn_reader_app_t *app,uint64_t now_ms);
 /// 保存后热挂起会话；预览/失败候选返回BUSY。/ Save then retain session; previews/failed candidates return BUSY.
 pn_status_t pn_reader_app_suspend(pn_reader_app_t *,uint64_t);
+/// Display suspended pixels only. No media access, resume or progress acknowledgement.
+pn_status_t pn_reader_app_wake_preview(const pn_reader_app_t *,pn_reader_present_fn,void *);
 /// 验证介质后呈现已确认正文，不解析、不推进位置。/ Validate media and redisplay confirmed body without parsing or advancing position.
 pn_status_t pn_reader_app_resume(pn_reader_app_t *,uint64_t,pn_reader_present_fn,void *);
 /// 更新顶部时间/电量/充电状态；不翻页或保存位置，未变化返回EMPTY。/ Refresh time/battery/charging only; no navigation or position saves; EMPTY if unchanged.

@@ -27,13 +27,45 @@
 extern const pn_font_blob_t pn_ui_font_blob;
 extern const size_t pn_ui_font_size;
 extern const size_t pn_reading_font_size;
-extern const size_t pn_harmony_font_size;
-extern const uint8_t pn_harmony_font_sha256[32],pn_ui_font_sha256[32],pn_reading_font_sha256[32];
+extern const size_t pn_latin_font_size;
+extern const uint8_t pn_latin_font_sha256[32],pn_ui_font_sha256[32],pn_reading_font_sha256[32];
 static pn_font_asset_t system_asset; ///< 产品owner唯一持有的外置系统字体 / External system face owned by the product owner
 static pn_text_source_t system_source; ///< 消费者关闭前保持不变的借用源 / Borrowed source kept immutable until consumers close
 static char system_path[PN_FONT_REFERENCE_PATH_MAX] PN_EXT_BSS_ATTR;
 static pn_media_t *system_media;
-pn_status_t pn_font_system_close(void){system_source=(pn_text_source_t){0};system_path[0]=0;system_media=NULL;return pn_font_asset_close(&system_asset);}
+// The full reading fallback has its own lifetime and never selects the UI face.
+static pn_font_asset_t full_asset;
+static pn_text_source_t full_source;
+bool pn_font_full_source(pn_text_source_t *out){
+    if(!out || !full_source.read_at || !full_source.validate || full_source.validate(full_source.ctx)!=PN_OK)return false;
+    *out=full_source;
+    return true;
+}
+pn_status_t pn_font_full_open(pn_pool_t *pool,pn_media_t *media,const char *path){
+    if(!pool || !media || !path)return PN_INVALID;
+    if(full_asset.impl)return full_source.validate(full_source.ctx);
+    pn_media_lease_t guard={0};
+    pn_status_t s=pn_media_acquire(media,PN_MEDIA_READ,&guard);
+    if(s==PN_OK)s=pn_font_asset_open(&full_asset,pool,media,&guard,path,0,24);
+    if(s==PN_OK)s=pn_font_asset_source(&full_asset,&full_source);
+    if(guard.ticket){
+        pn_status_t released=pn_media_release(media,&guard);
+        if(s==PN_OK)s=released;
+    }
+    if(s==PN_OK)pn_font_asset_suspend(&full_asset);
+    else {full_source=(pn_text_source_t){0};(void)pn_font_asset_close(&full_asset);}
+    return s;
+}
+pn_font_t *pn_font_full_ui(int pixels){
+    pn_font_t *font=NULL;
+    return full_asset.impl && pn_font_asset_ensure(&full_asset,pixels,&font)==PN_OK?font:NULL;
+}
+static pn_status_t close_selected(void){system_source=(pn_text_source_t){0};system_path[0]=0;system_media=NULL;return pn_font_asset_close(&system_asset);}
+pn_status_t pn_font_system_close(void){
+    full_source=(pn_text_source_t){0};
+    pn_status_t s=pn_font_asset_close(&full_asset),selected=close_selected();
+    return s==PN_OK?selected:s;
+}
 bool pn_font_system_available(void){return system_source.read_at && system_source.validate && system_source.validate(system_source.ctx)==PN_OK;}
 bool pn_font_system_source(pn_text_source_t *out){
     if(!out || !pn_font_system_available())return false;
@@ -52,15 +84,15 @@ pn_status_t pn_font_system_open(pn_pool_t *pool,pn_media_t *media,const char *pa
     // 源验证中的取消也不能当作失效：保留旧句柄，交给下一前台请求复用。
     // Cancellation during source validation is not invalidation: retain the old handle for the next foreground request.
     status=pn_cancel_checkpoint();if(status!=PN_OK)return status;
-    status=pn_font_system_close();if(status!=PN_OK)return status;
+    status=close_selected();if(status!=PN_OK)return status;
     pn_media_lease_t guard={0};status=pn_media_acquire(media,PN_MEDIA_READ,&guard);
     if(status==PN_OK)status=pn_font_asset_open(&system_asset,pool,media,&guard,path,0,24);
     if(status==PN_OK)status=pn_font_asset_source(&system_asset,&system_source);
     if(guard.ticket){pn_status_t released=pn_media_release(media,&guard);if(status==PN_OK)status=released;}
-    if(status==PN_OK){strcpy(system_path,path);system_media=media;pn_font_asset_suspend(&system_asset);}else (void)pn_font_system_close();
+    if(status==PN_OK){strcpy(system_path,path);system_media=media;pn_font_asset_suspend(&system_asset);}else (void)close_selected();
     return status;
 }
-static pn_status_t harmony_read(void *,uint64_t,uint8_t *,size_t,size_t *);
+static pn_status_t latin_read(void *,uint64_t,uint8_t *,size_t,size_t *);
 static pn_status_t reading_ui_read(void *,uint64_t,uint8_t *,size_t,size_t *);
 static pn_status_t reading_read(void *,uint64_t,uint8_t *,size_t,size_t *);
 /* 字形缓存：同一字符在分页量宽和绘制各加载一次轮廓，而每次加载要经cmap二分和loca/glyf多次小读取，在SD/网络盘上很慢。
@@ -259,7 +291,7 @@ static pn_status_t ui_fallback(pn_font_t *font,pn_font_t **out){
     if(e->ui_fallback.impl)s=pn_font_size(&e->ui_fallback,font->pixels);
     else{
         pn_text_source_t source=e->source.read_at==reading_ui_read?
-            (pn_text_source_t){NULL,pn_harmony_font_size,harmony_read,NULL}:pn_font_fallback_source();
+            (pn_text_source_t){NULL,pn_latin_font_size,latin_read,NULL}:pn_font_fallback_source();
         s=pn_font_open(&e->ui_fallback,e->pool,&source,font->pixels);
     }
     if(s==PN_OK)s=pn_font_weight(&e->ui_fallback,e->weight);
@@ -527,13 +559,13 @@ pn_status_t pn_font_warm(pn_font_t *font,uint32_t cp,int32_t x_64){
     pn_status_t status=draw_impl(font,NULL,cp,x_64,0,PN_FONT_GRAY,true,false);
     e->warming=false;e->pool->speculative_kind=kind;pn_cache_speculate(e->pool,false);pn_cache_unpin(&e->cache);return status;
 }
-static pn_status_t harmony_read(void *ctx,uint64_t offset,uint8_t *out,size_t cap,size_t *n){
-    (void)ctx;return pn_harmony_font_read(offset,out,cap,n);
+static pn_status_t latin_read(void *ctx,uint64_t offset,uint8_t *out,size_t cap,size_t *n){
+    (void)ctx;return pn_latin_font_read(offset,out,cap,n);
 }
 static pn_status_t reading_ui_read(void *ctx,uint64_t off,uint8_t *out,size_t cap,size_t *n){
     (void)ctx;return pn_font_blob_read(&pn_ui_font_blob,off,out,cap,n);
 }
-pn_text_source_t pn_font_latin_source(void){return (pn_text_source_t){NULL,pn_harmony_font_size,harmony_read,NULL};}
+pn_text_source_t pn_font_latin_source(void){return (pn_text_source_t){NULL,pn_latin_font_size,latin_read,NULL};}
 pn_text_source_t pn_font_resident_ui_source(void){return (pn_text_source_t){NULL,pn_ui_font_size,reading_ui_read,NULL};}
 pn_text_source_t pn_font_builtin_source(void){
     if(system_source.read_at && system_source.validate && system_source.validate(system_source.ctx)==PN_OK)return system_source;
@@ -554,7 +586,7 @@ pn_status_t pn_font_verify_retained(const pn_font_t *font){
     if(s!=PN_UNSUPPORTED)return s;
     // 仅这些常驻资源不受主机外部文件替换影响；未知port不作热命中。
     // Only these resident resources are unaffected by outside host file replacement; unknown ports cannot be warm hits.
-    bool resident=(e->source.read_at==harmony_read && e->source.size==pn_harmony_font_size) ||
+    bool resident=(e->source.read_at==latin_read && e->source.size==pn_latin_font_size) ||
         (e->source.read_at==reading_read && e->source.size==pn_reading_font_size) ||
         (e->source.read_at==reading_ui_read && e->source.size==pn_ui_font_size);
     if(e->source.ctx || !resident)return PN_UNSUPPORTED;
@@ -566,7 +598,7 @@ pn_status_t pn_font_source_identity(const pn_text_source_t *source,pn_book_id_t 
     if(source->validate){s=source->validate(source->ctx);if(s!=PN_OK)return s;}
     const uint8_t *digest=NULL;
     if(!source->ctx){
-        if(source->read_at==harmony_read && source->size==pn_harmony_font_size)digest=pn_harmony_font_sha256;
+        if(source->read_at==latin_read && source->size==pn_latin_font_size)digest=pn_latin_font_sha256;
         else if(source->read_at==reading_read && source->size==pn_reading_font_size)digest=pn_reading_font_sha256;
         else if(source->read_at==reading_ui_read && source->size==pn_ui_font_size)digest=pn_ui_font_sha256;
     }

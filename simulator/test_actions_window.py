@@ -37,9 +37,9 @@ with tempfile.TemporaryDirectory() as folder:
     # Deleting a book must still succeed when the system font holds a media read lease (preventing WRITE BUSY failures).
     import shutil
     fonts=root/'fonts';fonts.mkdir()
-    src_font=pathlib.Path(__file__).resolve().parents[1]/'assets'/'fonts'/'HarmonyOS_Sans_SC_Regular.ttf'
+    src_font=pathlib.Path(__file__).resolve().parents[1]/'assets'/'fonts'/'reverie-default.ttf'
     assert src_font.is_file(),src_font
-    shutil.copy2(src_font,fonts/'HarmonyOS_Sans_SC_Regular.ttf')
+    shutil.copy2(src_font,fonts/'reverie-default.ttf')
     (books/'c.txt').write_text('带系统字体删除测试。\n',encoding='utf-8')
     r=subprocess.run([sys.argv[1],'--library',str(books),'--state-dir',str(state),'--font-dir',str(fonts)],env=dict(os.environ,SDL_VIDEODRIVER='dummy',PN_SIM_LIBRARY_SCRIPT='library,'+','.join((COVER,DELETE,CONFIRM,'quit'))),capture_output=True,text=True,timeout=60)
     assert r.returncode==0 and 'used=0 live=0' in r.stdout,(r.stdout,r.stderr)

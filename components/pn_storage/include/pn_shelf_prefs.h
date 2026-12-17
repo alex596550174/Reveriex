@@ -7,13 +7,26 @@
 #include "pn_journal.h"
 /// 静态灰阶书架样式。/ Static grayscale shelf styles.
 typedef enum {PN_SHELF_DEFAULT=0,PN_SHELF_MINIMAL,PN_SHELF_WOOD,PN_SHELF_SPINES,PN_SHELF_PAPER,PN_SHELF_STYLE_COUNT} pn_shelf_style_t;
+/// 书脊相对默认值的差异，零即显示书名与描边。/ Spine differences from the default outlined title.
+enum { PN_SPINE_HIDE=1, PN_SPINE_PLAIN=2, PN_SPINE_PANEL=4 };
+/// v3 书脊空槽用两个三进制位，旧固件仍可校验和回写。/ Two trits in the unused v3 spine slot remain valid on downgrade.
+static inline uint8_t pn_spine_flags(uint8_t slot){return ((slot&3u)+3*(slot>>2))&7u;}
+/// 将三项差异编码为旧版可读的字段。/ Encode three preference bits for older readers.
+static inline uint8_t pn_spine_slot(uint8_t flags){return flags+flags/3;}
 /// 书库排列方式。/ Library sort order.
 typedef enum {PN_SHELF_SORT_NAME=0,PN_SHELF_SORT_ADDED,PN_SHELF_SORT_RECENT,PN_SHELF_SORT_COUNT} pn_shelf_sort_t;
 typedef struct {
     uint8_t columns; ///< 每行3或4本 / Three or four books per row
     uint8_t style; ///< pn_shelf_style_t样式 / A pn_shelf_style_t style
     uint8_t tools_hidden; ///< 书库标题开关，1 收起工具栏与目录入口 / Library title switch: one hides tools and folder picker
+    uint8_t landscape_appearance[PN_SHELF_STYLE_COUNT]; ///< 两个二位字段：继承、关闭、开启 / Two two-bit fields: inherit, off, on
 } pn_shelf_prefs_t;
+typedef struct {
+    bool rounded; ///< 封面圆角 / Rounded cover corners
+    bool title; ///< 封面下书名 / Title below the cover
+} pn_shelf_appearance_t;
+/// 解析横屏网格样式及两项覆盖。/ Resolve both overrides for a landscape grid style.
+pn_shelf_appearance_t pn_shelf_appearance(unsigned style,uint8_t overrides);
 /// 切换并持久化当前书库工具状态，同时保留已存密度与样式。/ Toggle persisted toolbar visibility, preserving stored density and style.
 pn_status_t pn_shelf_toggle_tools(pn_media_t *,const char *root,pn_shelf_prefs_t *);
 /// 默认3列与默认风格。/ Default three columns and default style.

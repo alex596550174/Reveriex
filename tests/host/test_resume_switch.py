@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory() as temporary:
             archive.writestr('different-source.txt', 'Original second fixture identity')
     for mode in ('settled', 'interrupted', 'early', 'next-interrupted'):
         state, frames = root / ('state-' + mode), root / ('frames-' + mode)
-        result = subprocess.run([args.binary, str(ROOT / 'assets/fonts/HarmonyOS_Sans_SC_Regular.ttf'), str(a), str(b), str(state), str(frames), mode], capture_output=True, text=True, timeout=150)
+        result = subprocess.run([args.binary, str(ROOT / 'assets/fonts/reverie-default.ttf'), str(a), str(b), str(state), str(frames), mode], capture_output=True, text=True, timeout=150)
         assert result.returncode == 0, (mode, result.stdout, result.stderr)
         rows = [dict(re.findall(r'(\w+)=([^ ]+)', line)) for line in result.stdout.splitlines() if line.startswith('switch ')]
         assert len(rows) == 4 and all(int(row['open_hits']) == 1 for row in rows[2:]), (mode, rows)

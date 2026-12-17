@@ -6,6 +6,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include "pn_online_ui.h"
+#include "pn_sd_layout.h"
 #include "cJSON.h"
 #include "pn_image.h"
 #include "pn_widgets.h"
@@ -188,6 +189,9 @@ pn_status_t pn_online_parse_manifest(const char *json, size_t len, pn_online_cat
             const cJSON *j_h = cJSON_GetObjectItemCaseSensitive(entry, "height");
             if (!cJSON_IsString(j_name) || !cJSON_IsString(j_path) || !cJSON_IsNumber(j_size)) continue;
             if (!safe_basename(j_name->valuestring) || !safe_relative_share_path(j_path->valuestring, spec->kind)) continue;
+            /* Ignore legacy system packs advertised by an upstream catalogue. */
+            if(spec->kind==PN_UPLOAD_FONT && cJSON_IsString(j_role) &&
+               !strcmp(j_role->valuestring,"system-fallback") && strcmp(j_name->valuestring,PN_SD_EXT_CJK))continue;
             double sz = j_size->valuedouble;
             if (sz <= 0.0 || sz > 64.0 * 1024.0 * 1024.0) continue;
 
@@ -338,7 +342,7 @@ const char *pn_online_apply_hint(pn_upload_kind_t kind) {
         case PN_UPLOAD_BACKGROUND: return "可在阅读内「排版 → 阅读背景」中选择应用";
         case PN_UPLOAD_BANNER:     return "可在「设置 → 书架与主页 → 首页横幅」中选择应用";
         case PN_UPLOAD_COVER:      return "与书同名的封面会在书架自动生效";
-        case PN_UPLOAD_FONT:       return "下载后自动用于系统与阅读缺字兜底，也可在字体管理中选用";
+        case PN_UPLOAD_FONT:       return "普通字体可在字体管理中选用，扩展库重新挂载后生效";
         case PN_UPLOAD_BOOK:       return "已加入书库，返回书架即可阅读";
         default:                   return "已保存至设备存储卡";
     }
@@ -779,7 +783,7 @@ static pn_status_t render_detail(pn_font_t *font, pn_frame_t *frame, const pn_on
         }
         if (s == PN_OK && cat->kind == PN_UPLOAD_FONT) {
             s = pn_w_callout(font, frame,
-                "下载后自动用于系统与阅读缺字兜底，也可在字体管理中选用。全程经完整性校验后原子落盘，不改动已有字体。",
+                "普通字体可在字体管理中选用，扩展库重新挂载后生效。全程经完整性校验后原子落盘，不改动已有字体。",
                 716, 176, 4u);
         }
         if (s == PN_OK && pn_font_size(font, 22) == PN_OK) {
@@ -841,7 +845,7 @@ int pn_online_ui_hit(const pn_online_view_t *view, int x, int y) {
     int lw = pn_ui_width(), lh = pn_ui_height();
     if (!view || x < 0 || x >= lw || y < 0 || y >= lh) return -1;
     // 顶部返回按钮区域 / Header back button hit zone
-    if (y < 120 && x < 200) return PN_ONLINE_CMD_BACK;
+    if (pn_ui_landscape()?pn_w_header_hit(x,y,false)==1:y<120 && x<200) return PN_ONLINE_CMD_BACK;
 
     if (view->screen == PN_ONLINE_SCREEN_CONNECTING) {
         if (pn_ui_landscape()) {
@@ -855,7 +859,7 @@ int pn_online_ui_hit(const pn_online_view_t *view, int x, int y) {
     }
 
     if (view->screen == PN_ONLINE_SCREEN_CATEGORIES) {
-        if (y < 120 && x >= lw - 160) return PN_ONLINE_CMD_REFRESH;
+        if (pn_ui_landscape()?pn_w_header_hit(x,y,true)==2:y<120 && x>=lw-160) return PN_ONLINE_CMD_REFRESH;
         if (!view->catalog) return -1;
         unsigned count = view->catalog->cat_count <= PN_ONLINE_MAX_CATS ? view->catalog->cat_count : 0u;
         if (pn_ui_landscape()) {

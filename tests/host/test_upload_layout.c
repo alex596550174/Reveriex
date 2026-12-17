@@ -4,17 +4,47 @@
 #include "pn_sd_layout.h"
 #include <assert.h>
 #include <string.h>
+/* 显式安装方向不受当前屏幕影响。 / Explicit install layout is independent of the screen. */
+static void test_orientation_routes(void){
+    const pn_orientation_t saved = pn_ui_orientation();
+    const pn_orientation_t landscape[] = {
+        PN_ORIENT_LANDSCAPE_L, PN_ORIENT_LANDSCAPE_R
+    };
+    const struct {
+        pn_upload_kind_t kind;
+        const char *portrait;
+        const char *landscape;
+    } resources[] = {
+        {PN_UPLOAD_WALLPAPER, "piconano/wallpapers/portrait", "piconano/wallpapers/landscape"},
+        {PN_UPLOAD_BACKGROUND, "piconano/backgrounds/portrait", "piconano/backgrounds/landscape"},
+        {PN_UPLOAD_MASK, "piconano/masks/portrait", "piconano/masks/landscape"}
+    };
+
+    for (size_t i = 0; i < sizeof landscape / sizeof landscape[0]; ++i) {
+        pn_ui_set_orientation(landscape[i]);
+        assert(!strcmp(pn_upload_directory(PN_UPLOAD_COVER), "piconano/covers"));
+        for (size_t j = 0; j < sizeof resources / sizeof resources[0]; ++j) {
+            assert(pn_upload_layout(resources[j].kind) == 2u);
+            assert(!strcmp(pn_upload_directory(resources[j].kind), resources[j].landscape));
+            assert(!strcmp(pn_upload_install_directory(resources[j].kind, 1u), resources[j].portrait));
+        }
+    }
+
+    pn_ui_set_orientation(PN_ORIENT_PORTRAIT);
+    for (size_t j = 0; j < sizeof resources / sizeof resources[0]; ++j) {
+        assert(pn_upload_layout(resources[j].kind) == 1u);
+        assert(!strcmp(pn_upload_directory(resources[j].kind), resources[j].portrait));
+        assert(!strcmp(pn_upload_install_directory(resources[j].kind, 2u), resources[j].landscape));
+    }
+    pn_ui_set_orientation(saved);
+}
+
 int main(void){
+    test_orientation_routes();
     assert(!strcmp(pn_upload_directory(PN_UPLOAD_BOOK),"piconano/books"));
     assert(!strcmp(pn_upload_directory(PN_UPLOAD_FONT),"piconano/fonts"));
     assert(!strcmp(pn_upload_directory(PN_UPLOAD_COVER),"piconano/covers"));
-    assert(!strcmp(pn_upload_directory(PN_UPLOAD_WALLPAPER),"piconano/wallpapers/portrait"));
-    pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
-    assert(!strcmp(pn_upload_directory(PN_UPLOAD_WALLPAPER),"piconano/wallpapers/landscape"));
-    assert(!strcmp(pn_upload_directory(PN_UPLOAD_BACKGROUND),"piconano/backgrounds/landscape"));
-    assert(!strcmp(pn_upload_directory(PN_UPLOAD_MASK),"piconano/masks/landscape"));
     assert(!strcmp(pn_upload_install_directory(PN_UPLOAD_MASK,0),"piconano/masks"));
-    pn_ui_set_orientation(PN_ORIENT_PORTRAIT);
     assert(!pn_upload_directory((pn_upload_kind_t)0));
     assert(PN_UPLOAD_BACKGROUND==5 && !strcmp(pn_upload_directory(PN_UPLOAD_BACKGROUND),"piconano/backgrounds/portrait"));
     assert(PN_UPLOAD_BANNER==6 && !strcmp(pn_upload_directory(PN_UPLOAD_BANNER),"piconano/banners"));

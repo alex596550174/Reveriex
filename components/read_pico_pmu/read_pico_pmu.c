@@ -693,9 +693,12 @@ esp_err_t read_pico_pmu_init(i2c_master_bus_handle_t bus_handle, const read_pico
         (unsigned long)s_snap.boot_id,
         pmu_power_name(s_snap.power_state)
     );
-    if (s_snap.fw_major != PMU_FW_MAJOR ||
-        s_snap.fw_minor != PMU_FW_MINOR ||
-        s_snap.fw_patch < PMU_FW_PATCH) {
+    // Each component is one byte in the CW32 identity response.
+    const uint32_t actual_fw = ((uint32_t)s_snap.fw_major << 16) |
+                               ((uint32_t)s_snap.fw_minor << 8) | s_snap.fw_patch;
+    const uint32_t expected_fw = ((uint32_t)PMU_FW_MAJOR << 16) |
+                                 ((uint32_t)PMU_FW_MINOR << 8) | PMU_FW_PATCH;
+    if (actual_fw < expected_fw) {
         ESP_LOGW(
             TAG, "CW32 fw %u.%u.%u older than host expect %u.%u.%u",
             s_snap.fw_major, s_snap.fw_minor, s_snap.fw_patch,

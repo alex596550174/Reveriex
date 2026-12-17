@@ -42,8 +42,8 @@ typedef struct {
  bool migrated; ///< 新地址允许匹配原文件 / Match the original file at the new address
  uint8_t bytes[PN_UPLOAD_CHUNK+1];
 } http_t;
-static const char *const messages[]={"成功","输入参数无效","资源正在使用或同名文件已存在","没有找到该文件或上传会话","空间、配额或大小超过限制","内存不足，请稍后重试","存储介质已失效","文件身份已经变化","上传已取消","暂不支持此格式","摘要或文件格式校验失败","读写失败，请重新查询后续传"};
-static const unsigned statuses[]={200,400,409,404,413,503,503,409,409,422,422,503};
+static const char *const messages[]={"成功","输入参数无效","资源正在使用或同名文件已存在","没有找到该文件或上传会话","空间、配额或大小超过限制","内存不足，请稍后重试","存储介质已失效","文件身份已经变化","上传已取消","暂不支持此格式或加密方式","文件格式错误、损坏或摘要不符","读写失败，请重新查询后续传","缺少正文文件，请换完整版本"};
+static const unsigned statuses[]={200,400,409,404,413,503,503,409,409,422,422,503,422};
 static uint64_t now_ms(void){return (uint64_t)(esp_timer_get_time()/1000);}
 static void lock(http_t *s){xSemaphoreTake(s->auth,portMAX_DELAY);}
 static void unlock(http_t *s){xSemaphoreGive(s->auth);}
@@ -154,8 +154,22 @@ static pn_upload_kind_t resource_route(const char *uri,const char **query){
 }
 static const char *kind_name(pn_upload_kind_t value){return value==PN_UPLOAD_BOOK?"book":value==PN_UPLOAD_FONT?"font":value==PN_UPLOAD_COVER?"cover":value==PN_UPLOAD_WALLPAPER?"wallpaper":value==PN_UPLOAD_BACKGROUND?"background":value==PN_UPLOAD_BANNER?"banner":value==PN_UPLOAD_MASK?"mask":value==PN_UPLOAD_DICT?"dict":"";}
 static esp_err_t execute(http_t *s,httpd_req_t *r,pn_transfer_command_t *command,unsigned success){
+#ifdef ESP_PLATFORM
+ // 仅在创建会话前背压，不打断已接收的分块、校验、取消或断点续传。
+ // Push back before session creation only, keeping chunk, verification, cancellation and resume available.
+ if(command->operation==PN_TRANSFER_BEGIN && heap_caps_get_free_size(MALLOC_CAP_DMA|MALLOC_CAP_8BIT)<8192)
+  return error(r,503,messages[PN_NO_MEMORY]);
+#if CONFIG_PN_TEST_CONSOLE
+ bool sample=command->operation==PN_TRANSFER_BEGIN || command->operation==PN_TRANSFER_COMPLETE ||
+   (command->operation==PN_TRANSFER_CHUNK && (!command->offset || command->offset/(8u<<20)!=(command->offset+command->length)/(8u<<20)));
+ if(sample)pn_transfer_memory_stage(command->operation==PN_TRANSFER_COMPLETE?"verify-start":command->operation==PN_TRANSFER_BEGIN?"begin":"chunk");
+#endif
+#endif
  pn_transfer_reply_t reply;pn_status_t status=pn_transfer_worker_execute(s->worker,command,&reply);
- if(status!=PN_OK)return error(r,status<=PN_IO?statuses[status]:503,status<=PN_IO?messages[status]:"传输服务不可用");
+#if defined(ESP_PLATFORM) && CONFIG_PN_TEST_CONSOLE
+ if(sample)pn_transfer_memory_stage(command->operation==PN_TRANSFER_COMPLETE?"verify-end":"reply");
+#endif
+ if(status!=PN_OK)return error(r,status<=PN_MISSING_CONTENT?statuses[status]:503,status<=PN_MISSING_CONTENT?messages[status]:"传输服务不可用");
  if(command->operation==PN_TRANSFER_BEGIN){
   s->migrated=false;
   s->pending=command->replace?(pn_upload_request_t){0}:reply.request;
@@ -320,7 +334,15 @@ pn_status_t pn_device_transfer_http_install(pn_device_transfer_http_t *http,cons
 static esp_err_t dispatch(httpd_req_t *r){
  http_t *s=r->user_ctx;
  if(xSemaphoreTake(s->serial,pdMS_TO_TICKS(3000))!=pdTRUE)return error(r,503,"正在接收其他传输，请稍后重试");
- esp_err_t result=dispatch_serial(r);xSemaphoreGive(s->serial);return result;
+#if defined(ESP_PLATFORM) && CONFIG_PN_TEST_CONSOLE
+ bool status_request=r->method==HTTP_GET && !strcmp(r->uri,"/api/v1/status");
+ if(status_request)pn_transfer_memory_stage("status-in");
+#endif
+ esp_err_t result=dispatch_serial(r);
+#if defined(ESP_PLATFORM) && CONFIG_PN_TEST_CONSOLE
+ if(status_request)pn_transfer_memory_stage("status-out");
+#endif
+ xSemaphoreGive(s->serial);return result;
 }
 pn_status_t pn_device_transfer_http_rebind(pn_device_transfer_http_t *out,const char *address){
  if(!out || !out->impl || !address || !*address || strlen(address)>=16 || strspn(address,"0123456789.")!=strlen(address))return PN_INVALID;

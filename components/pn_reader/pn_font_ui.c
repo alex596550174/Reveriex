@@ -15,12 +15,12 @@
 #include <string.h>
 #include <inttypes.h>
 typedef struct {bool ready,explicit_directory,focus_visible,inherited;bool success_notice; ///< 成功提示不提供失败重试 / Success notices do not offer error Retry
- pn_pool_t *pool;pn_reader_app_t *reader;pn_epub_app_t *epub;pn_catalog_page_t page;pn_font_preferences_t draft,current;pn_font_info_t info;char directory[PN_FONT_REFERENCE_PATH_MAX],cursor[PN_CATALOG_NAME_MAX];union { char dir[PN_FONT_REFERENCE_PATH_MAX]; char cursor[PN_CATALOG_NAME_MAX]; struct { pn_font_reference_t ref; pn_font_info_t info; } probe; } scratch;unsigned checked,missing;const char *notice;pn_reader_overlay_fn return_paint;void *return_ctx;} ui_t;
+ pn_pool_t *pool;pn_reader_app_t *reader;pn_epub_app_t *epub;pn_catalog_page_t page;pn_font_preferences_t draft;pn_font_reference_t current;pn_font_info_t info;char directory[PN_FONT_REFERENCE_PATH_MAX],cursor[PN_CATALOG_NAME_MAX];union { char dir[PN_FONT_REFERENCE_PATH_MAX]; char cursor[PN_CATALOG_NAME_MAX]; struct { pn_font_reference_t ref; pn_font_info_t info; } probe; } scratch;unsigned checked,missing;const char *notice;pn_reader_overlay_fn return_paint;void *return_ctx;} ui_t;
 /* 调用方目录优先，重试读取偏好不能改回旧字体所在目录。/ The caller's directory wins; retrying preferences cannot restore the old font's folder. */
 static pn_status_t preferences(ui_t *s){
  pn_status_t status=s->epub?pn_epub_app_fonts_get(s->epub,&s->draft,s->scratch.dir,sizeof s->scratch.dir):pn_reader_app_fonts_get(s->reader,&s->draft,s->scratch.dir,sizeof s->scratch.dir);
  if(status==PN_OK && !s->explicit_directory)strcpy(s->directory,s->scratch.dir);
- if(status==PN_OK){s->current=s->draft;s->inherited=s->epub?pn_epub_app_font_is_inherited(s->epub):pn_reader_app_font_is_inherited(s->reader);}
+ if(status==PN_OK){s->current=s->draft.primary;s->inherited=s->epub?pn_epub_app_font_is_inherited(s->epub):pn_reader_app_font_is_inherited(s->reader);}
  s->ready=status==PN_OK;return status;
 }
 static pn_status_t overlay(pn_font_ui_t *u,pn_reader_overlay_fn paint,pn_reader_present_fn present,void *ctx){ui_t *s=u->impl;return s->epub?pn_epub_app_overlay(s->epub,paint,u,present,ctx,PN_REFRESH_GL16):pn_reader_app_overlay(s->reader,paint,u,present,ctx,PN_REFRESH_GL16);}
@@ -59,11 +59,15 @@ static pn_status_t font_card_box(pn_font_t *font,pn_frame_t *frame,const char *n
  pn_w_round_fill(frame,x+16,y+(height-46)/2,46,46,12,PN_UI_PAPER);
  pn_w_icon(frame,PN_ICON_FONT,x+25,y+(height-28)/2,28,PN_UI_MUTED);
  int top=y+(height-70)/2;
- int text_w=w-80-(details?76:24)-(active?46:0);if(text_w<120)text_w=120;
+ int text_w=w-80-(details?(frame->width==684?96:76):24)-(active?46:0);if(text_w<120)text_w=120;
  pn_status_t status=label(font,frame,pn_brand_label(name),x+80,top+32,text_w,height<76?26:30,PN_UI_INK,PN_ALIGN_LEFT);
  if(status==PN_OK)status=label(font,frame,note,x+80,top+62,text_w,21,PN_UI_MUTED,PN_ALIGN_LEFT);
- if(active){int ax=x+w-(details?110:40);pn_w_dot(frame,(float)ax,(float)(y+height/2),16.0f,PN_UI_INK);pn_w_icon(frame,PN_ICON_CHECK,ax-11,y+height/2-11,22,PN_UI_PAPER);}
- if(details){pn_frame_rect(frame,x+w-68,y+18,1,height-36,PN_UI_RULE);pn_w_icon(frame,PN_ICON_CHEVRON,x+w-42,y+(height-26)/2,26,PN_UI_MUTED);}
+ if(active){int ax=x+w-(details?(frame->width==684?130:110):40);pn_w_dot(frame,(float)ax,(float)(y+height/2),16.0f,PN_UI_INK);pn_w_icon(frame,PN_ICON_CHECK,ax-11,y+height/2-11,22,PN_UI_PAPER);}
+ if(details){
+  int area=frame->width==684?88:68;
+  pn_frame_rect(frame,x+w-area,y+18,1,height-36,PN_UI_RULE);
+  pn_w_icon(frame,PN_ICON_CHEVRON,x+w-(area==88?57:42),y+(height-26)/2,26,PN_UI_MUTED);
+ }
  return status;
 }
 static pn_status_t font_card(pn_font_t *font,pn_frame_t *frame,const char *name,const char *note,int y,int height,bool active,bool focus,bool details){
@@ -79,7 +83,7 @@ static pn_status_t paint(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_
  if(land){
   int fw=frame->width,cw=fw-64;
   if(status==PN_OK && u->mode==0){
-   bool system=s->current.primary.kind==PN_FONT_RESIDENT;
+   bool system=s->current.kind==PN_FONT_RESIDENT;
    status=font_card_box(font,frame,s->inherited?"当前：跟随全局字体":"恢复全局字体",s->inherited?"已使用全局默认":"点此恢复跟随全局",32,126,564,74,s->inherited,!s->inherited,false);
    if(status==PN_OK)status=font_card_box(font,frame,"系统字体",system && !s->inherited?"本书独立指定":"自动多层补字",620,126,564,74,system && !s->inherited,false,true);
    char count[128];snprintf(count,sizeof count,"已安装 %zu 款",s->page.total);
@@ -88,7 +92,7 @@ static pn_status_t paint(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_
    for(size_t i=0;i<s->page.count && i<LIST_ROWS && status==PN_OK;i++){
     int col=(int)(i%2u),row=(int)(i/2u);
     char name[PN_CATALOG_NAME_MAX],note[128];strcpy(name,s->page.items[i].name);char *dot=strrchr(name,'.');if(dot && dot!=name)*dot=0;
-    bool active=s->current.primary.kind==PN_FONT_FILE && !strcmp(s->current.primary.path,s->page.items[i].path);
+    bool active=s->current.kind==PN_FONT_FILE && !strcmp(s->current.path,s->page.items[i].path);
     if(active)snprintf(note,sizeof note,"%s",s->inherited?"当前全局默认":"本书单独指定");else snprintf(note,sizeof note,"%llu KB · 点选应用",(unsigned long long)((s->page.items[i].size+1023)/1024));
     status=font_card_box(font,frame,name,note,32+col*588,248+row*106,564,96,active,s->focus_visible && i==u->selected,true);
    }
@@ -115,7 +119,7 @@ static pn_status_t paint(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_
   return status;
  }
  if(status==PN_OK && u->mode==0){
-  bool system=s->current.primary.kind==PN_FONT_RESIDENT;
+  bool system=s->current.kind==PN_FONT_RESIDENT;
   status=font_card(font,frame,s->inherited?"当前：跟随全局字体":"恢复全局字体（当前：本书独立）",s->inherited?"已使用全局默认 · 点选下方仅对本书生效":"点此清除本书独立设置，恢复跟随全局默认",INHERIT_Y,DEFAULT_H,s->inherited,!s->inherited,false);
   if(status==PN_OK)status=font_card(font,frame,PN_FONT_DEFAULT_NAME,system && !s->inherited?"本书独立指定 · 自动多层补字":"仅设置本书 · 自动多层补字",RESIDENT_Y,DEFAULT_H,system && !s->inherited,false,true);
   char count[128];snprintf(count,sizeof count,"已安装 %zu 款",s->page.total);
@@ -123,12 +127,12 @@ static pn_status_t paint(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_
   if(status==PN_OK)status=label(font,frame,count,352,TARGET_Y,300,24,PN_UI_MUTED,PN_ALIGN_RIGHT);
   for(size_t i=0;i<s->page.count && i<LIST_ROWS && status==PN_OK;i++){
    char name[PN_CATALOG_NAME_MAX],note[128];strcpy(name,s->page.items[i].name);char *dot=strrchr(name,'.');if(dot && dot!=name)*dot=0;
-   bool active=s->current.primary.kind==PN_FONT_FILE && !strcmp(s->current.primary.path,s->page.items[i].path);
+   bool active=s->current.kind==PN_FONT_FILE && !strcmp(s->current.path,s->page.items[i].path);
    if(active)snprintf(note,sizeof note,"%s",s->inherited?"当前全局默认":"本书单独指定");else snprintf(note,sizeof note,"%llu KB · 点选应用",(unsigned long long)((s->page.items[i].size+1023)/1024));
    status=font_card(font,frame,name,note,LIST_Y0+(int)i*LIST_PITCH,LIST_PITCH-8,active,s->focus_visible && i==u->selected,true);
   }
   if(status==PN_OK && !s->page.count)status=label(font,frame,"暂无外置字体，可在「传书 → 在线下载 → 字体」安装",32,LIST_Y0+64,620,24,PN_UI_MUTED,PN_ALIGN_LEFT);
-  if(status==PN_OK)status=label(font,frame,"点名称应用本书，点右侧查看详情",32,948,620,24,PN_UI_MUTED,PN_ALIGN_CENTER);
+  if(status==PN_OK)status=label(font,frame,"点名称立即应用到本书，点箭头查看详情",32,948,620,24,PN_UI_MUTED,PN_ALIGN_CENTER);
   snprintf(count,sizeof count,"%zu / %zu",s->page.total?s->page.index/PN_CATALOG_PAGE_DEFAULT+1:1,s->page.total?(s->page.total+PN_CATALOG_PAGE_DEFAULT-1)/PN_CATALOG_PAGE_DEFAULT:1);
   if(status==PN_OK)status=label(font,frame,count,228,PAGER_Y+54,228,28,PN_UI_INK,PN_ALIGN_CENTER);
   bool previous=s->page.index>0,next=s->page.more;
@@ -207,7 +211,7 @@ int pn_font_ui_hit(const pn_font_ui_t *u,int x,int y){
  if(!u || !u->impl || !u->active || x<0 || x>=uw || y<0 || y>=uh)return -1;
  if(u->preview)return PN_FUI_FORM;
  const ui_t *s=u->impl;
- int header=pn_w_header_hit(x,y,s->notice!=NULL && !s->success_notice);
+ int header=pn_w_settings_header_hit(x,y,s->notice!=NULL && !s->success_notice);
  if(header==1)return u->mode==0?PN_FUI_CANCEL:PN_FUI_BACK;
  if(header==2)return PN_FUI_RETRY;
  if(pn_ui_landscape()){
@@ -227,7 +231,7 @@ int pn_font_ui_hit(const pn_font_ui_t *u,int x,int y){
  if(u->mode==0){
   if(y>=INHERIT_Y && y<INHERIT_Y+DEFAULT_H)return PN_FUI_RESTORE_DEFAULT;
   if(y>=RESIDENT_Y && y<RESIDENT_Y+DEFAULT_H)return PN_FUI_RESIDENT;
-  if(y>=LIST_Y0 && y<LIST_Y0+LIST_ROWS*LIST_PITCH){unsigned row=(unsigned)(y-LIST_Y0)/LIST_PITCH;return row<s->page.count?(x>=564?PN_FUI_INFO:PN_FUI_ROW)+(int)row:-1;}
+  if(y>=LIST_Y0 && y<LIST_Y0+LIST_ROWS*LIST_PITCH){unsigned row=(unsigned)(y-LIST_Y0)/LIST_PITCH;return row<s->page.count && (y-LIST_Y0)%LIST_PITCH<LIST_PITCH-8?(x>=564?PN_FUI_INFO:PN_FUI_ROW)+(int)row:-1;}
   if(y>=PAGER_Y && y<PAGER_Y+88)return x<208 && s->page.index>0?PN_FUI_PREVIOUS:x>=476 && s->page.more?PN_FUI_NEXT:-1;
   return -1;
  }

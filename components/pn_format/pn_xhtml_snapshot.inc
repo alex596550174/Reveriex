@@ -4,7 +4,7 @@
 #include "pn_identity.h"
 #include "pn_crc32.h"
 #define SNAP_HEADER PN_XHTML_SNAPSHOT_HEADER_BYTES
-#define SNAP_STYLE 28u
+#define SNAP_STYLE 62u
 #define SNAP_RECORD 32u
 static uint64_t snap_get(const uint8_t *p,unsigned n){uint64_t v=0;for(unsigned i=0;i<n;i++)v|=(uint64_t)p[i]<<(8*i);return v;}
 static void snap_put(uint8_t *p,uint64_t v,unsigned n){for(unsigned i=0;i<n;i++)p[i]=(uint8_t)(v>>(8*i));}
@@ -27,6 +27,9 @@ static bool snap_string(const uint8_t *p,size_t n){
 }
 static void snap_style_put(uint8_t *p,const pn_xhtml_style_t *s){
     const pn_xhtml_length_t values[]={s->width,s->height,s->max_width,s->max_height};for(unsigned i=0;i<4;i++){snap_put(p+5*i,values[i].value,4);p[5*i+4]=values[i].percent;}
+    for(unsigned i=0;i<12;i++)snap_put(p+24+i*2,(uint16_t)s->length[i],2);
+    memcpy(p+48,s->page_break,2);memcpy(p+50,s->min_lines,2);p[52]=s->rule;p[53]=s->cell;p[54]=s->span;p[55]=s->columns;
+    snap_put(p+56,s->book_face,2);p[58]=s->avoid_break;p[60]=s->share_left;p[61]=s->share;
     p[20]=(uint8_t)s->align;p[21]=(uint8_t)((s->bold?1u:0u)|(s->italic?2u:0u)|(s->pre?4u:0u)|(s->hidden?8u:0u)|(s->sup?16u:0u)|(s->quote?32u:0u));p[22]=(uint8_t)s->heading;p[23]=s->component;
 }
 static bool snap_style_get(const uint8_t *p,pn_xhtml_style_t *s){
@@ -34,7 +37,11 @@ static bool snap_style_get(const uint8_t *p,pn_xhtml_style_t *s){
     if(p[20]>PN_XHTML_ALIGN_JUSTIFY || p[21]>63 || p[22]>6)return false;
     if(p[23]>PN_BC_PILL)return false;
     s->component=p[23];
-    for(unsigned i=24;i<SNAP_STYLE;i++)if(p[i])return false;
+    for(unsigned i=0;i<12;i++)s->length[i]=(int16_t)snap_get(p+24+i*2,2);
+    memcpy(s->page_break,p+48,2);memcpy(s->min_lines,p+50,2);s->rule=p[52];s->cell=p[53];s->span=p[54];s->columns=p[55];
+    s->book_face=(uint16_t)snap_get(p+56,2);s->avoid_break=p[58]!=0;
+    s->share_left=p[60];s->share=p[61];
+    if(p[60]+p[61]>240 || p[59] || p[58]>1 || p[48]>2 || p[49]>2 || p[50]>8 || p[51]>8 || p[52]>8)return false;
     s->align=(pn_xhtml_align_t)p[20];s->bold=(p[21]&1)!=0;s->italic=(p[21]&2)!=0;s->pre=(p[21]&4)!=0;s->hidden=(p[21]&8)!=0;s->sup=(p[21]&16)!=0;s->quote=(p[21]&32)!=0;s->heading=p[22];return true;
 }
 static size_t snap_extra(const model_record_t *r){return r->kind==PN_XHTML_TEXT?model_text_bytes(r):(size_t)r->value_size+r->alt_size;}

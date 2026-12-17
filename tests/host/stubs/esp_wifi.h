@@ -5,6 +5,8 @@ extern const char *pn_stub_wifi_event;
 #define WIFI_EVENT_AP_START 1
 #define WIFI_EVENT_AP_STOP 2
 #define WIFI_EVENT_STA_START 3
+#define WIFI_EVENT_STA_CONNECTED 52
+esp_err_t esp_wifi_disconnect(void);
 #define WIFI_EVENT_STA_DISCONNECTED 4
 #define WIFI_EVENT_AP_STACONNECTED 5
 #define WIFI_EVENT_AP_STADISCONNECTED 6

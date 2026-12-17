@@ -6,6 +6,11 @@
  * Frozen: paint only in rendering; no save before presentation; retain on close failure; never format.
  */
 #pragma once
+#include <stdbool.h>
+#if defined(ESP_PLATFORM) && defined(CONFIG_PN_TEST_CONSOLE) && CONFIG_PN_TEST_CONSOLE
+/// 仅诊断主循环在无活动会话时调用，保留正常进度保存。/ Diagnostic owner only, between sessions; progress stays enabled.
+void pn_epub_diag_pause_recents(bool pause);
+#endif
 #include "pn_font_preferences.h"
 #include "pn_catalog.h"
 #include "pn_cover.h"
@@ -80,6 +85,10 @@ pn_status_t pn_epub_app_open_on_media(pn_epub_app_t *,pn_pool_t *,pn_media_t *,c
 /// 本地/PC便捷打开，仍同源核心。/ Local/PC convenience open using the shared core.
 pn_status_t pn_epub_app_open(pn_epub_app_t *,pn_pool_t *,const char *,const char *,const char *,int,uint64_t);
 typedef struct {void *impl;} pn_epub_open_job_t; ///< 活动任务只能显式move移交，禁止复制；不是可阅读app / Transfer live ownership only through move, never copy; not a readable app
+#if defined(ESP_PLATFORM) && CONFIG_PN_TEST_CONSOLE
+/// 首步前模拟旧书无来源证明，保留整书 SHA 与进度。/ Before step one, simulate missing proofs while preserving full SHA and progress.
+bool pn_epub_diag_cold_source(pn_epub_open_job_t *);
+#endif
 /// 转移唯一任务至空目标，清空原wrapper；源/内部地址保持，不显示/推进。/ Transfer sole ownership to an empty target and clear the original wrapper; preserve source/internal addresses without presenting/advancing.
 pn_status_t pn_epub_app_open_job_move(pn_epub_open_job_t *,pn_epub_open_job_t *);
 /// 建立私有原书句柄和只读租约；复制参数，不排版/显示/提交记录。/ Establish a private book handle/READ lease and copy arguments, without layout, presentation or record commits.
@@ -127,6 +136,8 @@ pn_status_t pn_epub_app_recent_idle(pn_epub_app_t *,uint64_t);
 pn_status_t pn_epub_app_close(pn_epub_app_t *,uint64_t);
 /// 保存后热挂起会话；预览/失败候选返回BUSY。/ Save then retain session; previews/failed candidates return BUSY.
 pn_status_t pn_epub_app_suspend(pn_epub_app_t *,uint64_t);
+/// Display suspended pixels only. No media access, resume or progress acknowledgement.
+pn_status_t pn_epub_app_wake_preview(const pn_epub_app_t *,pn_reader_present_fn,void *);
 /// 验证介质后呈现已确认正文，不解析、不推进位置。/ Validate media and redisplay confirmed body without parsing or advancing position.
 pn_status_t pn_epub_app_resume(pn_epub_app_t *,uint64_t,pn_reader_present_fn,void *);
 /// 更新顶部时间/电量/充电状态；不翻页或保存位置，未变化返回EMPTY。/ Refresh time/battery/charging only; no navigation or position saves; EMPTY if unchanged.
@@ -181,6 +192,10 @@ pn_status_t pn_epub_app_toc_jump(pn_epub_app_t *,size_t,uint64_t,pn_reader_prese
 pn_status_t pn_epub_app_identity(const pn_epub_app_t *,pn_book_id_t *);
 /// 仅变化后完成整源SHA的新版本返回true，供控制层更新旧选择身份。/ True only after a changed version completes whole-source SHA, allowing the controller to update its old selection identity.
 bool pn_epub_app_source_reimported(const pn_epub_app_t *);
+/// 前台允许隔离阅读，须在首次推进前设置。/ Allow isolated foreground reading before the first step.
+void pn_epub_app_defer_identity(pn_epub_open_job_t *);
+/// 未核对完整来源时禁止身份交接。/ Withhold identity until source verification.
+bool pn_epub_app_provisional(const pn_epub_app_t *);
 /// 打开时所选字体缺失/被替换而暂用启动默认字体；记录未改。/ The saved font was missing or replaced at open, so the startup default is in use; the record is unchanged.
 bool pn_epub_app_font_unavailable(const pn_epub_app_t *);
 
@@ -316,7 +331,7 @@ bool pn_epub_app_bars_hidden(const pn_epub_app_t *);
 /// Extract dictionary lookup candidates near screen coordinate (x,y) on the current visible EPUB page; returns PN_EMPTY when no text is hit.
 pn_status_t pn_epub_app_word_at(pn_epub_app_t *app,int x,int y,char out[][PN_DICT_WORD_MAX],size_t max_out,size_t *count_out);
 
-#define PN_FOOTNOTE_TEXT_MAX 2048u ///< 弹窗脚注最大 UTF-8 字节数 / Maximum UTF-8 bytes extracted for a footnote popup
+#define PN_FOOTNOTE_TEXT_MAX (PN_NOTE_BYTES+1u) ///< 弹窗脚注最大 UTF-8 字节数 / Maximum UTF-8 bytes extracted for a footnote popup
 #define PN_FOOTNOTE_LABEL_MAX 48u ///< 脚注标题标记最大 UTF-8 字节数 / Maximum UTF-8 bytes for footnote marker label
 /// 命中的 EPUB 脚注元数据与跳转目标。/ Resolved EPUB footnote metadata and jump target.
 typedef struct {
@@ -334,6 +349,9 @@ typedef struct {
 /// Hit-test screen coordinate (x,y) on the current visible EPUB page for a footnote/annotation link and extract popup body text; returns PN_EMPTY on miss.
 pn_status_t pn_epub_app_footnote_at(pn_epub_app_t *app,int x,int y,pn_epub_footnote_t *meta,char *text,size_t text_cap,size_t *text_len);
 
+pn_status_t pn_epub_note_at(pn_epub_app_t *,int,int,pn_epub_footnote_t *,pn_note_content_t *);
+pn_status_t pn_epub_note_follow(pn_epub_app_t *,pn_epub_footnote_t *,pn_note_content_t *);
+pn_status_t pn_epub_note_image(pn_epub_app_t *,const char *,pn_frame_t *,int,int,int,int);
 /// 跳转到脚注目标位置并记录原页为返回锚点（复用书签返回入口）。
 /// Jump to a footnote target while saving the current page as a return anchor (reusing bookmark return).
 pn_status_t pn_epub_app_footnote_jump(pn_epub_app_t *app,const pn_epub_footnote_t *note,uint64_t now,pn_reader_present_fn present,void *ctx);

@@ -118,6 +118,42 @@ int main(void){
         memcpy(before,bytes,684*1216/2);
         assert(pn_shelf_render_ex(p,&font,&frame,23,false,true,covers,&dense)==PN_OK && !memcmp(before,bytes,684*1216/2));
     }
+    // 隐藏时其余两位不改变像素；可见四种组合互异，展开书的整幅封面始终不变。
+    // Hidden titles ignore both retained options. All visible combinations differ and leave the front cover unchanged.
+    uint8_t *visible[4];
+    for(unsigned i=0;i<4;i++){
+        dense.landscape_appearance=pn_spine_slot(2*i+1);
+        assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&dense)==PN_OK);
+        if(!i)memcpy(before,bytes,684*1216/2);
+        else assert(!memcmp(before,bytes,684*1216/2));
+        dense.landscape_appearance=pn_spine_slot(2*i);
+        assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&dense)==PN_OK);
+        assert(memcmp(before,bytes,684*1216/2));
+        for(unsigned j=0;j<i;j++)assert(memcmp(visible[j],bytes,684*1216/2));
+        visible[i]=malloc(684*1216/2);assert(visible[i]);memcpy(visible[i],bytes,684*1216/2);
+        for(int x=0;x<684;x++)if(pn_shelf_hit_ex(p,x,395,&dense)==p->face_indices[0]){
+            for(int y=320;y<478;y++)assert(pn_frame_get(&frame,x,y)==((before[y*342+x/2]>>(x%2?4:0))&15));
+        }
+    }
+    for(unsigned i=0;i<4;i++)free(visible[i]);
+    // 对照隐藏题字的同一册，空标题不铺纸，短签不延伸到书脊两端。
+    // Compare against bare cloth on the same spine. Empty titles leave no paper and short labels stay centered.
+    for(unsigned i=0;i<3;i++){
+        strcpy(p->items[1].name,i==0?".epub":i==1?"   .epub":"01-月落.epub");
+        dense.landscape_appearance=pn_spine_slot(PN_SPINE_PANEL);
+        assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&dense)==PN_OK);
+        int first=480,last=0;
+        for(int x=0;x<684;x++)if(pn_shelf_hit_ex(p,x,395,&dense)==1){
+            for(int y=320;y<480;y++)if(pn_frame_get(&frame,x,y)!=((before[y*342+x/2]>>((x&1)*4))&15)){
+                if(y<first)first=y;
+                if(y>last)last=y;
+            }
+        }
+        if(i<2)assert(first>last);
+        else assert(first>350 && last<445 && last-first>=40 && last-first<=60);
+    }
+    strcpy(p->items[1].name,"Book 1.epub");
+    dense.landscape_appearance=0;
     // 缺图、待提取和失败都须在封面上部绘制同一幅插图。/ Missing, pending and failed thumbnails must show the same illustration above the caption.
     const pn_cover_state_t unavailable[]={PN_COVER_NONE,PN_COVER_PENDING,PN_COVER_FAILED};
     for(size_t k=0;k<3;k++){

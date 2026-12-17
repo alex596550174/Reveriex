@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory() as temporary:
     with zipfile.ZipFile(book,'a') as archive:
         archive.writestr('bulk-verification.dat',random.Random(20261026).randbytes(8*1024*1024),compress_type=zipfile.ZIP_STORED)
     fonts=root/'fonts';fonts.mkdir()
-    shutil.copyfile(sys.argv[2],fonts/'HarmonyOS_Sans_SC_Regular.ttf')
+    shutil.copyfile(sys.argv[2],fonts/'reverie-default.ttf')
     frames=pathlib.Path(temporary)/'frames';frames.mkdir()
     env=dict(os.environ,PN_FEEDBACK_BOOK=str(book),PN_OPEN_FRAMES=str(frames))
     result=subprocess.run([sys.argv[1]],env=env,text=True,capture_output=True,timeout=110)

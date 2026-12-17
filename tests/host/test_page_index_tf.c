@@ -29,6 +29,27 @@ int main(void){
     // 内部仅余512KiB仍可提交140B可信根，TF大表保留空间独立。/ A 140-byte trusted root fits with 512 KiB internal free; the large TF table has its own reserve.
     pn_book_id_t book={{42}},key={{9}};pn_page_index_t index={0};uint64_t free_bytes=64u*1024u*1024u,internal_free=512u*1024u;pn_page_index_tf_space_port(capacity,&free_bytes);pn_page_index_space_port(internal_capacity,&internal_free);
     assert(pn_page_index_open(&index,&pool,&state,&write,root,&book,&key)==PN_OK && pn_page_index_use_tf(&index,&sd,&read,tf)==PN_OK && access(tf,F_OK));
+    pn_page_index_close(&index);
+    pn_book_id_t legacy={{98}},layout={{59}};
+    assert(!pn_page_index_open(&index,&pool,&state,&write,root,&legacy,&layout));
+    pn_page_index_entry_t old=entry(3);pn_page_index_add(&index,&old);drain(&index);pn_page_index_close(&index);
+    assert(!pn_media_release(&state,&write) && !pn_media_release(&sd,&read));
+    pn_page_migration_t migration={0};
+    for(unsigned attempt=0;attempt<2;attempt++){
+        unsigned steps=0;pn_status_t moved;
+        do{
+            moved=pn_page_migrate_step(&migration,&pool,&state,&sd,root,tf);assert(++steps<1000);
+            if(!attempt && migration.index.impl){pn_page_migrate_abort(&migration);break;}
+        }while(moved==PN_BUSY);
+        if(attempt)assert(moved==PN_EMPTY);
+        assert(!pn_media_active(&state) && !pn_media_active(&sd) && !pool.used);
+    }
+    assert(!pn_media_acquire(&state,PN_MEDIA_WRITE,&write) && !pn_media_acquire(&sd,PN_MEDIA_READ,&read));
+    assert(!pn_page_index_open(&index,&pool,&state,&write,root,&legacy,&layout));
+    pn_page_index_entry_t moved_entry;assert(!pn_page_index_near(&index,old.section,old.begin,false,&moved_entry));
+    assert(!pn_page_index_use_tf(&index,&sd,&read,tf) && pn_page_index_near(&index,old.section,old.begin,false,&moved_entry));
+    pn_page_index_close(&index);
+    assert(!pn_page_index_open(&index,&pool,&state,&write,root,&book,&key) && !pn_page_index_use_tf(&index,&sd,&read,tf));
     for(unsigned page=0;page<1800;page++){pn_page_index_entry_t e=entry(page);pn_page_index_add(&index,&e);if(page%200==199)drain(&index);}
     pn_page_index_entry_t e;assert(pn_page_index_near(&index,0,0,false,&e) && e.begin==0 && e.first.element==1);assert(pn_page_index_near(&index,1,100,true,&e) && e.begin==0 && e.first.element==601);
     assert(!pn_page_index_near(&index,0,0,true,&e) && !pn_page_index_near(&index,3,UINT64_MAX,false,&e));pn_page_index_close(&index);assert(!pool.used);
@@ -41,12 +62,19 @@ int main(void){
     added.begin=2;added.end=3;pn_page_index_add(&index,&added);pn_cancel_scope_t scope;pn_cancel_enter(&scope,cancelled,NULL);arm_read=true;pn_status_t paused;unsigned tries=0;
     do{paused=pn_page_index_flush(&index,true);assert(++tries<10000);}while(paused==PN_BUSY);
     assert(paused==PN_CANCELLED && cancel_after_read && pn_page_index_pending(&index));cancel_after_read=false;pn_cancel_leave(&scope);short_hash_read=true;drain(&index);short_hash_read=false;pn_page_index_close(&index);
-    char folder[320];snprintf(folder,sizeof folder,"%s/pages",tf);DIR *d=opendir(folder);assert(d);struct dirent *de;char path[768]={0},backup[776];
-    while((de=readdir(d)))if(strlen(de->d_name)==133)snprintf(path,sizeof path,"%s/%s",folder,de->d_name);
-    closedir(d);assert(*path);snprintf(backup,sizeof backup,"%s.bak",path);
-    char trusted[768]={0},state_indexes[320];snprintf(state_indexes,sizeof state_indexes,"%s/indexes",root);d=opendir(state_indexes);assert(d);
-    while((de=readdir(d)))if(strlen(de->d_name)==69)snprintf(trusted,sizeof trusted,"%s/%s",state_indexes,de->d_name);
-    closedir(d);assert(*trusted);uint8_t old_root[140],next_root[140];FILE *trust=fopen(trusted,"rb");assert(trust && fread(old_root,1,140,trust)==140 && !fclose(trust));
+    // 迁移样本与当前书籍共用目录，按完整身份查找。/ Select the current book independently of directory order.
+    char folder[320],path[768],backup[776],trusted[768],state_indexes[320],book_hex[65],key_hex[65];
+    DIR *d;struct dirent *de;
+    for(unsigned j=0;j<32;j++){
+        snprintf(book_hex+2*j,3,"%02x",book.sha256[j]);
+        snprintf(key_hex+2*j,3,"%02x",key.sha256[j]);
+    }
+    snprintf(folder,sizeof folder,"%s/pages",tf);
+    snprintf(path,sizeof path,"%s/%s-%s.pni",folder,book_hex,key_hex);
+    snprintf(backup,sizeof backup,"%s.bak",path);
+    snprintf(state_indexes,sizeof state_indexes,"%s/indexes",root);
+    snprintf(trusted,sizeof trusted,"%s/%s.pnrt",state_indexes,key_hex);
+    uint8_t old_root[140],next_root[140];FILE *trust=fopen(trusted,"rb");assert(trust && fread(old_root,1,140,trust)==140 && !fclose(trust));
     pn_book_id_t before_publish,after_publish;assert(pn_identity_file(&sd,&read,path,UINT64_MAX,&before_publish)==PN_OK);
     // 未完成的大暂存不能因双重配额计费永久挡住重建。/ Large abandoned staging must not permanently block rebuilding through double quota accounting.
     char orphan[776];snprintf(orphan,sizeof orphan,"%s.tmp",path);FILE *partial=fopen(orphan,"wb");assert(partial && !ftruncate(fileno(partial),32u*1024u*1024u) && !fclose(partial));

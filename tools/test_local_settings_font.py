@@ -19,7 +19,7 @@ def main():
         raise ValueError('Requires supplied TTF resources')
     identities = {p: digest(p) for p in fonts}
     args.output.mkdir(parents=True, exist_ok=True)
-    report = {'passed': False, 'fonts': [], 'scope': 'Host supplied-font TF-source ownership and settings pixels; not panel/HarmonyOS resource acceptance'}
+    report = {'passed': False, 'fonts': [], 'scope': 'Host supplied-font TF-source ownership and settings pixels; not panel/Noto Serif resource acceptance'}
     target = args.output / 'report.json'
     target.write_text(json.dumps(report), encoding='utf-8')
     with tempfile.TemporaryDirectory() as temporary:

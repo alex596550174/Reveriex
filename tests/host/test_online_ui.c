@@ -26,16 +26,16 @@ static const char *SAMPLE_MANIFEST =
          "\"sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"},"
         "{\"name\":\"../evil.png\",\"path\":\"assets/share/image/mask/evil.png\",\"size\":100},"
         "{\"name\":\"badpath.png\",\"path\":\"../secret.png\",\"size\":100},"
-        "{\"name\":\"wrongprefix.png\",\"path\":\"assets/fonts/HarmonyOS_Sans_SC_Regular.png\",\"size\":100},"
+        "{\"name\":\"wrongprefix.png\",\"path\":\"assets/fonts/Sample.png\",\"size\":100},"
         "{\"name\":\"badext.exe\",\"path\":\"assets/share/image/mask/badext.exe\",\"size\":100}"
       "]},"
       "{\"id\":\"wallpaper\",\"items\":[]},"
       "{\"id\":\"font\",\"items\":["
-        "{\"name\":\"HarmonyOS_Sans_SC_Regular.ttf\",\"stem\":\"HarmonyOS Sans SC 完整中文字库\","
+        "{\"name\":\"ChillDuanHeiSong-Ext.otf\",\"stem\":\"寒蝉端黑宋扩展补字库\","
          "\"subtitle\":\"全字集系统与阅读补字 · 含简繁与完整标点符号\","
-         "\"license\":\"HarmonyOS Sans 许可协议\",\"role\":\"system-fallback\","
-         "\"giteeUrl\":\"https://gitee.com/windssea/pico_nano/releases/download/share-assets/HarmonyOS_Sans_SC_Regular.ttf\","
-         "\"path\":\"assets/fonts/HarmonyOS_Sans_SC_Regular.ttf\",\"size\":8261128,"
+         "\"license\":\"OFL-1.1\",\"role\":\"system-fallback\","
+         "\"giteeUrl\":\"https://gitee.com/windssea/pico_nano/releases/download/share-assets/ChillDuanHeiSong-Ext.otf\","
+         "\"path\":\"assets/fonts/ChillDuanHeiSong-Ext.otf\",\"size\":8261128,"
          "\"sha256\":\"297b088424be212207df2ce8b98e335468b782aa6b96832af0b8b773d711e2b1\"},"
         "{\"name\":\"untrusted_url.ttf\",\"path\":\"assets/fonts/untrusted_url.ttf\","
          "\"giteeUrl\":\"https://evil.example.com/x.ttf\",\"size\":1024},"
@@ -109,12 +109,12 @@ int main(int argc, char **argv) {
 
     const pn_online_item_t *font_item = &cat->items[cat->categories[5].first_item];
     assert(font_item->kind == PN_UPLOAD_FONT);
-    assert(strcmp(font_item->name, "HarmonyOS_Sans_SC_Regular.ttf") == 0);
-    assert(strcmp(font_item->path, "assets/fonts/HarmonyOS_Sans_SC_Regular.ttf") == 0);
-    assert(strcmp(font_item->gitee_url, "https://gitee.com/windssea/pico_nano/releases/download/share-assets/HarmonyOS_Sans_SC_Regular.ttf") == 0);
+    assert(strcmp(font_item->name, "ChillDuanHeiSong-Ext.otf") == 0);
+    assert(strcmp(font_item->path, "assets/fonts/ChillDuanHeiSong-Ext.otf") == 0);
+    assert(strcmp(font_item->gitee_url, "https://gitee.com/windssea/pico_nano/releases/download/share-assets/ChillDuanHeiSong-Ext.otf") == 0);
     assert(font_item->is_system_fallback);
     assert(font_item->has_sha256);
-    assert(strstr(font_item->license, "HarmonyOS") != NULL);
+    assert(strstr(font_item->license, "OFL") != NULL);
     assert(strlen(font_item->subtitle) > 0u);
     // 非官方 Gitee 前缀的 giteeUrl 必须被清空拦截。/ Untrusted giteeUrl prefixes must be stripped.
     const pn_online_item_t *untrusted = &cat->items[cat->categories[5].first_item + 1u];
@@ -133,8 +133,8 @@ int main(int argc, char **argv) {
         free(mjson);
         assert(strcmp(real_cat->categories[5].id, "font") == 0 && real_cat->categories[5].count >= 1u);
         const pn_online_item_t *real_font = &real_cat->items[real_cat->categories[5].first_item];
-        assert(strcmp(real_font->name, "HarmonyOS_Sans_SC_Regular.ttf") == 0);
-        assert(real_font->is_system_fallback && real_font->has_sha256 && real_font->size == 8261128u);
+        assert(strcmp(real_font->name, "ChillDuanHeiSong-Ext.otf") == 0);
+        assert(real_font->is_system_fallback && real_font->has_sha256 && real_font->size == 14471076u);
 
         // 模拟固定目录检测（未安装 -> 安装后已安装）/ Simulate fixed SD directory check (uninstalled -> installed)
         char tmpdir[] = "/tmp/pn_online_test_XXXXXX";
@@ -145,7 +145,7 @@ int main(int argc, char **argv) {
         char dir1[320], dir2[320], ffile[384];
         snprintf(dir1, sizeof dir1, "%s/" PN_SD_APP, tmpdir);
         snprintf(dir2, sizeof dir2, "%s/" PN_SD_FONTS, tmpdir);
-        snprintf(ffile, sizeof ffile, "%s/" PN_SD_FONTS "/HarmonyOS_Sans_SC_Regular.ttf", tmpdir);
+        snprintf(ffile, sizeof ffile, "%s/" PN_SD_FONTS "/ChillDuanHeiSong-Ext.otf", tmpdir);
         assert(mkdir(dir1, 0700) == 0 && mkdir(dir2, 0700) == 0);
         FILE *tf = fopen(ffile, "wb");
         assert(tf != NULL);
@@ -169,7 +169,7 @@ int main(int argc, char **argv) {
 #ifdef PN_REPO_ROOT
     {
         char hpath[512];
-        snprintf(hpath, sizeof hpath, "%s/assets/fonts/HarmonyOS_Sans_SC_Regular.ttf", PN_REPO_ROOT);
+        snprintf(hpath, sizeof hpath, "%s/assets/fonts/reverie-default.ttf", PN_REPO_ROOT);
         pn_media_init(&tf_media);
         assert(pn_media_attach(&tf_media, 1u) == PN_OK);
         if (pn_font_system_open(&pool, &tf_media, hpath) == PN_OK) has_sys_font = true;

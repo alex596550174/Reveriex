@@ -32,7 +32,7 @@ static pn_status_t xj_load_sheet(void *ctx,const char *path){
         if(j->sheet.sources==16)return PN_LIMIT;
         char *copy=pn_alloc_tagged(j->pool,PN_MEM_DOCUMENT,j->css[i].size+1);if(!copy)return PN_NO_MEMORY;
         memcpy(copy,j->css[i].bytes,j->css[i].size);
-        return sheet_finish(&j->sheet,copy,j->css[i].size);
+        return sheet_finish(&j->sheet,copy,j->css[i].size,path);
     }
     if(j->css_count==16)return PN_LIMIT;
     strcpy(j->needed,path);return PN_BUSY;

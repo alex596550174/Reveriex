@@ -7,7 +7,7 @@
  */
 #pragma once
 #include "pn_font.h"
-#define PN_FONT_CHAIN_MAX 4u ///< 最大回退槽数（用户备用/可选TF系统字库/内置阅读中文/内置西文符号）/ Maximum fallback slots (user fallback / optional TF system / resident CJK / resident Latin-symbol)
+#define PN_FONT_CHAIN_MAX 5u ///< 最大回退槽数（用户备用/可选TF系统字库/内置阅读中文/TF完整中文/内置西文符号）/ Maximum fallback slots (user fallback / optional TF system / resident CJK / full TF CJK / resident Latin-symbol)
 typedef struct {
     pn_font_t *primary; ///< 借用正文字体，owner保持对象有效 / Borrowed primary; owner keeps object valid
     pn_pool_t *pool; ///< 借用内存owner / Borrowed memory owner
@@ -16,7 +16,10 @@ typedef struct {
     unsigned count; ///< 有效回退槽数（1..PN_FONT_CHAIN_MAX）/ Valid fallback slot count (1..PN_FONT_CHAIN_MAX)
     unsigned cjk_index; ///< 内置中文阅读回退槽索引（未单独成槽时为 PN_FONT_CHAIN_MAX）/ Resident CJK reading fallback slot index (or PN_FONT_CHAIN_MAX)
     unsigned fallback_index; ///< 用户配置备用槽索引（无备用时为 PN_FONT_CHAIN_MAX）/ User fallback slot index (or PN_FONT_CHAIN_MAX)
+    unsigned full_index; ///< Optional full reading face on TF
     unsigned system_index; ///< 可选TF完整系统字库槽索引（未纳入时为 PN_FONT_CHAIN_MAX）/ Optional TF system font slot index (or PN_FONT_CHAIN_MAX)
+    pn_font_t *embedded; /* borrowed only during one styled glyph operation */
+    uint32_t hits[64]; /* codepoint and one-based slot, never an engine pointer */
 } pn_font_chain_t;
 typedef struct {
     pn_font_t *font; ///< 本次选中引擎；跳过不可见格式符时为 primary / Selected engine; primary when an invisible control is skipped

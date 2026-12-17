@@ -39,6 +39,9 @@
 #define PN_SETUI_COLUMNS 19 ///< 加0或1选择3或4列 / Plus zero or one for three or four columns
 #define PN_SETUI_HOME 25 ///< 底栏首页请求 / Bottom-bar home request
 #define PN_SETUI_STYLE_PAPER 980 ///< 纸页书架 / Paper shelf
+#define PN_SETUI_SHELF_CORNERS 1075 ///< 直角或圆角 / Square or rounded corners
+#define PN_SETUI_SHELF_TITLE 1077 ///< 隐藏或显示书名 / Hide or show titles
+#define PN_SETUI_SHELF_RESET 1079 ///< 恢复当前横屏样式默认 / Restore current landscape style defaults
 #define PN_SETUI_STYLE 21 ///< 加0至3选择书架样式 / Plus zero through three for a shelf style
 #define PN_SETUI_TURN 26 ///< 加0直接（优化消残影）、加1水波纹翻页 / Plus 0 direct (anti-ghost), plus 1 ripple turns
 #define PN_SETUI_TURN_CRISP 122 ///< 高清无闪翻页（完整48相GL16+静默白推）/ Flash-free crisp turns (full 48-phase GL16 + white-push)
@@ -78,7 +81,9 @@
 #define PN_SETUI_LOCK 860 ///< 打开「锁屏与唤醒」二级页 / Open the "Lock & Wake" sub-page
 #define PN_SETUI_KEYS_TAB 862 ///< 862..865切换「翻页与按键」四页签（0屏下三键/1屏幕手势/2触控区域/3摘录自翻）/ 862..865 switch "Page Turn & Keys" 4 tabs
 #define PN_SETUI_ABOUT_TAB 866 ///< 866..867切换「时间、更新与关于」双页签（0时间与更新/1设备与存储）/ 866..867 switch "Time, Update & About" 2 tabs
-#define PN_SETUI_FONTS_TAB 868 ///< 当前「字体与界面 → 界面与书架」右页签 / Active right tab on "Fonts & UI"
+#define PN_SETUI_FONTS_TAB 868 ///< 界面页签 / Display tab
+#define PN_SETUI_SHELF_TAB 1085 ///< 书架页签 / Shelf tab
+#define PN_SETUI_SPINE 1086 ///< 1086..1088 显示、描边、背景 / Visibility, outline, background
 #define PN_SETUI_LOCK_TAB 869 ///< 当前「锁屏与唤醒 → 锁屏与唤醒」左页签 / Active left tab on "Lock & Wake"
 #define PN_SETUI_GSTYLE_BARS 55 ///< 全局去上下栏开关 / Toggle global hide top/bottom bars
 #define PN_SETUI_GSTYLE_RESET 56 ///< 恢复全局默认排版 / Reset global default typesetting
@@ -240,6 +245,8 @@ typedef struct {
     bool has_home;pn_home_prefs_t home;
     bool has_global_style;pn_style_t global_style;
     bool has_about;pn_settings_about_t about;
+    pn_media_t *font_media; ///< 首帧前准备样张字体 / Prepare sample faces before first paint
+    const char *font_directory; ///< 借用字体目录 / Borrowed font directory
     bool global_from_home; ///< 从首页直达全局排版 / Global typesetting opened from Home
     bool has_initial_screen;int initial_screen;uint8_t initial_tab; ///< 可选直达子页命令与分页，避免跨页签切换时闪现主页 / Optional direct-entry screen command and tab to avoid flashing root
 } pn_settings_snapshot_t;
@@ -255,6 +262,7 @@ typedef struct {
 typedef struct {
     void *impl; ///< 初始NULL / Initially NULL
     bool active; ///< 返回后false / False after Back
+    bool global_from_home; ///< 全局排版的返回来源 / Return route for global typesetting
     bool presented; ///< 最近绘制已呈现 / Latest drawing was presented
     int request; ///< 0或导航/对时请求，调用方处理后清零 / Zero or a navigation/time request; callers clear it after handling
     bool index_wait; ///< 开启等待完整索引，关闭首屏后后台构建 / Wait for a full index when on, build after the first frame when off

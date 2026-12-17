@@ -17,8 +17,8 @@ add_custom_command(OUTPUT ${ui_font_c} COMMAND ${Python3_EXECUTABLE}
     DEPENDS ${PN_ROOT}/tools/embed_font_view.py "${ui_font}" "${reading_font}" VERBATIM)
 set(reading_font_c ${CMAKE_CURRENT_BINARY_DIR}/pn_reading_font.c)
 add_custom_command(OUTPUT ${reading_font_c} COMMAND ${Python3_EXECUTABLE} ${PN_ROOT}/tools/embed_binary.py ${PN_ROOT}/assets/fonts/reverie-default.ttf ${reading_font_c} pn_reading_font --deflate-blocks 32768 DEPENDS ${PN_ROOT}/tools/embed_binary.py ${PN_ROOT}/assets/fonts/reverie-default.ttf VERBATIM)
-set(harmony_font_c ${CMAKE_CURRENT_BINARY_DIR}/pn_harmony_font.c)
-add_custom_command(OUTPUT ${harmony_font_c} COMMAND ${Python3_EXECUTABLE} ${PN_ROOT}/tools/embed_binary.py ${PN_ROOT}/assets/fonts/HarmonyOS_Sans_Regular.ttf ${harmony_font_c} pn_harmony_font --deflate-blocks 32768 DEPENDS ${PN_ROOT}/tools/embed_binary.py ${PN_ROOT}/assets/fonts/HarmonyOS_Sans_Regular.ttf VERBATIM)
+set(latin_font_c ${CMAKE_CURRENT_BINARY_DIR}/pn_latin_font.c)
+add_custom_command(OUTPUT ${latin_font_c} COMMAND ${Python3_EXECUTABLE} ${PN_ROOT}/tools/embed_binary.py ${PN_ROOT}/assets/fonts/NotoSerif-Medium-subset.ttf ${latin_font_c} pn_latin_font --deflate-blocks 32768 DEPENDS ${PN_ROOT}/tools/embed_binary.py ${PN_ROOT}/assets/fonts/NotoSerif-Medium-subset.ttf VERBATIM)
 set(sudoku_c ${CMAKE_CURRENT_BINARY_DIR}/pn_sudoku_bank.c)
 add_custom_command(OUTPUT ${sudoku_c} COMMAND ${Python3_EXECUTABLE} ${PN_ROOT}/tools/embed_binary.py ${PN_ROOT}/assets/sudoku/bank/puzzles.pnsd ${sudoku_c} pn_sudoku_bank --pnsd-per-tier 100 --deflate DEPENDS ${PN_ROOT}/tools/embed_binary.py ${PN_ROOT}/assets/sudoku/bank/puzzles.pnsd VERBATIM)
 set(sokoban_c ${CMAKE_CURRENT_BINARY_DIR}/pn_sokoban_bank.c)
@@ -35,7 +35,7 @@ add_custom_command(OUTPUT ${tsumego_c} COMMAND ${Python3_EXECUTABLE} ${PN_ROOT}/
 add_custom_command(OUTPUT ${shelf_art_c} COMMAND ${Python3_EXECUTABLE} ${PN_ROOT}/tools/embed_shelf_art.py ${PN_ROOT}/assets/bookshelf/bindings.pn4 ${shelf_art_c} DEPENDS ${PN_ROOT}/tools/embed_shelf_art.py ${PN_ROOT}/tools/embed_binary.py ${PN_ROOT}/assets/bookshelf/bindings.pn4 VERBATIM)
 set(art_c ${CMAKE_CURRENT_BINARY_DIR}/pn_firmware_art.c)
 add_custom_command(OUTPUT ${art_c} COMMAND ${Python3_EXECUTABLE} ${PN_ROOT}/tools/build_firmware_art.py "${PN_ROOT}/assets/image/书签背景.png" ${art_c} ${CMAKE_CURRENT_BINARY_DIR}/pn_firmware_art.json DEPENDS ${PN_ROOT}/tools/build_firmware_art.py ${PN_ROOT}/tools/build_brand_image.py "${PN_ROOT}/assets/image/书签背景.png" VERBATIM)
-add_library(pn_core STATIC ${ui_font_c} ${reading_font_c} ${harmony_font_c} ${art_c} ${sudoku_c} ${sokoban_c} ${nonogram_c} ${xiangqi_c} ${klotski_c} ${tsumego_c} ${shelf_art_c}
+add_library(pn_core STATIC ${ui_font_c} ${reading_font_c} ${latin_font_c} ${art_c} ${sudoku_c} ${sokoban_c} ${nonogram_c} ${xiangqi_c} ${klotski_c} ${tsumego_c} ${shelf_art_c}
     ${PN_ROOT}/components/pn_image/pn_builtin_art.c
     ${PN_ROOT}/components/pn_update/pn_update.c
     ${PN_ROOT}/components/pn_personalization/pn_brand_image.c
@@ -60,6 +60,7 @@ add_library(pn_core STATIC ${ui_font_c} ${reading_font_c} ${harmony_font_c} ${ar
     ${PN_ROOT}/components/pn_reader/pn_epub_reader.c
     ${PN_ROOT}/components/pn_reader/pn_epub_app.c
     ${PN_ROOT}/components/pn_reader/pn_bootstrap.c
+    ${PN_ROOT}/components/pn_reader/pn_install_proof.c
     ${PN_ROOT}/components/pn_reader/pn_source_blocks.c
     ${PN_ROOT}/components/pn_reader/pn_reading_store.c
     ${PN_ROOT}/components/pn_reader/pn_resume.c
@@ -249,3 +250,8 @@ target_link_libraries(pn_core PUBLIC Threads::Threads)
 target_include_directories(pn_core PUBLIC ${PN_ROOT}/components/pn_qr/include PRIVATE ${PN_ROOT}/components/pn_qr/vendor)
 
 target_link_libraries(pn_core PUBLIC pn_cjson)
+
+if(PN_COUNTER_EVIDENCE_FILE)
+    include("${PN_ROOT}/cmake/pn_counter_evidence.cmake")
+    pn_counter_evidence("${PN_ROOT}/components/pn_storage/pn_journal.c")
+endif()

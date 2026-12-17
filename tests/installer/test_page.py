@@ -36,7 +36,7 @@ class InstallerPage(unittest.TestCase):
             copytree(ROOT / path, root / path)
         fonts_dst = root / "assets/fonts"
         fonts_dst.mkdir(parents=True, exist_ok=True)
-        for name in ("HarmonyOS_Sans_SC_Regular.ttf", "HarmonyOS_Sans_LICENSE.txt", "packs-manifest.json"):
+        for name in ("ChillDuanHeiSong-Ext.otf", "CHILLDUANHEISONG-OFL.txt", "packs-manifest.json"):
             copyfile(ROOT / "assets/fonts" / name, fonts_dst / name)
         (root / "docs").mkdir(parents=True, exist_ok=True)
         for doc in ("docs/CHANGELOG.md", "docs/INSTALLATION.md"):
@@ -110,11 +110,11 @@ class InstallerPage(unittest.TestCase):
         font_cat = cats["font"]
         self.assertGreaterEqual(font_cat["count"], 1)
         self.assertTrue((self.site / font_cat["pack"]["path"]).is_file())
-        harmony = next(i for i in font_cat["items"] if i["name"] == "HarmonyOS_Sans_SC_Regular.ttf")
-        self.assertTrue((self.site / harmony["path"]).is_file())
-        self.assertTrue((self.site / harmony["licensePath"]).is_file())
-        self.assertTrue((self.site / harmony["pack"]["path"]).is_file())
-        self.assertEqual(harmony.get("role"), "system-fallback")
+        latin = next(i for i in font_cat["items"] if i["name"] == "ChillDuanHeiSong-Ext.otf")
+        self.assertTrue((self.site / latin["path"]).is_file())
+        self.assertTrue((self.site / latin["licensePath"]).is_file())
+        self.assertTrue((self.site / latin["pack"]["path"]).is_file())
+        self.assertEqual(latin.get("role"), "system-fallback")
         self.assertTrue((self.site / "assets/share/manifest.json").is_file())
         ids = {attrs["id"] for _, attrs in Page(self.site).elements if "id" in attrs}
         for required_id in ("share-section", "share-tabs", "share-grid", "share-lightbox", "share-pack-gitee"):

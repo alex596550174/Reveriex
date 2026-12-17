@@ -228,7 +228,22 @@ int main(int argc,char **argv){
     layout.width=10;assert(pn_epub_reader_reflow(&reader,&layout)==PN_OK);location(&jump,"OPS/long.xhtml",NULL);show(&reader,PN_READ_JUMP,&jump,"A",&time);
     for(unsigned i=1;i<=40;i++){char text[2]={(char)('A'+i%26),0};show(&reader,PN_READ_NEXT,NULL,text,&time);}
     for(unsigned i=0;i<35;i++){char text[2]={(char)('A'+(39-i)%26),0};show(&reader,PN_READ_PREVIOUS,NULL,text,&time);}
-    assert(nodes[0].position.offset==5);layout.width=30;assert(pn_epub_reader_reflow(&reader,&layout)==PN_OK);location(&jump,"OPS/b.xhtml",&target);show(&reader,PN_READ_JUMP,&jump,"IJK",&time);
+    assert(nodes[0].position.offset==5);
+    // Resume one row after a natural boundary. Backfill from the preceding
+    // page and return to the exact saved offset without repeating a character.
+    pn_xhtml_position_t saved_offset=nodes[0].position;
+    layout.height=80;
+    layout.baseline_grid=true;
+    layout.ascent=12;
+    assert(pn_epub_reader_reflow(&reader,&layout)==PN_OK);
+    location(&jump,"OPS/long.xhtml",&saved_offset);
+    show(&reader,PN_READ_JUMP,&jump,"FGHI",&time);
+    show(&reader,PN_READ_PREVIOUS,NULL,"BCDE",&time);
+    show(&reader,PN_READ_NEXT,NULL,"FGHI",&time);
+    layout.height=20;
+    layout.baseline_grid=false;
+    layout.ascent=0;
+    layout.width=30;assert(pn_epub_reader_reflow(&reader,&layout)==PN_OK);location(&jump,"OPS/b.xhtml",&target);show(&reader,PN_READ_JUMP,&jump,"IJK",&time);
     location(&jump,"OPS/a.xhtml",&b);jump.version=2;calls=save.calls;assert(pn_epub_reader_prepare(&reader,PN_READ_JUMP,&jump,&receipt)==PN_UNSUPPORTED && save.calls==calls);
     jump.version=1;jump.position.offset=999;assert(pn_epub_reader_prepare(&reader,PN_READ_JUMP,&jump,&receipt)==PN_INVALID);
     assert(pn_epub_reader_progress(&reader,&progress)==PN_OK);pn_epub_location_t before=progress.location;

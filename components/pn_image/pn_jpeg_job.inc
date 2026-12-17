@@ -94,7 +94,7 @@ pn_status_t pn_jpeg_job_step(pn_jpeg_job_t *job,pn_jpeg_info_t *info){
     case JPEG_JOB_END:if(!jpeg_finish_decompress(&d->jpeg))stop(d,PN_CORRUPT);j->phase=JPEG_JOB_PADDING;break;
     case JPEG_JOB_PADDING:{
         size_t n=d->source.bytes_in_buffer;if(n>1024u*1024u-j->padding)stop(d,PN_LIMIT);
-        for(size_t i=0;i<n;i++)if(d->source.next_input_byte[i])stop(d,PN_CORRUPT);
+        for(size_t i=0;i<n;i++)if(!jpeg_padding_byte(d->source.next_input_byte[i]))stop(d,PN_CORRUPT);
         j->padding+=n;d->source.bytes_in_buffer=0;n=0;pn_status_t s=d->input->read(d->input->ctx,d->buffer,sizeof d->buffer,&n);
         if(s==PN_EMPTY){if(n)stop(d,PN_CORRUPT);done=true;break;}
         if(s!=PN_OK)stop(d,s);

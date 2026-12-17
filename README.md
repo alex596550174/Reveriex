@@ -2,21 +2,57 @@
 
 Reveriex 是面向小纸阅读器 Read Pico 的固件，基于 PicoNano。目标设备为 RDP-G01-W（ESP32-S3、E0470A01 墨水屏、684 × 1216、16 灰阶、8 MiB PSRAM、16 MiB Flash）。设备与 PC 模拟器共用解析、字体、排版和界面源码。
 
-当前版本为 **Reveriex 1.4.3-1.2**，基于 [PicoNano 1.4.3](https://github.com/windssea/pico_nano/releases/tag/v1.4.3)。本版修复锁屏残留焦点框，以及 Wi-Fi 传书丢失分块回执后的恢复。支持横屏双栏、CBZ 和 EPUB 漫画阅读，横竖屏共用整行段距设置。
+当前源码版本为 **Reveriex 1.4.7-1.2**，基于 [PicoNano 1.4.7](https://github.com/windssea/pico_nano/releases/tag/v1.4.7)。书脊可显示真实封面纹理，书名、描边和纸签可分别设置。沿用 Reveriex 的缺图显示、寒蝉端黑宋、Noto Serif 补字、EPUB 排版、Wi-Fi 重连和 USB 预读。合并范围、测试结果和回退限制见[变更记录](docs/CHANGELOG.md)。
 
 开发使用 ESP-IDF v6.1。Windows 开发环境可运行 `tools/run_sim.ps1 -Demo`，用仓库提供的原创演示资源预览。固件与模拟器入口见[构建文档](docs/BUILDING.md#开发时保持可见模拟器)。
 
-已有兼容双槽布局的 Read Pico 可通过 USB 更新。应用镜像、校验值与适用范围见 [Reveriex 1.4.3-1.2 发布页](https://github.com/alex596550174/Reveriex/releases/tag/v1.4.3-1.2)。
+已有兼容双槽布局的 Read Pico 可通过 USB 更新。上一版应用镜像、校验值与适用范围见 [Reveriex 1.4.3-1.2 发布页](https://github.com/alex596550174/Reveriex/releases/tag/v1.4.3-1.2)。
 
 ## Reveriex 的改动
 
+- [1.3 EPUB 升级与本地验收记录](docs/EPUB_UPGRADE_2026-12-15.md)涵盖正文样式和分页、表格、书内字体、脚注与补字性能。
+- [安装寒蝉端黑宋扩展补字库（Windows / macOS）](#安装扩展补字库)。内置 Noto Serif Medium 补充西文及符号。
+- EPUB 脚注按需分页，正文上限为 64 KiB。点击全屏可展开阅读，点图片可放大，再点返回。带下划线的书内注释链接可打开第二层，点返回回到原注释。表格按行顺序逐格换行，保留表头强调。
 - 系统界面与正文默认使用寒蝉端黑宋，已有的字体选择继续生效。设备界面和内置传书页使用 Reveriex 标识。
 - 正文默认行距为 1.6，段距为 0 行，首行缩进 2 字。全局和单书段距均可按 0–5 行调整，旧的百分比段距在手动调整前继续生效。
-- TXT 与 EPUB 横排按设定行距分页，根据字形墨迹平衡版心上下留白。中文标点压缩空白，在可用页边距内条件悬挂。修复 EPUB 竖排插图位置、横排左对齐和行内小图后的页尾间距。
-- 移植 ThingsOS 的八条直带水波纹和 GC16 文字刷新波形，前翻和后翻采用相反的扫屏方向，保留周期全刷。
+- TXT 与 EPUB 横排按设定行距分页，普通正文使用固定起始基线，短页与满页逐行对齐，EPUB 普通正文优先采用阅读器行距。中文标点压缩空白，在可用页边距内条件悬挂。修复 EPUB 竖排插图位置、横排左对齐和行内小图后的页尾间距。
+- 阅读水波纹沿用 ThingsOS 的八条直带和 GC16 文字波形，改为相邻两带同时启动，普通翻页从 43 拍缩至 39 拍。首页常规操作使用快速局刷，保留到期清屏。
 - 移除默认开机图、首页山水、默认锁屏图、等待插画、内置阅读背景和章首花饰。缺封面时使用 Reveriex 的题签与大首字样式。
 
 详见[变更记录](docs/CHANGELOG.md#本地定制)。
+
+## 安装扩展补字库
+
+刷完固件后，如需显示更多生僻字，可将寒蝉端黑宋扩展字体单独复制到 TF 卡。它只包含补充字形，阅读时继续使用原来的主字体。已有的 `ChillDuanHeiSong-Full.ttf` 可以保留。
+
+1. [下载扩展字体包](https://github.com/alex596550174/Reveriex/raw/refs/heads/main/assets/fonts/ChillDuanHeiSong-Ext.tar.xz)。解压 `ChillDuanHeiSong-Ext.tar.xz`，取出 `ChillDuanHeiSong-Ext.otf`（14,471,076 字节）。macOS 可双击解压。Windows 可在下载目录打开 PowerShell，运行 `tar -xf .\ChillDuanHeiSong-Ext.tar.xz`。也可直接使用下方脚本，自动解压并复制。
+2. 用数据线连接阅读器，进入 USB 存储模式，或关机后用读卡器连接 TF 卡。确认盘内有自己的书籍或 `piconano` 目录。
+3. 从 TF 卡根目录打开 `piconano`，再打开 `fonts`，缺少的文件夹可手动创建。只把解压出的 `.otf` 文件复制进去。下表以盘符 `E:` 和卷名 `PICO` 为例。
+
+| 系统 | 最终文件位置 |
+| --- | --- |
+| Windows 文件资源管理器 | `E:\piconano\fonts\ChillDuanHeiSong-Ext.otf` |
+| macOS 访达 | `/Volumes/PICO/piconano/fonts/ChillDuanHeiSong-Ext.otf` |
+
+复制完成后，安全弹出 TF 卡，退出 USB 存储模式或将卡装回阅读器。重新挂载后系统自动补字。重新打开书籍，检查之前显示为方框的字。
+
+### 用脚本安装和校验
+
+已安装 Python 3.9 或更高版本的用户也可以用脚本完成第 3 步。[下载安装脚本](https://github.com/alex596550174/Reveriex/raw/refs/heads/main/tools/install_reveriex_font.py)，与下载的 `.tar.xz` 压缩包或已解压的 `.otf` 字体放在同一文件夹，在该文件夹打开终端。把示例盘符或卷名换成实际值。下载了完整仓库的用户可以直接在 `tools` 目录运行以下命令。
+
+**Windows PowerShell**
+
+```powershell
+py -3 .\install_reveriex_font.py E:\
+```
+
+**macOS 终端**
+
+```sh
+python3 ./install_reveriex_font.py "/Volumes/PICO"
+```
+
+脚本只接收 TF 卡根目录。它会创建所需目录并校验 SHA-256。若同名文件已存在且校验通过，会跳过复制。若校验失败，先备份并移走旧文件，确认下载完整后重试。看到“校验通过”后安全弹出并重新挂载。
 
 ## 鸣谢
 
@@ -54,7 +90,7 @@ Reveriex 是面向小纸阅读器 Read Pico 的固件，基于 PicoNano。目标
 | [lunar-javascript](https://github.com/6tail/lunar-javascript) | 离线中式黄历数据的生成来源；[固定提交与MIT许可](LICENSES/calendar-manifest.json)。 |
 | [Noto Sans SC / Google Fonts](https://github.com/google/fonts/tree/main/ofl/notosanssc) | 内置中文与应急字库的OFL源字体；[UI字库清单](LICENSES/ui-font-manifest.json)、[正文字库清单](LICENSES/reading-font-manifest.json)。 |
 | [寒蝉端黑宋](https://github.com/Warren2060/ChillDuanHeiSong) | Reveriex 系统和正文默认字体，见[字库清单](assets/fonts/reverie-default.json)与 [SIL OFL 1.1 许可](assets/fonts/CHILLDUANHEISONG-OFL.txt)。 |
-| [HarmonyOS Sans / 华为](https://developer.huawei.com/consumer/cn/design/resource) | 原始字体资源；使用范围、摘要及原许可见[字体来源清单](LICENSES/harmony-font-manifest.json)。 |
+| Noto Serif Medium | [字体信息](LICENSES/latin-font-manifest.json) · [OFL 许可](assets/fonts/NOTOSERIF-OFL.txt) |
 | [ECDICT](https://github.com/skywind3000/ECDICT) / [chinese-xinhua](https://github.com/pwxcoo/chinese-xinhua) / [CC-CEDICT](https://www.mdbg.net/chinese/dictionary?page=cc-cedict) | 网页刷机页可选开源 StarDict 离线词典数据（MIT / MIT / CC BY-SA 4.0）；原许可分别见 [ECDICT](LICENSES/ECDICT-LICENSE.txt)、[chinese-xinhua](LICENSES/chinese-xinhua-LICENSE.txt)、[CC-CEDICT](LICENSES/CC-CEDICT-LICENSE.txt)。 |
 | [SDL2](https://github.com/libsdl-org/SDL/tree/SDL2) / [fontTools](https://github.com/fonttools/fonttools) | PC模拟器显示与字体资源生成工具。 |
 

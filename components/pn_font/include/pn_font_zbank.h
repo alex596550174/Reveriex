@@ -26,8 +26,8 @@ pn_status_t pn_font_zbank_read(const pn_font_zbank_t *bank, uint64_t offset, uin
 /// 读取内置常驻中文阅读字体原始字节。/ Read exact original bytes of the resident CJK reading font.
 pn_status_t pn_reading_font_read(uint64_t offset, uint8_t *out, size_t cap, size_t *n);
 
-/// 读取内置常驻 HarmonyOS 西文字体原始字节。/ Read exact original bytes of the resident HarmonyOS font.
-pn_status_t pn_harmony_font_read(uint64_t offset, uint8_t *out, size_t cap, size_t *n);
+/// 读取内置常驻 Noto Serif 西文字体原始字节。/ Read exact original bytes of the resident Noto Serif font.
+pn_status_t pn_latin_font_read(uint64_t offset, uint8_t *out, size_t cap, size_t *n);
 
 /// 复用静态 PSRAM 解压工作区对完整原始 DEFLATE 流做一次性按需解压；owner 串行调用。
 /// Decompress a raw DEFLATE stream on demand reusing the static PSRAM inflate scratch; serialized owner calls.

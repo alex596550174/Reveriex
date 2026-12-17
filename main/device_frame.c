@@ -195,10 +195,20 @@ pn_status_t pn_device_frame_dirty_mask_orient(pn_orientation_t orient,const uint
         if(rows)rows[(unsigned)py>>3]|=(uint8_t)(1u<<(py&7));
         if(first_row<0)first_row=py;
         last_row=py;
-        int l=0;while(l<608 && now[l]==was[l])l++;
-        int r=607;while(r>l && now[r]==was[r])r--;
-        if(l<left)left=l;
-        if(r>right)right=r;
+        // Only pixels outside the accumulated bounds can widen the update.
+        // Compare blocks first so narrow UI changes do not rescan long blank margins byte by byte.
+        if(left && (left==608 || memcmp(now,was,(size_t)left))){
+            int l=0;
+            while(l+16<=left && !memcmp(now+l,was+l,16))l+=16;
+            while(l<left && now[l]==was[l])l++;
+            left=l;
+        }
+        if(right<607 && (right<0 || memcmp(now+right+1,was+right+1,(size_t)(607-right)))){
+            int r=607;
+            while(r-15>right && !memcmp(now+r-15,was+r-15,16))r-=16;
+            while(r>right && now[r]==was[r])r--;
+            right=r;
+        }
     }
     if(first_row<0){*box=(pn_device_box_t){0};return PN_OK;}
     int lw=orient_w(orient),lh=orient_h(orient),x0,x1,y0,y1;

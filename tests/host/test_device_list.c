@@ -19,12 +19,48 @@ enum EpdDrawError epd_draw_base(EpdRect area,const uint8_t *data,EpdRect crop,en
 }
 static bool cancelled(void *ctx){(void)ctx;return true;}
 static void pointer(unsigned count,int y,uint64_t now){pn_status_t s;assert(pn_font_manage_pointer(&font_manage,count,400,y,true,now,present,NULL,&s) && (s==PN_OK || s==PN_EMPTY));}
+static void test_daily_clock(void){
+    const uint32_t midnight=1704067200u-8u*3600u+86400u;
+    assert(local_sync_day(midnight-1)+1==local_sync_day(midnight));
+    remember_sync_day(midnight);
+    remember_sync_day(midnight+1);
+    assert(stub_commits==1 && stub_day==local_sync_day(midnight));
+    daily_attempted=false;data_ready=panel_known=clock_known=shelf_mode=true;
+    clock_base_sec=midnight;
+    usb.open=true;try_daily_sync(10);assert(!daily_attempted);
+    usb.open=false;reader_turn_pending=true;try_daily_sync(10);assert(!daily_attempted);
+    reader_turn_pending=false;try_daily_sync(10);assert(daily_attempted && !daily_running);
+    remember_sync_day(midnight+86400u);assert(stub_commits==2);
+    daily_attempted=data_ready=panel_known=clock_known=shelf_mode=false;
+    clock_base_sec=stub_day=stub_commits=0;
+}
 int main(int argc,char **argv){
+    test_daily_clock();
+    assert(PN_INPUT_FLAGS_DEFAULT==0 && pn_settings_refresh_pages(PN_INPUT_FLAGS_DEFAULT)==14);
+    assert(mgmt_clean_limit_for_flags(PN_INPUT_FLAGS_DEFAULT)==8);
+    for(unsigned raw=0;raw<=255;raw++){
+        uint8_t f=balanced_flags((uint8_t)raw);
+        assert((f&15)==(raw&15));
+        assert(pn_settings_refresh_pages(f)==14 && mgmt_clean_limit_for_flags(f)==8);
+        assert((f&PN_INPUT_TURN_MASK)!=(PN_TURN_FAST<<6));
+        assert(balanced_flags(f)==f);
+    }
     if(argc>1){int result=boot_fixture_main(argc,argv);assert(!list_vcom_valid && !presents && !phase_calls);return result;}
     assert(pn_pool_init(&pool,6u*1024u*1024u,NULL,NULL,NULL)==PN_OK);assert(read_pico_init(&hardware)==ESP_OK);e0470_waveform_init();hardware.hl.waveform=&E0470_WAVEFORM;hardware.hl.difference_fb=differences;hardware.hl.dirty_lines=lines;hardware.hl.dirty_columns=columns;
     int vcom;assert(read_pico_pmu_vcom_get(&vcom)==ESP_OK);epd_set_vcom((uint16_t)vcom);pn_async_init(&async_port.input);async_port.panel=present_panel;atomic_store(&async_port.body,false);
     uint8_t *pixels=pn_alloc_tagged(&pool,PN_MEM_FRAME,415872);pn_frame_t frame;assert(pixels && pn_frame_bind(&frame,pixels,415872,684,1216));pn_frame_clear(&frame,7);pn_follow_box_t area={32,334,620,600};pn_frame_rect(&frame,area.x,area.y,area.width,area.height,15);
     assert(list_present(NULL,PN_LIST_NORMALIZE,&frame,area,NULL)==PN_UNSUPPORTED && !presents);list_vcom_valid=true;
+    assert(present(NULL,&frame,PN_REFRESH_GC16)==PN_OK && panel_known);
+    home_mode=true;
+    maintenance.management=3;
+    atomic_store(&mgmt_root_switch,true);
+    pn_frame_rect(&frame,64,400,32,32,0);
+    assert(present_shelf(&frame,PN_REFRESH_GL16)==PN_OK);
+    assert(maintenance.management==4 && !atomic_load(&home_fast_refresh));
+    maintenance.management=7;
+    atomic_store(&mgmt_root_switch,true);
+    pn_frame_rect(&frame,64,400,32,32,15);
+    assert(present_shelf(&frame,PN_REFRESH_GL16)==PN_OK && maintenance.management==0);
     assert(present(NULL,&frame,PN_REFRESH_GC16)==PN_OK && panel_known);unsigned revision=async_port.revision,quota=maintenance.management,clean=clear_calls;uint8_t *saved=malloc(415872);assert(saved);memcpy(saved,stub_back,415872);
     pn_frame_rect(&frame,32,334,8,9,0);assert(list_present(NULL,PN_LIST_NORMALIZE,&frame,area,NULL)==PN_OK && panel_known && last_scan==READ_PICO_EPD_SCAN_FULL && hardware.hl.waveform==&E0470_WAVEFORM && async_port.revision==revision && maintenance.management==quota);
     // 归一只覆盖列表：框外灰阶必须完全保留。/ Normalization touches only the list; exterior grays remain byte-for-byte unchanged.

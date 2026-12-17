@@ -33,6 +33,7 @@ struct page_index {
     uint8_t changed[PN_PAGE_INDEX_MAX]; ///< 每槽未提交标记，随窗口移动，不重复写已保存页 / Per-slot dirty flags follow the window, avoiding rewrites of saved pages
     size_t build_slot;bool build_slot_known; ///< 游标槽位缓存，避免每个排版小步骤扫描PSRAM窗口 / Cached cursor slot avoids scanning the PSRAM window on every layout step
     pn_page_index_entry_t build_saved;bool build_saved_valid; ///< 最后已提交编译游标，窗口压力时保守回退 / Last committed build cursor for conservative pressure recovery
+    char legacy[PN_JOURNAL_PATH_MAX]; ///< 仅在 TF 完整回读后退役可再生索引 / Retire a regenerable index only after verified TF publication
     bool blocked,backup_loaded; ///< 可选写失败本会话退避，以及完整验证的备份来源 / Session backoff after optional write failure and fully validated backup provenance
     bool tf,disk_valid,disk_backup,trust_known,trust_backup; ///< 后端、整表验证和可信根来源 / Backend, whole-table validation and trusted-root provenance
     uint32_t disk_count;uint64_t blocked_writes;void *writer;index_t *tf_next; ///< 磁盘页数、有界写任务与活动pin链 / Disk pages, bounded writer and active pin chain
@@ -71,7 +72,7 @@ static void build_rewind(index_t *i){
 static pn_status_t checked(index_t *i){pn_status_t s=pn_cancel_checkpoint();return s==PN_OK?pn_media_validate(i->media,&i->lease):s;}
 static pn_status_t pn_page_index_key_impl(const pn_book_id_t *book,const pn_style_t *style,const pn_text_source_t *primary,const pn_font_chain_t *chain,unsigned format,const pn_book_id_t *known_primary,pn_book_id_t *out){
     if(!book || !style || !primary || !chain || !out || chain->count>PN_FONT_CHAIN_MAX)return PN_INVALID;
-    uint8_t bytes[278u+32u*(PN_FONT_CHAIN_MAX-2u)]={0};const char version[]="PN-layout-8/xhtml-5/freetype-2.14.3";memcpy(bytes,version,sizeof version);memcpy(bytes+40,book->sha256,32);
+    uint8_t bytes[278u+32u*(PN_FONT_CHAIN_MAX-2u)]={0};const char version[]="PN-layout-12/xhtml-7/freetype-2.14.3";memcpy(bytes,version,sizeof version);memcpy(bytes+40,book->sha256,32);
     const uint16_t values[]={style->pixels,style->line_percent,style->gap_percent,style->indent_em,style->margin,(uint16_t)style->tracking_percent};
     for(unsigned j=0;j<6;j++)put(bytes+72+2*j,values[j],2);
     put(bytes+84,format,4);put(bytes+88,684,2);put(bytes+90,1216,2);put(bytes+92,chain->count,4);
@@ -206,7 +207,16 @@ static pn_status_t quota(index_t *i,size_t incoming){
 }
 static pn_status_t index_flush(pn_page_index_t *h,bool force){
     if(!h || !h->impl)return PN_EMPTY;
-    if(((index_t *)h->impl)->tf)return tf_flush(h->impl,force);
+    if(((index_t *)h->impl)->tf){
+        index_t *index=h->impl;
+        pn_status_t result=tf_flush(index,force);
+        if(result==PN_OK && *index->legacy && !index->dirty && !index->writer && index->disk_valid &&
+           pn_media_validate(index->trust_media,&index->trust_lease)==PN_OK &&
+           checked(index)==PN_OK && index_read(index,index->legacy,false)==PN_OK){
+            (void)remove(index->legacy);index->legacy[0]=0;
+        }
+        return result;
+    }
     index_t *i=h->impl;if(i->blocked || !i->dirty || (!force && i->dirty<16))return PN_EMPTY;
     pn_status_t s=checked(i);if(s!=PN_OK)return s;if(mkdir(i->directory,0700) && errno!=EEXIST)return PN_IO;
     s=quota(i,HEADER+RECORD*i->count);if(s!=PN_OK)return s;
@@ -252,4 +262,58 @@ bool pn_page_index_build_saved(pn_page_index_t *h){
     if(!h || !h->impl)return false;
     index_t *i=h->impl;if(!i->build_saved_valid)return false;
     pn_page_index_entry_t *e=build_entry(i);pn_book_index_state_t now,saved;build_decode(e?e:&i->build_saved,&now);build_decode(&i->build_saved,&saved);return build_same(&now,&saved);
+}
+
+static void migration_release(pn_page_migration_t *m){
+    pn_page_index_close(&m->index);
+    if(m->read.ticket)(void)pn_media_release(m->read.owner,&m->read);
+    if(m->write.ticket)(void)pn_media_release(m->write.owner,&m->write);
+}
+void pn_page_migrate_abort(pn_page_migration_t *m){
+    if(!m)return;
+    migration_release(m);
+    if(m->dir)closedir(m->dir);
+    *m=(pn_page_migration_t){0};
+}
+pn_status_t pn_page_migrate_step(pn_page_migration_t *m,pn_pool_t *pool,pn_media_t *state,pn_media_t *sd,const char *root,const char *tf){
+    if(!m || !pool || !state || !sd || !root || !tf || strlen(root)>270)return PN_INVALID;
+    pn_status_t s=pn_cancel_checkpoint();
+    if(s==PN_OK && (!sd->available || sd->usb_pending || !state->available))s=PN_CANCELLED;
+    if(s!=PN_OK){pn_page_migrate_abort(m);return s;}
+    if(m->index.impl){
+        s=pn_page_index_flush(&m->index,true);
+        if(s==PN_BUSY)return s;
+        migration_release(m);
+        return s==PN_CANCELLED || s==PN_STALE_MEDIA?s:PN_BUSY;
+    }
+    char path[PN_JOURNAL_PATH_MAX];
+    if(!m->dir){
+        snprintf(path,sizeof path,"%s/indexes",root);
+        m->dir=opendir(path);if(!m->dir)return errno==ENOENT?PN_EMPTY:PN_IO;
+    }
+    errno=0;struct dirent *e=readdir(m->dir);
+    if(!e){s=errno?PN_IO:PN_EMPTY;pn_page_migrate_abort(m);return s;}
+    if(strlen(e->d_name)!=68 || strcmp(e->d_name+64,".pni") || strspn(e->d_name,"0123456789abcdef")!=64)return PN_BUSY;
+    snprintf(path,sizeof path,"%s/indexes/%.68s",root,e->d_name);
+    s=pn_media_acquire(state,PN_MEDIA_WRITE,&m->write);
+    if(s==PN_OK)s=pn_media_acquire(sd,PN_MEDIA_READ,&m->read);
+    if(s!=PN_OK){migration_release(m);return s;}
+    // 仅从当前文件提取候选键，仍须逐条 CRC 和完整 TF 回读。/ Read tentative keys only. Require per-record CRC and verified TF readback.
+    FILE *f=fopen(path,"rb");uint8_t header[HEADER];s=PN_EMPTY;
+    if(f){
+        if(fread(header,1,HEADER,f)==HEADER && !memcmp(header,"PNPI",4) && get32(header+4)==1 &&
+           get32(header+76)==crc(header,76))s=PN_OK;
+        if(fclose(f))s=PN_IO;
+    }
+    if(s==PN_OK){
+        pn_book_id_t book,key;memcpy(book.sha256,header+8,32);memcpy(key.sha256,header+40,32);
+        s=pn_page_index_open(&m->index,pool,state,&m->write,root,&book,&key);
+        if(s==PN_OK){
+            index_t *i=m->index.impl;
+            if(!i->count || i->backup_loaded || strcmp(path,i->path))s=PN_EMPTY;
+            else s=pn_page_index_use_tf(&m->index,sd,&m->read,tf);
+        }
+    }
+    if(s!=PN_OK || !pn_page_index_pending(&m->index))migration_release(m);
+    return s==PN_CANCELLED || s==PN_STALE_MEDIA?s:PN_BUSY;
 }

@@ -453,7 +453,7 @@ static pn_status_t balance_text_page(pn_text_page_t *page,const pn_layout_t *lay
         if(g->baseline==first_baseline && g->baseline-above<top)top=g->baseline-above;
         if(g->baseline==last_baseline && g->baseline+below>bottom)bottom=g->baseline+below;
     }
-    int shift=pn_layout_balance_offset(layout->height,top,bottom,layout->balance_bias);
+    int shift=pn_body_balance(layout,top,bottom,last_baseline);
     for(size_t i=0;i<page->count;i++)page->glyphs[i].baseline+=shift;
     return PN_OK;
 }

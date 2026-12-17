@@ -52,6 +52,14 @@ int pn_reading_menu_hit_lan(int x,int y,bool lan){
 }
 pn_status_t pn_reading_menu_render(bool resume,pn_font_t *font,pn_frame_t *frame){return pn_reading_menu_render_lan(resume,NULL,font,frame);}
 int pn_reading_menu_hit(int x,int y){return pn_reading_menu_hit_lan(x,y,false);}
+static void failure_detail(const pn_transfer_view_t *v,char *detail,size_t cap){
+   const char *const stages[]={"存储检查","文件任务","无线启动","网络连接","接收服务"};
+   if(v->station && v->failed_stage==3 && v->disconnect_reason)
+       snprintf(detail,cap,"无线连接断开，原因码 %u",v->disconnect_reason);
+   else if(v->station && v->timed_out)snprintf(detail,cap,"连接超时，请检查信号和路由器");
+   else if(v->native_error>0)snprintf(detail,cap,"%s：%d / 0x%X",stages[v->failed_stage<5?v->failed_stage:0],v->error,(unsigned)v->native_error);
+   else snprintf(detail,cap,"%s失败，错误码 %d",stages[v->failed_stage<5?v->failed_stage:0],v->error);
+}
 pn_status_t pn_transfer_view_render(const pn_transfer_view_t *v,pn_font_t *font,pn_frame_t *frame){
  if(!v || !valid(font,frame) || !memchr(v->ssid,0,sizeof v->ssid) || !memchr(v->password,0,sizeof v->password) || !memchr(v->address,0,sizeof v->address))return PN_INVALID;
  pn_frame_clear(frame,15);pn_status_t s=pn_w_header(font,frame,"",v->station?"局域网传书":"热点传书",NULL);
@@ -86,8 +94,7 @@ pn_status_t pn_transfer_view_render(const pn_transfer_view_t *v,pn_font_t *font,
   else{
    if(s==PN_OK)s=text(font,frame,v->station?"无法连接已保存网络，可改用热点传书":"传输未能继续",32,230);
    if(s==PN_OK)s=text(font,frame,v->released?"资源已关闭，可返回阅读":"尚未归还存储，请重试关闭",32,306);
-   const char *const stages[]={"存储检查","文件任务","无线启动","网络连接","接收服务"};char detail[128];
-   snprintf(detail,sizeof detail,"%s：%d / 0x%X",stages[v->failed_stage<5?v->failed_stage:0],v->error,(unsigned)v->native_error);
+   char detail[128];failure_detail(v,detail,sizeof detail);
    if(s==PN_OK)s=text(font,frame,detail,32,382);
   }
   if(s==PN_OK && v->phase!=PN_TVIEW_STOPPING)s=pn_w_button(font,frame,v->phase==PN_TVIEW_FAILED?(v->released?"返回阅读":"重试关闭"):"停止传输并返回",348,552,520,88,0u);
@@ -115,7 +122,8 @@ pn_status_t pn_transfer_view_render(const pn_transfer_view_t *v,pn_font_t *font,
  }else if(v->phase==PN_TVIEW_STARTING){if(s==PN_OK)s=pn_w_wait_status(font,frame,v->station?"正在连接网络":"正在开启传输","请稍候，阅读位置已保存",-1,300);}
  else if(v->phase==PN_TVIEW_STOPPING){if(s==PN_OK)s=pn_w_wait_status(font,frame,"正在关闭传输","等待文件处理结束，请勿拔卡",-1,300);}
  else{if(s==PN_OK)s=text(font,frame,v->station?"无法连接已保存网络，可改用热点传书":"传输未能继续",32,330);if(s==PN_OK)s=text(font,frame,v->released?"资源已关闭，可返回阅读":"尚未归还存储，请重试关闭",32,420);
-  const char *const stages[]={"存储检查","文件任务","无线启动","网络连接","接收服务"};char detail[128];snprintf(detail,sizeof detail,"%s：%d / 0x%X",stages[v->failed_stage<5?v->failed_stage:0],v->error,(unsigned)v->native_error);if(s==PN_OK)s=text(font,frame,detail,32,510);}
+  char detail[128];failure_detail(v,detail,sizeof detail);
+   if(s==PN_OK)s=text(font,frame,detail,32,510);}
  if(s==PN_OK && v->phase==PN_TVIEW_READY && v->busy)s=pn_w_wait_status(font,frame,"正在接收或校验文件","请等待保存完成，勿拔出存储卡",-1,724);
  if(s==PN_OK && v->phase!=PN_TVIEW_STOPPING)s=button(font,frame,v->phase==PN_TVIEW_FAILED?(v->released?"返回阅读":"重试关闭"):"停止传输并返回",1070);
  return s;

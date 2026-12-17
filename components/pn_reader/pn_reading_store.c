@@ -65,7 +65,8 @@ static bool owned(const char *name,bool state){
 static unsigned retention(const char *name,bool state){
     size_t n=strlen(name);if(n>=4 && !strcmp(name+n-4,".tmp"))return 0;
     bool backup=n>=4 && !strcmp(name+n-4,".bak");
-    if(!strncmp(name+64,state?".pnbt":".pnbs",5) || !strncmp(name+64,state?".pnst":".pnsv",5))return backup?5:6;
+    if(!strncmp(name+64,state?".pnst":".pnsv",5))return backup?7:8;
+    if(!strncmp(name+64,state?".pnbt":".pnbs",5))return backup?5:6;
     return name[65]=='1'?(backup?1:2):(backup?3:4);
 }
 #define ROOM_CANDIDATES 4u
@@ -94,6 +95,8 @@ typedef struct {
     unsigned phase,entries,eligible,kept,removed;
     bool create,quota_cleanup;
 } admission_t;
+// 片内按 4 KiB 实占块触发迟滞，避免删除内联小文件仍无块归还。/ Apply hysteresis in physical 4 KiB blocks, avoiding cascades of inline-file deletions.
+static bool pressure;
 static uint64_t quota(const volume_t *v){return v->state?16384u:16u*1024u*1024u;}
 static pn_status_t admission_checked(const admission_t *a){
     pn_status_t s=pn_cancel_checkpoint();
@@ -169,6 +172,12 @@ static pn_status_t admission_advance(admission_t *a){
         a->phase=a->total>quota(v)-v->need?ROOM_VERIFY:ROOM_CAPACITY;a->quota_cleanup=a->phase==ROOM_VERIFY;return PN_BUSY;
     case ROOM_CAPACITY:{
         uint64_t free_bytes;s=capacity(v->directory,v->state,&free_bytes);if(s==PN_OK)s=admission_checked(a);if(s!=PN_OK)return s;
+        if(v->state){
+            uint64_t blocks=free_bytes/4096u;
+            if(blocks<=16u)pressure=true;
+            if(blocks>=20u)pressure=false;
+            if(pressure)return PN_EMPTY;
+        }
         if(a->total<=quota(v)-v->need && free_bytes>=v->need+(v->state?65536u:512u*1024u)){
             if(++a->current==a->count)return PN_OK;
             a->removed=0;a->start=a->prefix=a->volumes[a->current].directory[0]=='/'?1u:0u;
@@ -179,6 +188,12 @@ static pn_status_t admission_advance(admission_t *a){
     case ROOM_VERIFY:
         if(a->removed>=128)return PN_EMPTY;
         if(!a->kept){if(!a->eligible)return PN_EMPTY;a->phase=ROOM_OPEN;return PN_BUSY;}
+        // 空间紧张时拒绝可选缓存，不能为小帧或启动包丢失跨书来源证明。
+        // Decline optional writes under space pressure. Only another proof at quota can replace a source proof.
+        if(a->candidates[0].rank>=7){
+            const char *target=strrchr(v->target,'/');target=target?target+1:v->target;
+            if(!a->quota_cleanup || !owned(target,v->state) || retention(target,v->state)<7)return PN_EMPTY;
+        }
         s=joined(v,a->candidates[0].name,path);if(s!=PN_OK)return s;
         if(store_stat(path,&st))return PN_IO;
         // 目标变化就放弃本次快照，不能删掉换代或被替换的文件。/ Abandon a changed candidate; never delete a replaced or new-generation file.

@@ -188,7 +188,7 @@ static unsigned render_sample_page(pn_pool_t *pool, pn_font_chain_t *chain, bool
 int main(int argc, char **argv) {
     assert(argc >= 3);
     const char *slim_path = argv[1];
-    const char *harmony_path = argv[2];
+    const char *latin_path = argv[2];
     const char *dump_dir = NULL;
     for (int i = 3; i + 1 < argc; i++) {
         if (!strcmp(argv[i], "--dump-dir")) dump_dir = argv[i + 1];
@@ -220,8 +220,16 @@ int main(int argc, char **argv) {
     pn_frame_t tile;
     assert(pn_frame_bind(&tile, tile_px, sizeof tile_px, 96, 96));
 
-    // 西文重音/货币/数学符号/法文书名号/NBSP 由内置 HarmonyOS_Sans_Regular 补齐且字号/字重/清晰度一致。
-    // Accented Latin, currency, math symbols, guillemets & NBSP resolve via resident HarmonyOS_Sans_Regular with matching size/weight/clarity.
+    // 西文重音/货币/数学符号/法文书名号/NBSP 由内置 NotoSerif-Medium-subset 补齐且字号/字重/清晰度一致。
+    // Accented Latin, currency, math symbols, guillemets & NBSP resolve via resident NotoSerif-Medium-subset with matching size/weight/clarity.
+    const uint32_t spaces[]={0x20,0xa0,0x1680,0x2000,0x2001,0x2002,0x2003,0x2004,0x2005,0x2006,0x2007,
+        0x2008,0x2009,0x200a,0x202f,0x205f,0x3000};
+    for(size_t i=0;i<sizeof spaces/sizeof spaces[0];i++){
+        pn_font_choice_t c={0};assert(!pn_font_chain_choose(&chain,spaces[i],&c) && c.advance_64>0);
+        pn_frame_clear(&tile,15);
+        assert(!pn_font_chain_draw(&chain,&tile,spaces[i],8*64,68,PN_FONT_GRAY));
+        for(size_t j=0;j<sizeof tile_px;j++)assert(tile_px[j]==255);
+    }
     const uint32_t latin_syms[] = {0x00e9, 0x20ac, 0x00b1, 0x00ab, 0x00bb, 0x00a0};
     for (size_t i = 0; i < sizeof latin_syms / sizeof latin_syms[0]; i++) {
         uint32_t cp = latin_syms[i];
@@ -270,6 +278,7 @@ int main(int argc, char **argv) {
     // 3. 空格与易缺标点安全等价降级：仅整链缺失时触发，量宽与绘制严格一致。
     // 3. Typographic spaces & fragile punctuation degrade ONLY when the whole chain misses, with exact measure/draw parity.
     uint32_t fb[2] = {0};
+    assert(pn_font_codepoint_fallbacks(0x2726, fb) == 2 && fb[0] == 0x25c6);
     assert(pn_font_codepoint_fallbacks(0x200a, fb) == 1 && fb[0] == ' ');
     assert(pn_font_codepoint_fallbacks(0x2011, fb) == 1 && fb[0] == '-');
     assert(pn_font_codepoint_fallbacks(0x2015, fb) == 2 && fb[0] == 0x2014 && fb[1] == '-');
@@ -381,7 +390,17 @@ int main(int argc, char **argv) {
     pn_media_t tf_media = {0};
     pn_media_init(&tf_media);
     assert(pn_media_attach(&tf_media, 1u) == PN_OK);
-    assert(pn_font_system_open(&pool, &tf_media, harmony_path) == PN_OK);
+    assert(pn_font_full_open(&pool, &tf_media, latin_path) == PN_OK);
+    assert(!pn_font_system_available());
+    assert(pn_font_chain_init(&chain, &pool, &primary, NULL) == PN_OK);
+    assert(chain.full_index < chain.count && chain.full_index > chain.cjk_index);
+    pn_font_choice_t full_choice = {0};
+    assert(pn_font_chain_choose(&chain, tf_only_cp, &full_choice) == PN_OK);
+    assert(full_choice.font == &chain.fonts[chain.full_index]);
+    assert(pn_font_chain_verify_retained(&chain) == PN_OK);
+    pn_font_chain_clear(&chain);
+    assert(pn_font_system_close() == PN_OK);
+    assert(pn_font_system_open(&pool, &tf_media, latin_path) == PN_OK);
     assert(pn_font_system_available());
 
     assert(pn_font_chain_init(&chain, &pool, &primary, NULL) == PN_OK);

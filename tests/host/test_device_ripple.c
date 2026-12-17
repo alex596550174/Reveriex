@@ -44,7 +44,17 @@ static void reader_stagger_test(const EpdWaveformPhases *gc){
         unsigned band=pn_reader_ripple_band(row,false);
         assert(band==row*8u/H && pn_reader_ripple_band(row,true)==7u-band);
     }
-    assert(gc->phases==36 && gc->phases+(PN_RIPPLE_BANDS-1u)*PN_READER_RIPPLE_BAND_GAP==43);
+    unsigned ticks=(unsigned)gc->phases+PN_READER_RIPPLE_GROUPS-1u;
+    assert(gc->phases==36 && ticks==39);
+    unsigned slots[PN_READER_RIPPLE_GROUPS]={0};
+    for(unsigned tick=0;tick<ticks;tick++){
+        slots[pn_reader_ripple_slot(tick,0)]=tick<36?tick+1:0;
+        for(unsigned band=0;band<PN_RIPPLE_BANDS;band++){
+            int phase=(int)tick-(int)(band/2);
+            unsigned expected=phase>=0 && phase<36?(unsigned)phase+1:0;
+            assert(slots[pn_reader_ripple_slot(tick,band)]==expected);
+        }
+    }
     assert(PN_READER_RIPPLE_TICK_US==11090u && pn_reader_ripple_band(H,false)==8);
 }
 static unsigned vector_calls;

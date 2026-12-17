@@ -10,6 +10,13 @@ static pn_status_t glyph(void *ctx,uint32_t cp,const pn_xhtml_style_t *style,pn_
 static pn_status_t image(void *ctx,const char *path,int maxw,int maxh,int *w,int *h){(void)ctx;(void)path;(void)maxw;(void)maxh;*w=20;*h=30;return PN_OK;}
 static pn_status_t wide_image(void *ctx,const char *path,int maxw,int maxh,int *w,int *h){(void)ctx;(void)path;(void)maxh;*w=maxw;*h=30;return PN_OK;}
 static pn_status_t mixed_height(void *ctx,uint32_t cp,const pn_xhtml_style_t *style,pn_epub_metrics_t *m){(void)ctx;(void)style;*m=(pn_epub_metrics_t){.advance_64=10*64,.ascent=cp=='A'?16:3,.descent=cp=='A'?3:16,.line_height=19,.pixels=16};return PN_OK;}
+static pn_status_t css_line_glyph(void *ctx,uint32_t cp,const pn_xhtml_style_t *style,pn_epub_metrics_t *m){
+    pn_status_t status=glyph(ctx,cp,style,m);
+    if(cp=='A')m->ascent=8;
+    if(cp=='F')m->descent=6;
+    if(style->length[2])m->line_height=21;
+    return status;
+}
 static pn_status_t grid_glyph(void *ctx,uint32_t cp,const pn_xhtml_style_t *style,pn_epub_metrics_t *m){
     pn_status_t status=glyph(ctx,cp,style,m);
     if(cp=='W'){m->ascent=19;m->descent=6;}
@@ -67,7 +74,45 @@ static void component_pages(void){
         assert(count==strlen(expected) && !pool.used);
     }
 }
+static void publication_pages(void){
+    pn_pool_t pool;assert(!pn_pool_init(&pool,1024*1024,NULL,NULL,NULL));
+    pn_epub_page_node_t nodes[200];pn_epub_page_t page={.nodes=nodes,.capacity=200};
+    const char *xml="<html xmlns='http://www.w3.org/1999/xhtml'><body>"
+        "<p style='break-before:page;text-indent:0;margin-left:2px;letter-spacing:1px'>AB</p>"
+        "<hr style='width:50%;border:2px solid'/><hr style='border:none'/>"
+        "<p style='text-indent:-1em;page-break-after:always'>CDEFG</p><p>H</p></body></html>";
+    assert(run(&pool,xml,NULL,&page,200)==PN_OK);
+    assert(page.count==8 && page.has_next && nodes[0].x_64==128 && nodes[1].x_64==13*64);
+    assert(nodes[2].style.rule==2 && nodes[2].metrics.advance_64==25*64 && nodes[3].x_64==0);
+    pn_xhtml_position_t next=page.next;
+    assert(run(&pool,xml,&next,&page,200)==PN_OK && page.count==1 && nodes[0].codepoint=='H');
+    const char *table="<html xmlns='http://www.w3.org/1999/xhtml'><body><table>"
+        "<thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>X</td><td>Y</td></tr>"
+        "<tr><td rowspan='2'>Z</td><td>Q</td></tr><tr><td>R</td></tr><tr><td colspan='2'>W</td></tr>"
+        "</tbody></table></body></html>";
+    assert(run(&pool,table,NULL,&page,500)==PN_OK && page.count>8);
+    assert(nodes[2].codepoint=='A' && nodes[3].codepoint==0xff1a && nodes[4].codepoint=='X');
+    input_t input={table,0};pn_xml_input_t source={&input,read_input};uint8_t salt[16]={1};
+    pn_layout_t layout={.width=200,.height=400,.line_height=20};
+    pn_epub_measure_t metrics={NULL,glyph,NULL,NULL};
+    assert(!pn_epub_page_input(&pool,&source,"a.xhtml",salt,NULL,&layout,&metrics,&page));
+    assert(page.count==8 && nodes[0].baseline==nodes[1].baseline && nodes[2].baseline==nodes[3].baseline);
+    assert(nodes[2].x_64<nodes[3].x_64 && nodes[6].style.cell==2 && nodes[7].style.span==2);
+    layout.height=40;input.pos=0;
+    assert(!pn_epub_page_input(&pool,&source,"a.xhtml",salt,NULL,&layout,&metrics,&page));
+    assert(page.has_next && page.count==2);
+    next=page.next;input.pos=0;
+    assert(!pn_epub_page_input(&pool,&source,"a.xhtml",salt,&next,&layout,&metrics,&page));
+    assert(page.count>=6 && nodes[0].codepoint=='A' && nodes[2].codepoint=='X' && nodes[5].codepoint=='Y');
+    assert(nodes[2].baseline==nodes[5].baseline);
+    const char *widow="<html xmlns='http://www.w3.org/1999/xhtml'><body><p style='widows:2;orphans:2'>一二三四五六七八九十一二三四五六</p></body></html>";
+    assert(run(&pool,widow,NULL,&page,60)==PN_OK && page.has_next && page.count==10);
+    next=page.next;
+    assert(run(&pool,widow,&next,&page,60)==PN_OK && page.count==6 && !page.has_next);
+    assert(!pool.used);
+}
 int main(void){
+    publication_pages();
     component_pages();
     // 自有缓冲增长/复用/失败保留，固定调用方数组不得被接管。/ Owned growth/reuse/failure retention; never adopt fixed caller arrays.
     pn_pool_t owned_pool;assert(!pn_pool_init(&owned_pool,1024*1024,NULL,NULL,NULL));pn_epub_page_t owned={0};
@@ -254,7 +299,7 @@ int main(void){
         assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&cl,&cm,&page)==PN_OK && page.count==4);
         assert(nodes[2].x_64==20*64 && nodes[2].baseline==nodes[1].baseline);
         assert(nodes[3].baseline-nodes[0].baseline==20);
-        assert(nodes[0].baseline-12==60-nodes[3].baseline-3-1);
+        assert(nodes[0].baseline==12); // one unused row
         cl.hanging_margin=0;
         input_data=(input_t){punct,0};
         assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&cl,&cm,&page)==PN_OK && page.count==4);
@@ -268,6 +313,64 @@ int main(void){
         assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&cl,&cm,&page)==PN_OK && page.count==6);
         assert(nodes[0].x_64==-5*64 && nodes[1].x_64==5*64);
         assert(nodes[2].x_64==15*64 && nodes[3].x_64==20*64 && nodes[4].x_64==25*64);
+    }
+    // A CSS height just above the reader pitch must not round to two rows.
+    {
+        const char *sample="<html xmlns='http://www.w3.org/1999/xhtml'><body style='line-height:1.7'><p>ABCDEF</p></body></html>";
+        pn_layout_t body={.width=20,.height=100,.line_height=20,.ascent=12,.baseline_grid=true};
+        const pn_epub_measure_t metrics={NULL,css_line_glyph,NULL,NULL};
+        for(unsigned mode=0;mode<3;mode++){
+            body.simple_epub=mode==1;
+            body.baseline_grid=mode!=2;
+            input_data=(input_t){sample,0};
+            assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&body,&metrics,&page)==PN_OK);
+            assert(page.count==6 && nodes[2].baseline-nodes[0].baseline==(mode==2?21:20));
+        }
+    }
+    // A short final page with different ink bounds must keep the first baseline.
+    {
+        const char *sample="<html xmlns='http://www.w3.org/1999/xhtml'><body><p>ABCDEF</p></body></html>";
+        pn_layout_t body={.width=20,.height=47,.line_height=20,.ascent=12,.baseline_grid=true,.balance_body=true};
+        const pn_epub_measure_t metrics={NULL,css_line_glyph,NULL,NULL};
+        input_data=(input_t){sample,0};
+        assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&body,&metrics,&page)==PN_OK);
+        assert(page.has_next && nodes[0].baseline==15 && nodes[2].baseline==35);
+        pn_xhtml_position_t resume=page.next;
+        input_data=(input_t){sample,0};
+        assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,&resume,&body,&metrics,&page)==PN_OK);
+        assert(!page.has_next && nodes[0].codepoint=='E' && nodes[0].baseline==15);
+    }
+    // Two-line signature moves as a unit, with the same first baseline on short and full pages.
+    {
+        pn_layout_t body={.width=80,.height=60,.line_height=20,.ascent=12,.baseline_grid=true,.balance_body=true};
+        const pn_epub_measure_t m={NULL,glyph,NULL,NULL};
+        const char *cases[]={
+            "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>A</p><p>B</p><div style='break-inside:avoid;text-align:right'><p>C</p><p>D</p></div></body></html>",
+            "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>A</p><p>B</p><div style='page-break-inside:avoid;text-align:right'><p>C</p><p>D</p></div></body></html>"};
+        for(size_t i=0;i<2;i++){
+            input_data=(input_t){cases[i],0};
+            assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&body,&m,&page)==PN_OK);
+            assert(page.count==2 && page.has_next && nodes[0].baseline==12);
+            pn_xhtml_position_t resume=page.next;
+            input_data=(input_t){cases[i],0};
+            assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,&resume,&body,&m,&page)==PN_OK);
+            assert(page.count==2 && !page.has_next && nodes[0].codepoint=='C' && nodes[1].codepoint=='D');
+            assert(nodes[0].baseline==12 && nodes[1].baseline==32 && nodes[1].x_64==70*64);
+        }
+        const pn_epub_measure_t illustrated={NULL,glyph,image,NULL};
+        input_data=(input_t){"<html xmlns='http://www.w3.org/1999/xhtml'><body><img src='cover.jpg'/></body></html>",0};
+        body.height=120;
+        assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&body,&illustrated,&page)==PN_OK);
+        assert(page.image_count==1 && page.count==1 && nodes[0].baseline==75);
+        body.height=60;
+        const char *long_block="<html xmlns='http://www.w3.org/1999/xhtml'><body><div style='break-inside:avoid'><p>A</p><p>B</p><p>C</p><p>D</p></div></body></html>";
+        input_data=(input_t){long_block,0};
+        assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&body,&m,&page)==PN_OK);
+        assert(page.count==3 && page.has_next && nodes[0].baseline==12);
+        pn_xhtml_position_t resume=page.next;
+        input_data=(input_t){long_block,0};
+        assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,&resume,&body,&m,&page)==PN_OK);
+        assert(page.count==1 && nodes[0].baseline==12 && !page.has_next);
     }
     const char *later_bad="<html xmlns='http://www.w3.org/1999/xhtml'><body><p>ABCDEFGHIJKLMN</p><p>broken</body></html>";
     assert(run(&pool,later_bad,NULL,&page,20)==PN_CORRUPT && !page.valid && !page.count);

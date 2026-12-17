@@ -37,6 +37,10 @@ static void skip(j_decompress_ptr c,long bytes){
 }
 static void progress(j_common_ptr c){decoder_t *d=c->client_data;pn_status_t cancel=pn_cancel_checkpoint();if(cancel!=PN_OK)stop(d,cancel);if(d->jpeg.input_scan_number>128)stop(d,PN_LIMIT);}
 /// EOI后只允许最多1MiB零填充，排空到真实EOF以保留ZIP完整性校验。/ Allow at most 1 MiB of zeros after EOI and drain to real EOF for ZIP integrity validation.
+// Only allow NUL and common whitespace after a valid JPEG end marker.
+static bool jpeg_padding_byte(uint8_t b){
+    return !b || b==' ' || b=='\t' || b=='\r' || b=='\n';
+}
 static void padding(decoder_t *d){
     size_t total=0;
     for(;;){
@@ -44,7 +48,7 @@ static void padding(decoder_t *d){
         size_t n=d->source.bytes_in_buffer;
         if(n){
             if(n>1024u*1024u-total)stop(d,PN_LIMIT);
-            for(size_t i=0;i<n;i++)if(d->source.next_input_byte[i])stop(d,PN_CORRUPT);
+            for(size_t i=0;i<n;i++)if(!jpeg_padding_byte(d->source.next_input_byte[i]))stop(d,PN_CORRUPT);
             total+=n;d->source.bytes_in_buffer=0;
         }
         n=0;status=d->input->read(d->input->ctx,d->buffer,sizeof d->buffer,&n);

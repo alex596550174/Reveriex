@@ -10,11 +10,11 @@
 #include <string.h>
 
 bool pn_font_codepoint_ignored(uint32_t cp){
-    if(cp==0x00ADu || cp==0x2060u || cp==0xFEFFu)return true;
+    if(cp==0x7fu || cp==0x00ADu || cp==0x2060u || cp==0xFEFFu)return true;
     if(cp>=0x200Bu && cp<=0x200Fu)return true;
     if(cp>=0x202Au && cp<=0x202Eu)return true;
     if(cp>=0x2066u && cp<=0x2069u)return true;
-    if(cp==0xFE0Eu || cp==0xFE0Fu)return true;
+    if((cp>=0xfe00 && cp<=0xfe0f) || (cp>=0xe0100 && cp<=0xe01ef) || cp==0x061c || cp==0x180e || cp==0x034f || (cp>=0x2061 && cp<=0x2065))return true;
     return false;
 }
 
@@ -22,7 +22,7 @@ unsigned pn_font_codepoint_fallbacks(uint32_t cp,uint32_t out[2]){
     if(!out)return 0;
     // 排版空格统一在全链缺字时退回普通空格 U+0020，避免画出空心方框。
     // Degrade missing typographic spaces to ASCII space U+0020 only after the entire chain misses.
-    if(cp==0x00A0u || (cp>=0x2000u && cp<=0x200Au) || cp==0x202Fu || cp==0x205Fu || cp==0x3000u){
+    if(cp==0x1680 || cp==0x2028 || cp==0x2029 || cp==0x00A0u || (cp>=0x2000u && cp<=0x200Au) || cp==0x202Fu || cp==0x205Fu || cp==0x3000u){
         out[0]=0x0020u;return 1u;
     }
     // 全角 ASCII（U+FF01..U+FF5E）降级回对应半角 ASCII（U+0021..U+007E）。
@@ -31,6 +31,8 @@ unsigned pn_font_codepoint_fallbacks(uint32_t cp,uint32_t out[2]){
         out[0]=cp-0xFEE0u;return 1u;
     }
     switch(cp){
+        case 0x2726u:case 0x2756u:
+            out[0]=0x25c6;out[1]='*';return 2u;
         case 0x2010u:case 0x2011u:case 0x2012u:case 0x2013u:case 0x2014u:case 0x2212u:
             out[0]='-';return 1u;
         case 0x2015u:
@@ -91,7 +93,7 @@ pn_status_t pn_font_chain_init(pn_font_chain_t *c,pn_pool_t *pool,pn_font_t *pri
     if(ps!=PN_OK)return ps;
     *c=(pn_font_chain_t){
         .primary=primary,.pool=pool,.count=0,
-        .cjk_index=PN_FONT_CHAIN_MAX,.fallback_index=PN_FONT_CHAIN_MAX,.system_index=PN_FONT_CHAIN_MAX
+        .cjk_index=PN_FONT_CHAIN_MAX,.fallback_index=PN_FONT_CHAIN_MAX,.full_index=PN_FONT_CHAIN_MAX,.system_index=PN_FONT_CHAIN_MAX
     };
     // 1) 用户手动配置的备用字体保持在 0 号槽（既有调用契约）。/ Keep user-configured fallback in slot 0.
     if(fallback){
@@ -105,8 +107,10 @@ pn_status_t pn_font_chain_init(pn_font_chain_t *c,pn_pool_t *pool,pn_font_t *pri
     // 3) 固件内置中文阅读库（reverie-default.ttf）。/ Resident CJK reading library (read-pico-reading.ttf).
     pn_text_source_t cjk_src=pn_font_fallback_source();
     (void)append_unique(c,&primary_src,&cjk_src,&c->cjk_index);
-    // 4) 固件内置西文/符号库（HarmonyOS_Sans_Regular.ttf），补齐外置字体常缺的西文重音、货币、数学符号与 U+00A0。
-    // Resident Latin/symbol font (HarmonyOS_Sans_Regular.ttf) for accented Latin, currency, math symbols and U+00A0.
+    pn_text_source_t full={0};
+    if(pn_font_full_source(&full))(void)append_unique(c,&primary_src,&full,&c->full_index);
+    // 4) 固件内置西文/符号库（NotoSerif-Medium-subset.ttf），补齐外置字体常缺的西文重音、货币、数学符号与 U+00A0。
+    // Resident Latin/symbol font (NotoSerif-Medium-subset.ttf) for accented Latin, currency, math symbols and U+00A0.
     pn_text_source_t latin_src=pn_font_latin_source();
     (void)append_unique(c,&primary_src,&latin_src,NULL);
     return c->count?PN_OK:PN_INVALID;
@@ -130,9 +134,21 @@ pn_status_t pn_font_chain_choose_exact(pn_font_chain_t *c,unsigned face,uint32_t
     pn_font_choice_t choice={0};pn_status_t status=PN_EMPTY;
     if(face!=PN_FONT_FACE_BODY && preferred<c->count){status=slot(c,preferred,&choice.font);if(status==PN_OK)status=pn_font_advance(choice.font,cp,&choice.advance_64);}
     if(status==PN_EMPTY){choice.font=c->primary;status=pn_font_advance(choice.font,cp,&choice.advance_64);}
+    if(status==PN_EMPTY && c->embedded){
+        choice.font=c->embedded;status=pn_font_advance(choice.font,cp,&choice.advance_64);
+        if(status!=PN_OK && status!=PN_CANCELLED)status=PN_EMPTY;
+    }
+    unsigned hash=(cp^(cp>>7))&63u;
+    uint32_t hit=c->hits[hash];
+    if(status==PN_EMPTY && face==PN_FONT_FACE_BODY && (hit>>8)==cp && (hit&255u) && (hit&255u)<=c->count){
+        unsigned idx=(hit&255u)-1;
+        status=slot(c,idx,&choice.font);
+        if(status==PN_OK)status=pn_font_advance(choice.font,cp,&choice.advance_64);
+    }
     for(unsigned i=0;status==PN_EMPTY && i<c->count;i++){
         if(face!=PN_FONT_FACE_BODY && i==preferred)continue;
         status=slot(c,i,&choice.font);if(status==PN_OK)status=pn_font_advance(choice.font,cp,&choice.advance_64);
+        if(status==PN_OK && face==PN_FONT_FACE_BODY)c->hits[hash]=(cp<<8)|(i+1);
     }
     if(status==PN_OK)status=pn_font_vertical(choice.font,&choice.ascent,&choice.descent);
     if(status==PN_OK){choice.codepoint=cp;choice.ignored=false;*out=choice;}
@@ -196,9 +212,12 @@ pn_status_t pn_font_chain_validate(const pn_font_chain_t *c){
 }
 pn_status_t pn_font_chain_verify_retained(const pn_font_chain_t *c){
     if(!c || !c->primary || !c->count || c->count>PN_FONT_CHAIN_MAX)return PN_INVALID;
-    if(c->system_index>=c->count)return PN_OK;
-    const pn_text_source_t *src=&c->sources[c->system_index];
-    pn_status_t s=pn_text_file_verify_retained(c->pool,src);
-    if(s==PN_UNSUPPORTED)s=src->validate?src->validate(src->ctx):PN_OK;
-    return s;
+    for(unsigned i=0;i<c->count;i++){
+        if(i!=c->system_index && i!=c->full_index)continue;
+        const pn_text_source_t *src=&c->sources[i];
+        pn_status_t s=pn_text_file_verify_retained(c->pool,src);
+        if(s==PN_UNSUPPORTED)s=src->validate?src->validate(src->ctx):PN_OK;
+        if(s!=PN_OK)return s;
+    }
+    return PN_OK;
 }

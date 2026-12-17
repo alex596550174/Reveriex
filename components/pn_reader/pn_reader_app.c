@@ -1358,6 +1358,12 @@ pn_status_t pn_reader_app_status_refresh(pn_reader_app_t *app,pn_reader_present_
     if(status==PN_OK){a->status=current;a->numbering.refresh=false;}
     return status;
 }
+pn_status_t pn_reader_app_wake_preview(const pn_reader_app_t *app,pn_reader_present_fn present,void *ctx){
+    if(!app || !app->impl || !present)return PN_INVALID;
+    const app_t *a=app->impl;
+    if(!a->suspended || a->media_lost || !a->frame.pixels)return PN_EMPTY;
+    return present(ctx,&a->frame,PN_REFRESH_GC16);
+}
 pn_status_t pn_reader_app_resume(pn_reader_app_t *app,uint64_t now,pn_reader_present_fn present,void *ctx){
     if(!app || !app->impl || !present)return PN_INVALID;
     app_t *a=app->impl;if(now<a->last_now)return PN_INVALID;

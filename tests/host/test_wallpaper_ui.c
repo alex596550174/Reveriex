@@ -1,6 +1,9 @@
 /* 壁纸设置页：列表/预览/调整/应用/重开/失败路径。/ Wallpaper settings: list/preview/adjust/apply/reopen/failure paths. */
 #define _POSIX_C_SOURCE 200809L
 #include "pn_wallpaper_ui.h"
+#include "pn_orientation.h"
+#include "device_async.h"
+#include "pn_tap.h"
 #include <sys/stat.h>
 #include <unistd.h>
 #include <assert.h>
@@ -18,8 +21,40 @@ typedef struct {pn_wallpaper_ui_t *ui;pn_status_t failure;bool first;} busy_prob
 // 等待帧期间重复点击无效；取消回执不得开始保存。/ Repeated taps during the busy frame are ignored; a cancelled receipt must never start saving.
 static pn_status_t busy_probe(void *ctx,const pn_frame_t *frame,pn_refresh_t profile){
     busy_probe_t *p=ctx;
-    if(!p->first){p->first=true;assert(pn_wallpaper_ui_hit(p->ui,600,60)==-1);assert(pn_wallpaper_ui_event(p->ui,PN_WUI_APPLY,present,NULL)==PN_BUSY);return p->failure;}
+    if(!p->first){p->first=true;assert(pn_wallpaper_ui_hit(p->ui,600,1160)==-1);assert(pn_wallpaper_ui_event(p->ui,PN_WUI_APPLY,present,NULL)==PN_BUSY);return p->failure;}
     return present(NULL,frame,profile);
+}
+// 在等待帧或结果帧回执前注入完整点击，不靠等待或重试。/ Inject one complete tap before the loading or result receipt without sleeps or retries.
+typedef struct {pn_device_async_t port;int frame,inject;bool cancel_result;} crop_probe_t;
+static pn_status_t crop_present(void *ctx,const pn_frame_t *frame,pn_refresh_t profile){
+    crop_probe_t *probe=ctx;
+    if(++probe->frame==probe->inject){
+        for(int i=0;i<4;i++){
+            pn_device_input_event_t sample={.kind=PN_DASYNC_TOUCH,.valid=true,.count=i<2,.x=70,.y=pn_ui_landscape()?40:90};
+            pn_async_event_t event={.bytes=sizeof sample,.view=atomic_load(&probe->port.input.view)};
+            memcpy(event.payload,&sample,sizeof sample);
+            assert(pn_async_send(&probe->port.input,&event)==PN_OK);
+        }
+    }
+    if(probe->cancel_result && probe->frame==2)return PN_CANCELLED;
+    return pn_device_async_present(&probe->port,frame,profile);
+}
+static void crop_cancel(pn_wallpaper_ui_t *ui,int command,int inject,bool cancel_result){
+    crop_probe_t probe={.inject=inject,.cancel_result=cancel_result};
+    pn_device_async_start(&probe.port,NULL,present,NULL,NULL);
+    pn_device_async_view(&probe.port,PN_DASYNC_PREVIEW,false,0);
+    assert(pn_wallpaper_ui_event(ui,command,crop_present,&probe)==(cancel_result?PN_CANCELLED:PN_OK) && probe.frame==2);
+    assert(ui->presented!=cancel_result && probe.port.revision==(cancel_result?1u:2u));
+    pn_device_async_view(&probe.port,PN_DASYNC_PREVIEW,false,0);
+    pn_tap_t tap={0};int selected=-1;
+    for(int i=0;i<4;i++){
+        pn_device_input_event_t sample;
+        assert(pn_device_async_take(&probe.port,&sample)==PN_OK);
+        int hit=pn_wallpaper_ui_hit(ui,sample.x,sample.y);
+        assert(pn_tap_feed(&tap,sample.count,hit,sample.valid,&selected)==(i==3));
+    }
+    assert(selected==PN_WUI_CANCEL && pn_wallpaper_ui_event(ui,selected,present,NULL)==PN_OK);
+    assert(ui->active && ui->presented && ui->screen==PN_WUI_LIST);
 }
 int main(int argc,char **argv){
     assert(argc==4);const char *images=argv[1],*state=argv[2];char path[600],a[600],b[600];snprintf(a,sizeof a,"%s/lock.a",state);snprintf(b,sizeof b,"%s/lock.b",state);
@@ -31,7 +66,7 @@ int main(int argc,char **argv){
     assert(pn_wallpaper_ui_open(&ui,&pool,&sd,images,&store,present,NULL)==PN_OK && ui.active && ui.presented && ui.screen==PN_WUI_LIST);
     pn_lock_selection_t cur;assert(pn_wallpaper_ui_current(&ui,&cur) && cur.mode==PN_LOCK_DEFAULT);
     assert(pn_wallpaper_ui_hit(&ui,100,440)==PN_WUI_ROW && pn_wallpaper_ui_hit(&ui,400,440)==PN_WUI_ROW+1 && pn_wallpaper_ui_hit(&ui,500,440)==PN_WUI_ROW+2 && pn_wallpaper_ui_hit(&ui,100,750)==-1 && pn_wallpaper_ui_hit(&ui,235,500)==-1);
-    assert(pn_wallpaper_ui_hit(&ui,100,240)==PN_WUI_WALLPAPER && pn_wallpaper_ui_hit(&ui,330,240)==PN_WUI_MASK && pn_wallpaper_ui_hit(&ui,100,320)==PN_WUI_DEFAULT && pn_wallpaper_ui_hit(&ui,500,320)==PN_WUI_ROTATION && pn_wallpaper_ui_hit(&ui,600,240)==PN_WUI_BOOKMARK && pn_wallpaper_ui_hit(&ui,100,60)==PN_WUI_BACK && pn_wallpaper_ui_hit(&ui,100,1120)==PN_WUI_PREVIOUS && pn_wallpaper_ui_hit(&ui,600,1120)==PN_WUI_NEXT);
+    assert(pn_wallpaper_ui_hit(&ui,100,240)==PN_WUI_WALLPAPER && pn_wallpaper_ui_hit(&ui,330,240)==PN_WUI_MASK && pn_wallpaper_ui_hit(&ui,100,320)==PN_WUI_DEFAULT && pn_wallpaper_ui_hit(&ui,500,320)==PN_WUI_ROTATION && pn_wallpaper_ui_hit(&ui,600,240)==PN_WUI_BOOKMARK && pn_wallpaper_ui_hit(&ui,100,60)==PN_WUI_BACK && pn_wallpaper_ui_hit(&ui,100,1120)==-1 && pn_wallpaper_ui_hit(&ui,600,1120)==-1);
     // 缩略图完整验证后统一呈现；空闲重画不再解码，关闭中途任务释放租约。/ Present thumbnails only after full validation; idle redraw never decodes again and closing a job releases its lease.
     char list_capture[600];snprintf(list_capture,sizeof list_capture,"%s-list.pgm",argv[3]);capture=list_capture;
     int was=presents;pn_status_t tick=PN_BUSY;unsigned ticks=0;
@@ -44,8 +79,14 @@ int main(int argc,char **argv){
     /* 真图片：预览→铺满→右移→旋转→应用。/ Real image: preview → cover → shift right → rotate → apply. */
     assert(pn_wallpaper_ui_event(&ui,PN_WUI_WALLPAPER,present,NULL)==PN_OK);
     assert(pn_wallpaper_ui_event(&ui,PN_WUI_ROW+1,present,NULL)==PN_OK && ui.screen==PN_WUI_PREVIEW);
-    assert(pn_wallpaper_ui_hit(&ui,100,800)==PN_WUI_FIT && pn_wallpaper_ui_hit(&ui,100,855)==-1 && pn_wallpaper_ui_hit(&ui,100,60)==PN_WUI_CANCEL && pn_wallpaper_ui_hit(&ui,600,60)==PN_WUI_APPLY);
+    assert(pn_wallpaper_ui_hit(&ui,100,800)==PN_WUI_FIT && pn_wallpaper_ui_hit(&ui,100,855)==-1 && pn_wallpaper_ui_hit(&ui,100,60)==PN_WUI_CANCEL && pn_wallpaper_ui_hit(&ui,600,60)==-1 && pn_wallpaper_ui_hit(&ui,600,1160)==PN_WUI_APPLY);
     assert(pn_wallpaper_ui_event(&ui,PN_WUI_LEFT,present,NULL)==PN_EMPTY);
+    crop_cancel(&ui,PN_WUI_FIT,1,false);
+    // 换图后结果帧被取消，仍须消费本次返回且不沿用前图。/ A cancelled result for another image still consumes its own Back.
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_ROW+2,present,NULL)==PN_OK);
+    crop_cancel(&ui,PN_WUI_FIT,2,true);
+    assert(!fopen(a,"rb") && !fopen(b,"rb"));
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_ROW+1,present,NULL)==PN_OK);
     busy_probe_t cancelled_preview={.ui=&ui,.failure=PN_CANCELLED};assert(pn_wallpaper_ui_event(&ui,PN_WUI_FIT,busy_probe,&cancelled_preview)==PN_CANCELLED && ui.screen==PN_WUI_PREVIEW && ui.presented && pn_wallpaper_ui_hit(&ui,500,900)==-1);
     assert(pn_wallpaper_ui_event(&ui,PN_WUI_FIT,present,NULL)==PN_OK && pn_wallpaper_ui_hit(&ui,500,900)==PN_WUI_RIGHT);
     assert(pn_wallpaper_ui_event(&ui,PN_WUI_RIGHT,present,NULL)==PN_OK && pn_wallpaper_ui_event(&ui,PN_WUI_ROTATE,present,NULL)==PN_OK);
@@ -126,7 +167,6 @@ int main(int argc,char **argv){
             PN_WUI_WALLPAPER,PN_WUI_MASK,PN_WUI_BOOKMARK,
             PN_WUI_DEFAULT,PN_WUI_ROTATION,
             PN_WUI_ROW,PN_WUI_ROW+1,PN_WUI_ROW+2,
-            PN_WUI_PREVIOUS,PN_WUI_NEXT
         };
         enum { NW=(int)(sizeof wui_cmds/sizeof wui_cmds[0]) };
         int mx0[NW],mx1[NW],my0[NW],my1[NW];
@@ -152,8 +192,95 @@ int main(int argc,char **argv){
     assert(pn_wallpaper_ui_event(&ui,PN_WUI_CANCEL,present,NULL)==PN_OK && ui.screen==PN_WUI_LIST && pn_wallpaper_ui_hit(&ui,186,162)==PN_WUI_TAB_LOCK);
     assert(pn_wallpaper_ui_event(&ui,PN_WUI_TAB_LOCK,present,NULL)==PN_OK && ui.request==PN_WUI_TAB_LOCK && !ui.active);
     pn_wallpaper_ui_close(&ui);
+    // 旧遮罩先由两个方向继承；本方向提交和取消都不改变另一侧。/ Both directions inherit the legacy mask until independently applied; cancelling changes neither.
+    pn_wallpaper_store_t old_masks;
+    pn_lock_selection_t old_mask={.mode=PN_LOCK_MASK,.transform={PN_WALLPAPER_COVER,1,2}};
+    snprintf(old_mask.source,sizeof old_mask.source,"%s/b-photo.png",images);
+    assert(pn_wallpaper_mask_store_init(&store,&old_masks)==PN_OK);
+    assert(pn_media_acquire(&internal,PN_MEDIA_WRITE,&lease)==PN_OK);
+    assert(pn_wallpaper_save(&old_masks,&lease,&old_mask,NULL)==PN_OK);
+    assert(pn_media_release(&internal,&lease)==PN_OK);
+    for(int hand=0;hand<2;hand++){
+        pn_ui_set_orientation(hand?PN_ORIENT_LANDSCAPE_L:PN_ORIENT_LANDSCAPE_R);
+        assert(pn_wallpaper_ui_open_tabbed(&ui,&pool,&sd,images,&store,true,present,NULL,NULL)==PN_OK);
+        assert(pn_wallpaper_ui_event(&ui,PN_WUI_WALLPAPER,present,NULL)==PN_OK);
+        assert(pn_wallpaper_ui_hit(&ui,32,60)==PN_WUI_BACK && pn_wallpaper_ui_hit(&ui,90,40)==-1);
+        assert(pn_wallpaper_ui_hit(&ui,90,180)==PN_WUI_TAB_LOCK && pn_wallpaper_ui_hit(&ui,90,250)==PN_WUI_TAB_WALLPAPER);
+        assert(pn_wallpaper_ui_hit(&ui,90,220)==-1 && pn_wallpaper_ui_hit(&ui,90,360)==-1);
+        assert(pn_wallpaper_ui_hit(&ui,292,146)==PN_WUI_WALLPAPER && pn_wallpaper_ui_hit(&ui,428,146)==PN_WUI_MASK);
+        assert(pn_wallpaper_ui_hit(&ui,416,146)==-1 && pn_wallpaper_ui_hit(&ui,430,340)==-1);
+        assert(pn_wallpaper_ui_hit(&ui,292,340)==PN_WUI_ROW && pn_wallpaper_ui_hit(&ui,442,340)==PN_WUI_ROW+1);
+        assert(pn_wallpaper_ui_hit(&ui,320,610)==-1 && pn_wallpaper_ui_hit(&ui,1100,610)==-1);
+        pn_wallpaper_ui_close(&ui);
+    }
+    pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
+    assert(pn_wallpaper_ui_open(&ui,&pool,&sd,images,&store,present,NULL)==PN_OK);
+    assert(pn_wallpaper_ui_mask(&ui,&mcur) && mcur.transform.rotation==1 && mcur.transform.shift==2);
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_MASK,present,NULL)==PN_OK);
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_ROW+1,present,NULL)==PN_OK);
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_CONTAIN,present,NULL)==PN_OK);
+    crop_cancel(&ui,PN_WUI_COVER,2,false);
+    assert(pn_wallpaper_ui_mask(&ui,&mcur) && mcur.transform.rotation==1 && mcur.transform.shift==2);
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_ROW+1,present,NULL)==PN_OK);
+    // 旧顶栏、按钮间隔和隐藏偏移都不能提交。/ Former header, spacing and hidden offsets must not submit.
+    assert(pn_wallpaper_ui_hit(&ui,848,44)==-1 && pn_wallpaper_ui_hit(&ui,800,500)==-1);
+    assert(pn_wallpaper_ui_hit(&ui,672,548)==PN_WUI_APPLY && pn_wallpaper_ui_hit(&ui,1183,623)==PN_WUI_APPLY);
+    assert(pn_wallpaper_ui_hit(&ui,671,548)==-1 && pn_wallpaper_ui_hit(&ui,1184,623)==-1 && pn_wallpaper_ui_hit(&ui,800,624)==-1);
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_CONTAIN,present,NULL)==PN_OK);
+    assert(pn_wallpaper_ui_hit(&ui,850,330)==-1 && pn_wallpaper_ui_hit(&ui,930,585)==PN_WUI_APPLY);
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_COVER,present,NULL)==PN_OK);
+    assert(pn_wallpaper_ui_hit(&ui,850,330)==PN_WUI_LEFT && pn_wallpaper_ui_hit(&ui,930,585)==PN_WUI_APPLY);
+    for(int angle=0;angle<4;angle++){
+        int command=pn_wallpaper_ui_hit(&ui,820+angle*95,209);
+        assert(command==PN_WUI_ANGLE+angle && pn_wallpaper_ui_event(&ui,command,present,NULL)==PN_OK);
+    }
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_CANCEL,present,NULL)==PN_OK);
+    assert(pn_wallpaper_ui_mask(&ui,&mcur) && mcur.transform.rotation==1 && mcur.transform.shift==2);
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_ROW+1,present,NULL)==PN_OK);
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_ANGLE+2,present,NULL)==PN_OK);
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_APPLY,present,NULL)==PN_OK);
+    assert(pn_wallpaper_ui_mask(&ui,&mcur) && mcur.transform.rotation==2 && mcur.transform.shift==0);
+    pn_wallpaper_ui_close(&ui);
+    pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_L);
+    assert(pn_wallpaper_ui_open(&ui,&pool,&sd,images,&store,present,NULL)==PN_OK);
+    assert(pn_wallpaper_ui_mask(&ui,&mcur) && mcur.mode==PN_LOCK_MASK && mcur.transform.rotation==2);
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_BOOKMARK,present,NULL)==PN_OK);
+    assert(pn_wallpaper_ui_hit(&ui,848,44)==-1 && pn_wallpaper_ui_hit(&ui,930,585)==PN_WUI_APPLY && pn_wallpaper_ui_hit(&ui,900,420)==-1);
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_CANCEL,present,NULL)==PN_OK);
+    pn_wallpaper_ui_close(&ui);
+    pn_ui_set_orientation(PN_ORIENT_PORTRAIT);
+    assert(pn_wallpaper_ui_open(&ui,&pool,&sd,images,&store,present,NULL)==PN_OK);
+    assert(pn_wallpaper_ui_mask(&ui,&mcur) && mcur.mode==PN_LOCK_DEFAULT);
+    pn_wallpaper_ui_close(&ui);
     /* 打开时每个分配点失败都完全回收。/ Every allocation failure while opening fully recovers. */
     pn_pool_t probe;assert(!pn_pool_init(&probe,6u*1024u*1024u,NULL,NULL,NULL));assert(pn_wallpaper_ui_open(&ui,&probe,&sd,images,&store,present,NULL)==PN_OK);size_t attempts=probe.attempts;pn_wallpaper_ui_close(&ui);
     for(size_t fail=1;fail<=attempts;fail++){assert(!pn_pool_init(&probe,6u*1024u*1024u,NULL,NULL,NULL));probe.fail_at=fail;pn_status_t s=pn_wallpaper_ui_open(&ui,&probe,&sd,images,&store,present,NULL);if(s==PN_OK)pn_wallpaper_ui_close(&ui);else assert(!ui.impl);assert(!probe.used && !probe.live);}
+    // 旧开关记录升级，横竖及两种类别的角度互不覆盖。/ Migrate old flags without coupling orientations or image types.
+    {
+        pn_media_lease_t rw={0};pn_journal_files_t files;pn_journal_io_t io;
+        snprintf(a,sizeof a,"%s/rotation.a",state);snprintf(b,sizeof b,"%s/rotation.b",state);
+        assert(pn_media_acquire(&internal,PN_MEDIA_WRITE,&rw)==PN_OK);
+        assert(pn_journal_files_init(&files,&internal,&rw,a,b,&io)==PN_OK);
+        const uint8_t old[]={'P','N','W','R',1,3};
+        assert(pn_journal_save(&io,old,sizeof old)==PN_OK);
+        pn_wallpaper_rotation_t r;
+        assert(pn_wallpaper_rotation_load(&store,&rw,&r)==PN_OK && r.flags==3 && !r.angles);
+        // 旧候选的角度在分离日志前仍可读取。/ Read candidate angles before splitting the journal.
+        const uint8_t candidate[]={'P','N','W','R',2,3,12};
+        assert(!pn_journal_save(&io,candidate,sizeof candidate));
+        assert(!pn_wallpaper_rotation_load(&store,&rw,&r) && r.flags==3 && r.angles==12);
+        assert(pn_media_release(&internal,&rw)==PN_OK);
+        for(int k=0;k<4;k++)assert(pn_wallpaper_rotation_change(&store,(k&1)?2:1,k>=2,k,&r)==PN_OK);
+        assert(pn_wallpaper_rotation_change(&store,2,false,-1,&r)==PN_OK && r.flags==1);
+        assert(pn_wallpaper_rotation_change(&store,1,true,4,&r)==PN_INVALID);
+        assert(pn_media_acquire(&internal,PN_MEDIA_READ,&rw)==PN_OK);
+        assert(pn_wallpaper_rotation_load(&store,&rw,&r)==PN_OK && r.flags==1);
+        for(int k=0;k<4;k++)assert(pn_wallpaper_rotation_angle(r,k>=2,(k&1)!=0)==k);
+        // 先绑定新读租约，再检查原版日志。/ Rebind to the new read lease before checking the stock journal.
+        assert(!pn_journal_files_init(&files,&internal,&rw,a,b,&io));
+        pn_record_t record;
+        assert(!pn_journal_load(&io,&record) && record.size==6 && record.payload[4]==1 && record.payload[5]==1);
+        assert(pn_media_release(&internal,&rw)==PN_OK);
+    }
     free(px);assert(!pool.used && !pool.live);printf("wallpaper ui ok presents=%d attempts=%zu\n",presents,attempts);return 0;
 }

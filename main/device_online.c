@@ -938,8 +938,8 @@ static void do_download_item(online_t *s) {
         if (ci < s->catalog.cat_count && ii < s->catalog.categories[ci].count) {
             s->catalog.items[s->catalog.categories[ci].first_item + ii].installed = true;
         }
-        if (s->work_item.kind == PN_UPLOAD_FONT && (s->work_item.is_system_fallback || !strcmp(s->work_item.name, "HarmonyOS_Sans_SC_Regular.ttf"))) {
-            snprintf(s->status_line, sizeof s->status_line, "安装完成！退出后自动用于系统与阅读缺字兜底，也可在字体管理选用");
+        if (s->work_item.kind == PN_UPLOAD_FONT && s->work_item.is_system_fallback) {
+            snprintf(s->status_line, sizeof s->status_line, "补字库安装完成，重新挂载后生效");
         } else {
             snprintf(s->status_line, sizeof s->status_line, "下载完成！%s", pn_online_apply_hint(s->work_item.kind));
         }

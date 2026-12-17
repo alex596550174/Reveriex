@@ -72,6 +72,8 @@ pn_status_t pn_reading_stats_init(pn_reading_stats_t *s,pn_media_t *media,const 
 pn_status_t pn_reading_stats_load(pn_reading_stats_t *s){
     if(!s || !s->media)return PN_INVALID;
     if(s->loaded)return PN_OK;
+    pn_status_t restored=pn_journal_restore_counters(s->media,s->root,s->restore_admit);
+    if(restored!=PN_OK)return restored;
     pn_media_lease_t lease;pn_status_t status=pn_media_acquire(s->media,PN_MEDIA_READ,&lease);if(status!=PN_OK)return status;
     pn_journal_files_t f;pn_journal_io_t io;pn_record_t r;status=files(s,NULL,&lease,&f,&io);if(status==PN_OK)status=pn_journal_load(&io,&r);
     (void)pn_media_release(s->media,&lease);

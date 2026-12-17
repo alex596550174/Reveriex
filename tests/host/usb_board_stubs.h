@@ -20,6 +20,7 @@ typedef int portMUX_TYPE;
 #define GPIO_NUM_44 44
 #define GPIO_NUM_NC -1
 #define SDMMC_FREQ_DEFAULT 20000
+#define SDMMC_FREQ_HIGHSPEED 40000
 #define SDMMC_SLOT_FLAG_INTERNAL_PULLUP 1
 typedef struct {int slot,max_freq_khz;} sdmmc_host_t;
 typedef struct {int width,clk,cmd,d0,d1,d2,d3,cd,wp,flags;} sdmmc_slot_config_t;
@@ -46,6 +47,7 @@ esp_err_t sdmmc_host_init(void);
 esp_err_t sdmmc_host_init_slot(int,const sdmmc_slot_config_t *);
 esp_err_t sdmmc_card_init(const sdmmc_host_t *,sdmmc_card_t *);
 esp_err_t sdmmc_host_deinit(void);
+esp_err_t sdmmc_read_sectors(sdmmc_card_t *,void *,size_t,size_t);
 esp_err_t usb_new_phy(const usb_phy_config_t *,usb_phy_handle_t *);
 esp_err_t usb_del_phy(usb_phy_handle_t);
 esp_err_t tinyusb_msc_install_driver(const tinyusb_msc_driver_config_t *);

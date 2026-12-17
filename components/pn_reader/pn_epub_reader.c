@@ -111,6 +111,47 @@ static pn_status_t last(reader_t *r,pn_epub_location_t *at){
         location(at,at->path,&r->page->next);
     }
 }
+// A saved first character can fall just beyond a natural page boundary after
+// reflow. Borrow complete text rows while keeping the saved character exclusive.
+static pn_status_t fill_previous(reader_t *r,pn_epub_location_t *at,const pn_xhtml_position_t *prior){
+    const pn_xhtml_position_t *stop=&r->visible.begin.position;
+    pn_epub_page_t *page=r->page;
+    if(!page->count || page->image_count || !r->layout.baseline_grid)return PN_OK;
+    int pitch=r->layout.line_height;
+    int used=page->nodes[page->count-1].baseline-page->nodes[0].baseline+pitch;
+    int room=r->layout.height-used;
+    if(room<pitch || page->nodes[0].style.cell || page->nodes[0].style.heading)return PN_OK;
+
+    pn_xhtml_position_t original=at->position;
+    location(at,at->path,prior);
+    pn_status_t status=load(r,at,stop);
+    if(status!=PN_OK)return status;
+    if(page->count && !page->image_count && page->has_next && same_position(page->next,original)){
+        int last=page->nodes[page->count-1].baseline;
+        size_t first=page->count;
+        while(first){
+            const pn_epub_page_node_t *node=&page->nodes[first-1];
+            if(node->style.cell || node->style.heading || node->style.pre ||
+               last-node->baseline+pitch>room)break;
+            first--;
+        }
+        // Retry one row closer if a paragraph margin consumes the spare space.
+        if(first && first<page->count && page->nodes[first-1].baseline!=page->nodes[first].baseline){
+            size_t second=first+1;
+            while(second<page->count && page->nodes[second].baseline==page->nodes[first].baseline)second++;
+            pn_xhtml_position_t candidates[2]={page->nodes[first].position,original};
+            if(second<page->count)candidates[1]=page->nodes[second].position;
+            for(unsigned i=0;i<2 && !same_position(candidates[i],original);i++){
+                location(at,at->path,&candidates[i]);
+                status=load(r,at,stop);
+                if(status!=PN_OK && status!=PN_EMPTY)return status;
+                if(status==PN_OK && page->has_next && same_position(page->next,*stop))return PN_OK;
+            }
+        }
+    }
+    location(at,at->path,&original);
+    return load(r,at,stop);
+}
 static pn_status_t previous(reader_t *r,pn_epub_location_t *at){
     pn_status_t status;
     if(r->history_count){*at=r->history[r->history_count-1];return load(r,at,!strcmp(at->path,r->visible.begin.path)?&r->visible.begin.position:NULL);}
@@ -132,17 +173,21 @@ static pn_status_t previous(reader_t *r,pn_epub_location_t *at){
     }
     // 以当前首位置为硬终点，不因重排后的自然页边界而覆盖当前首字；若索引/窗口提示失配，回退到章首重排而非误跳上一章。
     // Use current beginning as a hard stop; if an index/window hint misses it, fall back to chapter start instead of skipping to the previous chapter.
+    pn_xhtml_position_t prior={0};
     for(;;){status=load(r,at,&r->visible.begin.position);
         if(status==PN_EMPTY){
-            if(used_hint){used_hint=false;location(at,r->visible.begin.path,NULL);continue;}
+            if(used_hint){used_hint=false;prior=(pn_xhtml_position_t){0};location(at,r->visible.begin.path,NULL);continue;}
             break;
         }
         if(status!=PN_OK)return status;
-        if(r->page->has_next && same_position(r->page->next,r->visible.begin.position))return PN_OK;
+        if(r->page->has_next && same_position(r->page->next,r->visible.begin.position)){
+            return prior.element?fill_previous(r,at,&prior):PN_OK;
+        }
         if(!r->page->has_next || r->page->next_order<=r->page->begin_order){
-            if(used_hint){used_hint=false;location(at,r->visible.begin.path,NULL);continue;}
+            if(used_hint){used_hint=false;prior=(pn_xhtml_position_t){0};location(at,r->visible.begin.path,NULL);continue;}
             return PN_CORRUPT;
         }
+        prior=r->page->begin;
         location(at,at->path,&r->page->next);
     }
     for(size_t i=0;i<r->spine_count;i++){
@@ -346,6 +391,11 @@ pn_status_t pn_epub_reader_prepare_resume(pn_epub_reader_t *h,pn_read_intent_t i
     // 回翻必须精确命中已确认历史，且候选下一页就是当前页，不能用近似位置跳回。/ Reverse recovery must match confirmed history exactly, with the candidate's next page equal to the current page; never approximate a location.
     if(intent==PN_READ_PREVIOUS && (!r->has_visible || !r->history_count || !same_location(&a->begin,&r->history[r->history_count-1]) || !a->has_next || !same_location(&a->next,&r->visible.begin)))return PN_EMPTY;
     size_t index;pn_status_t s=check_location(r,&a->begin,&index);if(s==PN_OK && a->has_next)s=check_location(r,&a->next,&index);if(s!=PN_OK)return s;
+    if(a->has_next && a->next.chapter_start){
+        pn_epub_location_t successor;
+        s=next_chapter(r,a->begin.path,true,&successor);
+        if(s!=PN_OK || !same_location(&successor,&a->next))return s==PN_OK?PN_CORRUPT:s;
+    }
     prefetch_abort(r);r->page->valid=false;r->page->count=r->page->image_count=0;
     r->pending=(pn_epub_reader_receipt_t){h,r->token,r->next_ticket++,intent,*a};r->preparing=true;r->pending_resume=true;*out=r->pending;return PN_OK;
 }

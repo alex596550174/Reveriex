@@ -56,10 +56,10 @@ static bool neighbor_pending;
 #define pn_reader_app_verify_pending(...) false
 #define pn_epub_app_verify_pending(...) false
 #define pn_epub_app_font_recovery_pending(...) false
-#define pn_epub_app_verify_step(...) PN_EMPTY
+#define verify_reading_source() PN_EMPTY
 #define pn_reader_app_verify_step(...) PN_EMPTY
 #define pn_epub_app_bootstrap_pending(...) false
-#define pn_reader_app_warm_pending(...) false
+#define pn_reader_app_warm_pending(...) (burst!=0)
 #define pn_epub_app_index_pending(...) false
 #define pn_reader_app_index_pending(...) false
 static pn_status_t index_step(app_t *a,pn_book_index_state_t *state){(void)a;state->pages=0;return PN_EMPTY;}
@@ -96,6 +96,11 @@ int main(void){
     assert(work_calls==before+2 && !burst && product_held);
     for(unsigned i=0;i<POWER_IDLE_ROUNDS;i++){owner_round();}
     assert(!product_held);
+    epub.impl=NULL;reader.impl=&pool;burst=40;
+    unsigned txt_before=work_calls;
+    for(unsigned i=0;i<6 && work_calls==txt_before;i++)owner_round();
+    assert(work_calls==txt_before+8 && burst==32);
+    burst=0;reader.impl=NULL;epub.impl=&pool;
     cancelled=true;assert(!tick_reader_background(now_ms()));cancelled=false;
     reader_turn_pending=true;assert(tick_reader_background(now_ms()));
     puts("reader idle: slow EMPTY releases max lock, completed batched work reacquires it, cancellation/navigation gates retained");return 0;

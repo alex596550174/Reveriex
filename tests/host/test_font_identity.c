@@ -32,7 +32,11 @@ int main(void){
     reads=selected.io_reads;assert(!pn_font_source_identity(&selected_source,&actual) && selected.io_reads==reads);assert(!pn_text_file_close(&selected));
     // 完整系统字库按源流读，缺卡/损坏时仍能取内置UI源。/ Stream the external UI face and keep resident UI available after media loss/corruption.
     assert(!pn_font_system_retained());assert(!pn_font_system_open(&pool,&media,font_path));pn_text_source_t system=pn_font_builtin_source();assert(system.ctx && system.validate && pn_font_system_retained());
-    assert(pn_font_reading_source().ctx==system.ctx);
+    // 外置界面字体不能替换正文默认字库。/ UI selection must leave the resident reading face unchanged.
+    pn_book_id_t reading_id;pn_text_source_t reading=pn_font_reading_source();
+    assert(reading.ctx==sources[0].ctx && reading.read_at==sources[0].read_at && reading.size==sources[0].size);
+    assert(!pn_font_source_identity(&reading,&actual) && !pn_font_source_identity(&sources[0],&reading_id));
+    assert(!memcmp(&actual,&reading_id,sizeof actual));
     pn_text_file_t *system_file=system.ctx;reads=system_file->io_reads;
     assert(!pn_font_system_open(&pool,&media,font_path) && system_file->io_reads==reads);
     // 延迟打开复用受保护的已验证身份；普通主机仍要求后台复核。/ Deferred opening reuses a protected verified identity; ordinary hosts still require background verification.

@@ -395,6 +395,9 @@ static void board_set_ctrl(epd_ctrl_state_t* state, const epd_ctrl_state_t* cons
 
 static void board_init(uint32_t epd_row_width) {
     i2c_bus_recover();
+    // Release the temporary open-drain outputs before the I2C driver claims them.
+    ESP_ERROR_CHECK(gpio_reset_pin(EPD_I2C_SDA));
+    ESP_ERROR_CHECK(gpio_reset_pin(EPD_I2C_SCL));
 
     i2c_master_bus_config_t bus_cfg = {
         .i2c_port = READ_PICO_I2C_PORT,

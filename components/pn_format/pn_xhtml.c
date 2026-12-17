@@ -16,6 +16,7 @@
 #define SVG "http://www.w3.org/2000/svg|"
 #define OPS "http://www.idpf.org/2007/ops|"
 typedef struct {
+    char tag[20],id[48],classes[96];
     uint64_t element,offset;uint32_t run;bool body,seen_text,boundary,foreign,link;
     pn_xhtml_style_t style;pn_xhtml_block_t block;
 } frame_t;
@@ -25,8 +26,9 @@ typedef struct {const char *selector,*declarations;uint32_t specificity,class_bi
 typedef struct {
     pn_pool_t *pool;pn_epub_t *epub;rule_t *rules;size_t count,capacity,total,sources;
     char *buffers[16];
+    struct {const char *name;size_t len;uint16_t ref;} face[8];unsigned faces;
     pn_xhtml_dependencies_t *dependencies; ///< 可选的图片依赖探测结果 / Optional image-dependency observation
-    bool compat,syntax;size_t repairs; ///< 有界词法回退及原始语法错误 / Bounded lexical fallback and original syntax failure
+    bool compat,syntax,contextual;size_t repairs; ///< 有界词法回退及原始语法错误 / Bounded lexical fallback and original syntax failure
     pn_status_t (*load)(void *,const char *);void *load_ctx; ///< 异步样式依赖适配，NULL保持同步 / Asynchronous stylesheet dependency adapter; NULL stays synchronous
 } sheet_t;
 #include "pn_xhtml_compat.inc"
@@ -42,11 +44,19 @@ static pn_status_t body_xml(sheet_t *sheet,pn_pool_t *pool,const pn_xml_input_t 
     }
     sheet->syntax|=syntax;return status;
 }
-typedef struct {uint32_t rank[11];bool display_hidden,visibility_hidden;} cascade_t;
+typedef struct {sheet_t *sheet;uint32_t rank[32];bool display_hidden,visibility_hidden;} cascade_t;
+typedef struct {
+    unsigned depth,row,col,columns,count;
+    bool header,overflow;
+    uint8_t busy[12],len[12],weight[12];
+    uint32_t labels[12][16];
+    pn_xhtml_event_t pending[64];
+} table_t;
 #define QUOTE_INLINE_EVENTS 128u
 #define QUOTE_MAX_EVENTS 2048u
 typedef struct {
     sheet_t *sheet;
+    table_t table;
     pn_pool_t *pool; ///< 有界引文暂存使用的内存池 / Pool for bounded quotation staging
     frame_t frames[PN_XML_DEPTH_MAX+1];unsigned depth,bodies;bool root,line_text,pending,svg_document;
     pn_xhtml_event_t pending_space;pn_xhtml_sink_t sink;void *ctx;const char *base;pn_xhtml_stats_t stats;
@@ -65,7 +75,9 @@ static const char *attr(const char *const *attrs,const char *name){
 static pn_xhtml_position_t position(frame_t *f,pn_xhtml_position_kind_t kind){
     return (pn_xhtml_position_t){.element=f->element,.offset=kind==PN_XHTML_ELEMENT?0:f->offset,.run=kind==PN_XHTML_ELEMENT?0:f->run,.kind=kind};
 }
-static pn_status_t send_direct(parser_t *p,pn_xhtml_event_t *event){pn_status_t cancelled=pn_cancel_checkpoint();return cancelled!=PN_OK?cancelled:p->quiet && p->quiet(p->ctx)?PN_OK:p->sink?p->sink(p->ctx,event):PN_OK;}
+static pn_status_t send_raw(parser_t *p,pn_xhtml_event_t *event){pn_status_t cancelled=pn_cancel_checkpoint();return cancelled!=PN_OK?cancelled:p->quiet && p->quiet(p->ctx)?PN_OK:p->sink?p->sink(p->ctx,event):PN_OK;}
+#include "pn_table.inc"
+#define send_direct table_send
 static void discard_quote(parser_t *p){
     for(unsigned i=0;i<p->quote_count;i++){
         const pn_xhtml_event_t *event=&p->quoted[i];
@@ -144,6 +156,7 @@ static pn_xhtml_block_t block(const char *local){
     if(local[0]=='h' && local[1]>='1' && local[1]<='6' && !local[2])return PN_XHTML_HEADING;
     if(!strcmp(local,"pre"))return PN_XHTML_PREFORMATTED;
     if(!strcmp(local,"li"))return PN_XHTML_LIST_ITEM;
+    if(!strcmp(local,"td") || !strcmp(local,"th") || !strcmp(local,"caption") || !strcmp(local,"thead") || !strcmp(local,"tbody") || !strcmp(local,"tfoot"))return PN_XHTML_CONTAINER;
     if(!strcmp(local,"div") || !strcmp(local,"section") || !strcmp(local,"article") || !strcmp(local,"aside") || !strcmp(local,"blockquote") || !strcmp(local,"ol") || !strcmp(local,"ul") || !strcmp(local,"table") || !strcmp(local,"tr"))return PN_XHTML_CONTAINER;
     return PN_XHTML_NO_BLOCK;
 }
@@ -171,6 +184,8 @@ static bool css_length(const char *s,size_t n,bool maximum,pn_xhtml_length_t *ou
     // 零尺寸不消除图片；保留可见内容并交给正常尺寸。/ Zero dimensions do not erase images; retain visible content using normal sizing.
     *out=(pn_xhtml_length_t){whole*1000+fraction,percent};return true;
 }
+#include "pn_css_text.inc"
+#include "pn_css_faces.inc"
 static void inline_style(pn_xhtml_style_t *style,const char *css,cascade_t *cascade,uint32_t specificity){
     if(!css)return;
     // 只解释基础声明；跳过引号/括号中的分号，不执行URL或脚本。/ Interpret basic declarations only, skipping quoted/parenthesized semicolons without executing URLs or scripts.
@@ -185,9 +200,16 @@ static void inline_style(pn_xhtml_style_t *style,const char *css,cascade_t *casc
         if(!c || (c==';' && !quote && !nesting)){
             if(colon && colon<end){const char *value=colon+1;size_t n=(size_t)(end-value);bool important=false;
                 for(size_t i=0;i<n;i++)if(value[i]=='!' && css_word(value+i+1,n-i-1,"important")){n=i;important=true;break;}
-                const char *properties[]={"display","visibility","font-weight","font-style","white-space","width","height","max-width","max-height","text-align","vertical-align"};
+                const char *properties[]={"display","visibility","font-weight","font-style","white-space","width","height","max-width","max-height","text-align","vertical-align","break-inside"};
                 uint32_t rank=specificity | (important?UINT32_C(0x80000000):0);
-                for(size_t i=0;i<11;i++)if(css_word(start,(size_t)(colon-start),properties[i]) && rank>=cascade->rank[i]){
+                size_t name_len=(size_t)(colon-start);
+                if(css_word(start,name_len,"font-family") && rank>=cascade->rank[29]){
+                    style->book_face=css_family(cascade->sheet,value,n);cascade->rank[29]=rank;
+                }
+                css_text(style,cascade,start,name_len,value,n,rank);
+                for(size_t i=0;i<sizeof properties/sizeof properties[0];i++){
+                    if(rank<cascade->rank[i])continue;
+                    if(!css_word(start,name_len,properties[i]) && !(i==11 && css_word(start,name_len,"page-break-inside")))continue;
                     bool valid=true;
                     if(i==0){if(css_word(value,n,"none"))cascade->display_hidden=true;else if(css_word(value,n,"block") || css_word(value,n,"inline") || css_word(value,n,"inline-block"))cascade->display_hidden=false;else valid=false;}
                     if(i==1){if(css_word(value,n,"hidden") || css_word(value,n,"collapse"))cascade->visibility_hidden=true;else if(css_word(value,n,"visible"))cascade->visibility_hidden=false;else valid=false;}
@@ -203,6 +225,11 @@ static void inline_style(pn_xhtml_style_t *style,const char *css,cascade_t *casc
                         else if(css_word(value,n,"justify"))style->align=PN_XHTML_ALIGN_JUSTIFY;else valid=false;}
                     if(i==10){if(css_word(value,n,"super"))style->sup=true;
                         else if(css_word(value,n,"baseline") || css_word(value,n,"middle") || css_word(value,n,"bottom") || css_word(value,n,"sub"))style->sup=false;else valid=false;}
+                    if(i==11){
+                        if(css_word(value,n,"avoid") || css_word(value,n,"avoid-page"))style->avoid_break=true;
+                        else if(css_word(value,n,"auto"))style->avoid_break=false;
+                        else valid=false;
+                    }
                     if(valid)cascade->rank[i]=rank;
                 }
             }
@@ -242,6 +269,36 @@ static bool selector(const char *s,const char *tag,const char *id,const char *cl
     if(specificity)*specificity=rank;
     return matched;
 }
+/* Match left-to-right with bounded ancestor states, including repeated ancestors. */
+static bool complex_selector(const char *s,const parser_t *p,uint32_t *specificity){
+    if(!strpbrk(s," >\t\r\n\f")){
+        const frame_t *f=p?&p->frames[p->depth]:NULL;
+        return selector(s,f?f->tag:NULL,f?f->id:NULL,f?f->classes:NULL,specificity);
+    }
+    bool match[PN_XML_DEPTH_MAX+1]={0},child=false;
+    unsigned parts=0;uint32_t total=0;
+    while(*s){
+        const char *b=s;while(*s && !css_space(*s) && *s!='>')s++;
+        size_t n=(size_t)(s-b);char part[256];uint32_t rank;
+        if(!n || n>=sizeof part || ++parts>8)return false;
+        memcpy(part,b,n);part[n]=0;
+        if(!selector(part,NULL,NULL,NULL,&rank))return false;
+        total+=rank;
+        if(p){
+            bool prev=false,any=false;
+            for(unsigned d=1;d<=p->depth;d++){
+                bool old=match[d];const frame_t *f=&p->frames[d];
+                match[d]=(parts==1 || (child?prev:any)) && selector(part,f->tag,f->id,f->classes,NULL);
+                prev=old;any|=old;
+            }
+        }
+        while(css_space(*s))s++;
+        child=*s=='>';
+        if(child){s++;while(css_space(*s))s++;if(!*s)return false;}
+    }
+    if(specificity)*specificity=total;
+    return parts && (!p || match[p->depth]);
+}
 static void sheet_close(sheet_t *sheet){
     for(size_t i=0;i<sheet->sources;i++)pn_free(sheet->buffers[i]);
     pn_free(sheet->rules);sheet->rules=NULL;
@@ -264,18 +321,19 @@ static uint32_t css_classes(const char *s){
 }
 static pn_status_t rule_add(sheet_t *sheet,const char *selector_text,char *declarations){
     uint32_t specificity;
-    if(!selector(selector_text,NULL,NULL,NULL,&specificity))return PN_OK;
+    if(!complex_selector(selector_text,NULL,&specificity))return PN_OK;
     if(sheet->count==CSS_RULES_MAX)return PN_LIMIT;
     if(sheet->count==sheet->capacity){size_t cap=sheet->capacity?sheet->capacity*2:32;rule_t *rules=pn_alloc_tagged(sheet->pool,PN_MEM_DOCUMENT,cap*sizeof *rules);if(!rules)return PN_NO_MEMORY;
         if(sheet->count)memcpy(rules,sheet->rules,sheet->count*sizeof *rules);
         pn_free(sheet->rules);sheet->rules=rules;sheet->capacity=cap;}
     rule_t *rule=&sheet->rules[sheet->count++];
+    if(strpbrk(selector_text," >\t\r\n\f"))sheet->contextual=true;
     rule->selector=selector_text;rule->declarations=declarations;rule->specificity=specificity;rule->class_bit=0;
     const char *name=strchr(selector_text,'.');
-    if(name){name++;size_t n=0;while(ident_char(name[n]))n++;rule->class_bit=css_class_bit(name,n);}
+    if(name && !strpbrk(selector_text," >\t\r\n\f")){name++;size_t n=0;while(ident_char(name[n]))n++;rule->class_bit=css_class_bit(name,n);}
     return PN_OK;
 }
-static pn_status_t sheet_parse(sheet_t *sheet,char *css,size_t n){
+static pn_status_t sheet_parse(sheet_t *sheet,char *css,size_t n,const char *base){
     // 注释原位替换为空格，字符串保留；源码缓冲归sheet所有。/ Replace comments in place with spaces, preserving strings; sheet owns source buffers.
     char quote=0;bool comment=false;
     for(size_t i=0;i<n;i++){
@@ -308,6 +366,9 @@ static pn_status_t sheet_parse(sheet_t *sheet,char *css,size_t n){
         }
         if(depth)return PN_CORRUPT;
         size_t close=i++;
+        if(!nested && css_word(css+begin,open-begin,"@font-face")){
+            css[close]=0;css_register_face(sheet,base,css+body);continue;
+        }
         if(css[begin]=='@' || nested)continue;
         // 未支持的选择器列表整体跳过，防止部分错误列表意外生效。/ Skip whole unsupported selector lists to avoid accidental partial-list application.
         size_t tail=open;while(tail>begin && css_space(css[tail-1]))tail--;
@@ -317,7 +378,7 @@ static pn_status_t sheet_parse(sheet_t *sheet,char *css,size_t n){
             while(b>a && css_space(css[b-1]))b--;
             if(count==16 || b==a || b-a>=256){supported=false;break;}
             memcpy(selected,css+a,b-a);selected[b-a]=0;starts[count]=a;lengths[count]=b-a;
-            if(!selector(selected,NULL,NULL,NULL,NULL)){supported=false;break;}
+            if(!complex_selector(selected,NULL,NULL)){supported=false;break;}
             count++;pos=end+1;
         }
         if(!supported)continue;
@@ -387,7 +448,7 @@ static bool is_note_link(const char *const *attrs,bool in_sup){
     const char *role=attr(attrs,"role");
     if(ci_token_has(role,"doc-noteref"))return true;
     const char *cls=attr(attrs,"class");
-    if(cls && (ci_contains(cls,"footnote") || ci_contains(cls,"noteref") || ci_contains(cls,"endnote") || ci_contains(cls,"zhushi") || ci_contains(cls,"note-ref") || ci_contains(cls,"note_ref") || ci_token_has(cls,"note") || ci_token_has(cls,"fn") || ci_token_has(cls,"zy") || ci_token_has(cls,"zs")))return true;
+    if(cls && (ci_contains(cls,"footnote") || ci_contains(cls,"noteref") || ci_contains(cls,"endnote") || ci_contains(cls,"zhushi") || ci_contains(cls,"note-ref") || ci_contains(cls,"note_ref") || ci_token_has(cls,"note") || ci_token_has(cls,"fn") || ci_token_has(cls,"fnref") || ci_token_has(cls,"foot-ref") || ci_token_has(cls,"zhu") || ci_token_has(cls,"annoref") || ci_token_has(cls,"zy") || ci_token_has(cls,"zs")))return true;
     return false;
 }
 /// 判断块级容器是否属于 EPUB3/多看弹出脚注定义（默认隐藏于行文流外，点击脚注标记时弹窗提取）。
@@ -407,12 +468,13 @@ static pn_status_t start(void *ctx,const char *name,const char *const *attrs){
     frame_t *parent=&p->frames[p->depth-1],*f=&p->frames[p->depth];parent->boundary=true;
     *f=(frame_t){.element=++p->stats.elements,.body=parent->body,.style=parent->style};
     // 几何不继承；文字与行对齐仍继承。/ Geometry is not inherited; text and row alignment remain inherited.
+    f->style.avoid_break=false;
     f->style.width=f->style.height=f->style.max_width=f->style.max_height=(pn_xhtml_length_t){0};
     if(attr(attrs,"http://www.w3.org/XML/1998/namespace|base"))return PN_UNSUPPORTED;
     if(p->depth==1){
         p->svg_document=!strcmp(name,SVG "svg") && p->sheet && pn_epub_svg_spine(p->sheet->epub,p->base);
         if(!p->svg_document && !html_name(name,"html"))return PN_CORRUPT;
-        p->root=true;if(!p->svg_document)return PN_OK;
+        p->root=true;if(!p->svg_document){strcpy(f->tag,"html");return PN_OK;}
         p->bodies=1;
     }
     if(p->svg_document){
@@ -436,16 +498,25 @@ static pn_status_t start(void *ctx,const char *name,const char *const *attrs){
     if(f->block==PN_XHTML_HEADING){f->style.heading=(unsigned)(local[1]-'0');f->style.bold=true;}
     const char *css_id=attr(attrs,"id"),*classes=attr(attrs,"class"),*declarations=attr(attrs,"style");
     if(html && classes)f->style.component=component_role(parent->style.component,classes);
-    bool memo=html && !css_id && !classes && !declarations && strlen(local)<sizeof p->style_memo.tag;
+    if(strlen(local)<sizeof f->tag)strcpy(f->tag,local);
+    if(css_id && strlen(css_id)<sizeof f->id)strcpy(f->id,css_id);
+    if(classes && strlen(classes)<sizeof f->classes)strcpy(f->classes,classes);
+    if(f->block){
+        memset(f->style.length+4,0,8*sizeof(int16_t));
+        f->style.page_break[0]=f->style.page_break[1]=0;
+    }
+    f->style.rule=0;
+    bool memo=(!p->sheet || !p->sheet->contextual) && html && !css_id && !classes && !declarations && strlen(local)<sizeof p->style_memo.tag;
     size_t rules=p->sheet?p->sheet->count:0;
     if(memo && p->style_memo.valid && p->style_memo.rules==rules && !strcmp(p->style_memo.tag,local) && !memcmp(&p->style_memo.before,&f->style,sizeof f->style))f->style=p->style_memo.after;
     else{
-    pn_xhtml_style_t before=f->style;cascade_t cascade={0};
+    pn_xhtml_style_t before=f->style;cascade_t cascade={.sheet=p->sheet};
     uint32_t mask=rules?css_classes(classes):0;
     if(p->sheet && html)for(size_t i=0;i<rules;i++){
         rule_t *rule=&p->sheet->rules[i];
         if(rule->class_bit && !(rule->class_bit & mask))continue;
-        if(selector(rule->selector,local,css_id,classes,NULL))inline_style(&f->style,rule->declarations,&cascade,rule->specificity);
+        bool matches=strpbrk(rule->selector," >\t\r\n\f")?complex_selector(rule->selector,p,NULL):selector(rule->selector,local,css_id,classes,NULL);
+        if(matches)inline_style(&f->style,rule->declarations,&cascade,rule->specificity);
     }
     inline_style(&f->style,declarations,&cascade,UINT32_C(0x01000000));
     f->style.hidden=f->style.hidden || cascade.display_hidden || cascade.visibility_hidden;
@@ -453,13 +524,28 @@ static pn_status_t start(void *ctx,const char *name,const char *const *attrs){
     if(memo){strcpy(p->style_memo.tag,local);p->style_memo.rules=rules;p->style_memo.before=before;p->style_memo.after=f->style;p->style_memo.valid=true;}
     }
     const char *id=attr(attrs,"id");if(!id)id=attr(attrs,"http://www.w3.org/XML/1998/namespace|id");
+    if(!id && html_name(name,"a"))id=attr(attrs,"name");
     if(id && *id){if(strlen(id)>=PN_RESOURCE_FRAGMENT_MAX)return PN_LIMIT;
         pn_xhtml_event_t event={.kind=PN_XHTML_ANCHOR,.position=position(f,PN_XHTML_ELEMENT),.style=f->style,.value=id};
         p->stats.anchors++;pn_status_t status=send(p,&event);if(status!=PN_OK)return status;}
     if(f->style.hidden)return PN_OK;
     if(f->foreign && strcmp(name,SVG "image"))return PN_OK;
+    if(html)table_start(p,f,local,attrs);
     if(f->block!=PN_XHTML_NO_BLOCK){p->pending=false;p->line_text=false;p->stats.blocks++;
         pn_xhtml_event_t event={.kind=PN_XHTML_BLOCK_OPEN,.position=position(f,PN_XHTML_ELEMENT),.style=f->style,.block=f->block};pn_status_t status=send(p,&event);if(status!=PN_OK)return status;}
+    if(html && !strcmp(local,"td") && f->style.cell && f->style.cell<=12 && p->table.row>1){
+        unsigned col=f->style.cell-1;
+        unsigned len=p->table.len[col];
+        if(len){
+            pn_xhtml_event_t label={.kind=PN_XHTML_TEXT,.style=f->style,.position=position(f,PN_XHTML_TEXT_POSITION)};
+            label.style.cell|=128;label.style.bold=true;label.position.run=UINT32_MAX;
+            for(unsigned i=0;i<=len;i++){
+                label.position.offset=i;label.codepoint=i==len?0xff1a:p->table.labels[col][i];
+                pn_status_t status=send(p,&label);if(status!=PN_OK)return status;
+                p->stats.text_codepoints++;
+            }
+        }
+    }
     if(html && !strcmp(local,"a")){
         const char *href=attr(attrs,"href");
         if(href && *href){
@@ -472,6 +558,12 @@ static pn_status_t start(void *ctx,const char *name,const char *const *attrs){
             }
         }
     }
+    if(html_name(name,"hr")){
+        if(f->style.rule==255)return PN_OK;
+        if(!f->style.rule)f->style.rule=1;
+        if(!f->style.width.value && attr(attrs,"width"))css_length(attr(attrs,"width"),strlen(attr(attrs,"width")),false,&f->style.width);
+        if(!f->style.align)f->style.align=PN_XHTML_ALIGN_CENTER;
+    }else f->style.rule=0;
     if(html_name(name,"br") || html_name(name,"hr")){p->pending=false;p->line_text=false;
         pn_xhtml_event_t event={.kind=PN_XHTML_BREAK,.position=position(f,PN_XHTML_ELEMENT),.style=f->style};return send(p,&event);}
     if(html_name(name,"img"))return image(p,f,attr(attrs,"src"),attr(attrs,"alt"));
@@ -529,6 +621,7 @@ static pn_status_t end(void *ctx,const char *name){
     }
     if(f->body && !f->style.hidden && !f->foreign && f->block!=PN_XHTML_NO_BLOCK){p->pending=false;p->line_text=false;
         pn_xhtml_event_t event={.kind=PN_XHTML_BLOCK_CLOSE,.position=position(f,PN_XHTML_ELEMENT),.style=f->style,.block=f->block};pn_status_t status=send(p,&event);if(status!=PN_OK)return status;}
+    if(p->table.depth==p->depth && html_name(name,"table"))p->table.depth=0;
     if(html_name(name,"body") && p->pair.depth){pn_status_t status=finish_quote(p,false);if(status!=PN_OK)return status;}
     if(p->depth){p->depth--;p->frames[p->depth].boundary=true;}
     return PN_OK;
@@ -562,10 +655,10 @@ static pn_status_t sheet_append(sheet_t *sheet,char **buffer,size_t *size,size_t
     }
     memcpy(*buffer+*size,data,n);*size+=n;return PN_OK;
 }
-static pn_status_t sheet_finish(sheet_t *sheet,char *buffer,size_t size){
+static pn_status_t sheet_finish(sheet_t *sheet,char *buffer,size_t size,const char *base){
     if(size>CSS_BYTES_MAX-sheet->total){pn_free(buffer);return PN_LIMIT;}
     buffer[size]=0;sheet->buffers[sheet->sources++]=buffer;sheet->total+=size;
-    return sheet_parse(sheet,buffer,size);
+    return sheet_parse(sheet,buffer,size,base);
 }
 static pn_status_t sheet_load(sheet_t *sheet,const char *path){
     char *buffer=NULL;size_t capacity=0;pn_status_t status=sheet_buffer(sheet,&buffer,&capacity);if(status!=PN_OK)return status;
@@ -579,7 +672,7 @@ static pn_status_t sheet_load(sheet_t *sheet,const char *path){
         status=sheet_append(sheet,&buffer,&size,&capacity,bytes,n);
     }
     pn_zip_stream_close(&stream);pn_free(bytes);
-    if(status==PN_OK)return sheet_finish(sheet,buffer,size);
+    if(status==PN_OK)return sheet_finish(sheet,buffer,size,path);
     pn_free(buffer);return status;
 }
 static bool rel_token(const char *rel,const char *wanted){
@@ -617,7 +710,7 @@ static pn_status_t collect_text(void *ctx,const char *value,size_t n){
 }
 static pn_status_t collect_end(void *ctx,const char *name){
     (void)name;collect_t *c=ctx;pn_status_t status=PN_OK;
-    if(c->style==c->depth){char *buffer=c->buffer;c->buffer=NULL;c->style=0;status=sheet_finish(c->sheet,buffer,c->size);}
+    if(c->style==c->depth){char *buffer=c->buffer;c->buffer=NULL;c->style=0;status=sheet_finish(c->sheet,buffer,c->size,c->base);}
     if(c->head==c->depth)c->head=0;
     c->depth--;return status;
 }
@@ -1052,10 +1145,14 @@ pn_status_t pn_xhtml_window_start(pn_pool_t *pool,pn_epub_t *epub,const char *pa
 
 typedef struct {
     bool body,hidden,skip,is_block,tight_block;
+    unsigned flags;
 } fn_frame_t;
 typedef struct {
     const char *id;
     char *out;size_t cap,len;
+    pn_pool_t *pool;
+    pn_note_content_t *rich;
+    char href[PN_ZIP_PATH_MAX+PN_RESOURCE_FRAGMENT_MAX];
     fn_frame_t frames[PN_XML_DEPTH_MAX+1];
     unsigned depth,capture_depth,link_depth;
     uint64_t elements;
@@ -1063,6 +1160,7 @@ typedef struct {
     bool pending_space,pending_nl,in_link,link_overflow,link_space;
     char link_buf[36];size_t link_len;
     pn_xhtml_position_t anchor;
+    uint32_t labels[12][16];uint8_t lengths[12];unsigned column,header_depth;
 } fn_ctx_t;
 
 static bool fn_is_backlink_text(const char *s,size_t n){
@@ -1085,8 +1183,52 @@ static bool fn_is_backlink_text(const char *s,size_t n){
     if(n==6 && !memcmp(s,"\xe2\x86\xa9\xef\xb8",5))return true;
     return false;
 }
+void pn_note_clear(pn_note_content_t *note){
+    if(!note)return;
+    for(size_t i=0;i<note->count;i++)pn_free(note->runs[i].target);
+    pn_free(note->runs);
+    pn_free(note->text);
+    *note=(pn_note_content_t){0};
+}
+
+static void fn_run(fn_ctx_t *c){
+    pn_note_content_t *r=c->rich;
+    unsigned flags=c->frames[c->depth].flags;
+    pn_note_run_t *prev=r->count?&r->runs[r->count-1]:NULL;
+    if(!prev && !flags && !*c->href)return;
+    if(prev && prev->flags==flags && !strcmp(prev->target?prev->target:"",c->href))return;
+    if(r->count==r->capacity){
+        size_t cap=r->capacity?r->capacity*2:8;
+        // Keep a final plain run so exhausted metadata never turns text into a link or image.
+        if(cap>2048)return;
+        pn_note_run_t *runs=pn_alloc_tagged(c->pool,PN_MEM_DOCUMENT,cap*sizeof *runs);
+        if(!runs){
+            if(prev){pn_free(prev->target);prev->target=NULL;prev->flags=0;}
+            return;
+        }
+        if(r->count)memcpy(runs,r->runs,r->count*sizeof *runs);
+        pn_free(r->runs);r->runs=runs;r->capacity=cap;
+    }
+    pn_note_run_t *run=&r->runs[r->count++];
+    *run=(pn_note_run_t){.offset=c->len,.flags=flags};
+    if(r->count==2048){run->flags=0;return;}
+    if(*c->href){
+        run->target=pn_alloc_tagged(c->pool,PN_MEM_DOCUMENT,strlen(c->href)+1);
+        if(run->target)strcpy(run->target,c->href);
+    }
+}
+
 static void fn_emit_byte_str(fn_ctx_t *c,const char *bytes,size_t n){
     if(c->truncated || !n)return;
+    if(c->rich && c->len+n+2>c->cap && c->cap<PN_NOTE_BYTES+1){
+        size_t cap=c->cap*2;
+        if(cap>PN_NOTE_BYTES+1)cap=PN_NOTE_BYTES+1;
+        char *out=pn_alloc_tagged(c->pool,PN_MEM_DOCUMENT,cap);
+        if(!out){c->truncated=true;return;}
+        memcpy(out,c->out,c->len);
+        pn_free(c->out);
+        c->rich->text=c->out=out;c->cap=cap;
+    }
     if(c->pending_nl && c->len){
         if(c->len+1>=c->cap){c->truncated=true;return;}
         c->out[c->len++]='\n';c->pending_nl=false;c->pending_space=false;
@@ -1095,6 +1237,7 @@ static void fn_emit_byte_str(fn_ctx_t *c,const char *bytes,size_t n){
         c->out[c->len++]=' ';c->pending_space=false;
     }else{c->pending_nl=false;c->pending_space=false;}
     if(c->len+n>=c->cap){c->truncated=true;return;}
+    if(c->rich)fn_run(c);
     memcpy(c->out+c->len,bytes,n);c->len+=n;
 }
 static void fn_emit_cp(fn_ctx_t *c,uint32_t cp){
@@ -1120,7 +1263,7 @@ static pn_status_t fn_start(void *ctx,const char *name,const char *const *attrs)
     pn_status_t cancelled=pn_cancel_checkpoint();if(cancelled!=PN_OK)return cancelled;
     if(++c->depth>PN_XML_DEPTH_MAX || c->elements==UINT64_MAX)return PN_LIMIT;
     fn_frame_t *parent=&c->frames[c->depth-1],*f=&c->frames[c->depth];
-    *f=(fn_frame_t){.body=parent->body,.hidden=parent->hidden,.skip=parent->skip};
+    *f=(fn_frame_t){.flags=parent->flags,.body=parent->body,.hidden=parent->hidden,.skip=parent->skip};
     c->elements++;
     if(c->depth==1){if(!html_name(name,"html"))return PN_CORRUPT;c->root=true;return PN_OK;}
     bool html=!strncmp(name,HTML,sizeof HTML-1);const char *local=html?name+sizeof HTML-1:"";
@@ -1129,11 +1272,21 @@ static pn_status_t fn_start(void *ctx,const char *name,const char *const *attrs)
     if(html && (!strcmp(local,"script") || !strcmp(local,"style") || !strcmp(local,"template")))f->skip=true;
     if(attr(attrs,"hidden") || (html && is_popup_note_block(local,attrs)))f->hidden=true;
     const char *decl=attr(attrs,"style");
-    if(decl){pn_xhtml_style_t tmp={0};cascade_t cas={0};inline_style(&tmp,decl,&cas,UINT32_C(0x01000000));if(cas.display_hidden || cas.visibility_hidden)f->hidden=true;}
+    pn_xhtml_style_t tmp={
+        .bold=(parent->flags&PN_NOTE_BOLD) || !strcmp(local,"strong") || !strcmp(local,"b") || !strcmp(local,"th"),
+        .italic=(parent->flags&PN_NOTE_ITALIC) || !strcmp(local,"em") || !strcmp(local,"i")
+    };
+    if(decl){
+        cascade_t cas={0};inline_style(&tmp,decl,&cas,UINT32_C(0x01000000));
+        if(cas.display_hidden || cas.visibility_hidden)f->hidden=true;
+    }
+    f->flags=(tmp.bold?PN_NOTE_BOLD:0)|(tmp.italic?PN_NOTE_ITALIC:0)|
+        (!strcmp(local,"sup")?PN_NOTE_SUP:!strcmp(local,"sub")?PN_NOTE_SUB:parent->flags&(PN_NOTE_SUB|PN_NOTE_SUP));
     pn_xhtml_block_t b=html?block(local):PN_XHTML_NO_BLOCK;
     f->tight_block=html && (!strcmp(local,"p") || !strcmp(local,"li") || !strcmp(local,"dd") || !strcmp(local,"aside") || !strcmp(local,"td") || !strcmp(local,"blockquote"));
-    f->is_block=f->tight_block || b!=PN_XHTML_NO_BLOCK;
+    f->is_block=f->tight_block || b!=PN_XHTML_NO_BLOCK || !strcmp(local,"tr") || !strcmp(local,"th");
     const char *elem_id=attr(attrs,"id");if(!elem_id)elem_id=attr(attrs,"http://www.w3.org/XML/1998/namespace|id");
+    if(!elem_id && !strcmp(local,"a"))elem_id=attr(attrs,"name");
     // 整页注释文件（id为空）：从<body>起捕获 / Whole-file note (empty id): capture starting at <body>
     if(!c->id[0] && c->depth==2 && f->body && !c->found){
         c->found=true;c->capturing=true;c->capture_depth=c->depth;c->capture_tight=false;c->hidden=f->hidden;
@@ -1147,7 +1300,38 @@ static pn_status_t fn_start(void *ctx,const char *name,const char *const *attrs)
         }
         if(html && (!strcmp(local,"br") || !strcmp(local,"hr"))){c->pending_nl=true;c->pending_space=false;c->saw_break=true;}
         else if(f->is_block && c->len>0){c->pending_nl=true;c->pending_space=false;}
+        if(!strcmp(local,"table"))memset(c->lengths,0,sizeof c->lengths);
+        if(!strcmp(local,"tr"))c->column=0;
+        if(!strcmp(local,"th") || !strcmp(local,"td")){
+            unsigned col=c->column++;
+            if(!strcmp(local,"th")){c->header_depth=c->depth;f->flags|=PN_NOTE_BOLD;}
+            else if(col<12 && c->lengths[col] && !f->skip){
+                for(unsigned j=0;j<c->lengths[col];j++)fn_emit_cp(c,c->labels[col][j]);
+                fn_emit_cp(c,0xff1a);
+            }
+        }
+        if(!f->skip && (!strcmp(local,"img") || !strcmp(name,SVG "image"))){
+            const char *src=attr(attrs,"src");
+            if(!src)src=attr(attrs,"href");
+            if(!src)src=attr(attrs,"http://www.w3.org/1999/xlink|href");
+            const char *alt=attr(attrs,"alt");
+            if(!alt || !*alt)alt="[图片]";
+            c->pending_nl=true;
+            if(src && strlen(src)<sizeof c->href && !c->in_link){
+                strcpy(c->href,src);f->flags|=PN_NOTE_IMAGE;
+            }
+            size_t alt_len=strlen(alt);
+            for(size_t i=0;i<alt_len && !c->truncated;){
+                size_t used=0;uint32_t cp=0;
+                if(scalar(alt+i,alt_len-i,&used,&cp)!=PN_OK)break;
+                fn_emit_cp(c,cp);i+=used;
+            }
+            if(!c->in_link)c->href[0]=0;
+            c->pending_nl=true;
+        }
         if(!c->in_link && !f->skip && html && !strcmp(local,"a") && attr(attrs,"href")){
+            const char *href=attr(attrs,"href");
+            if(strchr(href,'#') && strlen(href)<sizeof c->href)strcpy(c->href,href);
             c->in_link=true;c->link_depth=c->depth;c->link_len=0;c->link_overflow=false;c->link_space=false;
         }
         return PN_OK;
@@ -1187,6 +1371,9 @@ static pn_status_t fn_text(void *ctx,const char *value,size_t n){
             else if(c->len>0 && !c->pending_nl)c->pending_space=true;
             continue;
         }
+        if(c->header_depth && c->column && c->column<=12 && c->lengths[c->column-1]<16){
+            unsigned k=c->column-1;c->labels[k][c->lengths[k]++]=cp;
+        }
         fn_emit_cp(c,cp);
         if(c->truncated)break;
     }
@@ -1194,12 +1381,13 @@ static pn_status_t fn_text(void *ctx,const char *value,size_t n){
 }
 static pn_status_t fn_end(void *ctx,const char *name){
     (void)name;fn_ctx_t *c=ctx;fn_frame_t *f=&c->frames[c->depth];
+    if(c->depth==c->header_depth)c->header_depth=0;
     if(c->in_link && c->depth==c->link_depth){
         if(!c->link_overflow && c->link_len && !fn_is_backlink_text(c->link_buf,c->link_len)){
             fn_emit_byte_str(c,c->link_buf,c->link_len);
             if(c->link_space)c->pending_space=true;
         }
-        c->in_link=false;c->link_len=0;c->link_overflow=false;c->link_space=false;
+        c->href[0]=0;c->in_link=false;c->link_len=0;c->link_overflow=false;c->link_space=false;
     }
     if(c->capturing && f->is_block && c->len>0){c->pending_nl=true;c->pending_space=false;}
     if(c->capturing && c->depth==c->capture_depth){
@@ -1212,8 +1400,14 @@ static pn_status_t fn_end(void *ctx,const char *name){
     if(c->depth)c->depth--;
     return PN_OK;
 }
-static pn_status_t footnote_pass(pn_pool_t *pool,pn_epub_t *epub,const char *path,const char *id,const uint8_t salt[16],bool compat,char *out,size_t capacity,fn_ctx_t *c,bool *syntax,bool *repaired){
-    *c=(fn_ctx_t){.id=id?id:"",.out=out,.cap=capacity};
+static pn_status_t footnote_pass(pn_pool_t *pool,pn_epub_t *epub,const char *path,const char *id,const uint8_t salt[16],bool compat,char *out,size_t capacity,fn_ctx_t *c,bool *syntax,bool *repaired,pn_note_content_t *rich){
+    if(rich){
+        pn_note_clear(rich);
+        capacity=512;
+        rich->text=out=pn_alloc_tagged(pool,PN_MEM_DOCUMENT,capacity);
+        if(!out)return PN_NO_MEMORY;
+    }
+    *c=(fn_ctx_t){.pool=pool,.rich=rich,.id=id?id:"",.out=out,.cap=capacity};
     sheet_t sheet={.pool=pool,.epub=epub,.compat=compat};
     pn_zip_stream_t stream={0};
     pn_status_t s=pn_epub_resource_open(epub,path,&stream);
@@ -1228,18 +1422,19 @@ static pn_status_t footnote_pass(pn_pool_t *pool,pn_epub_t *epub,const char *pat
     if(s==PN_OK && !c->root)s=PN_CORRUPT;
     return s;
 }
-pn_status_t pn_xhtml_footnote(pn_pool_t *pool,pn_epub_t *epub,const char *path,const char *id,const uint8_t salt[16],char *out,size_t capacity,size_t *out_len,pn_xhtml_footnote_info_t *info){
-    if(!pool || !epub || !path || !*path || strlen(path)>=PN_ZIP_PATH_MAX || !salt || !out || capacity<2)return PN_INVALID;
+static pn_status_t read_note(pn_note_content_t *rich,pn_pool_t *pool,pn_epub_t *epub,const char *path,const char *id,const uint8_t salt[16],char *out,size_t capacity,size_t *out_len,pn_xhtml_footnote_info_t *info){
+    if(!pool || !epub || !path || !*path || strlen(path)>=PN_ZIP_PATH_MAX || !salt || (!rich && (!out || capacity<2)))return PN_INVALID;
     if(id && strlen(id)>=PN_RESOURCE_FRAGMENT_MAX)return PN_LIMIT;
     if(epub->source_guard){pn_status_t g=epub->source_guard(epub->source_guard_ctx,path);if(g!=PN_OK)return g;}
     fn_ctx_t *c=pn_alloc_tagged(pool,PN_MEM_DOCUMENT,sizeof *c);if(!c)return PN_NO_MEMORY;
     bool syntax=false,repaired=false;
-    pn_status_t s=footnote_pass(pool,epub,path,id,salt,false,out,capacity,c,&syntax,&repaired);
+    pn_status_t s=footnote_pass(pool,epub,path,id,salt,false,out,capacity,c,&syntax,&repaired,rich);
     if(s==PN_CORRUPT && syntax){
-        s=footnote_pass(pool,epub,path,id,salt,true,out,capacity,c,&syntax,&repaired);
+        s=footnote_pass(pool,epub,path,id,salt,true,out,capacity,c,&syntax,&repaired,rich);
         if(s==PN_OK && !repaired)s=PN_CORRUPT;
     }
     if(s==PN_OK){
+        out=c->out;
         while(c->len && (out[c->len-1]==' ' || out[c->len-1]=='\n'))c->len--;
         out[c->len]=0;
         if(info)*info=(pn_xhtml_footnote_info_t){.anchor=c->anchor,.found=c->found,.hidden=c->hidden,.truncated=c->truncated};
@@ -1247,4 +1442,12 @@ pn_status_t pn_xhtml_footnote(pn_pool_t *pool,pn_epub_t *epub,const char *path,c
         if(out_len)*out_len=c->len;
     }
     pn_free(c);return s;
+}
+
+pn_status_t pn_xhtml_footnote(pn_pool_t *pool,pn_epub_t *epub,const char *path,const char *id,const uint8_t salt[16],char *out,size_t capacity,size_t *len,pn_xhtml_footnote_info_t *info){
+    return read_note(NULL,pool,epub,path,id,salt,out,capacity,len,info);
+}
+pn_status_t pn_xhtml_note_read(pn_pool_t *pool,pn_epub_t *epub,const char *path,const char *id,const uint8_t salt[16],pn_note_content_t *rich,pn_xhtml_footnote_info_t *info){
+    if(!rich)return PN_INVALID;
+    return read_note(rich,pool,epub,path,id,salt,NULL,0,NULL,info);
 }

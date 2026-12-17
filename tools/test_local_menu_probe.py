@@ -24,7 +24,7 @@ def main():
         raise ValueError('Requires a fresh disposable Docker container')
     library = pathlib.Path('/sdcard/piconano/books')
     state = pathlib.Path('/data/progress')
-    font = pathlib.Path('/sdcard/piconano/fonts/HarmonyOS_Sans_SC_Regular.ttf')
+    font = pathlib.Path('/sdcard/piconano/fonts/reverie-default.ttf')
     assert not library.exists() and not state.exists() and not font.exists()
     library.mkdir(parents=True)
     state.mkdir(parents=True)

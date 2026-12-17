@@ -6,7 +6,7 @@ from test_local_samples import ROOT,digest
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--binary',type=Path,required=True);p.add_argument('--baseline',type=Path);p.add_argument('--output',type=Path,required=True);p.add_argument('--limit',type=int);p.add_argument('--scenarios',action='store_true');p.add_argument('--prepare-first',action='store_true');a=p.parse_args()
     assert Path('/.dockerenv').is_file(),'Requires a fresh disposable container'
-    library=Path('/sdcard/piconano/books');font=Path('/sdcard/piconano/fonts/HarmonyOS_Sans_SC_Regular.ttf');state=Path('/data/progress')
+    library=Path('/sdcard/piconano/books');font=Path('/sdcard/piconano/fonts/reverie-default.ttf');state=Path('/data/progress')
     assert not library.exists() and not font.exists() and not state.exists()
     library.mkdir(parents=True);font.parent.mkdir(parents=True);state.mkdir(parents=True)
     originals={str(x.relative_to(ROOT)):digest(x) for folder in ('testBook','testFont') for x in (ROOT/'tests'/folder).rglob('*') if x.is_file()}

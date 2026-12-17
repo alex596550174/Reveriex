@@ -49,7 +49,7 @@ static void scan_settings_hitboxes(const pn_settings_ui_t *ui,const int *expecte
         bool is_top_tab=(cmd>=PN_SETUI_KEYS_TAB && cmd<PN_SETUI_KEYS_TAB+4)
             || (cmd>=PN_SETUI_ABOUT_TAB && cmd<PN_SETUI_ABOUT_TAB+2)
             || (cmd>=PN_SETUI_NET_TAB && cmd<PN_SETUI_NET_TAB+2)
-            || cmd==PN_SETUI_LOCK_TAB || cmd==PN_SETUI_FONTS_TAB
+            || cmd==PN_SETUI_LOCK_TAB || cmd==PN_SETUI_FONTS_TAB || cmd==PN_SETUI_SHELF_TAB
             || (pn_settings_ui_screen(ui)==4 && cmd==PN_SETUI_FONTS)
             || (pn_settings_ui_screen(ui)==5 && cmd==PN_SETUI_WALLPAPER);
         if(is_top_tab)assert(max_y[i]-min_y[i]+2>=72);
@@ -219,18 +219,25 @@ int main(int argc,char **argv){
     // v3只承载水波纹；v2带样式3或v3不带都是损坏的混合。/ v3 carries only ripple; v2 with style 3 or v3 without it are inconsistent mixes.
     uint8_t mixed[6]={'P','N','I','P',3,0};assert(pn_journal_save(&io,mixed,6)==PN_OK && pn_input_prefs_load(&io,&flags)==PN_UNSUPPORTED);mixed[4]=2;mixed[5]=0xc0;assert(pn_journal_save(&io,mixed,6)==PN_OK && pn_input_prefs_load(&io,&flags)==PN_UNSUPPORTED);
     /* 外观记录：默认、非法密度、CRC回退、未来版本和错误不改输出。/ Appearance records: defaults, invalid density, CRC fallback, future versions and output preservation on errors. */
-    {pn_journal_files_t sf;pn_journal_io_t sio;pn_shelf_prefs_t prefs=pn_shelf_prefs_default(),out={4,PN_SHELF_SPINES,0};
+    {pn_journal_files_t sf;pn_journal_io_t sio;pn_shelf_prefs_t prefs=pn_shelf_prefs_default(),out={.columns=4,.style=PN_SHELF_SPINES};
      assert(pn_shelf_prefs_files(&sf,&media,&lease,root,&sio)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_EMPTY && out.columns==4);
      assert(pn_shelf_prefs_save(&sio,&prefs)==PN_OK);prefs.columns=2;assert(pn_shelf_prefs_save(&sio,&prefs)==PN_INVALID);
-     prefs=(pn_shelf_prefs_t){4,PN_SHELF_WOOD,0};assert(pn_shelf_prefs_save(&sio,&prefs)==PN_OK);
+     prefs=(pn_shelf_prefs_t){.columns=4,.style=PN_SHELF_WOOD};assert(pn_shelf_prefs_save(&sio,&prefs)==PN_OK);
      FILE *bad=fopen(sf.paths[1],"r+b");assert(bad && !fseek(bad,-1,SEEK_END));int byte=fgetc(bad);assert(byte>=0 && !fseek(bad,-1,SEEK_END) && fputc(byte^1,bad)>=0 && !fclose(bad));
      assert(pn_shelf_prefs_load(&sio,&out)==PN_OK && out.columns==3 && out.style==PN_SHELF_DEFAULT);
-     uint8_t unknown[8]={'P','N','S','H',3,4,0,0};assert(pn_journal_save(&sio,unknown,8)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_UNSUPPORTED && out.columns==3);
+     uint8_t unknown[8]={'P','N','S','H',4,4,0,0};assert(pn_journal_save(&sio,unknown,8)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_UNSUPPORTED && out.columns==3);
      unknown[4]=1;unknown[5]=7;assert(pn_journal_save(&sio,unknown,8)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_CORRUPT && out.columns==3);
      uint8_t legacy[8]={'P','N','S','H',1,4,3,0};
      assert(pn_journal_save(&sio,legacy,sizeof legacy)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_OK);
      assert(out.columns==4 && out.style==PN_SHELF_PAPER && !out.tools_hidden);
      legacy[4]=2;assert(pn_journal_save(&sio,legacy,sizeof legacy)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_OK && out.style==PN_SHELF_SPINES);
+     assert(pn_shelf_appearance(PN_SHELF_DEFAULT,out.landscape_appearance[PN_SHELF_DEFAULT]).title);
+     prefs=out;prefs.landscape_appearance[PN_SHELF_DEFAULT]=4;prefs.landscape_appearance[PN_SHELF_PAPER]=2;
+     assert(pn_shelf_prefs_save(&sio,&prefs)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_OK);
+     pn_shelf_appearance_t changed=pn_shelf_appearance(PN_SHELF_DEFAULT,out.landscape_appearance[PN_SHELF_DEFAULT]);
+     assert(changed.rounded && !changed.title);
+     changed=pn_shelf_appearance(PN_SHELF_PAPER,out.landscape_appearance[PN_SHELF_PAPER]);
+     assert(changed.rounded && changed.title && !pn_shelf_appearance(PN_SHELF_WOOD,8).title);
      prefs=pn_shelf_prefs_default();assert(prefs.tools_hidden && pn_shelf_prefs_save(&sio,&prefs)==PN_OK);
     }
     assert(pn_input_prefs_save(&io,0)==PN_OK);assert(pn_media_release(&media,&lease)==PN_OK);
@@ -259,7 +266,7 @@ int main(int argc,char **argv){
 
     /* V2 一级页：阅读（全局排版、翻页与按键、阅读状态栏）、外观与屏幕（字体与界面、锁屏与唤醒默认进壁纸与遮罩、屏幕刷新与方向）、设备与系统（WiFi 网络、时间、更新与关于）；3 组 8 行、热区互不重叠。
      * V2 Root page: 3 groups, 8 rows (Reading / Appearance & Screen / Device & System), single page without scrolling; Lock & Wake defaults to Wallpaper & Mask tab. */
-    assert(pn_settings_ui_hit(&ui,100,170)==-1 && pn_settings_ui_hit(&ui,100,230)==PN_SETUI_GLOBAL_STYLE && pn_settings_ui_hit(&ui,100,318)==PN_SETUI_KEYS && pn_settings_ui_hit(&ui,100,406)==PN_SETUI_STATUS_BAR && pn_settings_ui_hit(&ui,100,475)==-1 && pn_settings_ui_hit(&ui,100,550)==PN_SETUI_FONTS && pn_settings_ui_hit(&ui,100,638)==PN_SETUI_WALLPAPER && pn_settings_ui_hit(&ui,100,726)==PN_SETUI_REFRESH && pn_settings_ui_hit(&ui,100,795)==-1 && pn_settings_ui_hit(&ui,100,870)==PN_SETUI_WIFI && pn_settings_ui_hit(&ui,100,958)==PN_SETUI_ABOUT && pn_settings_ui_hit(&ui,100,1040)==-1 && pn_settings_ui_hit(&ui,100,60)==-1 && pn_settings_ui_hit(&ui,560,100)==-1);
+    assert(pn_settings_ui_hit(&ui,100,170)==-1 && pn_settings_ui_hit(&ui,100,230)==PN_SETUI_GLOBAL_STYLE && pn_settings_ui_hit(&ui,100,318)==PN_SETUI_KEYS && pn_settings_ui_hit(&ui,100,406)==PN_SETUI_STATUS_BAR && pn_settings_ui_hit(&ui,100,475)==-1 && pn_settings_ui_hit(&ui,100,550)==PN_SETUI_FONTS && pn_settings_ui_hit(&ui,100,638)==PN_SETUI_WALLPAPER && pn_settings_ui_hit(&ui,100,726)==PN_SETUI_REFRESH && pn_settings_ui_hit(&ui,100,796)==-1 && pn_settings_ui_hit(&ui,100,870)==PN_SETUI_WIFI && pn_settings_ui_hit(&ui,100,958)==PN_SETUI_ABOUT && pn_settings_ui_hit(&ui,100,1040)==-1 && pn_settings_ui_hit(&ui,100,60)==-1 && pn_settings_ui_hit(&ui,560,100)==-1);
     assert(pn_settings_ui_event(&ui,PN_SETUI_WALLPAPER,present,NULL)==PN_OK && ui.request==PN_SETUI_WALLPAPER && ui.active);ui.request=0;
     {
         static const int root_cmds[]={
@@ -355,6 +362,9 @@ int main(int argc,char **argv){
     }
     assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_PREVIEW,present,NULL)==PN_OK && pn_settings_ui_hit(&ui,340,600)==PN_SETUI_BACK && pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_GUIDE,present,NULL)==PN_OK && pn_settings_ui_hit(&ui,300,300)==PN_SETUI_GSTYLE_PREVIEW && pn_settings_ui_hit(&ui,80,650)==PN_SETUI_BACK && pn_settings_ui_hit(&ui,600,650)==PN_SETUI_GSTYLE_GUIDE_RESET);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_GUIDE_STYLE,present,NULL)==PN_OK);
+    assert(pn_settings_ui_hit(&ui,290,840)==-1 && pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_GUIDE_ADJ+1,present,NULL)==PN_EMPTY);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_GUIDE_STYLE+3,present,NULL)==PN_OK && pn_settings_ui_hit(&ui,290,950)==-1);
     assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_GUIDE_STYLE+1,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_GUIDE_ADJ+5,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_GUIDE_ADJ+7,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_GUIDE_ADJ+9,present,NULL)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_GSTYLE_PREVIEW,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK);
@@ -468,7 +478,7 @@ int main(int argc,char **argv){
      assert(pn_home_banner_shade(4,PN_HOME_BANNER_DEPTH_STANDARD)>pn_home_banner_shade(4,PN_HOME_BANNER_DEPTH_DARK));
      assert(pn_home_banner_shade(4,PN_HOME_BANNER_DEPTH_DARK)>pn_home_banner_shade(4,PN_HOME_BANNER_DEPTH_RAW));
      assert(pn_home_banner_shade(4,PN_HOME_BANNER_DEPTH_RAW)==4);}
-    assert(pn_settings_ui_event(&ui,PN_SETUI_APPEARANCE,present,NULL)==PN_OK && pn_settings_ui_hit(&ui,200,910)==PN_SETUI_HOME_MOTTO && pn_settings_ui_hit(&ui,200,1010)==PN_SETUI_HOME_BANNER);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_APPEARANCE,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_FONTS_TAB,present,NULL)==PN_OK && pn_settings_ui_hit(&ui,200,630)==PN_SETUI_HOME_MOTTO && pn_settings_ui_hit(&ui,200,720)==PN_SETUI_HOME_BANNER);
     {
         int taps[][2]={{580,90},{75,450},{240,230},{75,450}};
         for(unsigned i=0;i<4;i++){
@@ -484,10 +494,10 @@ int main(int argc,char **argv){
     }
     {const int xs[]={260,370,480,590};
      for(unsigned i=0;i<PN_HOME_RECENT_COUNT;i++){
-         int cmd=pn_settings_ui_hit(&ui,xs[i],1088);
+         int cmd=pn_settings_ui_hit(&ui,xs[i],856);
          assert(cmd==PN_SETUI_HOME_RECENT_STYLE+(int)i && pn_settings_ui_event(&ui,cmd,present,NULL)==PN_OK && ui.home.recent_style==i);
      }
-     assert(pn_settings_ui_hit(&ui,540,1150)==PN_SETUI_HOME_RHYTHM+1);
+     assert(pn_settings_ui_hit(&ui,540,962)==PN_SETUI_HOME_RHYTHM+1);
      assert(pn_settings_ui_event(&ui,PN_SETUI_HOME_RHYTHM+1,present,NULL)==PN_OK);
      pn_home_prefs_t hp={0};assert(pn_home_prefs_load_dir(&media,root,&hp)==PN_OK && hp.recent_style==PN_HOME_RECENT_MINIMAL && hp.rhythm==PN_HOME_RHYTHM_MONTH);
      assert(pn_settings_ui_event(&ui,PN_SETUI_HOME_RECENT_STYLE,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_HOME_RHYTHM,present,NULL)==PN_OK);}
@@ -644,6 +654,9 @@ int main(int argc,char **argv){
         };
         scan_settings_hitboxes(&ui,ktab0,sizeof ktab0/sizeof ktab0[0]);
     }
+    assert(pn_settings_ui_hit(&ui,80,20)==-1 && pn_settings_ui_hit(&ui,80,90)==PN_SETUI_BACK);
+    assert(pn_settings_ui_hit(&ui,188,165)==PN_SETUI_KEYS_TAB && pn_settings_ui_hit(&ui,189,165)==PN_SETUI_KEYS_TAB+1);
+    assert(pn_settings_ui_hit(&ui,100,376)==-1 && pn_settings_ui_hit(&ui,100,454)==PN_SETUI_KEY2_SHORT);
     assert(pn_settings_ui_event(&ui,PN_SETUI_KEYS_TAB+1,present,NULL)==PN_OK && pn_settings_ui_tab(&ui)==1);
     {
         static const int ktab1[]={
@@ -670,14 +683,20 @@ int main(int argc,char **argv){
             PN_SETUI_LP_MODE+0,PN_SETUI_LP_MODE+1,PN_SETUI_LP_MODE+2,PN_SETUI_LP_MODE+3,
             PN_SETUI_AUTO_TURN_DEC,PN_SETUI_AUTO_TURN_INC,
             PN_SETUI_SHAKE_TOGGLE,
-            PN_SETUI_SHAKE_SENS+0,PN_SETUI_SHAKE_SENS+1,PN_SETUI_SHAKE_SENS+2,PN_SETUI_SHAKE_SENS+3
         };
         scan_settings_hitboxes(&ui,ktab3,sizeof ktab3/sizeof ktab3[0]);
     }
     assert(!ui.gestures.shake_turn && ui.gestures.shake_sensitivity==PN_SHAKE_SENS_MED);
+    uint8_t saved_interval=ui.gestures.auto_turn_sec;
+    ui.gestures.auto_turn_sec=PN_AUTO_TURN_MIN_SEC;
+    assert(pn_settings_ui_hit(&ui,90,450)==-1 && pn_settings_ui_hit(&ui,590,450)==PN_SETUI_AUTO_TURN_INC);
+    ui.gestures.auto_turn_sec=PN_AUTO_TURN_MAX_SEC;
+    assert(pn_settings_ui_hit(&ui,90,450)==PN_SETUI_AUTO_TURN_DEC && pn_settings_ui_hit(&ui,590,450)==-1);
+    ui.gestures.auto_turn_sec=saved_interval;
     unsigned dimmed_sens_ink=last_sens_ink;
-    assert(pn_settings_ui_hit(&ui,200,604)==PN_SETUI_SHAKE_TOGGLE && pn_settings_ui_hit(&ui,100,752)==PN_SETUI_SHAKE_SENS && pn_settings_ui_hit(&ui,270,752)==PN_SETUI_SHAKE_SENS+1 && pn_settings_ui_hit(&ui,420,752)==PN_SETUI_SHAKE_SENS+2);
+    assert(pn_settings_ui_hit(&ui,200,604)==PN_SETUI_SHAKE_TOGGLE && pn_settings_ui_hit(&ui,100,752)==-1 && pn_settings_ui_event(&ui,PN_SETUI_SHAKE_SENS,present,NULL)==PN_EMPTY);
     assert(pn_settings_ui_event(&ui,PN_SETUI_SHAKE_TOGGLE,present,NULL)==PN_OK && ui.gestures.shake_turn==1u);
+    assert(pn_settings_ui_hit(&ui,100,752)==PN_SETUI_SHAKE_SENS && pn_settings_ui_hit(&ui,270,752)==PN_SETUI_SHAKE_SENS+1 && pn_settings_ui_hit(&ui,420,752)==PN_SETUI_SHAKE_SENS+2);
     assert(last_sens_ink>dimmed_sens_ink+200u); // 开启体感翻页后灵敏度胶囊恢复墨黑高亮。/ Enabling shake-turn restores solid ink capsule on sensitivity bar.
     assert(pn_settings_ui_event(&ui,PN_SETUI_SHAKE_SENS+PN_SHAKE_SENS_HIGH,present,NULL)==PN_OK && ui.gestures.shake_sensitivity==PN_SHAKE_SENS_HIGH);
     {pn_gesture_prefs_t gr={0};assert(pn_settings_load_gestures(&media,root,&gr)==PN_OK && gr.double_tap_wake && gr.shake_turn==1u && gr.shake_sensitivity==PN_SHAKE_SENS_HIGH);}
@@ -716,36 +735,58 @@ int main(int argc,char **argv){
     assert(ui.shelf.columns==3 && ui.shelf.style==PN_SHELF_DEFAULT);
     assert(pn_settings_ui_event(&ui,PN_SETUI_APPEARANCE,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==4);
     {
+        assert(pn_settings_ui_event(&ui,PN_SETUI_FONTS_TAB,present,NULL)==PN_OK);
         static const int app_cmds[]={
-            PN_SETUI_BACK,PN_SETUI_FONTS,PN_SETUI_FONTS_TAB,
+            PN_SETUI_BACK,PN_SETUI_FONTS,PN_SETUI_FONTS_TAB,PN_SETUI_SHELF_TAB,
             PN_SETUI_SYSTEM_SIZE,PN_SETUI_SYSTEM_SIZE+1,PN_SETUI_SYSTEM_SIZE+2,
             PN_SETUI_SYSTEM_DEPTH,PN_SETUI_SYSTEM_DEPTH+1,PN_SETUI_SYSTEM_DEPTH+2,
-            PN_SETUI_COLUMNS,PN_SETUI_COLUMNS+1,
-            PN_SETUI_STYLE,PN_SETUI_STYLE+1,PN_SETUI_STYLE+2,PN_SETUI_STYLE+3,PN_SETUI_STYLE_PAPER,
             PN_SETUI_HOME_MOTTO,PN_SETUI_HOME_BANNER,PN_SETUI_QUICK_OPEN,
             PN_SETUI_HOME_RECENT_STYLE,PN_SETUI_HOME_RECENT_STYLE+1,PN_SETUI_HOME_RECENT_STYLE+2,PN_SETUI_HOME_RECENT_STYLE+3,
             PN_SETUI_HOME_RHYTHM,PN_SETUI_HOME_RHYTHM+1
         };
         scan_settings_hitboxes(&ui,app_cmds,sizeof app_cmds/sizeof app_cmds[0]);
     }
-    assert(pn_settings_ui_hit(&ui,186,169)==PN_SETUI_FONTS && pn_settings_ui_hit(&ui,496,169)==PN_SETUI_FONTS_TAB);
-    assert(pn_settings_ui_hit(&ui,590,284)==PN_SETUI_SYSTEM_SIZE+2);
-    assert(pn_settings_ui_hit(&ui,590,348)==PN_SETUI_SYSTEM_DEPTH+2);
+    assert(pn_settings_ui_hit(&ui,186,169)==PN_SETUI_FONTS && pn_settings_ui_hit(&ui,496,169)==PN_SETUI_SHELF_TAB);
+    assert(pn_settings_ui_hit(&ui,590,324)==PN_SETUI_SYSTEM_SIZE+2);
+    assert(pn_settings_ui_hit(&ui,590,422)==PN_SETUI_SYSTEM_DEPTH+2);
     assert(pn_settings_ui_event(&ui,PN_SETUI_SYSTEM_DEPTH+2,present,NULL)==PN_OK);
     pn_home_prefs_t appearance;
     assert(pn_home_prefs_load_dir(&media,root,&appearance)==PN_OK && appearance.ui_depth==2 && appearance.ui_size==0);
     assert(pn_settings_ui_event(&ui,PN_SETUI_SYSTEM_DEPTH+1,present,NULL)==PN_OK);
-    assert(pn_settings_ui_hit(&ui,310,456)==PN_SETUI_COLUMNS && pn_settings_ui_hit(&ui,550,456)==PN_SETUI_COLUMNS+1);
-    assert(pn_settings_ui_hit(&ui,100,570)==PN_SETUI_STYLE && pn_settings_ui_hit(&ui,330,570)==PN_SETUI_STYLE+1 && pn_settings_ui_hit(&ui,550,570)==PN_SETUI_STYLE+2 && pn_settings_ui_hit(&ui,100,724)==PN_SETUI_STYLE+3 && pn_settings_ui_hit(&ui,550,724)==PN_SETUI_STYLE_PAPER);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_SHELF_TAB,present,NULL)==PN_OK);
+    const int shelf_cmds[]={PN_SETUI_BACK,PN_SETUI_FONTS,PN_SETUI_FONTS_TAB,PN_SETUI_SHELF_TAB,PN_SETUI_QUICK_OPEN,
+        PN_SETUI_COLUMNS,PN_SETUI_COLUMNS+1,PN_SETUI_STYLE,PN_SETUI_STYLE+1,PN_SETUI_STYLE+2,PN_SETUI_STYLE+3,PN_SETUI_STYLE_PAPER};
+    scan_settings_hitboxes(&ui,shelf_cmds,sizeof shelf_cmds/sizeof *shelf_cmds);
+    assert(pn_settings_ui_hit(&ui,310,320)==PN_SETUI_COLUMNS && pn_settings_ui_hit(&ui,550,320)==PN_SETUI_COLUMNS+1);
+    assert(pn_settings_ui_hit(&ui,100,470)==PN_SETUI_STYLE && pn_settings_ui_hit(&ui,330,470)==PN_SETUI_STYLE+1 && pn_settings_ui_hit(&ui,550,470)==PN_SETUI_STYLE+2 && pn_settings_ui_hit(&ui,100,640)==PN_SETUI_STYLE+3 && pn_settings_ui_hit(&ui,550,640)==PN_SETUI_STYLE_PAPER);
     assert(pn_settings_ui_hit(&ui,340,646)==-1 && pn_settings_ui_event(&ui,PN_SETUI_COLUMNS+1,present,NULL)==PN_OK && ui.shelf.columns==4);
     for(int i=0;i<PN_SHELF_STYLE_COUNT;i++)assert(pn_settings_ui_event(&ui,i==PN_SHELF_PAPER?PN_SETUI_STYLE_PAPER:PN_SETUI_STYLE+i,present,NULL)==PN_OK && ui.shelf.style==i);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_STYLE+PN_SHELF_SPINES,present,NULL)==PN_OK);
+    // 每种可见组合隐藏后再开启，禁用项不可命中或绕过。/ Hide and restore each combination, including direct command rejection.
+    for(unsigned i=0;i<4;i++){
+        unsigned flags=(i^(i>>1))*2;
+        if(i)assert(pn_settings_ui_event(&ui,pn_settings_ui_hit(&ui,110,i==2?1050:950),present,NULL)==PN_OK);
+        for(unsigned hidden=0;hidden<2;hidden++){
+            pn_shelf_prefs_t stored;
+            assert(pn_settings_load_shelf(&media,root,&stored)==PN_OK && stored.columns==4);
+            uint8_t slot=stored.landscape_appearance[PN_SHELF_SPINES];
+            assert((slot&3)<=2 && (slot>>2)<=2 && pn_spine_flags(slot)==flags+hidden);
+            if(hidden){
+                assert(pn_settings_ui_hit(&ui,110,950)<0 && pn_settings_ui_hit(&ui,110,1050)<0);
+                assert(pn_settings_ui_event(&ui,PN_SETUI_SPINE+2,present,NULL)==PN_EMPTY);
+            }
+            assert(pn_settings_ui_event(&ui,pn_settings_ui_hit(&ui,110,856),present,NULL)==PN_OK);
+        }
+    }
+    assert(pn_settings_ui_event(&ui,pn_settings_ui_hit(&ui,520,1050),present,NULL)==PN_OK && !ui.shelf.landscape_appearance[PN_SHELF_SPINES]);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_STYLE_PAPER,present,NULL)==PN_OK && pn_settings_ui_hit(&ui,110,950)<0);
     pn_shelf_prefs_t prefs;assert(pn_settings_load_shelf(&media,root,&prefs)==PN_OK && prefs.columns==4 && prefs.style==PN_SHELF_PAPER);
     assert(pn_media_acquire(&media,PN_MEDIA_WRITE,&writer)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_COLUMNS,present,NULL)==PN_BUSY && ui.shelf.columns==4);
     assert(pn_media_release(&media,&writer)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && ui.active);
     assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && !ui.active);pn_settings_ui_close(&ui);pn_settings_ui_close(&ui);assert(!pool.used && !pool.live);
-    /* 验证无闪烁直达打开（has_initial_screen）：直接打开 界面与书架 / 锁屏与唤醒 / 全局排版样式页签，返回时回到设置首页。
+    /* 验证无闪烁直达打开（has_initial_screen）：直接打开 书架 / 锁屏与唤醒 / 全局排版样式页签，返回时回到设置首页。
      * Verify zero-flash direct open (has_initial_screen): Appearance / Lock / Global Style Tab 1, and Back returns to Settings root. */
     {
         pn_settings_snapshot_t snap={.has_initial_screen=true,.initial_screen=PN_SETUI_APPEARANCE};
@@ -756,7 +797,14 @@ int main(int argc,char **argv){
         assert(pn_settings_ui_open_fast(&ui,&pool,&media,root,NULL,&snap,NULL,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==5);
         assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==0);
         pn_settings_ui_close(&ui);
-        snap=(pn_settings_snapshot_t){.has_initial_screen=true,.initial_screen=PN_SETUI_GLOBAL_STYLE,.initial_tab=1u};
+        // 恢复时只提交样式页，保留首页与设置两种来源。/ Resume in one frame with either return origin.
+        shown=presents;
+        snap=(pn_settings_snapshot_t){.has_initial_screen=true,.initial_screen=PN_SETUI_GLOBAL_STYLE,.initial_tab=1u,.global_from_home=true};
+        assert(pn_settings_ui_open_fast(&ui,&pool,&media,root,NULL,&snap,NULL,present,NULL)==PN_OK);
+        assert(presents==shown+1 && pn_settings_ui_screen(&ui)==9 && pn_settings_ui_tab(&ui)==1);
+        assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && ui.request==PN_SETUI_HOME && presents==shown+1);
+        pn_settings_ui_close(&ui);
+        snap.global_from_home=false;
         assert(pn_settings_ui_open_fast(&ui,&pool,&media,root,NULL,&snap,NULL,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==9 && pn_settings_ui_tab(&ui)==1);
         assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==0);
         pn_settings_ui_close(&ui);

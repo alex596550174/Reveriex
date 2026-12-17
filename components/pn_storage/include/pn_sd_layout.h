@@ -12,7 +12,9 @@
 #define PN_SD_APP "piconano" ///< TF上的应用根目录 / Application root on TF
 #define PN_SD_BOOKS PN_SD_APP "/books" ///< 书籍 / Books
 #define PN_SD_FONTS PN_SD_APP "/fonts" ///< 字体 / Fonts
-#define PN_SD_SYSTEM_FONT PN_SD_FONTS "/HarmonyOS_Sans_SC_Regular.ttf" ///< 固定完整系统中文字体，缺失时内置应急 / Fixed complete system CJK face, with resident emergency fallback when missing
+#define PN_SD_EXT_CJK "ChillDuanHeiSong-Ext.otf"
+#define PN_SD_FULL_CJK "ChillDuanHeiSong-Full.ttf"
+#define PN_SD_SYSTEM_FONT PN_SD_FONTS "/" PN_SD_EXT_CJK
 #define PN_SD_COVERS PN_SD_APP "/covers" ///< 封面原图 / Original covers
 #define PN_SD_BANNERS PN_SD_APP "/banners" ///< 首页顶部横幅原图 / Home top banner originals
 #define PN_SD_PORTRAIT "portrait" ///< 竖屏素材 / Portrait artwork
