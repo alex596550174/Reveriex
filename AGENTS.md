@@ -1,16 +1,15 @@
-# pico_nano开发入口
+# Reveriex 维护规则
 
-本仓库是独立阅读器工程，参考仓库read_pico_firmware只读。文档总入口为docs/README.md；先读README.md、docs/BUILDING.md、docs/HARDWARE.md和docs/ARCHITECTURE.md；问题、需求和后续方案统一见docs/DEVELOPMENT_PLAN.md，当前未完操作见被忽略的docs/HANDOFF.local.md。docs/archive只作历史证据，不以旧计划覆盖当前实现。
+Reveriex 面向 Read Pico RDP-G01-W（ESP32-S3）。上游为 [PicoNano](https://github.com/windssea/pico_nano)，发布仓库为 [alex596550174/Reveriex](https://github.com/alex596550174/Reveriex)。参考仓库只读。启动子代理、刷机、构建发布包或对外发布均需当次明确授权。
 
-- 用户已授权在本目录开发。按阶段持续实现；未经用户明确授权不启动子agent。
-- 使用ESP-IDF v6.1、ESP32-S3；CI与板级SDKCONFIG隔离。可复跑入口为python tools/dev.py，详见BUILDING。
-- 产品对外品牌统一为“Reveriex”（所有语言）；pico_nano仅内部目录/工程代号。复用硬件、许可证和资源身份保持原名。
-- VCOM从PMU读取，产品路径不写入或复制到NVS；不写SY7636A标定/电源时序寄存器。不读取有效VCOM则不推屏。
-- 默认挂载/恢复不能格式化或静默擦除NVS。未来USB和应用不能并行访问TF。
-- 上传资源必须遵守docs/SD_CARD_LAYOUT.md；所有通道复用pn_upload_directory和共享安装事务，客户端不能选择目录，图片明确分为封面/锁屏。目录常量在pn_sd_layout.h。
-- 复用组件目前保持原样；摘要和来源在LICENSES/reference-manifest.json。禁止手改波形、stb与生成fallback表，保留原许可证。基础改动不可借整理注释修改vendor组件。
-- 新代码注释中英双语，公开API与成员使用///。render只绘制，硬件副作用留适配/控制层。
-- 核心、排版、字体与UI使用主机/固件同源，PC只替换port。主机性能及截图不能当面板或功耗实测。
-- 本地开发调试保持可见模拟器窗口，入口见docs/BUILDING.md与tools/run_sim.ps1；源码重建后重启窗口加载新代码，不以dummy测试替代用户观察。
-- 计划原始日志/过程审查存忽略的docs/local或build目录；长期行为写现行架构，未完需求写开发指南，优先更新已有主文档；Reveriex 的变化及验证只在 docs/CHANGELOG.md 轻量记录，上游历史链接到 PicoNano。新批次fix完成后先询问用户是否构建发布，不沿用前批发布授权。
-- 不把编译、模拟器测试、真机启动、产品验收混为一谈。实测未通过前不宣称PDF/传输/阅读等计划功能已支持。
+## 版本与上游同步
+
+- 每次固件更新都要递增版本号，包括本地测试版和小修复。沿用同一 PicoNano 基线时递增末位，如 `1.4.7-1.2` → `1.4.7-1.3`。编译前更新 [pn_brand.h](components/pn_core/include/pn_brand.h) 中的 `PN_PRODUCT_VERSION`。编译后核对镜像内版本、包名和校验清单。
+- 从 [变更记录](docs/CHANGELOG.md) 确认各版本实际采用的 PicoNano 源码提交。同步时核对上游差异，保留 Reveriex 定制并记录新基线。README 的逐文件差异以对应版本的上游源码为准。
+- 发布前用 `git remote -v` 核对推送地址和目标分支。发布说明记录 Reveriex 的改动，并链接 PicoNano 的版本历史。
+
+## 构建与验证
+
+- 参考 [构建文档](docs/BUILDING.md) 和 [安装文档](docs/INSTALLATION.md)。主机测试入口为 `tests/host/`。分别报告主机测试、固件构建、真机验证和用户验收结果。
+- 修改排版时核对测量、分页、绘制和续读的一致性，检查 [分页缓存键](components/pn_reader/pn_page_index.c) 是否需要更新。保留书签和原文阅读位置。
+- 刷机前核对目标设备、镜像摘要、实际分区表和启动槽，完成同机备份并校验。常规应用更新只写目标应用槽，保留另一槽、分区表、OTA 选择、NVS、配对、出厂 VCOM 和用户数据。写后回读核验，检查重启日志。
