@@ -1393,6 +1393,11 @@ pn_bt_action_t pn_bt_feed(pn_bt_sm_t *sm, uint32_t conn_epoch, uint16_t attr_han
     return act;
 }
 
+bool pn_bt_rf_wifi_idle(const pn_bt_sm_t *sm) {
+    return sm && !sm->registry.wanted && !sm->live_bt && !sm->live_wifi &&
+           !sm->wifi_requested && !sm->sleep_requested;
+}
+
 bool pn_bt_rf_acquire_wifi(pn_bt_sm_t *sm, uint64_t now_ms, pn_bt_effects_t *effects) {
     (void)now_ms;
     effects_clear(effects);

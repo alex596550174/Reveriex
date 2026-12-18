@@ -42,7 +42,7 @@ int main(void){
     unsigned before=presents;draws=0;assert(pn_settings_ui_event(&ui,PN_SETUI_LEVEL+2,present,NULL)==PN_OK && presents==before && !draws);
     // 翻页动画4段位增量与整页逐字节一致。/ Page-turn animation 4 presets match full repaint byte-for-byte.
     static const int turn_cmds[4]={PN_SETUI_TURN,PN_SETUI_TURN_CRISP,PN_SETUI_TURN+1,PN_SETUI_TURN_FAST};
-    for(int i=0;i<4;i++){unsigned n=check(&ui,turn_cmds[i],PN_OK);assert(n<120);}
+    for(int i=0;i<4;i++){unsigned n=check(&ui,turn_cmds[i],i==0?PN_EMPTY:PN_OK);assert(n<120);}
     // 锁屏与唤醒：自动锁屏5段位增量与整页逐字节一致，重复点当前项零绘制零提交。/ Lock & Wake: auto-lock 5 presets match full repaint byte-for-byte; repeating current option draws/submits nothing.
     assert(pn_settings_ui_event(&ui,PN_SETUI_LOCK,present,NULL)==PN_OK);
     for(int i=0;i<5;i++){unsigned n=check(&ui,PN_SETUI_AUTO_LOCK+i,PN_OK);assert(n>0 && n<120);}

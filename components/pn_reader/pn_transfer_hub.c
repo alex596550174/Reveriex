@@ -41,7 +41,7 @@ static pn_status_t render_landscape(pn_font_t *font,pn_frame_t *frame,const pn_t
     if(info->online)snprintf(online,sizeof online,"连网下载锁屏壁纸、遮罩、补字字体与素材");
     else snprintf(online,sizeof online,"%s",info->hotspot?"先在设置或热点传书里保存家庭网络":wireless_off);
     if(s==PN_OK)s=pn_w_card_row_rect(font,frame,"在线下载",online,NULL,PN_ICON_IMAGE,PN_ROW_ROOT_TEXT | (info->online?PN_ROW_CHEVRON:0u),L_LEFT_X,L_CARD_Y+ONLINE_ROW*L_ROW_H,L_COL_W,L_ROW_H,false);
-    if(s==PN_OK)s=pn_w_card_row_rect(font,frame,"USB 传输",info->usb?"连接电脑直接复制，期间暂停阅读":"此运行环境未接入 USB 读卡",NULL,PN_ICON_IMPORT,PN_ROW_ROOT_TEXT | (info->usb?PN_ROW_CHEVRON:0u),L_LEFT_X,L_CARD_Y+USB_ROW*L_ROW_H,L_COL_W,L_ROW_H,true);
+    if(s==PN_OK)s=pn_w_card_row_rect(font,frame,"USB 传输",info->usb_waiting?"正在结束校时，随后开启 USB":info->usb?"连接电脑直接复制，期间暂停阅读":"此运行环境未接入 USB 读卡",NULL,PN_ICON_IMPORT,PN_ROW_ROOT_TEXT | (info->usb?PN_ROW_CHEVRON:0u),L_LEFT_X,L_CARD_Y+USB_ROW*L_ROW_H,L_COL_W,L_ROW_H,true);
     if(s==PN_OK){s=pn_font_size(font,21);if(s==PN_OK)s=pn_w_text_ex(font,frame,"把手机或电脑上的书、字体与图片传到设备。",L_LEFT_X+8,L_CARD_Y+4*L_ROW_H+34,L_COL_W-16,PN_ALIGN_LEFT,PN_UI_MUTED,false);}
     // 右栏：存储卡 + 支持的文件 / Right column: Storage card + Supported file formats
     pn_w_round_fill(frame,L_RIGHT_X,L_CARD_Y-32,4,18,2,PN_UI_INK);
@@ -75,7 +75,7 @@ pn_status_t pn_transfer_hub_render(pn_font_t *font,pn_frame_t *frame,const pn_tr
     if(info->online)snprintf(online,sizeof online,"连网下载锁屏壁纸、遮罩、补字字体与素材");
     else snprintf(online,sizeof online,"%s",info->hotspot?"先在设置或热点传书里保存家庭网络":wireless_off);
     if(s==PN_OK)s=pn_w_card_row(font,frame,"在线下载",online,NULL,PN_ICON_IMAGE,PN_ROW_ROOT_TEXT | (info->online?PN_ROW_CHEVRON:0u),CHANNEL_Y+ONLINE_ROW*ROW_H,false);
-    if(s==PN_OK)s=pn_w_card_row(font,frame,"USB 传输",info->usb?"连接电脑直接复制，期间暂停阅读":"此运行环境未接入 USB 读卡",NULL,PN_ICON_IMPORT,PN_ROW_ROOT_TEXT | (info->usb?PN_ROW_CHEVRON:0u),CHANNEL_Y+USB_ROW*ROW_H,true);
+    if(s==PN_OK)s=pn_w_card_row(font,frame,"USB 传输",info->usb_waiting?"正在结束校时，随后开启 USB":info->usb?"连接电脑直接复制，期间暂停阅读":"此运行环境未接入 USB 读卡",NULL,PN_ICON_IMPORT,PN_ROW_ROOT_TEXT | (info->usb?PN_ROW_CHEVRON:0u),CHANNEL_Y+USB_ROW*ROW_H,true);
     if(s==PN_OK)s=pn_font_size(font,24);
     if(s==PN_OK)s=pn_w_text_ex(font,frame,"把手机或电脑上的书、字体与图片传到设备。",PN_UI_MARGIN+8,NOTE_Y,604,PN_ALIGN_LEFT,PN_UI_MUTED,false);
     if(s==PN_OK)s=pn_w_group(font,frame,"存储",STORAGE_Y-14);

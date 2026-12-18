@@ -22,6 +22,7 @@ typedef struct {
     bool lan; ///< 已保存家庭网络，局域网传书可用 / A home network is saved so LAN transfer is available
     bool online; ///< 已保存家庭网络且支持在线素材下载 / Saved home network available for online asset downloads
     bool usb; ///< 当前端口支持独占MSC / Current port supports exclusive MSC
+    bool usb_waiting; ///< USB requested while clock sync releases the radio
     bool storage_manage; ///< 存储卡已就绪且允许进入文件管理 / TF card is ready and file manager entry is enabled
     const char *lan_name; ///< 已保存网络名，可NULL / Saved network name, may be NULL
     const char *storage; ///< 存储卡容量说明，NULL则显示未读取到 / Card capacity note; NULL shows "not read"

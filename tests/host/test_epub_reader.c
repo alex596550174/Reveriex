@@ -26,6 +26,59 @@ static void show(pn_epub_reader_t *r,pn_read_intent_t intent,const pn_epub_locat
     assert(!pn_epub_reader_prepared(r,&borrowed) && borrowed.ticket==receipt.ticket && borrowed.owner==r && same(borrowed.anchor.begin,receipt.anchor.begin));
     assert(pn_epub_reader_complete(r,&borrowed,true,(*time)++)==PN_OK && pn_epub_reader_prepared(r,&borrowed)==PN_EMPTY);
 }
+static pn_status_t baseline_glyph(void *ctx,uint32_t cp,const pn_xhtml_style_t *style,pn_epub_metrics_t *out){
+    pn_status_t status=glyph(ctx,cp,style,out);
+    if(cp=='W'){out->ascent=20;out->descent=6;}
+    return status;
+}
+static void expect_baselines(pn_epub_reader_t *reader,int second){
+    const pn_epub_page_t *page;
+    assert(pn_epub_reader_page(reader,&page)==PN_OK && page->count==2);
+    assert(page->nodes[0].baseline==12 && page->nodes[1].baseline==second);
+    for(size_t i=0;i<page->count;i++)assert(page->nodes[i].baseline+page->nodes[i].metrics.descent<=47);
+}
+static void baseline_session(pn_pool_t *pool,pn_epub_t *epub,const pn_book_id_t *book,const uint8_t salt[16]){
+    pn_epub_page_node_t nodes[32];
+    pn_epub_page_t page={.nodes=nodes,.capacity=32};
+    pn_layout_t layout={.width=40,.height=47,.line_height=20,.ascent=12,.baseline_grid=true,.balance_body=true};
+    pn_epub_measure_t measure={.glyph=baseline_glyph};
+    pn_epub_reader_t reader={0};
+    uint64_t time=1;
+    assert(pn_epub_reader_init(&reader,pool,epub,book,salt,&layout,&measure,&page,(pn_job_token_t){90,1},NULL,NULL)==PN_OK);
+    show(&reader,PN_READ_FIRST,NULL,"AW",&time);expect_baselines(&reader,40);
+    assert(prefetch_done(&reader)==PN_OK);
+    show(&reader,PN_READ_NEXT,NULL,"BC",&time);expect_baselines(&reader,32);
+    show(&reader,PN_READ_PREVIOUS,NULL,"AW",&time);expect_baselines(&reader,40);
+    show(&reader,PN_READ_NEXT,NULL,"BC",&time);expect_baselines(&reader,32);
+    pn_epub_progress_t saved;
+    assert(pn_epub_reader_progress(&reader,&saved)==PN_OK);
+    pn_epub_reader_trim(&reader);
+    show(&reader,PN_READ_PREVIOUS,NULL,"AW",&time);expect_baselines(&reader,40);
+    pn_epub_reader_close(&reader);
+    assert(pn_epub_reader_init(&reader,pool,epub,book,salt,&layout,&measure,&page,(pn_job_token_t){90,2},NULL,NULL)==PN_OK);
+    show(&reader,PN_READ_JUMP,&saved.location,"BC",&time);expect_baselines(&reader,32);
+    show(&reader,PN_READ_PREVIOUS,NULL,"AW",&time);expect_baselines(&reader,40);
+    pn_epub_reader_close(&reader);
+    // Exercise a longer chapter across repeated cold and cached reverse turns.
+    enum {PAGES=32};
+    pn_epub_location_t starts[PAGES];
+    assert(pn_epub_reader_init(&reader,pool,epub,book,salt,&layout,&measure,&page,(pn_job_token_t){90,3},NULL,NULL)==PN_OK);
+    for(unsigned i=0;i<PAGES;i++){
+        show(&reader,i?PN_READ_NEXT:PN_READ_FIRST,NULL,i%2?"BC":"AW",&time);
+        expect_baselines(&reader,i%2?32:40);
+        assert(pn_epub_reader_progress(&reader,&saved)==PN_OK);
+        starts[i]=saved.location;
+        if(i+1<PAGES && !(i%3))assert(prefetch_done(&reader)==PN_OK);
+    }
+    for(unsigned i=PAGES-1;i>0;i--){
+        if(i%2)pn_epub_reader_trim(&reader);
+        show(&reader,PN_READ_PREVIOUS,NULL,(i-1)%2?"BC":"AW",&time);
+        expect_baselines(&reader,(i-1)%2?32:40);
+        assert(pn_epub_reader_progress(&reader,&saved)==PN_OK && same(saved.location,starts[i-1]));
+    }
+    pn_epub_reader_close(&reader);
+    puts("EPUB baseline: 32 pages, warm and cold previous, semantic anchors, and previous after reopen");
+}
 int main(int argc,char **argv){
     pn_epub_reader_t reader={0};pn_epub_reader_receipt_t receipt={0};pn_epub_progress_t progress;
     assert(pn_epub_reader_prepare(&reader,PN_READ_FIRST,NULL,&receipt)==PN_INVALID);assert(pn_epub_reader_progress(&reader,&progress)==PN_INVALID);pn_epub_reader_close(&reader);
@@ -56,6 +109,13 @@ int main(int argc,char **argv){
         return 0;
     }
     assert(pn_epub_open(&epub,&pool,&zip,salt)==PN_OK);
+    if(argc==3 && !strcmp(argv[2],"baseline")){
+        baseline_session(&pool,&epub,&book,salt);
+        pn_epub_close(&epub);
+        assert(pn_zip_close(&zip)==PN_OK && pn_text_file_close(&file)==PN_OK);
+        assert(pn_media_release(&media,&lease)==PN_OK && !pool.used && !pool.live);
+        return 0;
+    }
     pn_epub_info_t opened;assert(pn_epub_info(&epub,&opened)==PN_OK);
     for(size_t i=0;i<opened.spine_count;i++){pn_epub_item_t item;pn_zip_info_t zip_item;assert(pn_epub_spine(&epub,i,&item)==PN_OK && pn_zip_info(&zip,item.zip_index,&zip_item)==PN_OK && item.unpacked==zip_item.unpacked);}
     // 章节路径命中复用原已验证索引，不读卡；重复资源必须返回OPF首个位置，与ZIP/字母顺序无关。/ Spine path hits reuse the verified index without IO; duplicate resources return their first OPF position, independently of ZIP/alphabetic order.

@@ -47,10 +47,15 @@ def main():
         raise SystemExit("Invalid table or application size")
     validate_build_config(config)
     brand = (ROOT / "components/pn_core/include/pn_brand.h").read_text(encoding="utf-8")
-    match = re.search(r'^#define PN_PRODUCT_VERSION "([0-9.]+)"', brand, re.MULTILINE)
+    match = re.search(r'^#define PN_PRODUCT_VERSION "([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9]+\.[0-9]+)?)"$', brand, re.MULTILINE)
     if not match:
         raise SystemExit("PN_PRODUCT_VERSION missing")
     version = match.group(1)
+    product = "Reveriex" if "-" in version else "PicoNano"
+    image_version = application[48:80].split(b"\0", 1)[0]
+    expected_project = b"Reveriex" if product == "Reveriex" else b"pico_nano"
+    if image_version != version.encode("ascii") or application[80:112].split(b"\0", 1)[0] != expected_project:
+        raise SystemExit("Board image version or project mismatch")
     if args.full:
         description = json.loads((ROOT / "build-board/project_description.json").read_text(encoding="utf-8"))
         validate_build_version(application, version, description)
@@ -67,7 +72,7 @@ def main():
             qualified, bootloader_source = load_qualified_bootloader(args.qualified_bootloader)
         payload = full_payload(ROOT / "build-board", ROOT / "build-dev", application, table, qualified)
         payload["README.md"] = installation_readme(commit)
-    metadata = {"brand": "PicoNano", "source_commit": commit, "version": version, "idf": "v6.1", "target": "esp32s3",
+    metadata = {"brand": product, "source_commit": commit, "version": version, "idf": "v6.1", "target": "esp32s3",
                 "board": "RDP-G01-W", "built_at": datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).isoformat(),
                 "config": "board defaults + BLE page turner; SDK USB/radio coexistence; TLS PSRAM; diagnostics disabled", "application_offset": "0x20000",
                 "slot_bytes": 0x600000, "write_files": ["pico_nano.bin"], "write_executed": False, "hardware_acceptance": False,
@@ -84,7 +89,7 @@ def main():
     for name, data in payload.items():
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
         (folder / name).write_bytes(data)
-    archive = folder / f"PicoNano-{commit[:7]}-{kind}.zip"
+    archive = folder / f"{product}-{commit[:7]}-{kind}.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zipped:
         for name, data in payload.items():
             zipped.writestr(name, data)
@@ -109,7 +114,7 @@ def load_qualified_bootloader(folder):
     info = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     entry = info.get("files", {}).get("bootloader.bin", {})
     data = (folder / "bootloader.bin").read_bytes()
-    if (info.get("brand") != "PicoNano" or info.get("mode") != "full" or
+    if (info.get("brand") not in {"PicoNano", "Reveriex"} or info.get("mode") != "full" or
             info.get("target") != "esp32s3" or info.get("board") != "RDP-G01-W" or
             info.get("idf") != "v6.1" or not re.fullmatch(r"[0-9a-f]{40}", info.get("source_commit", "")) or
             not 24 <= len(data) <= 0x8000 or data[0] != 0xe9 or data[12:14] != b"\x09\x00" or

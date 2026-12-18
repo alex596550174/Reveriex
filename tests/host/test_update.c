@@ -22,19 +22,23 @@ static pn_update_target_t target(unsigned running){return (pn_update_target_t){r
 static void fixture(void){
  memset(manifest,0,sizeof manifest);memset(image,0,sizeof image);
  memcpy(manifest,"PNOTA1\r\n",8);set32(manifest+8,1);set32(manifest+12,sizeof image);set32(manifest+16,1);set32(manifest+20,9);set32(manifest+24,1);set32(manifest+28,1);set32(manifest+32,1);set32(manifest+36,100);
- strcpy((char *)manifest+40,"0.9.0");memset(manifest+72,'a',40);manifest[144]=0x11;
- strcpy((char *)manifest+176,PN_OTA_GITEE_ROOT "v0.9.0/PicoNano-aaaaaaa-ota.bin");manifest[512]=0x42;
- image[0]=0xe9;image[1]=3;image[12]=9;set32(image+32,0xabcd5432);strcpy((char *)image+48,"0.9.0");strcpy((char *)image+80,"pico_nano");
+ strcpy((char *)manifest+40,"1.4.7-1.3");memset(manifest+72,'a',40);manifest[144]=0x11;
+ strcpy((char *)manifest+176,PN_OTA_RELEASE_ROOT "v1.4.7-1.3/Reveriex-aaaaaaa-ota.bin");manifest[512]=0x42;
+ image[0]=0xe9;image[1]=3;image[12]=9;set32(image+32,0xabcd5432);strcpy((char *)image+48,"1.4.7-1.3");strcpy((char *)image+80,"Reveriex");
  for(size_t i=288;i<sizeof image;i++)image[i]=(uint8_t)i;
  pn_book_id_t id;assert(pn_identity_bytes(image,sizeof image,&id)==PN_OK);memcpy(manifest+112,id.sha256,32);
 }
-static pn_status_t prepare(pn_update_t *u,test_t *t){pn_update_target_t a=target(t->running);return pn_update_prepare(u,manifest,sizeof manifest,"0.8.0",&a,&port,t);}
+static pn_status_t prepare(pn_update_t *u,test_t *t){pn_update_target_t a=target(t->running);return pn_update_prepare(u,manifest,sizeof manifest,"1.4.7-1.2",&a,&port,t);}
 static void feed(pn_update_t *u,unsigned block){for(size_t n=0;n<sizeof image;){size_t k=sizeof image-n;if(k>block)k=block;assert(pn_update_feed(u,image+n,k)==PN_OK);n+=k;}}
 int main(void){
- fixture();uint32_t v=123;assert(pn_update_version("0.9.0",&v)==PN_OK && v==9000);
- const char *invalid[]={"0.9","00.9.0","0.9.0-diag","1.1000.1","1.2.3.4","1..2"};for(unsigned i=0;i<sizeof invalid/sizeof *invalid;i++)assert(pn_update_version(invalid[i],&v)==PN_INVALID);
- assert(!pn_update_gitee_url("https://gitee.com@evil.test/windssea/pico_nano/releases/download/x"));
- assert(!pn_update_gitee_url(PN_OTA_GITEE_ROOT "../private"));assert(!pn_update_gitee_url(PN_OTA_GITEE_ROOT "x?access_token=y"));
+ fixture();uint64_t v=123,previous=0,next=0;
+ assert(pn_update_version("1.4.7-1.2",&previous)==PN_OK);
+ assert(pn_update_version("1.4.7-1.3",&v)==PN_OK && v>previous);
+ assert(pn_update_version("1.4.7-1.10",&next)==PN_OK && next>v);
+ assert(pn_update_version("1.4.8-1.0",&v)==PN_OK && v>next);
+ const char *invalid[]={"0.9","00.9.0","0.9.0-diag","1.1000.1","1.2.3.4","1..2","1.4.7-1","1.4.7-01.3","1.4.7-1.3.4","1.4.7-1.3-diag"};for(unsigned i=0;i<sizeof invalid/sizeof *invalid;i++)assert(pn_update_version(invalid[i],&v)==PN_INVALID);
+ assert(!pn_update_release_url("https://gitee.com@evil.test/windssea/pico_nano/releases/download/x"));
+ assert(!pn_update_release_url(PN_OTA_RELEASE_ROOT "../private"));assert(!pn_update_release_url(PN_OTA_RELEASE_ROOT "x?access_token=y"));
  for(unsigned running=0;running<2;running++)for(unsigned block=1;block<=513;block+=64){
   test_t t={.running=running,.boot_ok=true};pn_update_t u={0};assert(prepare(&u,&t)==PN_OK && !t.begins);assert(pn_update_commit(&u)==PN_INVALID);
   feed(&u,block);assert(t.begins==1 && !memcmp(t.flash,image,sizeof image));assert(pn_update_finish(&u)==PN_OK && !t.commits && t.running==running);
@@ -47,9 +51,18 @@ int main(void){
  test_t t={.boot_ok=true};pn_update_t u={0},unchanged={0};pn_update_target_t a=target(0);
  manifest[512]^=1;assert(prepare(&u,&t)==PN_CORRUPT && !memcmp(&u,&unchanged,sizeof u) && !t.begins);manifest[512]^=1;
  t.boot_ok=false;assert(prepare(&u,&t)==PN_UNSUPPORTED && !t.begins);t.boot_ok=true;
- a.layout_compatible=false;assert(pn_update_prepare(&u,manifest,sizeof manifest,"0.8.0",&a,&port,&t)==PN_UNSUPPORTED && !t.begins);
- a=target(0);a.running_confirmed=false;assert(pn_update_prepare(&u,manifest,sizeof manifest,"0.8.0",&a,&port,&t)==PN_UNSUPPORTED);
- assert(pn_update_prepare(&u,manifest,sizeof manifest,"0.9.0",&a,&port,&t)==PN_EMPTY);
+ a.layout_compatible=false;assert(pn_update_prepare(&u,manifest,sizeof manifest,"1.4.7-1.2",&a,&port,&t)==PN_UNSUPPORTED && !t.begins);
+ a=target(0);a.running_confirmed=false;assert(pn_update_prepare(&u,manifest,sizeof manifest,"1.4.7-1.2",&a,&port,&t)==PN_UNSUPPORTED);
+ assert(pn_update_prepare(&u,manifest,sizeof manifest,"1.4.7-1.3",&a,&port,&t)==PN_EMPTY);
+ set32(manifest+12,6070800);
+ assert(prepare(&u,&t)==PN_OK && !t.begins);
+ assert(pn_update_cancel(&u)==PN_OK);
+ set32(manifest+12,PN_OTA_SLOT_BYTES);
+ assert(prepare(&u,&t)==PN_OK);
+ assert(pn_update_cancel(&u)==PN_OK);
+ set32(manifest+12,PN_OTA_SLOT_BYTES+1u);
+ assert(prepare(&u,&t)==PN_LIMIT && !t.begins);
+ fixture();
  assert(prepare(&u,&t)==PN_OK);image[80]='x';assert(pn_update_feed(&u,image,sizeof image)==PN_CORRUPT && !t.begins);fixture();
  assert(prepare(&u,&t)==PN_OK);assert(pn_update_feed(&u,image,400)==PN_OK);assert(pn_update_finish(&u)==PN_CORRUPT && !t.commits);
  memset(&u,0,sizeof u);assert(prepare(&u,&t)==PN_OK);assert(pn_update_feed(&u,image,sizeof image)==PN_OK);t.flash[900]^=1;assert(pn_update_finish(&u)==PN_CORRUPT && !t.commits);

@@ -872,6 +872,9 @@ static uint64_t chapter_events(const pn_xhtml_stats_t *s){
 /// 度量包含行内图、上标和回退字体，留白与正文的可见边缘对齐。/ Include inline images, superscripts and fallback fonts in the visible page bounds.
 static void balance_epub_page(layout_t *l){
     pn_epub_page_t *page=l->page;
+    // The horizontal text grid already has a fixed origin. Shifting it after
+    // fitting the last row makes every earlier baseline depend on that row.
+    if(l->layout->baseline_grid && page->image_count!=page->count)return;
     int top=INT_MAX,bottom=INT_MIN;
     for(size_t i=0;i<page->count;i++){
         const pn_epub_page_node_t *node=&page->nodes[i];

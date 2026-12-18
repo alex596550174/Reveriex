@@ -1,6 +1,6 @@
 menu "Reveriex OTA"
 config PN_DEVICE_OTA
-    bool "Enable signed Gitee Wi-Fi OTA"
+    bool "Enable signed Reveriex Wi-Fi OTA"
     depends on BOOTLOADER_APP_ROLLBACK_ENABLE
     select MBEDTLS_CERTIFICATE_BUNDLE
     default n

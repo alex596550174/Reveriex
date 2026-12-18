@@ -644,7 +644,28 @@ static void test_connection_phase_deadlines(void) {
     }
 }
 
+static void test_idle_wifi_guard(void) {
+    pn_bt_sm_t sm;
+    pn_bt_effects_t effects;
+    pn_bt_sm_init(&sm);
+    assert(pn_bt_rf_wifi_idle(&sm));
+    // Preserve a user-enabled turner even between reconnection attempts.
+    sm.registry.wanted=true;
+    assert(!pn_bt_rf_wifi_idle(&sm));
+    sm.registry.wanted=false;
+    sm.live_bt=true;
+    assert(!pn_bt_rf_wifi_idle(&sm));
+    sm.live_bt=false;
+    sm.sleep_requested=true;
+    assert(!pn_bt_rf_wifi_idle(&sm));
+    sm.sleep_requested=false;
+    assert(pn_bt_rf_acquire_wifi(&sm,0,&effects));
+    assert(!pn_bt_rf_wifi_idle(&sm));
+    pn_bt_rf_release_wifi(&sm,1,&effects);
+    assert(pn_bt_rf_wifi_idle(&sm));
+}
 int main(void) {
+    test_idle_wifi_guard();
     test_decoder_matrix();
     test_lifecycle_rf_pairing_learning_sleep();
     test_connection_phase_deadlines();

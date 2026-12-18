@@ -11,9 +11,9 @@
 #define PN_OTA_MANIFEST_BYTES 576u
 #define PN_OTA_IMAGE_PREFIX 288u
 #define PN_OTA_SLOT_BYTES 0x600000u
-#define PN_OTA_MAX_IMAGE (PN_OTA_SLOT_BYTES * 9u / 10u)
-#define PN_OTA_GITEE_ROOT "https://gitee.com/windssea/pico_nano/releases/download/"
-#define PN_OTA_LATEST_URL "https://gitee.com/api/v5/repos/windssea/pico_nano/releases/latest"
+#define PN_OTA_MAX_IMAGE PN_OTA_SLOT_BYTES
+#define PN_OTA_RELEASE_ROOT "https://github.com/alex596550174/Reveriex/releases/download/"
+#define PN_OTA_LATEST_URL "https://api.github.com/repos/alex596550174/Reveriex/releases/latest"
 
 typedef enum {
     PN_OTA_IDLE, PN_OTA_ACCEPTED, PN_OTA_WRITING, PN_OTA_VERIFIED,
@@ -62,8 +62,8 @@ typedef struct {
 } pn_update_t;
 
 /// 检查版本及严格固定Gitee直链；错误保持输出。 / Validate a version and strict fixed Gitee URL, preserving output on error.
-pn_status_t pn_update_version(const char *,uint32_t *);
-bool pn_update_gitee_url(const char *);
+pn_status_t pn_update_version(const char *,uint64_t *);
+bool pn_update_release_url(const char *);
 /// 验签、元数据/兼容/旧引导核对；不写Flash，错误保持out。 / Verify signature, metadata, compatibility and bootloader without flash writes; errors preserve out.
 pn_status_t pn_update_prepare(pn_update_t *,const uint8_t *,size_t,const char *,const pn_update_target_t *,const pn_update_port_t *,void *);
 /// 任意短块顺序供数，真实应用头通过前不擦槽。 / Feed arbitrary sequential short blocks without erasing before actual image-header validation.

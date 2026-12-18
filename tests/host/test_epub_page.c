@@ -334,11 +334,11 @@ int main(void){
         const pn_epub_measure_t metrics={NULL,css_line_glyph,NULL,NULL};
         input_data=(input_t){sample,0};
         assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&body,&metrics,&page)==PN_OK);
-        assert(page.has_next && nodes[0].baseline==15 && nodes[2].baseline==35);
+        assert(page.has_next && nodes[0].baseline==12 && nodes[2].baseline==32);
         pn_xhtml_position_t resume=page.next;
         input_data=(input_t){sample,0};
         assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,&resume,&body,&metrics,&page)==PN_OK);
-        assert(!page.has_next && nodes[0].codepoint=='E' && nodes[0].baseline==15);
+        assert(!page.has_next && nodes[0].codepoint=='E' && nodes[0].baseline==12);
     }
     // Two-line signature moves as a unit, with the same first baseline on short and full pages.
     {

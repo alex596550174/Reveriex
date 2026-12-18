@@ -2109,7 +2109,8 @@ static pn_status_t resume_layout(app_t *a){
     if(font_set(a))s=pn_font_set_source(font_set(a),&source);
     // 组件间距改变页界，简洁排版仍使用旧代次。/ Component spacing changes page boundaries. Plain layouts retain their generation.
     pn_style_t effective=a->style;pn_style_fonts_effective(&a->special_fonts,&effective);
-    if(s==PN_OK)s=pn_page_index_key_known(&a->book,&effective,&source,chain(a),a->layout.components?0x102u:0x101u,a->verify_font?&a->font_expected:NULL,&key);
+    // Invalidate EPUB page anchors and rendered resume packets for the fixed grid origin.
+    if(s==PN_OK)s=pn_page_index_key_known(&a->book,&effective,&source,chain(a),a->layout.components?0x104u:0x103u,a->verify_font?&a->font_expected:NULL,&key);
     if(s==PN_OK){a->resume_key=key;a->resume_key_valid=true;}
     if(s==PN_CANCELLED || s==PN_STALE_MEDIA)return s;
     a->index_generation=a->token.generation;return PN_OK;

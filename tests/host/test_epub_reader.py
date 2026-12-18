@@ -24,6 +24,13 @@ with tempfile.TemporaryDirectory() as folder:
  # ZIP顺序、字母顺序和OPF顺序故意不同，并重复一个资源。/ Deliberately differ ZIP/alphabetic/OPF orders and repeat a resource.
  with zipfile.ZipFile(p) as z:index_entries={name:z.read(name) for name in z.namelist()}
  import re
+ baseline_book=pathlib.Path(folder)/'baseline.epub'
+ with zipfile.ZipFile(baseline_book,'w',compression=zipfile.ZIP_DEFLATED) as z:
+  for name,data in index_entries.items():
+   if name=='OPS/book.opf':data=re.sub(b'<spine>.*?</spine>',b'<spine><itemref idref="a"/></spine>',data)
+   if name=='OPS/a.xhtml':data=b'<html xmlns="http://www.w3.org/1999/xhtml"><body>'+b'<p>A</p><p>W</p><p>B</p><p>C</p>'*16+b'</body></html>'
+   z.writestr(name,data,compress_type=zipfile.ZIP_STORED if name=='mimetype' else zipfile.ZIP_DEFLATED)
+ subprocess.run([sys.argv[1],str(baseline_book),'baseline'],check=True,timeout=30)
  index_entries['OPS/book.opf']=re.sub(b'<spine>.*?</spine>',b'<spine><itemref idref="c"/><itemref idref="a"/><itemref idref="c"/><itemref idref="b"/></spine>',index_entries['OPS/book.opf'])
  index_book=pathlib.Path(folder)/'spine.epub'
  with zipfile.ZipFile(index_book,'w',compression=zipfile.ZIP_DEFLATED) as z:

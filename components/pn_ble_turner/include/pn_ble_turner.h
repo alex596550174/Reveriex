@@ -351,6 +351,7 @@ pn_bt_action_t pn_bt_feed(pn_bt_sm_t *sm, uint32_t conn_epoch, uint16_t attr_han
                           const uint8_t *bytes, size_t len, uint64_t now_ms, pn_bt_effects_t *effects);
 
 /// 申请 WiFi 射频所有权；若 BLE 仍在运行先下发停栈指令，严禁 live_bt + live_wifi > 1。/ Acquire WiFi RF ownership; stops BLE first if live, enforcing live_bt + live_wifi <= 1.
+bool pn_bt_rf_wifi_idle(const pn_bt_sm_t *sm);
 bool pn_bt_rf_acquire_wifi(pn_bt_sm_t *sm, uint64_t now_ms, pn_bt_effects_t *effects);
 
 /// 归还 WiFi 射频所有权；按最新 wanted 与阅读正文上下文决定是否有限回连。/ Release WiFi RF ownership; resumes bounded reconnect only when wanted and context allows.

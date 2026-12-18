@@ -25,11 +25,26 @@ pn_status_t pn_device_transfer_open(pn_device_transfer_t *s,pn_media_t *m,const 
 pn_status_t pn_device_transfer_request_stop(pn_device_transfer_t *s){(void)s;assert(false);return PN_UNSUPPORTED;}
 pn_status_t pn_device_transfer_state(pn_device_transfer_t *s,pn_device_transfer_state_t *out){(void)s;(void)out;assert(false);return PN_UNSUPPORTED;}
 pn_status_t pn_device_transfer_close(pn_device_transfer_t *s){(void)s;assert(false);return PN_UNSUPPORTED;}
+static bool clock_fixture;
+static unsigned clock_stop_requests,clock_cleanup_polls;
+static pn_device_time_state_t clock_fixture_state;
 pn_status_t pn_device_time_open(pn_device_time_t *t,const pn_device_wifi_config_t *c){(void)t;(void)c;assert(false);return PN_UNSUPPORTED;}
-pn_status_t pn_device_time_poll(pn_device_time_t *t,uint64_t n){(void)t;(void)n;assert(false);return PN_UNSUPPORTED;}
-pn_status_t pn_device_time_request_stop(pn_device_time_t *t){(void)t;assert(false);return PN_UNSUPPORTED;}
-pn_status_t pn_device_time_state(const pn_device_time_t *t,pn_device_time_state_t *s){(void)t;(void)s;assert(false);return PN_UNSUPPORTED;}
-pn_status_t pn_device_time_close(pn_device_time_t *t){(void)t;assert(false);return PN_UNSUPPORTED;}
+pn_status_t pn_device_time_open_auto(pn_device_time_t *t,const pn_device_wifi_config_t *c){return pn_device_time_open(t,c);}
+pn_status_t pn_device_time_poll(pn_device_time_t *t,uint64_t n){
+    (void)n;assert(clock_fixture && t->impl && clock_stop_requests);
+    if(clock_cleanup_polls)clock_cleanup_polls--;
+    else clock_fixture_state=(pn_device_time_state_t){.phase=PN_TIME_CANCELLED,.error=PN_CANCELLED,.released=true};
+    return PN_OK;
+}
+pn_status_t pn_device_time_request_stop(pn_device_time_t *t){
+    assert(clock_fixture && t->impl);clock_stop_requests++;clock_fixture_state.phase=PN_TIME_STOPPING;return PN_OK;
+}
+pn_status_t pn_device_time_state(const pn_device_time_t *t,pn_device_time_state_t *s){
+    assert(clock_fixture && t->impl);*s=clock_fixture_state;return PN_OK;
+}
+pn_status_t pn_device_time_close(pn_device_time_t *t){
+    assert(clock_fixture && t->impl && clock_fixture_state.released);t->impl=NULL;return PN_OK;
+}
 pn_status_t pn_device_time_commit(const pn_device_time_state_t *s,uint32_t *u){(void)s;(void)u;assert(false);return PN_UNSUPPORTED;}
 pn_status_t pn_device_wifi_probe_open(pn_device_wifi_probe_t *p,const pn_device_wifi_config_t *c){(void)p;(void)c;assert(false);return PN_UNSUPPORTED;}
 pn_status_t pn_device_wifi_probe_poll(pn_device_wifi_probe_t *p,uint64_t n){(void)p;(void)n;assert(false);return PN_UNSUPPORTED;}

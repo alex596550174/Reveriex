@@ -2,6 +2,7 @@
  * 中文：同源升级状态机；签名与副作用只由显式端口提供。
  * English: shared update state machine with cryptography and effects supplied by explicit ports. */
 #include "pn_update.h"
+#include "pn_brand.h"
 #include <string.h>
 
 static uint32_t le32(const uint8_t *p){return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24;}
@@ -10,22 +11,28 @@ static bool fixed_string(char *out,const uint8_t *p,size_t n){
     for(const uint8_t *q=end;q<p+n;q++)if(*q)return false;
     memcpy(out,p,n);return true;
 }
-pn_status_t pn_update_version(const char *text,uint32_t *out){
+pn_status_t pn_update_version(const char *text,uint64_t *out){
     if(!text || !out)return PN_INVALID;
-    uint32_t result=0;
-    for(unsigned part=0;part<3;part++){
-        if(*text<'0' || *text>'9')return PN_INVALID;
-        unsigned value=0,digits=0;
-        do{value=value*10u+(unsigned)(*text++-'0');if(value>999 || ++digits>3)return PN_INVALID;}while(*text>='0' && *text<='9');
-        if(digits>1 && text[-(int)digits]=='0')return PN_INVALID;
+    uint64_t result=0;
+    for(unsigned part=0;part<5;part++){
+        const char *begin=text;
+        unsigned value=0;
+        while(*text>='0' && *text<='9'){
+            if(text-begin==3)return PN_INVALID;
+            value=value*10u+(unsigned)(*text++-'0');
+        }
+        if(text==begin || (text-begin>1 && *begin=='0'))return PN_INVALID;
         result=result*1000u+value;
-        if(part<2){if(*text++!='.')return PN_INVALID;}else if(*text)return PN_INVALID;
+        if(part==2 && !*text){*out=result*1000000u;return PN_OK;}
+        if(part==4)break;
+        if(*text++!=(part==2?'-':'.'))return PN_INVALID;
     }
+    if(*text)return PN_INVALID;
     *out=result;return PN_OK;
 }
-bool pn_update_gitee_url(const char *url){
-    const size_t root=sizeof(PN_OTA_GITEE_ROOT)-1;
-    if(!url || strncmp(url,PN_OTA_GITEE_ROOT,root) || !url[root])return false;
+bool pn_update_release_url(const char *url){
+    const size_t root=sizeof(PN_OTA_RELEASE_ROOT)-1;
+    if(!url || strncmp(url,PN_OTA_RELEASE_ROOT,root) || !url[root])return false;
     for(const char *p=url+root;*p;p++)if(!((*p>='a' && *p<='z') || (*p>='A' && *p<='Z') || (*p>='0' && *p<='9') || *p=='-' || *p=='_' || *p=='.' || *p=='/'))return false;
     return !strstr(url+root,"..") && !strstr(url+root,"//");
 }
@@ -46,8 +53,8 @@ pn_status_t pn_update_prepare(pn_update_t *out,const uint8_t *data,size_t size,c
     if(!fixed_string(u.manifest.version,data+40,32) || !fixed_string(u.manifest.url,data+176,256) || !fixed_string(u.manifest.notes,data+432,64))return PN_CORRUPT;
     memcpy(u.manifest.source_commit,data+72,40);u.manifest.source_commit[40]=0;
     for(unsigned i=0;i<40;i++)if(!((data[72+i]>='0' && data[72+i]<='9') || (data[72+i]>='a' && data[72+i]<='f')))return PN_CORRUPT;
-    uint32_t next=0,old=0;
-    if(pn_update_version(u.manifest.version,&next)!=PN_OK || pn_update_version(current,&old)!=PN_OK || !pn_update_gitee_url(u.manifest.url))return PN_CORRUPT;
+    uint64_t next=0,old=0;
+    if(pn_update_version(u.manifest.version,&next)!=PN_OK || pn_update_version(current,&old)!=PN_OK || !pn_update_release_url(u.manifest.url))return PN_CORRUPT;
     if(next<=old)return PN_EMPTY;
     if(target->running_slot>1 || !target->layout_compatible || !target->running_confirmed)return PN_UNSUPPORTED;
     memcpy(u.manifest.image_sha256,data+112,32);memcpy(u.manifest.bootloader_sha256,data+144,32);
@@ -58,7 +65,7 @@ static bool image_header(const pn_update_t *u){
     const uint8_t *p=u->prefix;
     return p[0]==0xe9 && p[1]>0 && p[1]<=16 && p[12]==9 && !p[13] && le32(p+32)==0xabcd5432 &&
         memchr(p+48,0,32) && !strcmp((const char *)p+48,u->manifest.version) &&
-        memchr(p+80,0,32) && !strcmp((const char *)p+80,"pico_nano");
+        memchr(p+80,0,32) && !strcmp((const char *)p+80,PN_BRAND_NAME);
 }
 pn_status_t pn_update_feed(pn_update_t *u,const uint8_t *data,size_t n){
     if(!u || (!data && n))return PN_INVALID;

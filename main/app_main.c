@@ -193,7 +193,7 @@ static bool ota_lock_pending; ///< 停止后再执行电源键锁屏 / Lock only
 static bool ota_commit_failed; ///< 启动元数据写入失败，需重启核对实际选择 / Boot-metadata write failed; verify actual selection after restart
 static uint64_t ota_poll_at; ///< 有界快照轮询 / Bounded snapshot polling
 static char time_notice[96];
-static bool time_lock_pending;
+static bool time_lock_pending,time_usb_pending;
 static uint64_t time_poll_at;
 static uint8_t input_flags=PN_INPUT_FLAGS_DEFAULT; ///< 已保存翻页标志，默认均衡灰阶 / Balanced grayscale by default
 static bool input_flags_loaded;
@@ -287,6 +287,7 @@ static uint64_t last_input; ///< 最近一次触摸/按键，用于自动锁屏 
 #endif
 static void lock_and_sleep(const char *hint);
 static bool prepare_lock(void);
+static void begin_usb(void);
 static void reader_checkpoint_current(void);
 static void resume_reader(void);
 static bool reader_active(void);
@@ -2854,7 +2855,7 @@ static pn_status_t load_network(pn_network_credentials_t *out){
 }
 // Daily gate belongs to the product task. PMU time is UTC.
 static bool daily_attempted,daily_running;
-static uint64_t daily_started_ms;
+static uint64_t daily_started_ms,daily_retry_at;
 static uint32_t local_sync_day(uint64_t utc){
     return (uint32_t)((utc+CLOCK_UTC_OFFSET)/86400u);
 }
@@ -2873,21 +2874,26 @@ static void remember_sync_day(uint32_t confirmed){
     if(err!=ESP_OK)ESP_LOGW(TAG,"Daily sync marker failed %d",(int)err);
 }
 // Only credential loading is synchronous. The product loop polls Wi-Fi and SNTP.
-static void begin_time_sync(void){
-    if(time_sync.impl || ota.impl || wifi_probe.impl || transfer.impl || online_assets.impl || usb.open)return;
+static pn_status_t begin_time_sync(bool automatic){
+    if(time_sync.impl || ota.impl || wifi_probe.impl || transfer.impl || online_assets.impl || usb.open)return PN_BUSY;
     pn_network_credentials_t credentials={0};pn_status_t status=load_network(&credentials);
     if(status==PN_OK && !credentials.ssid[0])status=PN_EMPTY;
     pn_device_wifi_config_t config={.mode=PN_WIFI_STA};
-    if(status==PN_OK){memcpy(config.ssid,credentials.ssid,sizeof config.ssid);memcpy(config.password,credentials.password,sizeof config.password);status=pn_device_time_open(&time_sync,&config);}
+    if(status==PN_OK){memcpy(config.ssid,credentials.ssid,sizeof config.ssid);memcpy(config.password,credentials.password,sizeof config.password);status=automatic?pn_device_time_open_auto(&time_sync,&config):pn_device_time_open(&time_sync,&config);}
     pn_network_wipe(&credentials);volatile unsigned char *bytes=(volatile unsigned char *)&config;for(size_t i=0;i<sizeof config;i++)bytes[i]=0;
     snprintf(time_notice,sizeof time_notice,"%s",status==PN_OK?"正在连接家庭WiFi…":status==PN_EMPTY?"请先保存家庭WiFi":"对时未开始，稍后重试");time_poll_at=0;update_time_ui(true);
+    return status;
 }
 
 static void try_daily_sync(uint64_t now){
-    if(daily_attempted || !data_ready || !panel_known || locked || opening ||
+    if(daily_attempted || now<daily_retry_at || !data_ready || !panel_known || locked || opening ||
        reader_turn_pending || time_sync.impl || ota.impl || wifi_probe.impl ||
        transfer.impl || online_assets.impl || usb.open || settings_ui.impl ||
        (!home_mode && !shelf_mode && !reader_active()))return;
+    if(!pn_device_ble_wifi_idle(false)){
+        daily_retry_at=now+1000u;
+        return;
+    }
     daily_attempted=true;
     if(clock_known && now>=clock_base_ms){
         uint32_t day=local_sync_day((uint64_t)clock_base_sec+(now-clock_base_ms)/1000u);
@@ -2899,8 +2905,12 @@ static void try_daily_sync(uint64_t now){
             if(done)return;
         }
     }
-    begin_time_sync();
-    daily_running=time_sync.impl!=NULL;
+    pn_status_t status=begin_time_sync(true);
+    if(status==PN_BUSY || status==PN_NO_MEMORY){
+        daily_attempted=false;
+        daily_retry_at=now+1000u;
+    }
+    daily_running=status==PN_OK;
     daily_started_ms=now;
 }
 /// Flash任务及无线尚未收口时冻结推屏，避免与EPD争用；取消也必须等退出。/ Freeze presentation until flash work and radio cleanup finish, including cancellation, to avoid EPD contention.
@@ -3644,7 +3654,7 @@ static void storage_note(char *out,size_t cap){
 static void tick_time_sync(uint64_t now){
     if(!time_sync.impl || (time_poll_at && now<time_poll_at))return;
     // Bound background radio usage even if the saved AP is unreachable.
-    if(daily_running && (hub_mode || opening || (now>=daily_started_ms && now-daily_started_ms>=25000u)))
+    if(daily_running && (hub_mode || opening || settings_ui.impl || (now>=daily_started_ms && now-daily_started_ms>=25000u)))
         (void)pn_device_time_request_stop(&time_sync);
     time_poll_at=now+100;pn_device_time_state_t before={0},state={0};(void)pn_device_time_state(&time_sync,&before);(void)pn_device_time_poll(&time_sync,now);(void)pn_device_time_state(&time_sync,&state);
     if(!state.released){if(state.phase!=before.phase){snprintf(time_notice,sizeof time_notice,"%s",state.phase==PN_TIME_WAITING?"正在获取网络时间…":state.phase==PN_TIME_STOPPING?"正在结束网络服务…":"正在连接家庭WiFi…");update_time_ui(true);}return;}
@@ -3654,8 +3664,18 @@ static void tick_time_sync(uint64_t now){
         if(status==PN_OK){clock_base_sec=confirmed;clock_base_ms=now_ms();clock_known=true;clock_tick(clock_base_ms);remember_sync_day(confirmed);snprintf(time_notice,sizeof time_notice,"已校准，设备时钟继续走时");}
         else snprintf(time_notice,sizeof time_notice,"网络时间已获取，设备时钟未确认");}
     else snprintf(time_notice,sizeof time_notice,"%s",state.phase==PN_TIME_CANCELLED?"已结束对时":state.sdk_error==ESP_ERR_TIMEOUT?"网络对时超时，原显示时间保留":"对时失败，原显示时间保留");
-    ESP_LOGI(TAG,"Time sync phase=%d error=%d sdk=%d",(int)state.phase,(int)state.error,state.sdk_error);(void)pn_device_time_close(&time_sync);daily_running=false;update_time_ui(true);
+    ESP_LOGI(TAG,"Time sync phase=%d error=%d sdk=%d",(int)state.phase,(int)state.error,state.sdk_error);
+    if(pn_device_time_close(&time_sync)!=PN_OK)return;
+    if(daily_running && (state.error==PN_BUSY || state.error==PN_NO_MEMORY)){
+        daily_attempted=false;
+        daily_retry_at=now+1000u;
+    }
+    daily_running=false;
+    update_time_ui(true);
+    bool open_usb=time_usb_pending && hub_mode;
+    time_usb_pending=false;
     if(time_lock_pending){time_lock_pending=false;if(prepare_lock())lock_and_sleep("");}
+    else if(open_usb && !locked)begin_usb();
 }
 static void file_manager_close(void){
     files_mode=false;
@@ -4106,7 +4126,7 @@ static void show_hub(void){
     file_manager_close();system_font_ready();
     refresh_network_name();storage_note(hub_storage,sizeof hub_storage);
     pn_device_usb_port_t usb_port=pn_device_usb_board_port();
-    hub_info=(pn_transfer_hub_info_t){.hotspot=true,.lan=*saved_network!=0,.online=*saved_network!=0 && sd_media.available,.usb=usb_port.start!=NULL,.storage_manage=sd_media.available,.lan_name=saved_network,.storage=hub_storage};
+    hub_info=(pn_transfer_hub_info_t){.hotspot=true,.lan=*saved_network!=0,.online=*saved_network!=0 && sd_media.available,.usb=usb_port.start!=NULL,.usb_waiting=time_usb_pending,.storage_manage=sd_media.available,.lan_name=saved_network,.storage=hub_storage};
     uint8_t *pixels=pn_alloc_tagged(&pool,PN_MEM_FRAME,684u*1216u/2u);pn_frame_t frame;pn_font_t font={0};
     pn_status_t status=pn_frame_bind(&frame,pixels,684u*1216u/2u,pn_ui_width(),pn_ui_height())?PN_OK:PN_NO_MEMORY;
     if(status==PN_OK)status=management_font_begin(&font,28);
@@ -4129,7 +4149,14 @@ static void paint_usb(void){
 /// 保存并关闭全部TF消费者，再取得USB独占；没有插线也可等待枚举。/ Save/close all TF consumers before exclusive USB ownership, allowing enumeration wait without a cable.
 static void begin_usb(void){
     resource_previews_close();
-    if(usb.open || transfer.impl || online_assets.impl || time_sync.impl || ota.impl || wifi_probe.impl)return;
+    if(usb.open || transfer.impl || online_assets.impl || ota.impl || wifi_probe.impl || time_usb_pending)return;
+    if(time_sync.impl){
+        time_usb_pending=true;
+        (void)pn_device_time_request_stop(&time_sync);
+        time_poll_at=0;
+        if(hub_mode)show_hub();
+        return;
+    }
     if(!stop_reader())return;
     pn_wallpaper_mask_close(&lock_mask);pn_wallpaper_ui_close(&wallpaper_ui);pn_font_manage_close(&font_manage);pn_settings_ui_close(&settings_ui);file_manager_close();
     pn_catalog_index_close(&catalog_index);covers_inactive=true;cover_drop(NULL);
@@ -4927,7 +4954,7 @@ static void apply_selection_inner(int selection){
         else if(settings_ui.request>=PN_SETUI_BLE_TOGGLE && settings_ui.request<=PN_SETUI_BLE_LEARN_OPT){int request=settings_ui.request;settings_ui.request=0;
             if(pn_device_ble_handle_settings_req(data_ready?&data_media:NULL,data_ready?"/data/progress":NULL,&settings_ui,request,now_ms()))(void)pn_settings_ui_present(&settings_ui,present,NULL);}
         else if(settings_ui.request>=PN_SETUI_UPDATE_CHECK && settings_ui.request<=PN_SETUI_UPDATE_CANCEL){int request=settings_ui.request;settings_ui.request=0;update_command(request);}
-        else if(settings_ui.request==PN_SETUI_TIME_SYNC || settings_ui.request==PN_SETUI_TIME_CANCEL){int request=settings_ui.request;settings_ui.request=0;if(request==PN_SETUI_TIME_SYNC){daily_attempted=true;begin_time_sync();}else{(void)pn_device_time_request_stop(&time_sync);snprintf(time_notice,sizeof time_notice,"正在结束对时…");update_time_ui(true);}}
+        else if(settings_ui.request==PN_SETUI_TIME_SYNC || settings_ui.request==PN_SETUI_TIME_CANCEL){int request=settings_ui.request;settings_ui.request=0;if(request==PN_SETUI_TIME_SYNC){daily_attempted=true;begin_time_sync(false);}else{(void)pn_device_time_request_stop(&time_sync);snprintf(time_notice,sizeof time_notice,"正在结束对时…");update_time_ui(true);}}
         else if(settings_ui.request==PN_SETUI_ORIENT_CONFIRM){
             pn_orientation_t target_orient=settings_ui.pending_orientation;
             (void)target_orient;
@@ -4988,6 +5015,7 @@ static void apply_selection_inner(int selection){
         else if(selection==PN_TOOL_GUIDE){toolbar_open=false;if(epub.impl)(void)pn_style_ui_open_guide_epub(&styles,&epub,now_ms(),present,NULL);else (void)pn_style_ui_open_guide(&styles,&reader,now_ms(),present,NULL);}
         else if(selection==PN_TOOL_AUTO_TURN){toolbar_close(PN_REFRESH_GL16);pn_auto_turn_start(&auto_turn,gesture_prefs.auto_turn_sec,now_ms());}
         else if(selection==PN_TOOL_BLE_TOGGLE){
+            if(daily_running){(void)pn_device_time_request_stop(&time_sync);time_poll_at=0;}
             bool handled=pn_device_ble_handle_settings_req(data_ready?&data_media:NULL,data_ready?"/data/progress":NULL,
                                                           NULL,PN_SETUI_BLE_TOGGLE,now_ms());
             toolbar_show_notice(handled?NULL:"蓝牙暂不可用，请重试");
@@ -5323,12 +5351,13 @@ static void device_task(void *arg){
         if(transfer.impl)tick_transfer(now);
         if(online_assets.impl)tick_online(now);
         if(usb.open)tick_usb(now);
+        if(data_ready)pn_device_ble_load_storage(&data_media,"/data/progress");
+        if(!hub_mode || (available==PN_OK && queued.kind==PN_DASYNC_POWER))time_usb_pending=false;
         if(!daily_attempted && (body || ((shelf_mode || home_mode) && !focus_page())) && available==PN_EMPTY && !touch_held && !tap.down && now>=boot && now-boot>=3000u &&
            now>=last_input && now-last_input>=1500u)try_daily_sync(now);
         if(time_sync.impl)tick_time_sync(now);
         if(ota.impl)tick_ota(now);
         if(wifi_probe.impl)tick_wifi_probe(now);
-        if(data_ready)pn_device_ble_load_storage(&data_media,"/data/progress");
         {
             pn_w_status_snapshot_t bt_ws=pn_w_status_snapshot();
             bool settings_ble=settings_ui.impl && pn_settings_ui_showing_ble(&settings_ui);
@@ -5371,7 +5400,7 @@ static void device_task(void *arg){
                 if(usb.open){usb_return=true;usb_lock=true;usb_home=false;pn_device_usb_request_stop(&usb);}
                 else if(transfer.impl){transfer_return=true;transfer_lock=true;(void)pn_device_transfer_request_stop(&transfer);}
                 else if(online_assets.impl){online_lock_pending=true;(void)pn_device_online_request_stop(&online_assets);}
-                else if(time_sync.impl){time_lock_pending=true;(void)pn_device_time_request_stop(&time_sync);}
+                else if(time_sync.impl){time_usb_pending=false;time_lock_pending=true;time_poll_at=0;(void)pn_device_time_request_stop(&time_sync);}
                 else if(ota.impl){if(!ota_lock_pending){ota_lock_pending=true;update_command(PN_SETUI_UPDATE_CANCEL);}}
                 else if(wifi_probe.impl){probe_lock_pending=true;(void)pn_device_wifi_probe_stop(&wifi_probe);}
                 else if(locked){last_input=now;if(lock_peripherals_pending){lock_wake_pending=true;lock_sleep_wait();}else{resume_reader();unlocked_at=now_ms();}}

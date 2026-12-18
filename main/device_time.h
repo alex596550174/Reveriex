@@ -14,9 +14,11 @@ typedef struct {
 } pn_device_time_state_t;
 typedef struct {void *impl; ///< 初始NULL；released后释放 / Initially NULL; free after release
 } pn_device_time_t; ///< 活动对象不可复制，仅一个owner调用 / Live objects are not copied and have one calling owner
-/// 只复制STA凭据，不等待联网；首次poll启动无线，用后清零口令。 / Copy STA credentials without waiting for connectivity; first poll starts radio and wipes the password.
+/// Copy STA credentials. The first firmware poll starts a worker; the worker wipes credentials after Wi-Fi setup.
 pn_status_t pn_device_time_open(pn_device_time_t *,const pn_device_wifi_config_t *);
-/// 无等待轮询，SNTP sync_wait固定0 ticks；now_ms为单调时钟。 / Poll without waiting; SNTP sync_wait always uses zero ticks and now_ms is monotonic.
+/// Automatic sync acquires only idle radio ownership.
+pn_status_t pn_device_time_open_auto(pn_device_time_t *,const pn_device_wifi_config_t *);
+/// The firmware UI polls worker snapshots. Host fixtures can drive the same state machine with a monotonic clock.
 pn_status_t pn_device_time_poll(pn_device_time_t *,uint64_t now_ms);
 /// 请求取消，继续poll至released，失败的清理句柄保留重试。 / Request cancellation and poll until released, retaining failed cleanup handles for retry.
 pn_status_t pn_device_time_request_stop(pn_device_time_t *);

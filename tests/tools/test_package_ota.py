@@ -36,6 +36,19 @@ class OTAPackage(unittest.TestCase):
         with self.assertRaises(InvalidSignature):
             verify_manifest(data, ec.generate_private_key(ec.SECP256R1()).public_key())
 
+    def test_reveriex_image_fits_slot_and_uses_fork_release(self):
+        version = "1.4.7-1.3"
+        self.app[48:80] = version.encode().ljust(32, b"\0")
+        self.app[80:112] = b"Reveriex".ljust(32, b"\0")
+        self.app.extend(bytes(0x600000 - len(self.app)))
+        signed = make_manifest(self.app, self.boot, version, "a" * 40, self.key)
+        verified = verify_manifest(signed, self.key.public_key())
+        self.assertEqual(struct.unpack_from("<I", verified, 12)[0], 0x600000)
+        self.assertEqual(verified[176:432].split(b"\0")[0],
+                         b"https://github.com/alex596550174/Reveriex/releases/download/v1.4.7-1.3/Reveriex-aaaaaaa-ota.bin")
+        with self.assertRaises(ValueError):
+            make_manifest(self.app + b"\0", self.boot, version, "a" * 40, self.key)
+
     def test_wrong_image_identity_or_diagnostic_version_rejected(self):
         for version in ("0.9.0-diag", "0.9", "00.9.0", "1.2.3"):
             with self.assertRaises(ValueError):

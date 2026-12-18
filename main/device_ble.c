@@ -1821,6 +1821,17 @@ const char *pn_device_ble_toolbar_status(void) {
     return s_ble.toolbar_buf;
 }
 
+bool pn_device_ble_wifi_idle(bool acquire) {
+    if (!s_ble.inited || xSemaphoreTake(s_ble.mutex, 0) != pdTRUE) return false;
+    bool idle = s_ble.storage_loaded && !s_ble.stack_initialized && pn_bt_rf_wifi_idle(&s_ble.sm);
+    if (idle && acquire) {
+        pn_bt_effects_t effects;
+        idle = pn_bt_rf_acquire_wifi(&s_ble.sm, ble_now_ms(), &effects);
+    }
+    xSemaphoreGive(s_ble.mutex);
+    return idle;
+}
+
 bool pn_device_ble_wifi_acquire(uint32_t timeout_ms) {
     if (!s_ble.inited) return true;
     uint32_t wait = timeout_ms > 0u ? timeout_ms : 3000u;
@@ -1842,9 +1853,9 @@ bool pn_device_ble_wifi_acquire(uint32_t timeout_ms) {
     return granted;
 }
 
-void pn_device_ble_wifi_release(void) {
-    if (!s_ble.inited) return;
-    if (xSemaphoreTake(s_ble.mutex, pdMS_TO_TICKS(1000)) != pdTRUE) return;
+bool pn_device_ble_wifi_release(void) {
+    if (!s_ble.inited) return true;
+    if (xSemaphoreTake(s_ble.mutex, pdMS_TO_TICKS(1000)) != pdTRUE) return false;
     uint64_t now = ble_now_ms();
     pn_bt_effects_t eff;
     pn_bt_rf_release_wifi(&s_ble.sm, now, &eff);
@@ -1854,6 +1865,7 @@ void pn_device_ble_wifi_release(void) {
     ble_sync_toolbar_locked();
     xSemaphoreGive(s_ble.mutex);
     ble_wake_product();
+    return true;
 }
 
 void pn_device_ble_prepare_sleep(uint32_t timeout_ms) {

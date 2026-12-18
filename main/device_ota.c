@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0
- * 中文：Gitee匿名HTTPS、PSA验签、非活动Flash槽和启动回滚的设备端口。
- * English: device ports for anonymous Gitee HTTPS, PSA signatures, inactive flash slots and boot rollback. */
+ * 中文：GitHub匿名HTTPS、PSA验签、非活动Flash槽和启动回滚的设备端口。
+ * English: device ports for anonymous GitHub HTTPS, PSA signatures, inactive flash slots and boot rollback. */
 #include "device_ota.h"
 #include "pn_brand.h"
 #include "pn_network_store.h"
@@ -27,7 +27,8 @@
 #include <strings.h>
 #include <stdio.h>
 
-#define OTA_HTTP_MAX 8192u
+#define OTA_HTTP_MAX (32u*1024u)
+#define OTA_URL_MAX 2048u
 #define OTA_CHUNK 4096u
 #define OTA_TIMEOUT_MS 10000 ///< 单次连接/读取等待 / Per connect/read wait
 #define OTA_READ_STALLS 3u ///< 同一连接连续超时上限，约30秒无数据 / Consecutive timeouts per connection, about 30 s without data
@@ -41,7 +42,7 @@ typedef struct {
     const esp_partition_t *running,*destination;
     esp_ota_handle_t handle;
     bool writing,started,installing,worker_active,network_failed;
-    char location[512];
+    char location[OTA_URL_MAX];
     char range[96]; ///< 最近响应的Content-Range / Content-Range of the latest response
     _Atomic bool stop,worker_done;
     _Atomic uint32_t progress;
@@ -161,8 +162,14 @@ static bool content_range(const char *text,uint64_t *first,uint64_t *last,uint64
 /// 按协作取消分片等待，避免重连间隔阻塞stop。 / Wait in slices that honour cooperative stop between reconnections.
 static bool pause_ms(ota_t *s,unsigned ms){for(unsigned t=0;t<ms;t+=100){if(atomic_load(&s->stop))return false;vTaskDelay(pdMS_TO_TICKS(100));}return !atomic_load(&s->stop);}
 /// from>0时每跳都带Range，只接受200或206；其余重定向限于HTTPS。 / With from>0 every hop carries Range and only 200 or 206 is accepted; redirects stay on HTTPS.
+static bool asset_redirect(const char *url){
+    static const char release_assets[]="https://release-assets.githubusercontent.com/";
+    static const char objects[]="https://objects.githubusercontent.com/";
+    return !strncmp(url,release_assets,sizeof release_assets-1) ||
+           !strncmp(url,objects,sizeof objects-1) || pn_update_release_url(url);
+}
 static esp_http_client_handle_t http_open(ota_t *s,const char *url,uint32_t from,pn_status_t *status){
-    *status=PN_IO;char current[512];if(strlen(url)>=sizeof current)return NULL;strcpy(current,url);
+    *status=PN_IO;char current[OTA_URL_MAX];if(strlen(url)>=sizeof current)return NULL;strcpy(current,url);
     for(unsigned redirects=0;redirects<4;redirects++){
         if(atomic_load(&s->stop)){*status=PN_CANCELLED;return NULL;}
         s->location[0]=0;s->range[0]=0;
@@ -173,7 +180,7 @@ static esp_http_client_handle_t http_open(ota_t *s,const char *url,uint32_t from
         if(esp_http_client_open(h,0)!=ESP_OK || esp_http_client_fetch_headers(h)<0){esp_http_client_cleanup(h);return NULL;}
         int code=esp_http_client_get_status_code(h);
         if(code==200 || (from && code==206)){*status=PN_OK;return h;}
-        if((code==301 || code==302 || code==303 || code==307 || code==308) && !strncmp(s->location,"https://",8)){strcpy(current,s->location);esp_http_client_cleanup(h);continue;}
+        if((code==301 || code==302 || code==303 || code==307 || code==308) && asset_redirect(s->location)){strcpy(current,s->location);esp_http_client_cleanup(h);continue;}
         esp_http_client_cleanup(h);return NULL;
     }
     return NULL;
@@ -198,12 +205,12 @@ static pn_status_t discover(ota_t *s,char url[256]){
     json[bytes]=0;const char *end=NULL;cJSON *root=cJSON_ParseWithLengthOpts(json,bytes+1,&end,true);
     status=PN_CORRUPT;
     if(root && end==json+bytes){
-        const cJSON *pre=cJSON_GetObjectItemCaseSensitive(root,"prerelease"),*tag=cJSON_GetObjectItemCaseSensitive(root,"tag_name"),*assets=cJSON_GetObjectItemCaseSensitive(root,"assets");
-        uint32_t version=0;
-        if(cJSON_IsTrue(pre))status=PN_EMPTY;
-        else if(cJSON_IsFalse(pre) && cJSON_IsString(tag) && tag->valuestring[0]=='v' && pn_update_version(tag->valuestring+1,&version)==PN_OK && cJSON_IsArray(assets) && cJSON_GetArraySize(assets)<=16){
-            int n=snprintf(url,256,PN_OTA_GITEE_ROOT "%s/PicoNano-ota-manifest.bin",tag->valuestring);unsigned found=0;
-            const cJSON *a=NULL;cJSON_ArrayForEach(a,assets){const cJSON *name=cJSON_GetObjectItemCaseSensitive(a,"name"),*link=cJSON_GetObjectItemCaseSensitive(a,"browser_download_url");if(cJSON_IsString(name) && !strcmp(name->valuestring,"PicoNano-ota-manifest.bin") && cJSON_IsString(link) && !strcmp(link->valuestring,url))found++;}
+        const cJSON *pre=cJSON_GetObjectItemCaseSensitive(root,"prerelease"),*draft=cJSON_GetObjectItemCaseSensitive(root,"draft"),*tag=cJSON_GetObjectItemCaseSensitive(root,"tag_name"),*assets=cJSON_GetObjectItemCaseSensitive(root,"assets");
+        uint64_t version=0;
+        if(cJSON_IsTrue(pre) || cJSON_IsTrue(draft))status=PN_EMPTY;
+        else if(cJSON_IsFalse(pre) && cJSON_IsFalse(draft) && cJSON_IsString(tag) && tag->valuestring[0]=='v' && pn_update_version(tag->valuestring+1,&version)==PN_OK && cJSON_IsArray(assets)){
+            int n=snprintf(url,256,PN_OTA_RELEASE_ROOT "%s/Reveriex-ota-manifest.bin",tag->valuestring);unsigned found=0;
+            const cJSON *a=NULL;cJSON_ArrayForEach(a,assets){const cJSON *name=cJSON_GetObjectItemCaseSensitive(a,"name"),*link=cJSON_GetObjectItemCaseSensitive(a,"browser_download_url");if(cJSON_IsString(name) && !strcmp(name->valuestring,"Reveriex-ota-manifest.bin") && cJSON_IsString(link) && !strcmp(link->valuestring,url))found++;}
             status=n>0 && n<256 && found==1?PN_OK:PN_EMPTY;
         }
     }

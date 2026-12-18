@@ -6,7 +6,18 @@
 #define main boot_fixture_main
 #include "test_device_boot.c"
 #undef main
+#include "device_usb.h"
+static pn_device_usb_port_t clock_usb_port(void);
+#define pn_device_usb_board_port clock_usb_port
 #include "../../main/app_main.c"
+#undef pn_device_usb_board_port
+static pn_status_t usb_fixture_io(void *ctx){(void)ctx;return PN_OK;}
+static pn_status_t usb_fixture_stop(void *ctx,uint64_t now){(void)ctx;(void)now;return PN_OK;}
+static bool usb_fixture_connected(void *ctx){(void)ctx;return true;}
+static pn_device_usb_port_t clock_usb_port(void){
+    if(!clock_fixture)return pn_device_usb_board_port();
+    return (pn_device_usb_port_t){.unmount=usb_fixture_io,.start=usb_fixture_io,.stop=usb_fixture_stop,.remount=usb_fixture_io,.connected=usb_fixture_connected};
+}
 #include <unistd.h>
 static uint8_t differences[684u*1216u];static bool lines[684];static uint8_t columns[608];
 static unsigned phase_calls;static bool phase_fault,phase_underrun;
@@ -34,6 +45,33 @@ static void test_daily_clock(void){
     daily_attempted=data_ready=panel_known=clock_known=shelf_mode=false;
     clock_base_sec=stub_day=stub_commits=0;
 }
+static void test_usb_clock_handoff(void){
+    pn_media_init(&sd_media);
+    assert(pn_media_attach(&sd_media,1)==PN_OK);
+    clock_fixture=true;
+    for(unsigned route=0;route<2;route++){
+        clock_stop_requests=0;clock_cleanup_polls=2;time_poll_at=0;
+        clock_fixture_state=(pn_device_time_state_t){.phase=route?PN_TIME_CONNECTING:PN_TIME_WAITING};
+        time_sync.impl=&clock_fixture_state;daily_running=true;
+        show_hub();assert(hub_mode);
+        apply_selection(PN_HUB_USB);
+        assert(time_usb_pending && hub_info.usb_waiting && clock_stop_requests && !usb.open && !sd_media.usb_pending);
+        apply_selection(PN_HUB_USB);
+        tick_time_sync(100);
+        assert(time_usb_pending && !usb.open && !sd_media.usb_pending);
+        if(route)apply_selection(PN_HUB_HOME);
+        tick_time_sync(200);assert(!usb.open);
+        tick_time_sync(300);
+        assert(!time_sync.impl && !daily_running && !time_usb_pending);
+        assert(usb.open==!route && sd_media.usb_pending==!route);
+        if(usb.open){
+            pn_device_usb_request_stop(&usb);
+            assert(pn_device_usb_poll(&usb,301)==PN_OK && pn_device_usb_close(&usb)==PN_OK);
+        }
+    }
+    assert(!sd_media.usb_pending);
+    clock_fixture=false;
+}
 int main(int argc,char **argv){
     test_daily_clock();
     assert(PN_INPUT_FLAGS_DEFAULT==0 && pn_settings_refresh_pages(PN_INPUT_FLAGS_DEFAULT)==14);
@@ -45,9 +83,15 @@ int main(int argc,char **argv){
         assert((f&PN_INPUT_TURN_MASK)!=(PN_TURN_FAST<<6));
         assert(balanced_flags(f)==f);
     }
-    if(argc>1){int result=boot_fixture_main(argc,argv);assert(!list_vcom_valid && !presents && !phase_calls);return result;}
+    bool clock_case=argc==2 && !strcmp(argv[1],"time_usb");
+    if(argc>1 && !clock_case){int result=boot_fixture_main(argc,argv);assert(!list_vcom_valid && !presents && !phase_calls);return result;}
     assert(pn_pool_init(&pool,6u*1024u*1024u,NULL,NULL,NULL)==PN_OK);assert(read_pico_init(&hardware)==ESP_OK);e0470_waveform_init();hardware.hl.waveform=&E0470_WAVEFORM;hardware.hl.difference_fb=differences;hardware.hl.dirty_lines=lines;hardware.hl.dirty_columns=columns;
     int vcom;assert(read_pico_pmu_vcom_get(&vcom)==ESP_OK);epd_set_vcom((uint16_t)vcom);pn_async_init(&async_port.input);async_port.panel=present_panel;atomic_store(&async_port.body,false);
+    if(clock_case){
+        test_usb_clock_handoff();
+        puts("USB/time: queued input, repeated taps, delayed cleanup, exclusive handoff, and leave-before-release passed");
+        return 0;
+    }
     uint8_t *pixels=pn_alloc_tagged(&pool,PN_MEM_FRAME,415872);pn_frame_t frame;assert(pixels && pn_frame_bind(&frame,pixels,415872,684,1216));pn_frame_clear(&frame,7);pn_follow_box_t area={32,334,620,600};pn_frame_rect(&frame,area.x,area.y,area.width,area.height,15);
     assert(list_present(NULL,PN_LIST_NORMALIZE,&frame,area,NULL)==PN_UNSUPPORTED && !presents);list_vcom_valid=true;
     assert(present(NULL,&frame,PN_REFRESH_GC16)==PN_OK && panel_known);

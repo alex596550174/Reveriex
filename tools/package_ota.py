@@ -1,4 +1,4 @@
-"""为已构建应用生成Gitee OTA附件；签名私钥不进入仓库。 / Create Gitee OTA attachments for a built application; never place signing secrets in the repository."""
+"""为已构建应用生成OTA附件；签名私钥不进入仓库。 / Create OTA attachments for a built application; never place signing secrets in the repository."""
 import argparse
 import hashlib
 import json
@@ -8,8 +8,11 @@ import struct
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 GITEE_ROOT = "https://gitee.com/windssea/pico_nano/releases/download/"
+REVERIEX_ROOT = "https://github.com/alex596550174/Reveriex/releases/download/"
 PAYLOAD_BYTES, MANIFEST_BYTES = 512, 576
-MAX_IMAGE = 0x600000 * 9 // 10
+APP_SLOT_BYTES = 0x600000
+VERSION_PART = r"(?:0|[1-9][0-9]{0,2})"
+VERSION = rf"{VERSION_PART}\.{VERSION_PART}\.{VERSION_PART}(?:-{VERSION_PART}\.{VERSION_PART})?"
 
 
 def public_bytes(key):
@@ -37,19 +40,23 @@ def make_manifest(application, bootloader, version, commit, private_key, notes="
     from cryptography.hazmat.primitives.asymmetric import ec, utils
     if not isinstance(private_key, ec.EllipticCurvePrivateKey) or not isinstance(private_key.curve, ec.SECP256R1):
         raise ValueError("OTA requires an ECDSA P-256 private key")
-    if not re.fullmatch(r"(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})", version) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+    if not re.fullmatch(VERSION, version) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("Invalid product version or exact source commit")
-    if not 288 <= len(application) <= MAX_IMAGE or not 24 <= len(bootloader) <= 0x8000:
+    fork = "-" in version
+    brand, project = ("Reveriex", b"Reveriex") if fork else ("PicoNano", b"pico_nano")
+    root = REVERIEX_ROOT if fork else GITEE_ROOT
+    max_image = APP_SLOT_BYTES if fork else APP_SLOT_BYTES * 9 // 10
+    if not 288 <= len(application) <= max_image or not 24 <= len(bootloader) <= 0x8000:
         raise ValueError("Application headroom or bootloader size is invalid")
     if (application[0] != 0xe9 or application[12:14] != b"\x09\x00" or
             struct.unpack_from("<I", application, 32)[0] != 0xabcd5432 or
             application[48:80].split(b"\0", 1)[0] != version.encode("ascii") or
-            application[80:112].split(b"\0", 1)[0] != b"pico_nano" or bootloader[0] != 0xe9):
+            application[80:112].split(b"\0", 1)[0] != project or bootloader[0] != 0xe9):
         raise ValueError("Product app header/version/project or bootloader magic is invalid")
     payload = bytearray(PAYLOAD_BYTES)
     payload[:8] = b"PNOTA1\r\n"
     struct.pack_into("<8I", payload, 8, 1, len(application), 1, 9, 1, 1, 1, len(bootloader))
-    url = f"{GITEE_ROOT}v{version}/PicoNano-{commit[:7]}-ota.bin"
+    url = f"{root}v{version}/{brand}-{commit[:7]}-ota.bin"
     for offset, width, text in ((40, 32, version), (176, 256, url), (432, 64, notes)):
         encoded = text.encode("utf-8")
         if len(encoded) >= width or b"\0" in encoded:
@@ -84,14 +91,15 @@ def main():
         raise SystemExit("Build must enable rollback/OTA, disable diagnostics, and trust this signing public key")
     app = (args.release / "pico_nano.bin").read_bytes()
     entry = info["files"]["pico_nano.bin"]
-    if (info.get("brand") != "PicoNano" or info.get("target") != "esp32s3" or info.get("board") != "RDP-G01-W" or
+    brand = "Reveriex" if "-" in info["version"] else "PicoNano"
+    if (info.get("brand") != brand or info.get("target") != "esp32s3" or info.get("board") != "RDP-G01-W" or
             hashlib.sha256(app).hexdigest() != entry["sha256"] or len(app) != entry["bytes"]):
         raise SystemExit("Existing product package identity/digest mismatch")
     manifest = make_manifest(app, args.migration_bootloader.read_bytes(), info["version"], info["source_commit"], private, args.notes)
     out = args.release / "ota"
     # 不覆盖已有签名产物；私钥和本地资格引导文件从不复制到发布目录。 / Never overwrite signed artifacts or copy private keys/local bootloader inputs into the release.
     out.mkdir(exist_ok=False)
-    assets = {f"PicoNano-{info['source_commit'][:7]}-ota.bin": app, "PicoNano-ota-manifest.bin": manifest}
+    assets = {f"{brand}-{info['source_commit'][:7]}-ota.bin": app, f"{brand}-ota-manifest.bin": manifest}
     for name, data in assets.items():
         (out / name).write_bytes(data)
     # 公钥仅供发布前独立验签；设备信任锚来自固件配置，不能由下载的公钥替换。

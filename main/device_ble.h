@@ -108,9 +108,12 @@ const char *pn_device_ble_toolbar_status(void);
 /// Single-RF acquire for Wi-Fi (called before bootloader_random_enable/esp_wifi_init): synchronously tears down BLE if active, enforcing live_bt + live_wifi <= 1.
 bool pn_device_ble_wifi_acquire(uint32_t timeout_ms);
 
+/// Automatic sessions yield to configured, connecting and connected BLE turners.
+bool pn_device_ble_wifi_idle(bool acquire);
+
 /// 归还 Wi-Fi 射频所有权（仅在 esp_wifi_deinit 成功后调用）：按最新 wanted 与页面上下文决定是否调度有限恢复。
-/// Release Wi-Fi RF ownership (only after esp_wifi_deinit succeeds): schedules bounded BLE resume if wanted and context permits.
-void pn_device_ble_wifi_release(void);
+/// Release after esp_wifi_deinit, return false if the arbiter is busy so the owner can retry.
+bool pn_device_ble_wifi_release(void);
 
 /// 锁屏前高优拆栈：屏蔽 BLE 输入、取消扫描/配对/学习并完成 NimBLE 完整停止与射频释放，蓝牙不作唤醒源。
 /// Pre-lock priority teardown: blocks BLE input, cancels scan/pair/learn and finishes full NimBLE deinit before light sleep.
@@ -183,7 +186,12 @@ static inline bool pn_device_ble_wifi_acquire(uint32_t timeout_ms) {
     return true;
 }
 
-static inline void pn_device_ble_wifi_release(void) {}
+static inline bool pn_device_ble_wifi_idle(bool acquire) {
+    (void)acquire;
+    return true;
+}
+
+static inline bool pn_device_ble_wifi_release(void) { return true; }
 
 static inline void pn_device_ble_prepare_sleep(uint32_t timeout_ms) {
     (void)timeout_ms;

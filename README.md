@@ -2,7 +2,7 @@
 
 Reveriex 是一款为小纸阅读器 Read Pico 打造的开源固件，基于 PicoNano 深度定制，尤其注重中文排版、阅读体验与界面美感。
 
-**当前版本 1.4.7-1.2**，基于 PicoNano 1.4.7。
+**当前版本 1.4.7-1.3**，基于 PicoNano 1.4.7。
 
 [下载固件](https://github.com/alex596550174/Reveriex/releases) · [更新日志](docs/CHANGELOG.md) · [安装扩展字体](#安装扩展补字库) · [自行编译](docs/BUILDING.md)
 
